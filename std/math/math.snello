@@ -11,12 +11,13 @@
 // its own, so math.Min(2, 7) needs no 2.0.
 //
 // The functions without a body here are the system's math library's,
-// called by their names, but for Erf, Erfc, Asinh, Atanh, Gamma and
-// Lgamma, which the runtime computes itself from the reference
-// algorithms, since the system's are slower. Sqrt, Floor, Ceil, Trunc,
-// Round, Mod, Abs and Copysign are exact, the same on every system;
-// the others are within a few units in the last place of the true
-// result, so their last digits may differ from one system to another. The special cases, an
+// called by their names, one call each. Erf, Erfc, Asinh, Atanh, Gamma
+// and Lgamma are this package's own, written from the reference
+// algorithms over those calls, since the system's are slower; so are
+// Pow10 and Modf. Sqrt, Floor, Ceil, Trunc, Round, Mod, Abs and
+// Copysign are exact, the same on every system; the others are within
+// a few units in the last place of the true result, so their last
+// digits may differ from one system to another. The special cases, an
 // infinity, a NaN or a zero as an argument, are those IEEE 754 sets
 // and the C standard lists for each function. No function panics: a
 // result that has no number is NaN, and one too large for an f64 is
@@ -72,6 +73,77 @@ const MaxUint8 u8 = 255
 const MaxUint16 u16 = 65535
 const MaxUint32 u32 = 4294967295
 const MaxUint64 u64 = 18446744073709551615
+
+// The bits of the infinities and of a NaN, the sign bit, and the mask
+// that keeps a float's high word, the sign, exponent and the top of the
+// fraction, which rounds it to 21 significant bits.
+const positiveInfinityBits u64 = 0x7FF0000000000000
+const negativeInfinityBits u64 = 0xFFF0000000000000
+const nanBits u64 = 0x7FF8000000000000
+const signBit u64 = 0x8000000000000000
+const highWordMask u64 = 0xFFFFFFFF00000000
+
+// The powers of two the functions compare an argument against: below
+// 2^-28 or 2^-56 a function is its argument or a constant times it;
+// above 2^28 a logarithm's small term is gone; 2^52 is where every
+// float is a whole number, 2^53 where every one is even, and 2^58 where
+// the logarithm of the gamma function is its leading term alone.
+const twoToMinus28 f64 = 3.7252902984619140625e-09
+const twoToMinus56 f64 = 1.387778780781445675529539585113525390625e-17
+const twoTo28 f64 = 268435456
+const twoTo52 f64 = 4503599627370496
+const twoTo53 f64 = 9007199254740992
+const twoTo58 f64 = 288230376151711744
+
+// ldexpBound holds Ldexp's exponent to past twice a float's exponent
+// range either way, which overflows or underflows the same as any
+// larger one and fits the int the library's call takes.
+const ldexpBound int = 4096
+
+// The error function: the bounds of its ranges, the split of the tail's
+// two rational functions at 1/erfTailSplit, erx its value at 1 less the
+// part a rational function adds, erfx and erfx8 its slope at zero less
+// one and eight times that, and below erfUnderflow the form that keeps
+// a tiny argument from underflowing.
+const erfSmallBound f64 = 0.84375
+const erfMidBound f64 = 1.25
+const erfOneBound f64 = 6
+const erfcZeroBound f64 = 28
+const erfTailSplit f64 = 0.35
+const erx f64 = 8.45062911510467529297e-01
+const erfx f64 = 1.28379167095512586316e-01
+const erfx8 f64 = 1.02703333676410069053e+00
+const erfUnderflow f64 = 2.848094538889218e-306
+
+// The gamma function: Stirling's formula from stirlingBound up, split
+// before its power overflows past maxStirling and +Inf past
+// stirlingOverflow; the square root of two pi; Euler's constant for an
+// argument near zero; and below gammaNearZero the form for one.
+const stirlingBound f64 = 33
+const maxStirling f64 = 143.01608
+const stirlingOverflow f64 = 200
+const sqrtTwoPi f64 = 2.506628274631000502417
+const euler f64 = 0.57721566490153286060651209008240243104215933593992
+const gammaNearZero f64 = 1e-09
+
+// The logarithm of the gamma function: its minimum's place ymin and the
+// tc, tf and tt that fix the approximation around it, the half-width of
+// that range, the argument below which the logarithm of 1/|x| is the
+// value, and the ranges' bounds.
+const lgammaMinimum f64 = 1.461632144968362245
+const lgammaTc f64 = 1.46163214496836224576e+00
+const lgammaTf f64 = -1.21486290535849611461e-01
+const lgammaTt f64 = -3.63867699703950536541e-18
+const lgammaHalfWidth f64 = 0.27
+const lgammaTiny f64 = 8.470329472543003e-22
+const lgammaLowBound f64 = 0.9
+const lgammaSeriesBound f64 = 8
+
+// Pow10's tables are 10^(32k) and 10^(n mod 32); the exponents past
+// which the power is +Inf or zero.
+const pow10Max int = 308
+const pow10Min int = -323
+const pow10Step int = 32
 
 // Sqrt returns the square root of x, exact: the f64 nearest the true
 // root. It is NaN for a negative x, +Inf for +Inf, and x itself for a
@@ -194,28 +266,42 @@ func Hypot(p, q f64) f64
 // negative one when it is below zero.
 //
 //	math.Inf(-1) < -math.MaxFloat64 // true
-func Inf(sign int) f64
+func Inf(sign int) f64 {
+	if sign >= 0 {
+		return Float64frombits(positiveInfinityBits)
+	}
+
+	return Float64frombits(negativeInfinityBits)
+}
 
 // NaN returns a value that is not a number, the result IEEE 754 gives
 // an operation that has no number, such as 0/0. Test for one with
 // IsNaN, since a NaN equals nothing.
-func NaN() f64
+func NaN() f64 {
+	return Float64frombits(nanBits)
+}
 
 // IsNaN reports whether x is not a number. A NaN equals nothing, itself
 // included, so x == math.NaN() is always false and this is the test.
-func IsNaN(x f64) bool
+func IsNaN(x f64) bool {
+	return x != x
+}
 
 // IsInf reports whether x is an infinity of the sign asked for: the
 // positive one when sign is above zero, the negative one when it is
 // below, and either when it is zero.
 //
 //	math.IsInf(math.Inf(-1), 0) // true
-func IsInf(x f64, sign int) bool
+func IsInf(x f64, sign int) bool {
+	return (sign >= 0 && x > MaxFloat64) || (sign <= 0 && x < -MaxFloat64)
+}
 
 // Signbit reports whether the sign bit of x is set: true for a negative
 // x, -0 and -Inf included, false for a positive one and +0. It reads
 // the bit, so it tells -0 from +0, which compare equal.
-func Signbit(x f64) bool
+func Signbit(x f64) bool {
+	return Float64bits(x)&signBit != 0
+}
 
 // Copysign returns a value with the magnitude of x and the sign of
 // sign, exact: Copysign(3, -1) is -3. It reads the sign bit of sign, so
@@ -247,6 +333,10 @@ func Float32frombits(b u32) f32
 //
 //	frac, exp := math.Frexp(8) // 0.5, 4
 func Frexp(x f64) (f64, int) {
+	if x == 0 || x != x || x > MaxFloat64 || x < -MaxFloat64 {
+		return (x, 0)
+	}
+
 	exp := 0
 	frac := frexp(x, mut exp)
 	return (frac, exp)
@@ -254,15 +344,23 @@ func Frexp(x f64) (f64, int) {
 
 // Ldexp returns frac * 2^exp, the inverse of Frexp: +Inf or -Inf when
 // the result is too large, zero when too small, the sign kept.
-func Ldexp(frac f64, exp int) f64
+func Ldexp(frac f64, exp int) f64 {
+	if exp > ldexpBound {
+		exp = ldexpBound
+	} else if exp < -ldexpBound {
+		exp = -ldexpBound
+	}
+
+	return ldexp(frac, exp)
+}
 
 // Modf breaks x into its whole part and its fraction, which sum to x
 // and both have its sign: Modf(-2.5) is -2, -0.5. An infinity's whole
-// part is itself and its fraction NaN; NaN gives NaN twice.
+// part is itself and its fraction NaN, as the difference of two
+// infinities is; NaN gives NaN twice.
 func Modf(x f64) (f64, f64) {
-	frac := 0.0
-	whole := modf(x, mut frac)
-	return (whole, frac)
+	whole := Trunc(x)
+	return (whole, Copysign(x-whole, x))
 }
 
 // Remainder returns the IEEE 754 remainder of x divided by y: x less
@@ -287,8 +385,38 @@ func Log1p(x f64) f64
 // Exp2 returns 2^x.
 func Exp2(x f64) f64
 
-// Asinh returns the inverse hyperbolic sine of x.
-func Asinh(x f64) f64
+// Asinh returns the inverse hyperbolic sine of x: log(2x) past 2^28,
+// log(2x + 1/(sqrt(x^2+1) + x)) above 2, log1p of the small form
+// between, and x itself below 2^-28; an infinity and NaN come back as
+// they are.
+func Asinh(x f64) f64 {
+	if x != x || x > MaxFloat64 || x < -MaxFloat64 {
+		return x
+	}
+
+	neg := x < 0
+	a := x
+	if neg {
+		a = -x
+	}
+
+	r := 0.0
+	if a > twoTo28 {
+		r = Log(a) + Ln2
+	} else if a > 2 {
+		r = Log(2*a + 1/(Sqrt(a*a+1)+a))
+	} else if a < twoToMinus28 {
+		r = a
+	} else {
+		r = Log1p(a + a*a/(1+Sqrt(1+a*a)))
+	}
+
+	if neg {
+		return -r
+	}
+
+	return r
+}
 
 // Acosh returns the inverse hyperbolic cosine of x, defined for x at
 // least 1; below it NaN.
@@ -296,14 +424,148 @@ func Acosh(x f64) f64
 
 // Atanh returns the inverse hyperbolic tangent of x, defined for x
 // between -1 and 1; at them an infinity of the sign, beyond them NaN.
-func Atanh(x f64) f64
+// It is x itself below 2^-28, and half the log1p of two forms above.
+func Atanh(x f64) f64 {
+	if x != x || x < -1 || x > 1 {
+		return NaN()
+	}
+
+	if x == 1 || x == -1 {
+		return Inf(int(x))
+	}
+
+	neg := x < 0
+	a := x
+	if neg {
+		a = -x
+	}
+
+	r := 0.0
+	if a < twoToMinus28 {
+		r = a
+	} else if a < 0.5 {
+		t := a + a
+		r = 0.5 * Log1p(t+t*a/(1-a))
+	} else {
+		r = 0.5 * Log1p((a+a)/(1-a))
+	}
+
+	if neg {
+		return -r
+	}
+
+	return r
+}
 
 // Gamma returns the gamma function of x, (x-1)! for a positive whole x:
 // +Inf for +0 and -Inf for -0, the poles, NaN for a negative whole
 // number and for -Inf, +Inf for +Inf.
 //
 //	math.Gamma(5) // 24
-func Gamma(x f64) f64
+//
+// It is Stirling's formula above 33, the reflection formula below -33,
+// and otherwise the argument brought into [2, 3) by the recurrence and
+// a rational function there.
+func Gamma(x f64) f64 {
+	gp := [7]f64{
+		1.60119522476751861407e-04, 1.19135147006586384913e-03, 1.04213797561761569935e-02,
+		4.76367800457137231464e-02, 2.07448227648435975150e-01, 4.94214826801497100753e-01,
+		9.99999999999999996796e-01,
+	}
+	gq := [8]f64{
+		-2.31581873324120129819e-05, 5.39605580493303397842e-04, -4.45641913851797240494e-03,
+		1.18139785222060435552e-02, 3.58236398605498653373e-02, -2.34591795718243348568e-01,
+		7.14304917030273074085e-02, 1.00000000000000000320e+00,
+	}
+	if x != x || x < -MaxFloat64 || (x < 0 && x == Floor(x)) {
+		return NaN()
+	}
+
+	if x > MaxFloat64 {
+		return Inf(1)
+	}
+
+	if x == 0 {
+		if Signbit(x) {
+			return Inf(-1)
+		}
+
+		return Inf(1)
+	}
+
+	q := Abs(x)
+	p := Floor(q)
+	if q > stirlingBound {
+		if x >= 0 {
+			y1, y2 := gammaStirling(x)
+			return y1 * y2
+		}
+
+		sign := 1.0 // the gamma function changes sign at each negative whole number
+		if Mod(p, 2) == 0 {
+			sign = -1
+		}
+
+		z := q - p
+		if z > 0.5 {
+			p = p + 1
+			z = q - p
+		}
+
+		z = q * Sin(Pi*z)
+		if z == 0 {
+			return sign * Inf(1)
+		}
+
+		y1, y2 := gammaStirling(q)
+		absz := Abs(z)
+		d := absz * y1 * y2
+		if d > MaxFloat64 {
+			z = Pi / absz / y1 / y2
+		} else {
+			z = Pi / d
+		}
+
+		return sign * z
+	}
+
+	z := 1.0
+	for x >= 3 {
+		z = z * (x - 1)
+		x = x - 1
+	}
+
+	for x < 0 {
+		if x > -gammaNearZero {
+			return z / ((1 + euler*x) * x)
+		}
+
+		z = z / x
+		x = x + 1
+	}
+
+	for x < 2 {
+		if x < gammaNearZero {
+			if x == 0 {
+				return Inf(1)
+			}
+
+			return z / ((1 + euler*x) * x)
+		}
+
+		z = z / x
+		x = x + 1
+	}
+
+	if x == 2 {
+		return z
+	}
+
+	x = x - 2
+	pn := (((((x*gp[0]+gp[1])*x+gp[2])*x+gp[3])*x+gp[4])*x+gp[5])*x + gp[6]
+	qn := ((((((x*gq[0]+gq[1])*x+gq[2])*x+gq[3])*x+gq[4])*x+gq[5])*x+gq[6])*x + gq[7]
+	return z * pn / qn
+}
 
 // Lgamma returns the natural logarithm of the magnitude of the gamma
 // function of x, and the sign of the gamma function, -1 or 1: the
@@ -314,20 +576,217 @@ func Gamma(x f64) f64
 // logarithm is +Inf, as the C standard has it, with the sign 1.
 //
 //	lg, sign := math.Lgamma(-0.5) // 1.2655..., -1
+//
+// It is polynomial and rational approximations in four ranges up to 8,
+// the asymptotic series to 2^58 and x(log x - 1) past it, and the
+// reflection formula for a negative x.
 func Lgamma(x f64) (f64, int) {
+	if x != x {
+		return (x, 1)
+	}
+
+	if x > MaxFloat64 || x < -MaxFloat64 || x == 0 {
+		return (Inf(1), 1)
+	}
+
+	neg := x < 0
+	if neg {
+		x = -x
+	}
+
 	sign := 1
-	lg := lgamma(x, mut sign)
-	return (lg, sign)
+	if x < lgammaTiny { // below 2^-70 the logarithm of 1/|x|
+		if neg {
+			sign = -1
+		}
+
+		return (-Log(x), sign)
+	}
+
+	nadj := 0.0
+	if neg {
+		if x >= twoTo52 { // a negative number this large is a whole one
+			return (Inf(1), 1)
+		}
+
+		t := sinPi(x)
+		if t == 0 {
+			return (Inf(1), 1)
+		}
+
+		nadj = Log(Pi / Abs(t*x))
+		if t < 0 {
+			sign = -1
+		}
+	}
+
+	r := 0.0
+	if x == 1 || x == 2 {
+		r = 0
+	} else if x < 2 {
+		r = lgammaBelowTwo(x)
+	} else if x < lgammaSeriesBound {
+		r = lgammaBelowEight(x)
+	} else if x < twoTo58 {
+		lw := [7]f64{
+			4.18938533204672725052e-01, 8.33333333333329678849e-02, -2.77777777728775536470e-03,
+			7.93650558643019558500e-04, -5.95187557450339963135e-04, 8.36339918996282139126e-04,
+			-1.63092934096575273989e-03,
+		}
+		t := Log(x)
+		z := 1 / x
+		y := z * z
+		w := lw[0] + z*(lw[1]+y*(lw[2]+y*(lw[3]+y*(lw[4]+y*(lw[5]+y*lw[6])))))
+		r = (x-0.5)*(t-1) + w
+	} else {
+		r = x * (Log(x) - 1)
+	}
+
+	if neg {
+		return (nadj - r, sign)
+	}
+
+	return (r, sign)
 }
 
 // Erf returns the error function of x, the probability that a normal
 // deviate lies within x standard deviations times the square root of
-// two: -1 at -Inf, 0 at 0, 1 at +Inf.
-func Erf(x f64) f64
+// two: -1 at -Inf, 0 at 0, 1 at +Inf. It is x times a constant below
+// 2^-28, and a rational function in each of three ranges above; the
+// range below 0.84375, the commonest, comes first and calls the library
+// for nothing, so that the function keeps no registers for it.
+func Erf(x f64) f64 {
+	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no library call: a leaf
+		a := x
+		if x < 0 {
+			a = -x
+		}
+
+		r := 0.0
+		if a < twoToMinus28 {
+			if a < erfUnderflow { // the form that keeps a tiny a from underflowing
+				r = 0.125 * (8.0*a + erfx8*a)
+			} else {
+				r = a + erfx*a
+			}
+		} else {
+			r = a + a*erfSmall(a)
+		}
+
+		if x < 0 {
+			return -r
+		}
+
+		return r
+	}
+
+	if x != x {
+		return x
+	}
+
+	if x > MaxFloat64 {
+		return 1
+	}
+
+	if x < -MaxFloat64 {
+		return -1
+	}
+
+	neg := x < 0
+	a := x
+	if neg {
+		a = -x
+	}
+
+	r := 0.0
+	if a < erfMidBound {
+		r = erx + erfMid(a)
+	} else if a >= erfOneBound {
+		r = 1
+	} else {
+		r = 1 - erfTail(a)
+	}
+
+	if neg {
+		return -r
+	}
+
+	return r
+}
 
 // Erfc returns the complementary error function, 1 - Erf(x), exact
-// where 1 - Erf(x) would lose its digits for a large x.
-func Erfc(x f64) f64
+// where 1 - Erf(x) would lose its digits for a large x: 0 at +Inf, 2 at
+// -Inf, and 0 or 2 past 28 either way.
+func Erfc(x f64) f64 {
+	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no library call: a leaf
+		a := x
+		if x < 0 {
+			a = -x
+		}
+
+		t := a
+		if a >= twoToMinus56 {
+			y := erfSmall(a)
+			if a < 0.25 {
+				t = a + a*y
+			} else {
+				t = 0.5 + (a*y + (a - 0.5))
+			}
+		}
+
+		if x < 0 {
+			return 1 + t
+		}
+
+		return 1 - t
+	}
+
+	if x != x {
+		return x
+	}
+
+	if x > MaxFloat64 {
+		return 0
+	}
+
+	if x < -MaxFloat64 {
+		return 2
+	}
+
+	neg := x < 0
+	a := x
+	if neg {
+		a = -x
+	}
+
+	if a < erfMidBound {
+		pq := erfMid(a) // (1 - erx) - pq in this order: the rounding at the result's size, not at erx's
+		if neg {
+			return 1 + erx + pq
+		}
+
+		return 1 - erx - pq
+	}
+
+	if a < erfcZeroBound {
+		if neg && a > erfOneBound {
+			return 2
+		}
+
+		t := erfTail(a)
+		if neg {
+			return 2 - t
+		}
+
+		return t
+	}
+
+	if neg {
+		return 2
+	}
+
+	return 0
+}
 
 // Nextafter returns the f64 next to x in the direction of y: x itself
 // when the two are equal, NaN when either is NaN.
@@ -341,7 +800,33 @@ func Nextafter(x, y f64) f64
 // it.
 //
 //	math.Pow10(3) // 1000
-func Pow10(n int) f64
+//
+// It is the product or quotient of two powers from two tables, 10^(32k)
+// and 10^(n mod 32), each the nearest float.
+func Pow10(n int) f64 {
+	tab := [32]f64{
+		1e00, 1e01, 1e02, 1e03, 1e04, 1e05, 1e06, 1e07, 1e08, 1e09, 1e10, 1e11, 1e12, 1e13, 1e14,
+		1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22, 1e23, 1e24, 1e25, 1e26, 1e27, 1e28, 1e29,
+		1e30, 1e31,
+	}
+	pos32 := [10]f64{1e00, 1e32, 1e64, 1e96, 1e128, 1e160, 1e192, 1e224, 1e256, 1e288}
+	neg32 := [11]f64{
+		1e-00, 1e-32, 1e-64, 1e-96, 1e-128, 1e-160, 1e-192, 1e-224, 1e-256, 1e-288, 1e-320,
+	}
+	if n >= 0 && n <= pow10Max {
+		return pos32[n/pow10Step] * tab[n%pow10Step]
+	}
+
+	if n < 0 && n >= pow10Min {
+		return neg32[-n/pow10Step] / tab[-n%pow10Step]
+	}
+
+	if n > 0 {
+		return Inf(1)
+	}
+
+	return 0
+}
 
 // Dim returns x - y when that is positive, and 0 otherwise: the
 // positive difference. It is NaN when either is NaN or both are the
@@ -443,15 +928,251 @@ func Max(x, y f64) f64 {
 	return y
 }
 
-// frexp breaks x into a fraction in [0.5, 1), returned, and a power of
-// two, stored. The runtime provides it.
+// gammaStirling is Stirling's formula for the gamma function of x above
+// 33, in two factors whose product is the value, so that a quotient of
+// them is taken before either overflows; above 200 the first is +Inf.
+func gammaStirling(x f64) (f64, f64) {
+	gs := [5]f64{
+		7.87311395793093628397e-04, -2.29549961613378126380e-04, -2.68132617805781232825e-03,
+		3.47222221605458667310e-03, 8.33333333333482257126e-02,
+	}
+	if x > stirlingOverflow {
+		return (Inf(1), 1)
+	}
+
+	w := 1 / x
+	w = 1 + w*((((gs[0]*w+gs[1])*w+gs[2])*w+gs[3])*w+gs[4])
+	e := Exp(x)
+	if x > maxStirling { // the power would overflow: split it
+		v := Pow(x, 0.5*x-0.25)
+		return (v, sqrtTwoPi*w*(v/e))
+	}
+
+	return (Pow(x, x-0.5) / e, sqrtTwoPi*w)
+}
+
+// lgammaBelowTwo is the logarithm of the gamma function for a positive
+// x below 2 that is not 1: three approximations, around the function's
+// minimum near 1.46, and on either side of it, each over the distance
+// to its own point, with -log(x) added for an x of 0.9 or less.
+func lgammaBelowTwo(x f64) f64 {
+	la := [12]f64{
+		7.72156649015328655494e-02, 3.22467033424113591611e-01, 6.73523010531292681824e-02,
+		2.05808084325167332806e-02, 7.38555086081402883957e-03, 2.89051383673415629091e-03,
+		1.19270763183362067845e-03, 5.10069792153511336608e-04, 2.20862790713908385557e-04,
+		1.08011567247583939954e-04, 2.52144565451257326939e-05, 4.48640949618915160150e-05,
+	}
+	lt := [15]f64{
+		4.83836122723810047042e-01, -1.47587722994593911752e-01, 6.46249402391333854778e-02,
+		-3.27885410759859649565e-02, 1.79706750811820387126e-02, -1.03142241298341437450e-02,
+		6.10053870246291332635e-03, -3.68452016781138256760e-03, 2.25964780900612472250e-03,
+		-1.40346469989232843813e-03, 8.81081882437654011382e-04, -5.38595305356740546715e-04,
+		3.15632070903625950361e-04, -3.12754168375120860518e-04, 3.35529192635519073543e-04,
+	}
+	lu := [6]f64{
+		-7.72156649015328655494e-02, 6.32827064025093366517e-01, 1.45492250137234768737e+00,
+		9.77717527963372745603e-01, 2.28963728064692451092e-01, 1.33810918536787660377e-02,
+	}
+	lv := [6]f64{
+		1.0, 2.45597793713041134822e+00, 2.12848976379893395361e+00, 7.69285150456672783825e-01,
+		1.04222645593369134254e-01, 3.21709242282423911810e-03,
+	}
+	r := 0.0
+	y := 0.0
+	i := 0
+	if x <= lgammaLowBound {
+		r = -Log(x)
+		if x >= lgammaMinimum-1+lgammaHalfWidth {
+			y = 1 - x
+			i = 0
+		} else if x >= lgammaMinimum-1-lgammaHalfWidth {
+			y = x - (lgammaTc - 1)
+			i = 1
+		} else {
+			y = x
+			i = 2
+		}
+	} else {
+		r = 0
+		if x >= lgammaMinimum+lgammaHalfWidth {
+			y = 2 - x
+			i = 0
+		} else if x >= lgammaMinimum-lgammaHalfWidth {
+			y = x - lgammaTc
+			i = 1
+		} else {
+			y = x - 1
+			i = 2
+		}
+	}
+
+	if i == 0 {
+		z := y * y
+		p1 := la[0] + z*(la[2]+z*(la[4]+z*(la[6]+z*(la[8]+z*la[10]))))
+		p2 := z * (la[1] + z*(la[3]+z*(la[5]+z*(la[7]+z*(la[9]+z*la[11])))))
+		return r + (y*p1 + p2 - 0.5*y)
+	}
+
+	if i == 1 {
+		z := y * y
+		w := z * y
+		p1 := lt[0] + w*(lt[3]+w*(lt[6]+w*(lt[9]+w*lt[12])))
+		p2 := lt[1] + w*(lt[4]+w*(lt[7]+w*(lt[10]+w*lt[13])))
+		p3 := lt[2] + w*(lt[5]+w*(lt[8]+w*(lt[11]+w*lt[14])))
+		return r + (lgammaTf + (z*p1 - (lgammaTt - w*(p2+y*p3))))
+	}
+
+	p1 := y * (lu[0] + y*(lu[1]+y*(lu[2]+y*(lu[3]+y*(lu[4]+y*lu[5])))))
+	p2 := 1 + y*(lv[1]+y*(lv[2]+y*(lv[3]+y*(lv[4]+y*lv[5]))))
+	return r + (-0.5*y + p1/p2)
+}
+
+// lgammaBelowEight is the logarithm of the gamma function for x from 2
+// to 8: a rational function of the fraction of x, and the recurrence
+// down from x to 2 plus that fraction, as the logarithm of a product.
+func lgammaBelowEight(x f64) f64 {
+	lr := [7]f64{
+		1.0, 1.39200533467621045958e+00, 7.21935547567138069525e-01, 1.71933865632803078993e-01,
+		1.86459191715652901344e-02, 7.77942496381893596434e-04, 7.32668430744625636189e-06,
+	}
+	ls := [7]f64{
+		-7.72156649015328655494e-02, 2.14982415960608852501e-01, 3.25778796408930981787e-01,
+		1.46350472652464452805e-01, 2.66422703033638609560e-02, 1.84028451407337715652e-03,
+		3.19475326584100867617e-05,
+	}
+	i := int(x)
+	y := x - f64(i)
+	p := y * (ls[0] + y*(ls[1]+y*(ls[2]+y*(ls[3]+y*(ls[4]+y*(ls[5]+y*ls[6]))))))
+	q := 1 + y*(lr[1]+y*(lr[2]+y*(lr[3]+y*(lr[4]+y*(lr[5]+y*lr[6])))))
+	r := 0.5*y + p/q
+	z := 1.0
+	for k := i - 1; k >= 2; k-- {
+		z *= y + f64(k)
+	}
+
+	if i >= 3 {
+		r += Log(z)
+	}
+
+	return r
+}
+
+// sinPi is sin(pi * x) for a positive x, exact at the whole numbers and
+// reduced modulo 2 before the library's sine, as the reflection formula
+// of the logarithm of the gamma function needs it.
+func sinPi(x f64) f64 {
+	if x < 0.25 {
+		return -Sin(Pi * x)
+	}
+
+	z := Floor(x)
+	n := 0
+	if z != x {
+		x = Mod(x, 2)
+		n = int(x * 4)
+	} else if x >= twoTo53 { // a whole number this large is even
+		x = 0
+		n = 0
+	} else {
+		if x < twoTo52 {
+			z = x + twoTo52 // exact: the low bit of the sum is the parity of x
+		}
+
+		n = int(1 & Float64bits(z))
+		x = f64(n)
+		n = n << 2
+	}
+
+	match n {
+	0 => x = Sin(Pi * x),
+	1 | 2 => x = Cos(Pi * (0.5 - x)),
+	3 | 4 => x = Sin(Pi * (1 - x)),
+	5 | 6 => x = -Cos(Pi * (x - 1.5)),
+	_ => x = Sin(Pi * (x - 2)),
+	}
+
+	return -x
+}
+
+// erfSmall is erf(x) - x divided by x for |x| < 0.84375, a rational
+// function of x squared.
+func erfSmall(x f64) f64 {
+	pp := [5]f64{
+		1.28379167095512558561e-01, -3.25042107247001499370e-01, -2.84817495755985104766e-02,
+		-5.77027029648944159157e-03, -2.37630166566501626084e-05,
+	}
+	qq := [6]f64{
+		0, 3.97917223959155352819e-01, 6.50222499887672944485e-02, 5.08130628187576562776e-03,
+		1.32494738004321644526e-04, -3.96022827877536812320e-06,
+	}
+	z := x * x
+	r := pp[0] + z*(pp[1]+z*(pp[2]+z*(pp[3]+z*pp[4])))
+	s := 1 + z*(qq[1]+z*(qq[2]+z*(qq[3]+z*(qq[4]+z*qq[5]))))
+	return r / s
+}
+
+// erfMid is the error function less erx for 0.84375 <= x < 1.25, a
+// rational function of x - 1.
+func erfMid(x f64) f64 {
+	pa := [7]f64{
+		-2.36211856075265944077e-03, 4.14856118683748331666e-01, -3.72207876035701323847e-01,
+		3.18346619901161753674e-01, -1.10894694282396677476e-01, 3.54783043256182359371e-02,
+		-2.16637559486879084300e-03,
+	}
+	qa := [7]f64{
+		0, 1.06420880400844228286e-01, 5.40397917702171048937e-01, 7.18286544141962662868e-02,
+		1.26171219808761642112e-01, 1.36370839120290507362e-02, 1.19844998467991074170e-02,
+	}
+	s := x - 1
+	p := pa[0] + s*(pa[1]+s*(pa[2]+s*(pa[3]+s*(pa[4]+s*(pa[5]+s*pa[6])))))
+	q := 1 + s*(qa[1]+s*(qa[2]+s*(qa[3]+s*(qa[4]+s*(qa[5]+s*qa[6])))))
+	return p / q
+}
+
+// erfTail is the part the error function and its complement share for
+// 0.84375 <= x < 6 and up to 28: exp(-x*x) times a rational function
+// of 1/x^2, the exponent split so that the square of x rounded to 21
+// significant bits is exact.
+func erfTail(x f64) f64 {
+	ra := [8]f64{
+		-9.86494403484714822705e-03, -6.93858572707181764372e-01, -1.05586262253232909814e+01,
+		-6.23753324503260060396e+01, -1.62396669462573470355e+02, -1.84605092906711035994e+02,
+		-8.12874355063065934246e+01, -9.81432934416914548592e+00,
+	}
+	sa := [9]f64{
+		0, 1.96512716674392571292e+01, 1.37657754143519042600e+02, 4.34565877475229228821e+02,
+		6.45387271733267880336e+02, 4.29008140027567833386e+02, 1.08635005541779435134e+02,
+		6.57024977031928170135e+00, -6.04244152148580987438e-02,
+	}
+	rb := [7]f64{
+		-9.86494292470009928597e-03, -7.99283237680523006574e-01, -1.77579549177547519889e+01,
+		-1.60636384855821916062e+02, -6.37566443368389627722e+02, -1.02509513161107724954e+03,
+		-4.83519191608651397019e+02,
+	}
+	sb := [8]f64{
+		0, 3.03380607434824582924e+01, 3.25792512996573918826e+02, 1.53672958608443695994e+03,
+		3.19985821950859553908e+03, 2.55305040643316442583e+03, 4.74528541206955367215e+02,
+		-2.24409524465858183362e+01,
+	}
+	s := 1 / (x * x)
+	r := 0.0
+	q := 0.0
+	if x < 1/erfTailSplit {
+		r = ra[0] + s*(ra[1]+s*(ra[2]+s*(ra[3]+s*(ra[4]+s*(ra[5]+s*(ra[6]+s*ra[7]))))))
+		q = 1 + s*(sa[1]+s*(sa[2]+s*(sa[3]+s*(sa[4]+s*(sa[5]+s*(sa[6]+s*(sa[7]+s*sa[8])))))))
+	} else {
+		r = rb[0] + s*(rb[1]+s*(rb[2]+s*(rb[3]+s*(rb[4]+s*(rb[5]+s*rb[6])))))
+		q = 1 + s*(sb[1]+s*(sb[2]+s*(sb[3]+s*(sb[4]+s*(sb[5]+s*(sb[6]+s*sb[7]))))))
+	}
+
+	z := Float64frombits(Float64bits(x) & highWordMask)
+	return Exp(-z*z-0.5625) * Exp((z-x)*(z+x)+r/q) / x
+}
+
+// frexp breaks a finite x that is not zero into a fraction in [0.5, 1),
+// returned, and a power of two, stored: the library's call.
 func frexp(x f64, exp mut int) f64
 
-// modf breaks x into its whole part, returned, and its fraction,
-// stored. The runtime provides it.
-func modf(x f64, frac mut f64) f64
-
-// lgamma returns the natural logarithm of the magnitude of the gamma
-// function of x and stores the gamma function's sign, -1 or 1. The
-// runtime provides it.
-func lgamma(x f64, sign mut int) f64
+// ldexp returns frac * 2^exp for an exp within ldexpBound: the
+// library's call.
+func ldexp(frac f64, exp int) f64

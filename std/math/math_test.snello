@@ -4,7 +4,7 @@
 
 package math_test
 
-import ("expect"; "math"; "testing")
+import ("expect"; "math"; "strconv"; "testing")
 
 // The square root, exact for a perfect square and for zero.
 func TestSqrt() {
@@ -419,3 +419,30 @@ func BenchmarkFloat64bits() {
 	x := 1.5
 	for testing.Loop() { x = math.Float64frombits(math.Float64bits(x) + 1) }
 }
+
+// TestPow10 holds Pow10 exact from 1 to 10^22, where a float holds the
+// power, within one unit in the last place of the nearest float below
+// 1, and zero and +Inf past the range.
+func TestPow10() {
+	exact := 1.0
+	for n := 0; n <= 22; n++ {
+		expect.Equal(ref math.Pow10(n), ref exact)
+		exact *= 10
+	}
+
+	expect.Equal(ref math.Pow10(-1), ref 0.1)
+	expect.Equal(ref math.Pow10(-22), ref 1e-22)
+	expect.Equal(ref math.Pow10(100), ref 1e100)
+	expect.Equal(ref math.Pow10(308), ref 1e308)
+	for _, n := range ref []int{-100, -200, -308} { // a quotient of two powers: within one unit in the last place
+		want := math.Pow10(n)
+		near := expect.IsOk(strconv.ParseFloat(ref ("1e" + strconv.Itoa(n))))
+		expect.True(want == near || math.Nextafter(want, 0) == near || math.Nextafter(want, 1) == near)
+	}
+	expect.Equal(ref math.Pow10(-323), ref 1e-323) // the smallest power a float holds, a subnormal
+	expect.Equal(ref math.Pow10(-324), ref 0.0)
+	expect.True(math.IsInf(math.Pow10(309), 1))
+	expect.True(math.IsInf(math.Pow10(9223372036854775807), 1))
+	expect.Equal(ref math.Pow10(-9223372036854775808), ref 0.0)
+}
+
