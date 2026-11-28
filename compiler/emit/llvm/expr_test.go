@@ -75,3 +75,25 @@ func main() {
 		t.Errorf("the temporaries do not move and the place does not copy:\n%s", body)
 	}
 }
+
+func TestConstantTableIsCopiedFromTheModule(t *testing.T) {
+	out := emitSource(t, `package main
+func pick(n int) f64 {
+	tab := [4]f64{1, 10, 100, 1000}
+	return tab[n&3]
+}
+func built(n int) int {
+	xs := [2]int{n, 1}
+	return xs[n&1]
+}
+func main() {
+	print(pick(2), built(1))
+}`)
+	if !strings.Contains(out, "private unnamed_addr constant [4 x double]") || !strings.Contains(irFunction(t, out, "sn__pick"), "@llvm.memcpy") {
+		t.Errorf("the table of constants is not copied from a constant of the module:\n%s", out)
+	}
+
+	if strings.Contains(irFunction(t, out, "sn__built"), "@llvm.memcpy") {
+		t.Errorf("an array with a computed element is copied from a constant:\n%s", irFunction(t, out, "sn__built"))
+	}
+}

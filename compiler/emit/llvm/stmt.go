@@ -915,7 +915,7 @@ func (e *Emitter) deferStmt(s *ast.DeferStmt) {
 
 	typ := "{ " + strings.Join(members, ", ") + " }"
 	rec := e.slot(typ)
-	put(&e.fn.allocas, "  store i1 false, ptr ", rec, ", align 8\n") // the flag, first in the record, cleared at the entry
+	put(&e.fn.allocas, "  store i1 false, ptr ", rec, ", align ", align("i1"), "\n") // the flag, first in the record, cleared at the entry
 	for i, v := range vals {
 		e.store(v, e.gep(typ, rec, i+1))
 	}

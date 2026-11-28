@@ -57,7 +57,7 @@ func main() { work(false) }`)
 
 	rec := m[1]
 	for _, want := range []string{
-		"store i1 false, ptr " + rec + ", align 8", // cleared at the entry
+		"store i1 false, ptr " + rec + ", align 1", // cleared at the entry, a byte's alignment
 	} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("the entry block lacks %q:\n%s", want, body)
@@ -65,7 +65,7 @@ func main() { work(false) }`)
 	}
 
 	for _, want := range []string{
-		"store i1 true, ptr " + rec + ", align 8",
+		"store i1 true, ptr " + rec + ", align 1",
 		"call void @sn_guard(ptr " + rec + ", ptr @sn_defer_",
 		"call void @sn_unguard(ptr " + rec + ")",
 	} {

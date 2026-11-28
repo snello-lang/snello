@@ -228,8 +228,8 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 			})
 		} else {
 			bytes := e.op("mul i64 "+yn.s+", "+size.s, "i64")
-			e.declare("llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
-			e.inst("call void @llvm.memcpy.p0.p0.i64(ptr " + dst + ", ptr " + src.s + ", i64 " + bytes.s + ", i1 false)")
+			e.declare(memcpyName, memcpyDecl)
+			e.inst("call void @" + memcpyName + "(ptr " + dst + ", ptr " + src.s + ", i64 " + bytes.s + ", i1 false)")
 		}
 
 		e.store(need, e.gep("%sn_slice", p, 1))

@@ -1370,8 +1370,13 @@ func (e *Emitter) compositeLit(x *ast.CompositeLit) value {
 			wants[i] = u.Elem()
 		}
 
+		elems := e.operands(x.Elts, wants)
+		if lit, ok := e.constantArray(elems, u, x.Pos()); ok {
+			return value{ir, lit}
+		}
+
 		out := value{ir, "zeroinitializer"}
-		for i, p := range e.operands(x.Elts, wants) {
+		for i, p := range elems {
 			out = e.insert(out, p, i)
 		}
 
@@ -1415,6 +1420,36 @@ func (e *Emitter) compositeLit(x *ast.CompositeLit) value {
 
 	e.unsupported(x.Pos(), "literals of type "+t.String())
 	return unit
+}
+
+// constantArray is the text of an array literal whose elements are all
+// constants, the elements left out zero, and false for one with a
+// computed element; the literal is recorded for store to copy from a
+// constant of the module.
+func (e *Emitter) constantArray(elems []value, u *types.Array, pos token.Pos) (string, bool) {
+	for _, v := range elems {
+		if strings.Contains(v.s, "%") { // a value computed in the function
+			return "", false
+		}
+	}
+
+	elemIR := e.irType(u.Elem(), pos)
+	parts := make([]string, 0, u.Len())
+	for _, v := range elems {
+		parts = append(parts, v.typed())
+	}
+
+	for i := int64(len(elems)); i < u.Len(); i++ {
+		parts = append(parts, elemIR+" "+zero(elemIR))
+	}
+
+	lit := "[" + strings.Join(parts, ", ") + "]"
+	if e.constArrays == nil {
+		e.constArrays = make(map[string]int64)
+	}
+
+	e.constArrays[lit] = u.Len() * e.size(u.Elem()) // the bytes of the elements alone, which the constant and the place both hold
+	return lit, true
 }
 
 // variantValue writes a value of an enum, option or Result type built

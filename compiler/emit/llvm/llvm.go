@@ -57,6 +57,11 @@ const (
 	entry         = "main"
 	generatedLine = 1
 
+	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
+	// a byte copy and the store of a constant table are written with.
+	memcpyName = "llvm.memcpy.p0.p0.i64"
+	memcpyDecl = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)"
+
 	// releaseUnit and debugUnit say what a compile unit describes: a
 	// release build's line tables alone, of optimized code, and a debug
 	// build's full information, of the program's own code, unoptimized.
@@ -98,6 +103,7 @@ type Emitter struct {
 	globalDefs             bytes.Buffer                    // the program's top-level variables
 	globals                map[*types.Var]bool             // the top-level variables, reached as globals
 	localConst             map[*types.Const]string         // the constants declared in a function, each a global of its own
+	constArrays            map[string]int64                // the array literals of constants alone, by their text, with their size in bytes: a store of one copies it from a constant of the module
 	fn                     *function                       // the function being written
 	strs                   int                             // string constants written so far
 	meta                   bytes.Buffer                    // the metadata nodes of the line tables: the unit, the files, each function and each location
@@ -917,7 +923,8 @@ func (e *Emitter) function(sig *types.Signature, params []*types.Var, env map[*t
 		}
 
 		slot := e.parameter(p, i+1)
-		store := "store " + e.irType(p.Type(), p.Pos()) + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align 8"
+		t := e.irType(p.Type(), p.Pos())
+		store := "store " + t + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align " + align(t)
 		if e.debugging() {
 			put(&e.fn.body, "  ", store, "\n") // of the prologue, at no line, as clang writes it, so that a breakpoint on the function stops after it, with the parameter in its slot
 		} else {
@@ -1128,12 +1135,21 @@ func (e *Emitter) spill(v value) string {
 
 // load reads the value of IR type t at the address p.
 func (e *Emitter) load(t, p string) value {
-	return e.compute(t, "load ", t, ", ptr ", p, ", align 8")
+	return e.compute(t, "load ", t, ", ptr ", p, ", align ", align(t))
 }
 
-// store writes v at the address p.
+// store writes v at the address p. An array literal of constants alone
+// is copied from a constant of the module, so that a table read by a
+// changing index is read from the constant itself, where a store of the
+// aggregate would have it written element by element at each use.
 func (e *Emitter) store(v value, p string) {
-	e.inst("store ", v.typ, " ", v.s, ", ptr ", p, ", align 8")
+	if size, ok := e.constArrays[v.s]; ok && size > 0 {
+		e.declare(memcpyName, memcpyDecl)
+		e.inst("call void @", memcpyName, "(ptr ", p, ", ptr ", e.constGlobal(v), ", i64 ", strconv.FormatInt(size, 10), ", i1 false)")
+		return
+	}
+
+	e.inst("store ", v.typ, " ", v.s, ", ptr ", p, ", align ", align(v.typ))
 }
 
 // gep returns the address of member i of the aggregate of IR type t

@@ -474,6 +474,27 @@ func bits(t types.Type) int {
 
 // zero writes the zero constant of an IR type: what a place holds
 // once its value moved away, and what var x T starts as.
+// align is the alignment, in bytes, a load or a store of the IR type t
+// may claim: a scalar's size, an array's its element's, and 8 for a
+// struct, every struct being laid out at the module's natural alignment
+// and every place of one given it. A claim above the true alignment
+// would let the optimizer take an index into a table of bytes for a
+// multiple of eight.
+func align(t string) string {
+	switch {
+	case t == "i1" || t == "i8":
+		return "1"
+	case t == "i16":
+		return "2"
+	case t == "i32" || t == "float":
+		return "4"
+	case strings.HasPrefix(t, "["): // [N x T]: the element's
+		return align(t[strings.Index(t, " x ")+3 : len(t)-1])
+	}
+
+	return "8"
+}
+
 func zero(t string) string {
 	switch {
 	case t == "i1":
