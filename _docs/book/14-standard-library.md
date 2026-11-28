@@ -424,6 +424,17 @@ fmt.Println((time.Minute + 31*time.Second).Round(time.Minute).String())       //
 fmt.Println(time.Unix(951782400, 123456789))   // 2000-02-29 00:00:00.123456789 +0000 UTC
 ```
 
+`Format` writes a `Time` as a layout of strftime's directives says, `%Y` the year, `%m` the month, `%d` the day, `%H:%M:%S` the clock, `%B` and `%A` the month's and the weekday's names, `%.f` a point and the fraction of a second in as few of three, six or nine digits as hold it, and nothing at all for none, and `%z`, `%:z` and `%Z` the zone, which is UTC; a dash after the percent sign leaves the zeros off a number, `%-d`, and an underscore puts spaces in their place. The compiler checks a layout as it checks a `fmt` format, so a layout is a literal or a constant and a directive that does not exist is a compile error. `Parse` reads a text by a layout and gives a `ParseError` naming what was wrong and where, `parsing time "2026-13-01" as "%Y-%m-%d": month out of range`. The constants `RFC3339`, `RFC3339Nano`, `DateTime`, `DateOnly`, `TimeOnly` and `Kitchen` are the layouts programs meet most.
+
+```go
+t := time.Unix(1794431045, 123456789)
+fmt.Println(t.Format(time.RFC3339Nano))                         // 2026-11-11T21:04:05.123456789+00:00
+fmt.Println(t.Format("%A, %-d %B %Y at %I:%M %p"))             // Wednesday, 11 November 2026 at 09:04 PM
+fmt.Println(time.Parse(time.DateTime, "2026-11-11 05:04:05"))   // Ok("2026-11-11 05:04:05 +0000 UTC")
+```
+
+*For maintainers.* The formatting and the parsing are Snello, in `std/time/time.snello`, over the civil-date functions the accessors use: `Format` reserves a `[]byte` once and writes a directive at a time, `Parse` reads a field at a time into a record it settles into a `Time` at the end, and the two RFC 3339 layouts, the ones programs exchange times in, are written and read in place, each field at its index. The runtime's part of `time`, `runtime/c/time.c`, is the clocks, `Sleep` and the timers.
+
 ## arena
 
 `arena.Arena<T>` owns values in slots and hands out an `arena.Index<T>` for each, a `Copy` value of two numbers that a struct, a slice or a map holds where a pointer would go. `Get`, `GetMut` and `Remove` answer `None` for an index whose value was removed, however many values its slot has held since, because every slot carries a generation that a removal raises and an index remembers the one it was issued with. The package is generic Snello and nothing else, a slice of slots, a free list and a count. Chapter 13 is about it.

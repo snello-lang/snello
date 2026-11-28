@@ -260,6 +260,11 @@ func TestFormat() {
 	expect.Equal(ref t.Format("no directive, and a 100%% of text"), "no directive, and a 100% of text")
 	expect.Equal(ref t.Format(time.RFC3339), "2026-11-11T21:04:05+00:00")
 	expect.Equal(ref t.Format(time.RFC3339Nano), "2026-11-11T21:04:05.123456789+00:00")
+	expect.Equal(ref t.Add(500*time.Millisecond - time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.500+00:00") // the fraction in three digits
+	expect.Equal(ref t.Add(time.Microsecond - time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.000001+00:00") // in six
+	expect.Equal(ref dateTime(12345, time.March, 1, 2, 3, 4, 7).Format(time.RFC3339Nano), "12345-03-01T02:03:04.000000007+00:00") // a year past four digits: the layout read
+	expect.Equal(ref dateTime(-1, time.March, 1, 2, 3, 4, 0).Format(time.RFC3339Nano), "-0001-03-01T02:03:04+00:00")
+	expect.Equal(ref dateTime(0, time.January, 1, 0, 0, 0, 0).Format(time.RFC3339), "0000-01-01T00:00:00+00:00")
 	expect.Equal(ref t.Format(time.DateTime), "2026-11-11 21:04:05")
 	expect.Equal(ref t.Format(time.DateOnly), "2026-11-11")
 	expect.Equal(ref t.Format(time.TimeOnly), "21:04:05")
@@ -282,6 +287,14 @@ func TestParse() {
 	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.5Z")) == t.Add(500 * time.Millisecond))
 	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.123456789Z")) == t.Add(123456789))
 	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05Z")) == t) // no fraction is none
+	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T23:04:05.123+02:00")) == t.Add(123 * time.Millisecond)) // a fraction and an offset
+	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.000001Z")) == t.Add(time.Microsecond))
+	expect.True(expect.IsOk(time.Parse(time.RFC3339, "12345-03-01T02:03:04+00:00")) == dateTime(12345, time.March, 1, 2, 3, 4, 0)) // a year of more than four digits: the layout read
+	expect.True(expect.IsOk(time.Parse(time.RFC3339, "-0001-03-01T02:03:04+00:00")) == dateTime(-1, time.March, 1, 2, 3, 4, 0)) // a year before 0: the layout read
+	expect.True(expect.IsOk(time.Parse("%F %T", "2026-11-11 21:04:05")) == t)
+	expect.True(expect.IsOk(time.Parse("%b %d", "nov 11")) == dateTime(1970, time.November, 11, 0, 0, 0, 0)) // a name's first three letters, in either case
+	expect.True(expect.IsOk(time.Parse("%y", "68")) == dateTime(2068, time.January, 1, 0, 0, 0, 0)) // the two-digit years turn at 69
+	expect.True(expect.IsOk(time.Parse("%y", "69")) == dateTime(1969, time.January, 1, 0, 0, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.DateTime, "2026-11-11 21:04:05")) == t)
 	expect.True(expect.IsOk(time.Parse(time.DateOnly, "2026-11-11")) == dateTime(2026, time.November, 11, 0, 0, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.DateOnly, "12345-03-01")) == dateTime(12345, time.March, 1, 0, 0, 0, 0)) // a year of more than four digits, as Format writes it
@@ -341,6 +354,17 @@ func TestParseRefuses() {
 	expect.Equal(ref refusalReason(time.Parse(time.DateOnly, "2026-11-11x")), "extra text \"x\"")
 	expect.Equal(ref refusalReason(time.Parse(time.DateTime, "2026-11-11")), "cannot find \" \" at \"\"")
 	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-11-11 21:04:05Z")), "cannot find \"T\" at \" 21:04:05Z\"")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-1a-11T21:04:05Z")), "cannot parse \"1a-11T21:04:05Z\" as %m") // a text that does not fit the layout's shape: the layout read for its message
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-13-11T21:04:05Z")), "month out of range")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-11-11T21:04:05.5Z")), "cannot parse \".5Z\" as an offset from UTC") // a fraction where the layout has none
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.1234567890Z")), "cannot parse \".1234567890Z\" as a fraction of a second")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.Z")), "cannot parse \".Z\" as a fraction of a second")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05")), "cannot parse \"\" as an offset from UTC")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:0")), "cannot parse \"0\" as %S")
+	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-11-11T21:04:05+02:00x")), "extra text \"x\"")
+	expect.Equal(ref refusalReason(time.Parse("%c", "Wed Nov 11 21:04 2026")), "cannot parse \"Wed Nov 11 21:04 2026\" as %c") // a composite fails as one directive, from where it began
+	expect.Equal(ref refusalReason(time.Parse("%F %T", "2026-11-11 21:04:xx")), "cannot parse \"21:04:xx\" as %T")
+	expect.Equal(ref refusalReason(time.Parse("%e", "5")), "cannot parse \"5\" as %e") // %e has its space
 	expect.Equal(ref refusalReason(time.Parse(time.DateOnly, "26-11-11")), "cannot parse \"26-11-11\" as %Y")
 	expect.Equal(ref refusalReason(time.Parse(time.DateOnly, "2026-1-11")), "cannot parse \"1-11\" as %m") // a field as wide as Format writes it
 	expect.Equal(ref refusalReason(time.Parse(time.DateOnly, "2026-11-1")), "cannot parse \"1\" as %d")
