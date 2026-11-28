@@ -601,7 +601,7 @@ func TestSymlink() {
 	expect.Equal(ref expect.IsOk(os.ReadToString(ref link)), "pointed at")
 	absolute := dir.Join("abs")
 	expect.IsOk(os.Symlink(ref path, ref absolute))
-	expect.Equal(ref expect.IsOk(os.Readlink(ref absolute)), ref path)
+	expect.Equal(ref expect.IsOk(os.Readlink(ref absolute)), ref filepath.FromSlash(ref path)) // the system's form of the path, as the system stored it
 	long := expect.IsSome(strings.Repeat("x", 300)) // past the first block Readlink reads into, which doubles
 	longLink := dir.Join("long")
 	expect.IsOk(os.Symlink(ref long, ref longLink))
@@ -806,7 +806,7 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
-	expect.EqualSlice(ref seen, ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/a/y.txt".Clone(), "/b".Clone(), "/b/deep".Clone(), "/b/deep/z.txt".Clone(), "/b/w.txt".Clone(), "/top.txt".Clone()})
+	expect.EqualSlice(ref seen, ref native(ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/a/y.txt".Clone(), "/b".Clone(), "/b/deep".Clone(), "/b/deep/z.txt".Clone(), "/b/w.txt".Clone(), "/top.txt".Clone()}))
 	skipped := []string{}
 	expect.IsOk(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
 		skipped.Push(path[root.Len():].Clone())
@@ -825,7 +825,7 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
-	expect.EqualSlice(ref skipped, ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/b".Clone(), "/top.txt".Clone()})
+	expect.EqualSlice(ref skipped, ref native(ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/b".Clone(), "/top.txt".Clone()}))
 	count := 0
 	expect.IsOk(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
 		count++
@@ -878,10 +878,10 @@ func TestGlob() {
 		expect.IsOk(os.WriteString(ref dir.Join(name), "."))
 	}
 
-	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*/*.snello"))), ref []string{dir.Join("src/lib/d.snello"), dir.Join("src/pkg/b.snello")})
-	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*"))), ref []string{dir.Join("src/a.snello"), dir.Join("src/lib"), dir.Join("src/pkg")})
-	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/pkg/[bc].*"))), ref []string{dir.Join("src/pkg/b.snello"), dir.Join("src/pkg/c.txt")})
-	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello"))), ref []string{dir.Join("src/a.snello")}) // no metacharacter: the name, when it exists
+	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*/*.snello"))), ref native(ref []string{dir.Join("src/lib/d.snello"), dir.Join("src/pkg/b.snello")}))
+	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*"))), ref native(ref []string{dir.Join("src/a.snello"), dir.Join("src/lib"), dir.Join("src/pkg")}))
+	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/pkg/[bc].*"))), ref native(ref []string{dir.Join("src/pkg/b.snello"), dir.Join("src/pkg/c.txt")}))
+	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello"))), ref native(ref []string{dir.Join("src/a.snello")})) // no metacharacter: the name, when it exists
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("src/z.snello"))), 0)
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("nothing*"))), 0)
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello/*"))), 0) // a file is no directory to list
@@ -935,3 +935,17 @@ func BenchmarkGlob() {
 	pattern := dir.Join("d*/f1*.txt")
 	for testing.Loop() { _ = os.Glob(ref pattern) }
 }
+
+// native is each path in the system's form, the slashes the separator,
+// as the os functions give a path back: a path built with slashes, as
+// a test writes one, compares with what Glob, WalkDir and Readlink
+// return on Windows as on Linux and macOS.
+func native(paths ref []string) []string {
+	out := []string{}
+	for _, p := range paths {
+		out.Push(filepath.FromSlash(ref p))
+	}
+
+	return out
+}
+
