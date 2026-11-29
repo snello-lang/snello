@@ -25,7 +25,7 @@ snello 0.1.0 (8477985) devel darwin/arm64
 ```
 $ snello doctor
 ok    clang: Debian clang version 19.1.7 (3+b1)
-ok    link-time optimization: clang links with -flto
+ok    link-time optimization: clang links with -flto=thin
 ok    C compiler: Debian clang version 19.1.7 (3+b1)
 ok    snello on the path: /usr/local/bin
 ```
@@ -94,7 +94,7 @@ snello build hello.snello
 
 `snello build` writes LLVM IR and has clang compile it, with the optimizer that implies. `snello build -debug FILE` builds the same program with a checking runtime, which stops it on a value used after its release and reports, at the end, the values never released. Chapter 5 says what it catches and why; a program that passes the checker should never trip it, so it is a tool for finding the compiler's mistakes, not the program's.
 
-The first build compiles Snello's runtime, the C every program links, and keeps it in the cache directory of your system, which chapter 32 names for each system; every later build with the same compiler and mode compiles only the program, which takes a fraction of a second. `SNELLO_CACHE=DIR` keeps it in `DIR` instead, and `SNELLO_CACHE=off` compiles the runtime with every build. Removing the directory clears it.
+The first build compiles Snello's runtime, the C every program links, and keeps it in the cache directory of your system, which chapter 32 names for each system; every later build with the same compiler and mode compiles only the program, and its link takes the runtime's optimized code from the same cache, which makes a build take a fraction of a second. `SNELLO_CACHE=DIR` keeps it in `DIR` instead, and `SNELLO_CACHE=off` compiles the runtime with every build. Removing the directory clears it.
 
 ## Building for another platform
 

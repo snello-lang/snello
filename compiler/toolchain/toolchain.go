@@ -77,7 +77,15 @@ const (
 	compileFlag  = "-c"
 	outputFlag   = "-o"
 	optimizeFlag = "-O2"
-	ltoFlag      = "-flto"
+	// ThinLTO is the link-time optimization a release build asks of
+	// clang: each module optimized apart, with the functions it inlines
+	// imported from the others, so that a module no edit changed is
+	// optimized once and kept, the runtime's among them; FullLTO is
+	// link-time optimization over every module as one, for gcc, which
+	// reads no ThinLTO, and a link of another LLVM than clang's.
+	ThinLTO = "-flto=thin"
+	FullLTO = "-flto"
+
 	languageFlag = "-x"
 	irLanguage   = "ir"
 	useLLD       = "-fuse-ld=lld" // LLVM's linker, which a link for Windows takes: Microsoft's reads no object of clang's link-time optimization
@@ -385,7 +393,7 @@ func checkLTO(dir string, haveClang bool) Check {
 		return c
 	}
 
-	args := []string{optimizeFlag, ltoFlag, outputFlag, filepath.Join(dir, binaryFile), src}
+	args := []string{optimizeFlag, ThinLTO, outputFlag, filepath.Join(dir, binaryFile), src}
 	fix := "install the linker clang links with, which " + Install() + " brings"
 	if runtime.GOOS == windows {
 		args = append(args, useLLD)
@@ -393,12 +401,12 @@ func checkLTO(dir string, haveClang bool) Check {
 	}
 
 	if out, err := exec.Command(Clang(), args...).CombinedOutput(); err != nil {
-		c.Detail = "clang cannot link with " + ltoFlag + reasonStart + said(out, err)
+		c.Detail = "clang cannot link with " + ThinLTO + reasonStart + said(out, err)
 		c.Fix = fix
 		return c
 	}
 
-	c.OK, c.Detail = true, "clang links with "+ltoFlag
+	c.OK, c.Detail = true, "clang links with "+ThinLTO
 	return c
 }
 

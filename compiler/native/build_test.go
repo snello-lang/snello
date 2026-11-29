@@ -16,6 +16,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/runtime"
 )
 
@@ -55,7 +56,7 @@ func TestNativeObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	built, out, err := BoundObjects(Compiler(), []string{"-O2", lto}, []string{src})
+	built, out, err := BoundObjects(Compiler(), []string{"-O2", toolchain.ThinLTO}, []string{src})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

@@ -94,7 +94,7 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 	if debug {
 		args = append(args, DebugFlags...)
 	} else {
-		args = append(args, "-flto")
+		args = append(args, native.LTOFlag(Compiler(), t))
 	}
 
 	args = append(args, "-c", "-o", obj, filepath.Join(dir, name+".ll"))
@@ -105,6 +105,10 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 
 	if err := native.CheckTarget(cc, t); err != nil {
 		return "", nil, err
+	}
+
+	if !debug {
+		native.AskLinker(cc, t) // beside the module's compile, for the link's cache
 	}
 
 	rtargs := native.BuildFlags(cc, t, debug)

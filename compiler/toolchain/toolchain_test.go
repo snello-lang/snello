@@ -218,14 +218,15 @@ func TestChecksUnusable(t *testing.T) {
 		t.Errorf("a compiler that writes no object: %+v", c)
 	}
 
+	lto := ThinLTO
 	if _, err := exec.LookPath("clang"); err != nil {
-		t.Skip("no clang here to fail only with -flto")
+		t.Skip("no clang here to fail only with " + lto)
 	}
 
-	noLTO := script(t, "for a; do [ \"$a\" = -flto ] && { echo 'no plugin for -flto' >&2; exit 1; }; done; exec clang \"$@\"")
+	noLTO := script(t, "for a; do [ \"$a\" = "+lto+" ] && { echo 'no plugin for "+lto+"' >&2; exit 1; }; done; exec clang \"$@\"")
 	t.Setenv(ClangEnv, noLTO)
-	if c := Checks(noLTO)[1]; c.OK || c.Detail != "clang cannot link with -flto: no plugin for -flto" || c.Fix == "" {
-		t.Errorf("a clang that cannot link with -flto: %+v", c)
+	if c := Checks(noLTO)[1]; c.OK || c.Detail != "clang cannot link with "+lto+": no plugin for "+lto || c.Fix == "" {
+		t.Errorf("a clang that cannot link with %s: %+v", lto, c)
 	}
 }
 

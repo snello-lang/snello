@@ -16,6 +16,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -379,20 +380,35 @@ func disassemble(os system, a arch, path string) ([]byte, error) {
 }
 
 // disassembleMachO runs otool over a Mach-O binary's __text section and
-// over the code and the held sections, which are code too, and returns
-// the three listings as one.
+// over the code and the held sections, which are code too, the three at
+// once, and returns the three listings as one, in that order.
 func disassembleMachO(path string) ([]byte, error) {
+	runs := [][]string{{otoolText, path}, {otoolVerbose, otoolSection, ownSegment, codeSection, path}, {otoolVerbose, otoolSection, ownSegment, heldSection, path}}
+	listings := make([][]byte, len(runs))
+	errs := make([]error, len(runs))
+	var wg sync.WaitGroup
+	for i, args := range runs {
+		wg.Add(1)
+		go func(i int, args []string) {
+			defer wg.Done()
+			cmd := exec.Command(otool, args...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			listings[i], errs[i] = cmd.Output()
+			if errs[i] != nil {
+				errs[i] = fmt.Errorf("%s: %v: %s", cmd.Path, errs[i], strings.TrimSpace(stderr.String()))
+			}
+		}(i, args)
+	}
+
+	wg.Wait()
 	var out []byte
-	for _, args := range [][]string{{otoolText, path}, {otoolVerbose, otoolSection, ownSegment, codeSection, path}, {otoolVerbose, otoolSection, ownSegment, heldSection, path}} {
-		cmd := exec.Command(otool, args...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		listing, err := cmd.Output()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v: %s", cmd.Path, err, strings.TrimSpace(stderr.String()))
+	for i := range runs {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
 
-		out = append(out, listing...)
+		out = append(out, listings[i]...)
 	}
 
 	return out, nil

@@ -83,8 +83,9 @@ const (
 	patched = ".bounds"
 
 	// codesign signs the copy on macOS, which runs no binary whose
-	// signature does not match it: ad hoc, "-s -", as the linker signed
-	// the binary, replacing the linker's, "-f".
+	// signature does not match it, when resign cannot hash the linker's
+	// signature again: ad hoc, "-s -", as the linker signed the binary,
+	// replacing the linker's, "-f".
 	codesign      = "codesign"
 	codesignForce = "-f"
 	codesignSign  = "-s"
@@ -378,6 +379,7 @@ func replace(path string, data []byte, os_ system) error {
 		return err
 	}
 
+	signed := os_ == darwin && resign(data) // its linker's signature, its pages hashed again, with no program run
 	tmp := path + patched
 	syscall.ForkLock.Lock() // no fork while the binary is open for writing: a child would hold it open until it execs, and an exec of the binary meanwhile fails, text file busy
 	err = os.WriteFile(tmp, data, info.Mode().Perm())
@@ -386,7 +388,7 @@ func replace(path string, data []byte, os_ system) error {
 		return err
 	}
 
-	if os_ == darwin {
+	if os_ == darwin && !signed {
 		if out, err := exec.Command(codesign, codesignForce, codesignSign, codesignAdHoc, tmp).CombinedOutput(); err != nil {
 			os.Remove(tmp)
 			return fmt.Errorf("%s: %v\n%s", codesign, err, out)

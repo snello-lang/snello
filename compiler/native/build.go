@@ -33,11 +33,15 @@ const (
 	// instruction.
 	lineTables = "-g1"
 
-	// lto asks for link-time optimization; stripDebug asks the final link
-	// of a release build on Linux to leave the debugging sections out of
-	// the binary, whose trace table has replaced them.
-	lto        = "-flto"
+	// stripDebug asks the final link of a release build on Linux to leave
+	// the debugging sections out of the binary, whose trace table has
+	// replaced them; the link-time optimization a build asks for is
+	// LTOFlag's.
 	stripDebug = "-Wl,--strip-debug"
+
+	// deadStrip asks macOS's final link of a release build to leave out
+	// every function and datum nothing reaches.
+	deadStrip = "-Wl,-dead_strip"
 
 	// leafFramePointer frees the frame pointer in a function that calls
 	// none, which a debug build's bound C keeps instead: gdb finds where a
@@ -88,13 +92,15 @@ const (
 	pdbByName = "/pdbaltpath:%_PDB%"
 	pdbSuffix = ".pdb"
 
-	// keptObject, firstLink and tableObject name the files a link writes
-	// into the build's directory: the object the link-time optimizer
-	// wrote, the first link's binary and the trace's table, each with a
+	// keptObject, keptObjects, firstLink and tableObject name the files a
+	// link writes into the build's directory: the object a partial link
+	// wrote, the objects the link-time optimizer wrote, one for each
+	// module, the first link's binary and the trace's table, each with a
 	// dot in its stem, which the name of no runtime file's object has,
 	// since the runtime's objects share the directory when the cache is
 	// off, and its trace.c is trace.o.
 	keptObject  = "linked.lto.o"
+	keptObjects = "linked.lto"
 	firstLink   = "linked.first"
 	tableObject = "trace.table.o"
 )
@@ -129,14 +135,14 @@ const (
 var Flags = []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-Wno-overflow", "-Wno-integer-overflow", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-stack-protector", "-fno-jump-tables", "-pthread", "-fno-omit-frame-pointer", leafFramePointer}
 
 // Release are the options of a release build: the standard
-// optimizations, and link-time optimization over the program and the
-// runtime together, so that a runtime function a program calls in a
-// loop, a push or a hash, is inlined into it as a function of the
-// program would be. Debug are a debug build's, which compiles the
-// runtime's checks in and the runtime for speed of building; the
-// program adds debugInfo.
+// optimizations, beside which linkBaseFlags asks for link-time
+// optimization over the program and the runtime together, so that a
+// runtime function a program calls in a loop, a push or a hash, is
+// inlined into it as a function of the program would be. Debug are a
+// debug build's, which compiles the runtime's checks in and the runtime
+// for speed of building; the program adds debugInfo.
 var (
-	Release = []string{"-O2", lto}
+	Release = []string{"-O2"}
 	Debug   = []string{"-O1", "-DSN_DEBUG"}
 )
 
@@ -258,7 +264,7 @@ func linkBaseFlags(cc string, t platform.Target, debug bool) []string {
 	if debug {
 		args = append(args, Debug...)
 	} else {
-		args = append(args, Release...)
+		args = append(append(args, Release...), LTOFlag(cc, t))
 	}
 
 	if IsGCC(cc) {
@@ -271,17 +277,22 @@ func linkBaseFlags(cc string, t platform.Target, debug bool) []string {
 // Link links the objects into the binary bin, in dir, with the trace
 // of a panic's table written from them: the first link keeps the native
 // object the program is linked from, the one the link-time optimizer
-// wrote with its internalizing and inlining, through the linker on
-// macOS and through the linker's plugin on Linux, which is asked for
-// one text section; the runtime's own empty tables, native, answer that
-// link, and the program's, linked after, replace them.
+// wrote with its internalizing and inlining, one for each module under
+// ThinLTO, through the linker on macOS and through the linker's plugin
+// on Linux, which is asked for one text section, with the optimizer's
+// cache, which keeps every module no edit changed; the runtime's own
+// empty tables, native, answer that link, and the program's, linked
+// after, replace them. With LLVM's linkers of clang's LLVM, the build
+// compiles each module from ThinLTO's index itself, thinBackends, and
+// no link optimizes.
 // With gcc, which keeps no such object, a partial link joins the
 // objects, at the cost of what it cannot internalize; a debug build's
 // objects are native already, each with its line tables, which a
 // partial link would not keep on macOS. The table is read from the
 // native objects, written as an object of its own, and linked with
 // them and the runtime's native objects in a plain final link, which
-// strips the debugging sections a release build has no more use for;
+// strips the debugging sections a release build has no more use for and
+// on macOS the functions nothing calls, which ThinLTO's objects keep;
 // then each anchor's address is written into the binary, and the
 // bounds of the tasks' stacks with it, in one write. The compilers'
 // output comes back with any error. The link is for the target t, with
@@ -291,40 +302,58 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	first := filepath.Join(dir, firstLink)
 	args := append(linkBaseFlags(cc, t, debug), linkLineTables(t)...) // the link writes the line tables of what it optimizes
 	args = append(args, linkerFlags(cc, t)...)
-	plain := without(args, lto) // for the final link
+	plain := withoutLTO(args) // for the final link
 	var output []byte
 	var cmd []string
 	var out []byte
 	var err error
-	native := objs                // what the final link links, and the table is read from: the objects, or the one the optimizer wrote
-	whole := !debug && !IsGCC(cc) // the first link makes the binary, over the runtime's own empty tables
+	native := objs                     // what the final link links, and the table is read from: the objects, or the ones the optimizer wrote
+	whole := !debug && !IsGCC(cc)      // the first link makes the binary, over the runtime's own empty tables
+	own := whole && distributed(cc, t) // the build runs ThinLTO's compiles itself, and the objects are native before any link
+	if own {
+		native, out, err = thinBackends(cc, t, dir, args, objs, bindings)
+		output = append(output, out...)
+		if err != nil {
+			return output, err
+		}
+	}
+
 	switch {
 	case t.OS == platform.Windows:
 		// The table is read from a first image, which keeps its DWARF
 		// and its symbols, with their final addresses: a COFF object's
 		// DWARF is relocated against its sections, which Go's debug/pe
-		// does not apply. The second link links what the first
-		// optimized, so every function's code is the first image's.
-		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
+		// does not apply. The second link links the same native
+		// objects, so every function's code is the first image's.
+		from := args
+		if own {
+			from = plain
+		}
+
+		cmd = append(append(append([]string{}, from...), outputFlag, first), native...)
 		cmd = append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), keepDwarf, noCRTDebug)
-		if whole {
+		if whole && !own {
 			cmd = append(cmd, keepLTOObject)
 			native = []string{first + ltoObject}
 		}
-	case debug:
+	case debug, own:
 	case !whole:
 		cmd = append(append(append([]string{}, args...), "-r", outputFlag, kept, "-flinker-output=nolto-rel"), objs...)
 		native = []string{kept}
 	case t.OS == platform.Darwin:
+		keptDir := filepath.Join(dir, keptObjects)
+		if err := os.MkdirAll(keptDir, 0o755); err != nil { // the linker writes into it and makes none
+			return nil, err
+		}
+
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-		cmd = append(cmd, "-Wl,-object_path_lto,"+kept)
-		native = []string{kept}
+		cmd = append(append(append(cmd, linkerArg, "-object_path_lto", linkerArg, keptDir), ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
 	default:
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-		cmd = append(cmd, "-Wl,-plugin-opt=obj-path="+kept, "-Wl,-plugin-opt=-function-sections=0", "-Wl,-plugin-opt=-data-sections=0")
-		native = []string{kept}
+		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(dir, keptObjects), "-Wl,-plugin-opt=-function-sections=0", "-Wl,-plugin-opt=-data-sections=0")
+		cmd = append(append(cmd, ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
 	}
 
 	if cmd != nil {
@@ -335,8 +364,14 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 		}
 	}
 
-	var beside []string // what the optimizer's object does not hold: the objects compiled to native code whatever the build
-	if whole {
+	if whole && !own && t.OS != platform.Windows { // the optimizer's objects, one for each module
+		if native, err = ltoObjects(dir, t); err != nil {
+			return output, err
+		}
+	}
+
+	var beside []string // what the optimizer's objects do not hold: the objects compiled to native code whatever the build
+	if whole && !own {
 		beside = nativeObjects(dir, objs, bindings)
 	}
 
@@ -365,8 +400,13 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 
 	cmd = append(append(append(append([]string{}, plain...), outputFlag, bin), native...), beside...)
 	cmd = append(append(append(cmd, tablePath), LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-	if !debug && t.OS == platform.Linux {
+	switch {
+	case debug:
+	case t.OS == platform.Linux:
 		cmd = append(cmd, stripDebug)
+	case t.OS == platform.Windows:
+	case whole:
+		cmd = append(cmd, deadStrip) // ThinLTO's objects keep every function of their module, called or not
 	}
 
 	linkMap := ""
@@ -460,7 +500,7 @@ func without(args []string, flag string) []string {
 // of the program that calls it, which is code a task may be preempted
 // in, and a package's C may keep what it likes by its thread.
 func BoundObjects(cc string, args, srcs []string) (objs []string, output []byte, err error) {
-	return Objects(cc, without(args, lto), srcs)
+	return Objects(cc, withoutLTO(args), srcs)
 }
 
 // Objects compiles each of the C files srcs to an object beside it with
@@ -486,7 +526,7 @@ func Objects(cc string, args, srcs []string) (objs []string, output []byte, err 
 			defer func() { <-slots }()
 			own := args
 			if runtime.Native[filepath.Base(src)] {
-				own = without(args, lto)
+				own = withoutLTO(args)
 			}
 
 			outs[i], errs[i] = exec.Command(cc, append(append([]string{}, own...), "-c", outputFlag, objs[i], src)...).CombinedOutput()
