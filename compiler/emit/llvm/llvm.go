@@ -60,6 +60,10 @@ const (
 	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
 	// a byte copy and the store of a constant table are written with.
 	memcpyName = "llvm.memcpy.p0.p0.i64"
+
+	// wordAlign is the alignment of a word, an i64, a double or a
+	// pointer, on every target: the largest any type of the module has.
+	wordAlign  = 8
 	memcpyDecl = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)"
 
 	// releaseUnit and debugUnit say what a compile unit describes: a
@@ -128,6 +132,7 @@ type Emitter struct {
 	boxWords               int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
 	boxNeed                int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
 	state                  map[string]bool                 // the named types and helpers written so far
+	namedAligns            map[string]int64                // each named type's alignment, its body's, recorded where the body is written
 	seen                   map[string]bool                 // the unsupported constructs reported so far
 	used                   map[types.Object]bool           // the objects the program refers to
 	guards                 map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
@@ -260,6 +265,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		dlocs:       make(map[dloc]int),
 		decls:       make(map[string]string),
 		state:       make(map[string]bool),
+		namedAligns: make(map[string]int64),
 		seen:        make(map[string]bool),
 		used:        make(map[types.Object]bool, len(info.Uses)),
 		guards:      make(map[*types.Named]bool),
@@ -924,7 +930,7 @@ func (e *Emitter) function(sig *types.Signature, params []*types.Var, env map[*t
 
 		slot := e.parameter(p, i+1)
 		t := e.irType(p.Type(), p.Pos())
-		store := "store " + t + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align " + align(t)
+		store := "store " + t + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align " + e.alignOf(t)
 		if e.debugging() {
 			put(&e.fn.body, "  ", store, "\n") // of the prologue, at no line, as clang writes it, so that a breakpoint on the function stops after it, with the parameter in its slot
 		} else {
@@ -1135,7 +1141,7 @@ func (e *Emitter) spill(v value) string {
 
 // load reads the value of IR type t at the address p.
 func (e *Emitter) load(t, p string) value {
-	return e.compute(t, "load ", t, ", ptr ", p, ", align ", align(t))
+	return e.compute(t, "load ", t, ", ptr ", p, ", align ", e.alignOf(t))
 }
 
 // store writes v at the address p. An array literal of constants alone
@@ -1149,7 +1155,7 @@ func (e *Emitter) store(v value, p string) {
 		return
 	}
 
-	e.inst("store ", v.typ, " ", v.s, ", ptr ", p, ", align ", align(v.typ))
+	e.inst("store ", v.typ, " ", v.s, ", ptr ", p, ", align ", e.alignOf(v.typ))
 }
 
 // gep returns the address of member i of the aggregate of IR type t

@@ -86,11 +86,19 @@ func built(n int) int {
 	xs := [2]int{n, 1}
 	return xs[n&1]
 }
+func zeros(n int) u8 {
+	buf := [4096]u8{}
+	return buf[n&4095]
+}
 func main() {
-	print(pick(2), built(1))
+	print(pick(2), built(1), zeros(3))
 }`)
 	if !strings.Contains(out, "private unnamed_addr constant [4 x double]") || !strings.Contains(irFunction(t, out, "sn__pick"), "@llvm.memcpy") {
 		t.Errorf("the table of constants is not copied from a constant of the module:\n%s", out)
+	}
+
+	if strings.Contains(irFunction(t, out, "sn__zeros"), "@llvm.memcpy") || !strings.Contains(irFunction(t, out, "sn__zeros"), "zeroinitializer") {
+		t.Errorf("an array of zeros is not zeroinitializer:\n%s", irFunction(t, out, "sn__zeros"))
 	}
 
 	if strings.Contains(irFunction(t, out, "sn__built"), "@llvm.memcpy") {

@@ -1865,6 +1865,36 @@ func main() {
 			Out: "abc 0\nxy xyz built ok\n",
 		},
 		{
+			Name: "constant-tables", // an array literal of constants read at an index the program computes, bytes, words and a struct of three bytes, in a slice too, each element where it lies: no read takes a narrower element for a wider one
+			Src: `package main
+import "fmt"
+struct Px {
+	r, g, b u8
+}
+func field(value ref string, k int) byte {
+	starts := [5]int{5, 8, 11, 14, 17}
+	letters := [5]byte{'m', 'd', 'H', 'M', 'S'}
+	return letters[k] + value[starts[k]] - '0'
+}
+func shade(xs ref []Px, i int) Px {
+	return xs[i]
+}
+func main() {
+	value := "2026-11-11T21:04:05Z"
+	fmt.Println(field(value, 0), field(value, 1), field(value, 2), field(value, 3), field(value, 4))
+	px := [3]Px{Px{r: 1, g: 2, b: 3}, Px{r: 4, g: 5, b: 6}, Px{r: 7, g: 8, b: 9}}
+	xs := []Px{Px{r: 1, g: 2, b: 3}, Px{r: 4, g: 5, b: 6}, Px{r: 7, g: 8, b: 9}}
+	for i := 0; i < 3; i++ {
+		p := shade(ref xs, i)
+		fmt.Println(px[i].g, p.r, p.b)
+	}
+	var none [1000]u8
+	tens := [4]f64{1, 10, 100, 1000}
+	fmt.Println(none[999], tens[len(xs)-1])
+}`,
+			Out: "110 101 74 77 83\n2 1 3\n5 4 6\n8 7 9\n0 100\n",
+		},
+		{
 			Name: "formatter", // a type listing fmt.Formatter prints what its Format writes, given the verb and a State with the width, precision and flags, which fmt pads no further: Pad and PadNumber honour them, a Format that writes ignores them; Format is called ahead of String, inside a composite with %v and none, through a trait value, through a type parameter bounded by it, for a derived Error and for %+v's message, and a State is an io.Writer
 			Src: `package main
 import ("fmt"; "strconv"; "strings")

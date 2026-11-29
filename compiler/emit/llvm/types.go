@@ -204,6 +204,7 @@ func (e *Emitter) defineNamed(t *types.Named, pos token.Pos) string {
 	}
 
 	put(&e.types, name, " = type ", body, "\n")
+	e.namedAligns[name] = e.irAlign(body)
 	return name
 }
 
@@ -472,29 +473,76 @@ func bits(t types.Type) int {
 	return 64
 }
 
-// zero writes the zero constant of an IR type: what a place holds
-// once its value moved away, and what var x T starts as.
-// align is the alignment, in bytes, a load or a store of the IR type t
-// may claim: a scalar's size, an array's its element's, and 8 for a
-// struct, every struct being laid out at the module's natural alignment
-// and every place of one given it. A claim above the true alignment
-// would let the optimizer take an index into a table of bytes for a
-// multiple of eight.
-func align(t string) string {
+// irAlign is the alignment, in bytes, a load or a store of the IR type
+// t may claim, the natural alignment the module's data layout gives it
+// on every target: a scalar's size, an array's its element's, a
+// struct's its largest member's, and a named type's that of the body
+// it was defined with. A claim above the true alignment would let the
+// optimizer take an index into a table of bytes for a multiple of
+// eight, and a struct of three bytes is laid out three bytes apart.
+func (e *Emitter) irAlign(t string) int64 {
 	switch {
 	case t == "i1" || t == "i8":
-		return "1"
+		return 1
 	case t == "i16":
-		return "2"
+		return 2
 	case t == "i32" || t == "float":
-		return "4"
+		return 4
+	case t == "i64" || t == "double" || t == "ptr":
+		return wordAlign
 	case strings.HasPrefix(t, "["): // [N x T]: the element's
-		return align(t[strings.Index(t, " x ")+3 : len(t)-1])
+		return e.irAlign(t[strings.Index(t, " x ")+3 : len(t)-1])
+	case strings.HasPrefix(t, "{"): // { A, B }: the largest member's
+		var a int64 = 1
+		for _, member := range irMembers(t) {
+			a = max(a, e.irAlign(member))
+		}
+
+		return a
+	case strings.HasPrefix(t, "%"):
+		if a, ok := e.namedAligns[t]; ok {
+			return a
+		}
 	}
 
-	return "8"
+	return wordAlign // a type of the runtime's header, each of words
 }
 
+// alignOf is irAlign as the text a load or a store writes after align.
+func (e *Emitter) alignOf(t string) string {
+	return strconv.FormatInt(e.irAlign(t), 10)
+}
+
+// irMembers splits a literal struct type, { A, B }, into its members,
+// at the commas outside any nested struct or array.
+func irMembers(t string) []string {
+	body := strings.TrimSpace(t[1 : len(t)-1])
+	if body == "" {
+		return nil
+	}
+
+	var members []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				members = append(members, strings.TrimSpace(body[start:i]))
+				start = i + 1
+			}
+		}
+	}
+
+	return append(members, strings.TrimSpace(body[start:]))
+}
+
+// zero writes the zero constant of an IR type: what a place holds
+// once its value moved away, and what var x T starts as.
 func zero(t string) string {
 	switch {
 	case t == "i1":

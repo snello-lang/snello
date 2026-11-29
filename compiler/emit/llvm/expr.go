@@ -1424,13 +1424,20 @@ func (e *Emitter) compositeLit(x *ast.CompositeLit) value {
 
 // constantArray is the text of an array literal whose elements are all
 // constants, the elements left out zero, and false for one with a
-// computed element; the literal is recorded for store to copy from a
-// constant of the module.
+// computed element or with none but zeros; the literal is recorded for
+// store to copy from a constant of the module.
 func (e *Emitter) constantArray(elems []value, u *types.Array, pos token.Pos) (string, bool) {
+	given := false
 	for _, v := range elems {
 		if strings.Contains(v.s, "%") { // a value computed in the function
 			return "", false
 		}
+
+		given = given || v.s != zero(v.typ)
+	}
+
+	if !given { // all zero: zeroinitializer says it in a word, however long the array
+		return "", false
 	}
 
 	elemIR := e.irType(u.Elem(), pos)

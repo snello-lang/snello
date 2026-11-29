@@ -57,3 +57,20 @@ func main() { xs := []int{1}; ns := []string{"a"}; print(first(ref xs).IsSome(),
 		}
 	}
 }
+
+func TestIRAlign(t *testing.T) {
+	e := &Emitter{namedAligns: map[string]int64{"%sn__Px": 1, "%sn__Pair": 8}}
+	for _, c := range []struct {
+		typ  string
+		want int64
+	}{
+		{"i1", 1}, {"i8", 1}, {"i16", 2}, {"i32", 4}, {"float", 4}, {"i64", 8}, {"double", 8}, {"ptr", 8},
+		{"[5 x i8]", 1}, {"[4 x [3 x i8]]", 1}, {"[2 x double]", 8},
+		{"%sn__Px", 1}, {"[3 x %sn__Px]", 1}, {"%sn__Pair", 8}, {"%sn_string", 8},
+		{"{ i8, i8 }", 1}, {"{ i1, i32 }", 4}, {"{ i1, %sn_string }", 8}, {"{ i8, { i16, [2 x i8] } }", 2}, {"{}", 1},
+	} {
+		if got := e.irAlign(c.typ); got != c.want {
+			t.Errorf("irAlign(%s) = %d, want %d", c.typ, got, c.want)
+		}
+	}
+}
