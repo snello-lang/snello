@@ -94,6 +94,19 @@ func TestNextAtTheEnd() {
 	expect.Equal(ref at, ref 12)
 }
 
+// A stray byte is a segment of its own, U+FFFD as the rules see it, and
+// a mark after one stays with it, read backwards as forwards.
+func TestBrokenUTF8() {
+	g := segment.Graphemes("a\x80b")
+	expect.Equal(ref len(g), ref 3)
+	expect.Equal(g[1], "\x80")
+	w := segment.Words("a\xe2\x80\u0301b")
+	expect.Equal(ref len(w), ref 4)
+	expect.Equal(w[1], "\xe2")       // a sequence cut short
+	expect.Equal(w[2], "\x80\u0301") // a stray byte and the mark after it
+	expect.Equal(ref segment.Count(segment.Sentence, "a\xff. B\xed\xa0\x80."), ref 2)
+}
+
 // IsWord tells the words Words gives from the spaces and punctuation
 // between them.
 func TestIsWord() {

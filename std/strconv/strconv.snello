@@ -498,26 +498,31 @@ func readUnsigned(s ref string, from int, base int, out mut u64) int {
 
 	i := from
 	b := u64(base)
-	if base == 0 {
-		b = 10
-		if s[i] == '0' {
-			b = 8
-			i++
-			if s.Len()-from >= 3 { // a 0, a prefix and a digit
-				c := s[i] | lowerCaseBit
-				if c == binaryPrefix {
-					b = 2
-					i++
-				} else if c == octalPrefix {
-					i++
-				} else if c == hexPrefix {
-					b = 16
-					i++
+	match {
+		base == 0 => {
+			b = 10
+			if s[i] == '0' {
+				b = 8
+				i++
+				if s.Len()-from >= 3 { // a 0, a prefix and a digit
+					c := s[i] | lowerCaseBit
+					match {
+						c == binaryPrefix => {
+							b = 2
+							i++
+						},
+						c == octalPrefix => i++,
+						c == hexPrefix => {
+							b = 16
+							i++
+						},
+						_ => {},
+					}
 				}
 			}
-		}
-	} else if base < minBase || base > maxBase {
-		return badBase
+		},
+		base < minBase || base > maxBase => return badBase,
+		_ => {},
 	}
 
 	// At cutoff and above, one more digit does not fit.
@@ -528,16 +533,14 @@ func readUnsigned(s ref string, from int, base int, out mut u64) int {
 	for i < s.Len() {
 		c := s[i]
 		i++
-		d := u64(0)
-		if c == digitSeparator && base == 0 {
-			underscores = true
-			continue
-		} else if c >= '0' && c <= '9' {
-			d = u64(c - '0')
-		} else if (c|lowerCaseBit) >= 'a' && (c|lowerCaseBit) <= 'z' {
-			d = u64((c|lowerCaseBit)-'a') + 10
-		} else {
-			return badSyntax
+		d := match {
+			c == digitSeparator && base == 0 => {
+				underscores = true
+				continue
+			},
+			c >= '0' && c <= '9' => u64(c - '0'),
+			(c|lowerCaseBit) >= 'a' && (c|lowerCaseBit) <= 'z' => u64((c|lowerCaseBit)-'a') + 10,
+			_ => return badSyntax,
 		}
 
 		if d >= b {
@@ -592,22 +595,26 @@ func hasWellPlacedUnderscores(s ref string) bool {
 	for i < s.Len() {
 		c := s[i]
 		i++
-		if (c >= '0' && c <= '9') || (hex && (c|lowerCaseBit) >= 'a' && (c|lowerCaseBit) <= 'f') {
-			digit = true
-			underscore = false
-		} else if c == digitSeparator {
-			if !digit {
-				return false
-			}
+		match {
+			(c >= '0' && c <= '9') || (hex && (c|lowerCaseBit) >= 'a' && (c|lowerCaseBit) <= 'f') => {
+				digit = true
+				underscore = false
+			},
+			c == digitSeparator => {
+				if !digit {
+					return false
+				}
 
-			digit = false
-			underscore = true
-		} else {
-			if underscore {
-				return false
-			}
+				digit = false
+				underscore = true
+			},
+			_ => {
+				if underscore {
+					return false
+				}
 
-			digit = false
+				digit = false
+			},
 		}
 	}
 
@@ -727,11 +734,10 @@ func unquoteChar(body ref string, i int, quote byte, out mut []byte) int {
 	}
 
 	if e == 'x' || e == 'u' || e == 'U' {
-		digits := 2
-		if e == 'u' {
-			digits = 4
-		} else if e == 'U' {
-			digits = 8
+		digits := match {
+			e == 'u' => 4,
+			e == 'U' => 8,
+			_ => 2,
 		}
 
 		if left-2 < digits {
@@ -748,12 +754,10 @@ func unquoteChar(body ref string, i int, quote byte, out mut []byte) int {
 			v = v<<4 | d
 		}
 
-		if e == 'x' {
-			out.Push(byte(v))
-		} else if v > int(utf8.MaxRune) || !utf8.ValidRune(rune(v)) {
-			return 0 // no rune
-		} else {
-			utf8.AppendRune(mut out, rune(v))
+		match {
+			e == 'x' => out.Push(byte(v)),
+			v > int(utf8.MaxRune) || !utf8.ValidRune(rune(v)) => return 0, // no rune
+			_ => utf8.AppendRune(mut out, rune(v)),
 		}
 
 		return 2 + digits
@@ -798,15 +802,6 @@ func hexValue(c byte) int {
 
 	return -1
 }
-
-// parseFloat reads s into out and returns parsed, or badSyntax when s
-// is not a number and badRange when it does not fit an f64. The
-// runtime provides it.
-func parseFloat(s ref string, out mut f64) int
-
-// parseFloat32 reads s into out as parseFloat does, the f32 nearest
-// the number. The runtime provides it.
-func parseFloat32(s ref string, out mut f32) int
 
 // formatBits writes u in a base from 2 to 36, after a minus sign when
 // neg says so. The runtime provides it.

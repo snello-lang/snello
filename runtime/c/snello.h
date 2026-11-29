@@ -417,10 +417,6 @@ int sn_utf8_encode(int32_t r, uint8_t *out);
 _Noreturn void sn_slice_bounds(int64_t lo, int64_t hi, int64_t n);
 void sn_strings_appendString(sn_slice_u8 *buf, sn_string s);
 sn_string sn_strings_repeat(sn_string s, int64_t n);
-int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry);
-int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i);
-bool sn_strings_isCased(int32_t r);
-bool sn_strings_isCaseIgnorable(int32_t r);
 void sn_string_append(sn_string *s, const sn_string *x);
 
 int32_t sn_rune_upper(int32_t r);
@@ -438,9 +434,9 @@ bool sn_rune_is_lower(int32_t r);
 
 // The functions the unicode packages and strings declare without a
 // body: the classes, mappings, categories and scripts of unicode and
-// the decoding of unicode/utf8, in rune.c; full case mapping and
-// folding on strings, in string.c; normalization, in norm.c; and text
-// segmentation, in segment.c.
+// the decoding of unicode/utf8 and the lookups of unicode/norm and
+// unicode/segment, in rune.c; and the case mapping and folding lookups
+// of strings, in string.c.
 bool sn_unicode_IsLetter(int32_t r);
 bool sn_unicode_IsDigit(int32_t r);
 bool sn_unicode_IsSpace(int32_t r);
@@ -490,6 +486,10 @@ int64_t sn_unicode__segment_indicConjunctBreak(int32_t r);
 bool sn_unicode__segment_isExtendedPictographic(int32_t r);
 int64_t sn_unicode__segment_wordBreak(int32_t r);
 int64_t sn_unicode__segment_sentenceBreak(int32_t r);
+int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry);
+int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i);
+bool sn_strings_isCased(int32_t r);
+bool sn_strings_isCaseIgnorable(int32_t r);
 
 void sn_slice_free(sn_slice *s);
 
@@ -770,8 +770,7 @@ void sn_os_Unsetenv(sn_string key);
 sn_string sn_os_TempDir(void);
 void sn_os_environ(void *out); // a []string that holds nothing
 void sn_os_env_free(void);     // the copies kept for the program's life, the environment and its own path, released at the end of a debug build
-int64_t sn_strconv_parseFloat(sn_string s, double *out);
-int64_t sn_strconv_parseFloat32(sn_string s, float *out);
+uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high);
 sn_string sn_strconv_formatBits(uint64_t u, int64_t base, bool neg);
 sn_string sn_strconv_formatFixed(double v, int64_t prec);
 void sn_strconv_appendBits(sn_slice_u8 *b, uint64_t u, int64_t base, bool neg);

@@ -1199,3 +1199,18 @@ sn_string sn_pad_zero(sn_string s, int64_t width, bool owned) {
 
     return SN_OWNED(p, width);
 }
+
+// strconv's reading of a float, in Snello, reads the same table of the
+// powers of ten through this.
+// sn_strconv_pow10Words is entry i of the table, 10^(i-348)'s mantissa
+// in 128 bits: the low word, with the high one written in high; an i
+// outside the table gives 0 and writes 0.
+uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high) {
+    if (i < 0 || i >= 696) {
+        *high = 0;
+        return 0;
+    }
+
+    *high = sn_pow10[i][1];
+    return sn_pow10[i][0];
+}

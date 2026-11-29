@@ -2,9 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// The runtime's half of the unicode and unicode/utf8 packages: each
-// function the packages declare without a body, over the tables of
-// unicode.c and the one UTF-8 decoder of snello.c.
+// The runtime's half of the unicode, unicode/utf8, unicode/norm and
+// unicode/segment packages: each function the packages declare without
+// a body, over the tables of unicode.c and the one UTF-8 decoder of
+// snello.c; norm's and segment's are one lookup each.
 
 #include "internal.h"
 
@@ -221,3 +222,31 @@ static int64_t last(const uint8_t *p, int64_t n, int32_t *r) {
 
 int64_t sn_unicode__utf8_decodeLast(sn_slice_u8 p, int32_t *r) { return last(p.ptr, p.len, r); }
 int64_t sn_unicode__utf8_decodeLastString(sn_string s, int32_t *r) { return last(s.ptr, s.len, r); }
+
+// unicode/norm's lookups: the forms, the decomposition, the canonical
+// order, the composition and the quick check are the package's, in
+// Snello, over these, each one lookup in unicode.c's tables.
+
+int64_t sn_unicode__norm_combiningClass(int32_t r) { return sn_uc_ccc(r); }
+
+int32_t sn_unicode__norm_composition(int32_t a, int32_t b) { return sn_uc_compose(a, b); }
+
+int64_t sn_unicode__norm_mapping(int32_t r, bool compat, int64_t *at) { return sn_uc_mapping(r, compat, at); }
+
+int32_t sn_unicode__norm_mapped(int64_t at) { return sn_uc_mapped(at); }
+
+int64_t sn_unicode__norm_quickCheck(int32_t r) { return sn_uc_quick(r); }
+
+// unicode/segment's lookups: the rules of annex 29 are the package's,
+// in Snello, over these break properties, each one lookup in
+// unicode.c's tables.
+
+int64_t sn_unicode__segment_graphemeBreak(int32_t r) { return sn_uc_gcb(r); }
+
+int64_t sn_unicode__segment_indicConjunctBreak(int32_t r) { return sn_uc_incb(r); }
+
+bool sn_unicode__segment_isExtendedPictographic(int32_t r) { return sn_uc_extpict(r); }
+
+int64_t sn_unicode__segment_wordBreak(int32_t r) { return sn_uc_wb(r); }
+
+int64_t sn_unicode__segment_sentenceBreak(int32_t r) { return sn_uc_sb(r); }

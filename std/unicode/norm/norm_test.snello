@@ -42,6 +42,15 @@ func TestIsNormal() {
 	expect.True(norm.IsNormalString(norm.NFC, "plain ASCII"))
 }
 
+// A stray byte normalizes to U+FFFD, and a string with one is in no
+// form.
+func TestBrokenUTF8() {
+	expect.Equal(ref norm.String(norm.NFC, "a\x80b"), "a\uFFFDb")
+	expect.Equal(ref norm.String(norm.NFD, "\xe2\x82"), "\uFFFD\uFFFD")
+	expect.False(norm.IsNormalString(norm.NFC, "a\x80b"))
+	expect.False(norm.IsNormalString(norm.NFD, "\xed\xa0\x80"))
+}
+
 // How long NFC takes for a short text of accented letters.
 func BenchmarkNFC() {
 	s := "Amélie écrit à Zürich"

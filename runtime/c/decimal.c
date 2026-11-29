@@ -5,9 +5,10 @@
 // A number as decimal digits, as many as eight hundred, with a point
 // among them: a decimal that multiplies and divides by powers of two
 // a digit at a time and rounds to a number of digits.
-// It is exact where a double's arithmetic is not, and slow, so it reads
-// the floats whose rounding nineteen digits do not settle, parse.c, and
-// writes the ones asked for with more digits than seventeen, format.c.
+// It is exact where a double's arithmetic is not, and slow, so it
+// writes the floats asked for with more digits than seventeen,
+// format.c; reading a float has a decimal of its own, in strconv's
+// Snello.
 // A double has at most 767 digits that are not zero, so every one of
 // its digits fits.
 
@@ -33,7 +34,6 @@ void sn_decimal_assign(sn_decimal *a, uint64_t v) {
     }
 
     a->nd = 0;
-    a->neg = false;
     a->trunc = false;
     for (n--; n >= 0; n--) {
         a->d[a->nd++] = buf[n];
@@ -240,10 +240,9 @@ void sn_decimal_shift(sn_decimal *a, int k) {
     }
 }
 
-// sn_decimal_rounds_up reports whether a cut to nd digits rounds up: a
-// tie goes to the even digit, unless digits that were not zero lie past
-// the tie.
-bool sn_decimal_rounds_up(const sn_decimal *a, int64_t nd) {
+// rounds_up reports whether a cut to nd digits rounds up: a tie goes to
+// the even digit, unless digits that were not zero lie past the tie.
+static bool rounds_up(const sn_decimal *a, int64_t nd) {
     if (nd < 0 || nd >= a->nd) {
         return false;
     }
@@ -263,7 +262,7 @@ void sn_decimal_round(sn_decimal *a, int64_t nd) {
         return;
     }
 
-    if (!sn_decimal_rounds_up(a, nd)) {
+    if (!rounds_up(a, nd)) {
         a->nd = (int)nd;
         trim(a);
         return;

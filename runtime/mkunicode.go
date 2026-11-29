@@ -19,8 +19,10 @@
 // classes, decompositions and canonical compositions of normalization;
 // and the grapheme, word and sentence break properties of text
 // segmentation, with Extended_Pictographic and Indic_Conjunct_Break.
-// The algorithms over them are written by hand in rune.c, norm.c and
-// segment.c, so this file holds data and lookups and nothing else.
+// The algorithms over them are Snello, in the unicode packages and in
+// strings, over the lookups of rune.c and string.c, but for the full
+// case mappings of the predeclared ToUpper and ToLower, which string.c
+// writes; so this file holds data and lookups and nothing else.
 // Snello's text follows the Unicode standard itself, at the version
 // named here, whatever toolchain builds the compiler.
 //

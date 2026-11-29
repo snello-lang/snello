@@ -56,6 +56,9 @@ func TestFullCase() {
 	expect.Equal(ref strings.ToTitle(""), "")
 	expect.Equal(ref strings.ToTitle("3rd o'neil 'tis"), "3rd O'neil 'Tis") // a word starts at its first letter, number or symbol
 	expect.Equal(ref strings.ToTitle("3RD (hello)"), "3rd (Hello)")
+	expect.Equal(ref strings.ToTitle("ΣΣ"), "Σς") // a capital sigma starts the word, the one after it ends it
+	expect.Equal(ref strings.ToTitle("Σa"), "Σa")
+	expect.Equal(ref strings.ToTitle("ΑΣ\u0301 b"), "Ας\u0301 B") // final before a case-ignorable mark
 	expect.Equal(ref strings.ToUpper("snello"), "SNELLO") // ASCII stays byte for byte
 }
 
@@ -78,6 +81,11 @@ func TestValidUTF8() {
 	expect.Equal(ref strings.ToValidUTF8("añ", "?"), "añ")
 	expect.Equal(ref strings.ToValidUTF8("\xff", ""), "")
 	expect.Equal(ref strings.ToValidUTF8("", "?"), "")
+	expect.Equal(ref strings.ToValidUTF8("\xe2\x82", "?"), "?") // a sequence cut short is one run
+	expect.Equal(ref strings.ToValidUTF8("\xe2\x82a", "?"), "?a")
+	expect.Equal(ref strings.ToValidUTF8("a\xed\xa0\x80b", "?"), "a?b") // a surrogate is no UTF-8
+	expect.Equal(ref strings.ToValidUTF8("\xc0\x80", "?"), "?") // nor an overlong form
+	expect.Equal(ref strings.ToValidUTF8("a\xffb", "<bad>"), "a<bad>b") // a replacement longer than its run
 }
 
 // The functions that take a predicate find, trim and split by it.

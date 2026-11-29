@@ -724,21 +724,14 @@ func ParseDuration(s ref string) Result<Duration, ParseError> {
 		}
 
 		name := s[start:at]
-		unit := u64(0)
-		if name == nanosecondSymbol {
-			unit = u64(Nanosecond)
-		} else if name == microsecondASCIISymbol || name == microsecondSymbol || name == microsecondGreekSymbol {
-			unit = u64(Microsecond)
-		} else if name == millisecondSymbol {
-			unit = u64(Millisecond)
-		} else if name == secondSymbol {
-			unit = u64(Second)
-		} else if name == minuteSymbol {
-			unit = u64(Minute)
-		} else if name == hourSymbol {
-			unit = u64(Hour)
-		} else {
-			return Err(ParseError{msg: "time: unknown unit " + quote(name) + " in duration " + quote(s)})
+		unit := match {
+			name == nanosecondSymbol => u64(Nanosecond),
+			name == microsecondASCIISymbol || name == microsecondSymbol || name == microsecondGreekSymbol => u64(Microsecond),
+			name == millisecondSymbol => u64(Millisecond),
+			name == secondSymbol => u64(Second),
+			name == minuteSymbol => u64(Minute),
+			name == hourSymbol => u64(Hour),
+			_ => return Err(ParseError{msg: "time: unknown unit " + quote(name) + " in duration " + quote(s)}),
 		}
 
 		if v > limit/unit {
@@ -934,12 +927,16 @@ func (t ref Time) String() string {
 func (t Time) Add(d Duration) Time {
 	sec := t.sec + i64(d/Second)
 	nsec := t.nsec + i64(d%Second)
-	if nsec >= nanosecondsPerSecond {
-		sec++
-		nsec -= nanosecondsPerSecond
-	} else if nsec < 0 {
-		sec--
-		nsec += nanosecondsPerSecond
+	match {
+		nsec >= nanosecondsPerSecond => {
+			sec++
+			nsec -= nanosecondsPerSecond
+		},
+		nsec < 0 => {
+			sec--
+			nsec += nanosecondsPerSecond
+		},
+		_ => {},
 	}
 
 	mono := t.mono
@@ -1420,59 +1417,61 @@ func (t Time) remainderSinceYearOne(d Duration) Duration {
 	}
 
 	r := Duration(0)
-	if d < Second && Second%(d+d) == 0 {
-		r = Duration(nsec % i64(d))
-	} else if d%Second == 0 {
-		whole := i64(d / Second)
-		r = Duration(sec%whole)*Second + Duration(nsec)
-	} else {
-		// sec*1e9 + nsec in two words, u1 the upper.
-		s := u64(sec)
-		tmp := (s >> 32) * u64(nanosecondsPerSecond)
-		u1 := tmp >> 32
-		u0 := tmp << 32
-		tmp = (s & low32Bits) * u64(nanosecondsPerSecond)
-		was := u0
-		u0 += tmp
-		if u0 < was {
-			u1++
-		}
+	match {
+		d < Second && Second%(d+d) == 0 => r = Duration(nsec % i64(d)),
+		d%Second == 0 => {
+			whole := i64(d / Second)
+			r = Duration(sec%whole)*Second + Duration(nsec)
+		},
+		_ => {
+			// sec*1e9 + nsec in two words, u1 the upper.
+			s := u64(sec)
+			tmp := (s >> 32) * u64(nanosecondsPerSecond)
+			u1 := tmp >> 32
+			u0 := tmp << 32
+			tmp = (s & low32Bits) * u64(nanosecondsPerSecond)
+			was := u0
+			u0 += tmp
+			if u0 < was {
+				u1++
+			}
 
-		was = u0
-		u0 += u64(nsec)
-		if u0 < was {
-			u1++
-		}
+			was = u0
+			u0 += u64(nsec)
+			if u0 < was {
+				u1++
+			}
 
-		// Long division by d: d shifted up until its top bit is set,
-		// subtracted where it fits, and shifted down a bit at a time.
-		d1 := u64(d)
-		for d1>>63 != 1 {
-			d1 <<= 1
-		}
+			// Long division by d: d shifted up until its top bit is set,
+			// subtracted where it fits, and shifted down a bit at a time.
+			d1 := u64(d)
+			for d1>>63 != 1 {
+				d1 <<= 1
+			}
 
-		d0 := u64(0)
-		for {
-			if u1 > d1 || (u1 == d1 && u0 >= d0) {
-				was = u0
-				u0 -= d0
-				if u0 > was {
-					u1--
+			d0 := u64(0)
+			for {
+				if u1 > d1 || (u1 == d1 && u0 >= d0) {
+					was = u0
+					u0 -= d0
+					if u0 > was {
+						u1--
+					}
+
+					u1 -= d1
 				}
 
-				u1 -= d1
+				if d1 == 0 && d0 == u64(d) {
+					break
+				}
+
+				d0 >>= 1
+				d0 |= (d1 & 1) << 63
+				d1 >>= 1
 			}
 
-			if d1 == 0 && d0 == u64(d) {
-				break
-			}
-
-			d0 >>= 1
-			d0 |= (d1 & 1) << 63
-			d1 >>= 1
-		}
-
-		r = Duration(u0)
+			r = Duration(u0)
+		},
 	}
 
 	if neg && r != 0 {
@@ -1746,12 +1745,16 @@ func formatDirective(out mut []byte, w int, layout ref string, i int, m ref mome
 func isoThursday(m ref moment) (int, int) {
 	year := m.year
 	thursday := m.yday() + 3 - m.weekday()
-	if thursday < 1 {
-		year--
-		thursday += daysInYear(year)
-	} else if thursday > daysInYear(year) {
-		thursday -= daysInYear(year)
-		year++
+	match {
+		thursday < 1 => {
+			year--
+			thursday += daysInYear(year)
+		},
+		thursday > daysInYear(year) => {
+			thursday -= daysInYear(year)
+			year++
+		},
+		_ => {},
 	}
 
 	return (year, thursday)
@@ -2441,23 +2444,20 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 	}
 
 	if d == 'p' || d == 'P' {
-		if sameWord(value, a, morningName, morningName.Len()) {
-			r.half = morning
-		} else if sameWord(value, a, afternoonName, afternoonName.Len()) {
-			r.half = afternoon
-		} else {
-			return (wrongField, a)
+		r.half = match {
+			sameWord(value, a, morningName, morningName.Len()) => morning,
+			sameWord(value, a, afternoonName, afternoonName.Len()) => afternoon,
+			_ => return (wrongField, a),
 		}
 
 		return (textMatches, a + morningName.Len())
 	}
 
 	if d == 'n' || d == 't' || d == percentSign {
-		want := percentSign
-		if d == 'n' {
-			want = '\n'
-		} else if d == 't' {
-			want = '\t'
+		want := match {
+			d == 'n' => byte('\n'),
+			d == 't' => byte('\t'),
+			_ => percentSign,
 		}
 
 		if a >= value.Len() || value[a] != want {
@@ -2476,95 +2476,102 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 // itself; a year is a sign and four digits or more, as %Y writes it, up
 // to the twelve a year can have, and after a flag its digits alone.
 func parseNumber(d byte, flag byte, value ref string, a int, r mut reading) (int, int) {
-	width := twoWidth
-	if d == 'Y' {
-		width = yearWidth
-	} else if d == 'j' {
-		width = yearDayWidth
-	} else if d == 'f' {
-		width = fractionWidth
+	width := match {
+		d == 'Y' => yearWidth,
+		d == 'j' => yearDayWidth,
+		d == 'f' => fractionWidth,
+		_ => twoWidth,
 	}
 
 	x := 0
-	if d == 'Y' && flag == noFlag {
-		negative := a < value.Len() && value[a] == '-'
-		if negative {
-			a++
-		}
+	match {
+		d == 'Y' && flag == noFlag => {
+			negative := a < value.Len() && value[a] == '-'
+			if negative {
+				a++
+			}
 
-		read, count := digitsAt(value, a, yearMostDigits)
-		if count < yearWidth {
-			return (wrongField, a)
-		}
-
-		x = read
-		if negative {
-			x = -x
-		}
-
-		a += count
-	} else if flag == noFlag && d != 'e' { // of its width, as most are: read where it lies
-		if a+width > value.Len() {
-			return (wrongField, a)
-		}
-
-		for k := 0; k < width; k++ {
-			digit := int(value[a+k]) - '0'
-			if digit < 0 || digit > 9 {
+			read, count := digitsAt(value, a, yearMostDigits)
+			if count < yearWidth {
 				return (wrongField, a)
 			}
 
-			x = x*10 + digit
-		}
-
-		a += width
-	} else {
-		from := a
-		if flag != noZerosFlag {
-			for a < value.Len() && a-from < width-1 && value[a] == ' ' {
-				a++
+			x = read
+			if negative {
+				x = -x
 			}
-		}
 
-		read, count := digitsAt(value, a, width-(a-from))
-		whole := count > 0
-		if flag != noZerosFlag {
-			whole = a-from+count == width
-		}
+			a += count
+		},
+		flag == noFlag && d != 'e' => { // of its width, as most are: read where it lies
+			if a+width > value.Len() {
+				return (wrongField, a)
+			}
 
-		if !whole {
-			return (wrongField, a)
-		}
+			for k := 0; k < width; k++ {
+				digit := int(value[a+k]) - '0'
+				if digit < 0 || digit > 9 {
+					return (wrongField, a)
+				}
 
-		x = read
-		a += count
+				x = x*10 + digit
+			}
+
+			a += width
+		},
+		_ => {
+			from := a
+			if flag != noZerosFlag {
+				for a < value.Len() && a-from < width-1 && value[a] == ' ' {
+					a++
+				}
+			}
+
+			read, count := digitsAt(value, a, width-(a-from))
+			whole := count > 0
+			if flag != noZerosFlag {
+				whole = a-from+count == width
+			}
+
+			if !whole {
+				return (wrongField, a)
+			}
+
+			x = read
+			a += count
+		},
 	}
 
-	if d == 'Y' {
-		r.year = x
-	} else if d == 'y' {
-		if x >= twoDigitYearPivot {
-			r.year = earlierCentury + x
-		} else {
-			r.year = laterCentury + x
-		}
-	} else if d == 'I' {
-		if x < 1 || x > hoursPerHalfDay {
-			return (wrongHour, a)
-		}
+	match {
+		d == 'Y' => r.year = x,
+		d == 'y' => {
+			if x >= twoDigitYearPivot {
+				r.year = earlierCentury + x
+			} else {
+				r.year = laterCentury + x
+			}
+		},
+		d == 'I' => {
+			if x < 1 || x > hoursPerHalfDay {
+				return (wrongHour, a)
+			}
 
-		r.hour = x
-		r.twelve = true
-	} else if d == 'j' {
-		if x < 1 || x > daysInLeapYear {
-			return (wrongYearDay, a)
-		}
+			r.hour = x
+			r.twelve = true
+		},
+		d == 'j' => {
+			if x < 1 || x > daysInLeapYear {
+				return (wrongYearDay, a)
+			}
 
-		r.yday = x
-	} else if d == 'f' {
-		r.nsec = x
-	} else if wrong := r.setField(d, x) {
-		return (wrong, a)
+			r.yday = x
+		},
+		d == 'f' => r.nsec = x,
+		_ => {
+			if wrong := r.setField(d, x) {
+				return (wrong, a)
+			}
+		},
 	}
 
 	return (textMatches, a)

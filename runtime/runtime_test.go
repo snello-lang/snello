@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"math/bits"
 	"math/rand/v2"
 	"os"
@@ -3899,172 +3898,6 @@ int main(void) {
 	}
 }
 
-// floatTexts writes texts for the float readers: the numbers of Go's
-// own tests, then for doubles and floats of every magnitude, the
-// subnormals among them, the text in the shortest form, with an
-// exponent and digits to spare, in hexadecimal and as a fraction; the
-// point halfway to the next one written out in full, which a reader
-// must round to the even side, with a digit added, taken away and
-// changed after it, which it must not, the digit added standing past
-// the eight hundredth too, further than the exact reading keeps
-// digits; and texts changed a byte at a time, most of them no number.
-func floatTexts() []string {
-	r := rand.New(rand.NewPCG(1, 2))
-	texts := []string{
-		"", "0", "-0", "+1", "1.5", "-2e3", "1e400", "-1e400", "1e-400", ".5", "5.", ".", "e1", "1e", "1e+", "1_000.5", "1__0", "_1", "1_", "0x1p-2", "0X1.8p1", "0x1", "0x_1p0", "0x1p", "0x.p1",
-		"inf", "+Infinity", "-INF", "infinit", "infinityx", "nan", "NaN", "+nan", "-nan", "nan(1)", " 1", "1 ", "1.5x", "0b1", "1e1_0", "1e_10", "1e99999999999999999999", "1e-99999999999999999999",
-		"0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001e100", "100000000000000000000000000000000000000000000000000000000000000000000000000000e-70",
-		"0x1.fffffffffffff7fffp1023", "0x1.fffffffffffff8p1023", "0x0.0000000000001p-1022", "0x1p-1075", "0x1.00000000000008p0", "0x1.000001p0", "0x1.0000010000000000000001p0", "0x8p-1078",
-		"4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1.7976931348623158e308", "1.7976931348623159e308", "3.4028235e38", "3.4028236e38", "1.401298464324817e-45", "7e-46",
-	}
-
-	for i := 0; i < 12000; i++ {
-		var v float64
-		switch r.IntN(4) {
-		case 0:
-			v = math.Float64frombits(r.Uint64())
-		case 1:
-			v = math.Float64frombits(r.Uint64() & (1<<52 - 1)) // a subnormal
-		case 2:
-			v = float64(math.Float32frombits(r.Uint32()))
-		default:
-			v = math.Ldexp(float64(r.Int64N(1<<53)), r.IntN(200)-100)
-		}
-
-		if v != v || math.IsInf(v, 0) {
-			continue
-		}
-
-		texts = append(texts,
-			strconv.FormatFloat(v, 'g', -1, 64), strconv.FormatFloat(v, 'e', r.IntN(40), 64), strconv.FormatFloat(v, 'x', -1, 64), strconv.FormatFloat(v, 'x', r.IntN(20), 64),
-			strconv.FormatFloat(float64(float32(v)), 'g', -1, 32))
-		if a := math.Abs(v); a > 1e-30 && a < 1e30 {
-			texts = append(texts, strconv.FormatFloat(v, 'f', r.IntN(40), 64))
-		}
-
-		for _, narrow := range []bool{false, true} {
-			above := math.Nextafter(v, math.Inf(1))
-			if narrow {
-				f := float32(v)
-				v, above = float64(f), float64(math.Nextafter32(f, float32(math.Inf(1))))
-			}
-
-			if math.IsInf(v, 0) || math.IsInf(above, 0) {
-				continue
-			}
-
-			half := new(big.Float).SetPrec(2200).SetFloat64(v)
-			half.Add(half, new(big.Float).SetPrec(2200).SetFloat64(above))
-			half.Quo(half, big.NewFloat(2))
-			digits, exp, _ := strings.Cut(half.Text('e', 800), "e")
-			digits = strings.TrimRight(digits, "0")
-			texts = append(texts, digits+"e"+exp, digits+"1e"+exp, digits+strings.Repeat("0", r.IntN(30))+"1e"+exp)
-			if i%16 == 0 {
-				texts = append(texts, digits+strings.Repeat("0", 830-len(digits))+"1e"+exp)
-			}
-			if len(digits) > 3 {
-				texts = append(texts, digits[:len(digits)-1]+"e"+exp, digits[:2+r.IntN(len(digits)-2)]+"e"+exp)
-			}
-		}
-	}
-
-	const alphabet = "0123456789.eEpPxX_+-infINFnaNtyY bo"
-	for i, n := 0, len(texts); i < n; i += 5 {
-		b := []byte(texts[i])
-		if len(b) == 0 || len(b) > 60 {
-			continue
-		}
-
-		for range 3 {
-			c := append([]byte(nil), b...)
-			switch r.IntN(3) {
-			case 0:
-				c[r.IntN(len(c))] = alphabet[r.IntN(len(alphabet))]
-			case 1:
-				j := r.IntN(len(c) + 1)
-				c = append(c[:j], append([]byte{alphabet[r.IntN(len(alphabet))]}, c[j:]...)...)
-			default:
-				j := r.IntN(len(c))
-				c = append(c[:j], c[j+1:]...)
-			}
-
-			texts = append(texts, string(c))
-		}
-	}
-
-	return texts
-}
-
-// TestParseFloat holds the runtime's float readers to Go's strconv on
-// the texts of floatTexts: the same texts are numbers, the same are
-// past the largest float, and every other reads as the same bits, as a
-// double and as a float.
-func TestParseFloat(t *testing.T) {
-	probe := `#include "snello.h"
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    static char line[1 << 16];
-    while (fgets(line, sizeof line, stdin) != NULL) {
-        size_t n = strlen(line);
-        if (n > 0 && line[n - 1] == '\n') n--;
-        sn_string s = {(const uint8_t *)line, (int64_t)n, 0};
-        double d = 0;
-        float f = 0;
-        int64_t cd = sn_strconv_parseFloat(s, &d), cf = sn_strconv_parseFloat32(s, &f);
-        uint64_t bd;
-        uint32_t bf;
-        memcpy(&bd, &d, 8);
-        memcpy(&bf, &f, 4);
-        printf("%lld %016llx %lld %08x\n", (long long)cd, (unsigned long long)(cd ? 0 : bd), (long long)cf, cf ? 0 : bf);
-    }
-    return 0;
-}
-`
-	code := func(err error) int {
-		switch {
-		case err == nil:
-			return 0
-		case err.(*strconv.NumError).Err == strconv.ErrRange:
-			return 2
-		}
-
-		return 1
-	}
-
-	texts := floatTexts()
-	got := probeLines(t, "parsefloat", probe, strings.Join(texts, "\n")+"\n")
-	if len(got) != len(texts) {
-		t.Fatalf("the probe answered %d of %d texts", len(got), len(texts))
-	}
-
-	bad := 0
-	for i, s := range texts {
-		d, errD := strconv.ParseFloat(s, 64)
-		f, errF := strconv.ParseFloat(s, 32)
-		bd, bf := math.Float64bits(d), math.Float32bits(float32(f))
-		switch { // a NaN is the one the runtime makes, and a text that does not read gives no bits
-		case errD != nil:
-			bd = 0
-		case d != d:
-			bd = 0x7ff8000000000001
-		}
-
-		switch {
-		case errF != nil:
-			bf = 0
-		case f != f:
-			bf = 0x7fc00000
-		}
-
-		if want := fmt.Sprintf("%d %016x %d %08x", code(errD), bd, code(errF), bf); got[i] != want {
-			if bad++; bad <= 10 {
-				t.Errorf("%.120q: got %s, want %s", s, got[i], want)
-			}
-		}
-	}
-}
-
 // TestNumberFormats holds what the runtime writes for the verbs of a
 // base, a character and an exponent, for the zero flag and for
 // strconv's FormatInt and FormatFloat to Go's fmt and strconv: integers
@@ -4236,11 +4069,12 @@ func zeroPadded(s string, width int) string {
 	return sign + s
 }
 
-// TestNumbersWhateverTheLocale reads and writes floats after the
-// program's locale is set to one that writes a comma for the point, as
-// a C library a program binds may set it: the runtime reads and writes
-// a point all the same, since no float goes through the C library. It
-// is skipped where the system has no such locale.
+// TestNumbersWhateverTheLocale writes floats after the program's locale
+// is set to one that writes a comma for the point, as a C library a
+// program binds may set it: the runtime writes a point all the same,
+// since no float goes through the C library. Reading a float is
+// strconv's Snello, which never asks the C library. It is skipped where
+// the system has no such locale.
 func TestNumbersWhateverTheLocale(t *testing.T) {
 	probe := `#include "snello.h"
 #include <locale.h>
@@ -4258,9 +4092,8 @@ int main(void) {
         puts("no locale");
         return 0;
     }
-    double d = 0;
-    float f = 0;
-    printf("%lld %lld %lld\n", (long long)sn_strconv_parseFloat(SN_STR("1.5", 3), &d), (long long)sn_strconv_parseFloat32(SN_STR("2.5", 3), &f), (long long)sn_strconv_parseFloat(SN_STR("1,5", 3), &d));
+    double d = 1.5;
+    float f = 2.5f;
     show(sn_f64_to_string(d));
     show(sn_f32_to_string(f));
     show(sn_f64_fixed(1.5, 2));
@@ -4278,7 +4111,7 @@ int main(void) {
 	}
 
 	want := []string{
-		"0 0 1", "1.5", "2.5", "1.50", "1.50000000000000000000", "100000000000000000000.000", "1.5", "1.50000000000000000000e+00",
+		"1.5", "2.5", "1.50", "1.50000000000000000000", "100000000000000000000.000", "1.5", "1.50000000000000000000e+00",
 		"0.100000000000000005551115123126",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

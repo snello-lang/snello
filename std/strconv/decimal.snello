@@ -1,0 +1,368 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+import "math"
+
+// decimalDigits is the most digits a decimal holds: a double has at most
+// 767 digits that are not zero, so every one of its digits fits; and
+// shiftMost is the most bits one step of a shift moves, whose arithmetic
+// a u64 holds.
+const decimalDigits int = 800
+const shiftMost int = 60
+
+// u64Digits is the most decimal digits a u64 holds: a number of more
+// is past the largest.
+const u64Digits int = 20
+
+// A cheat says how many digits multiplying by 2^k adds, delta, or one
+// fewer when the digits are below those of 5^k, cutoff: a table, which
+// saves counting them.
+struct cheat {
+	delta  int
+	cutoff string
+}
+
+// cheats holds the cheat of each k from 0 to shiftMost.
+var cheats = []cheat{
+	cheat{0, ""},
+	cheat{1, "5"},
+	cheat{1, "25"},
+	cheat{1, "125"},
+	cheat{2, "625"},
+	cheat{2, "3125"},
+	cheat{2, "15625"},
+	cheat{3, "78125"},
+	cheat{3, "390625"},
+	cheat{3, "1953125"},
+	cheat{4, "9765625"},
+	cheat{4, "48828125"},
+	cheat{4, "244140625"},
+	cheat{4, "1220703125"},
+	cheat{5, "6103515625"},
+	cheat{5, "30517578125"},
+	cheat{5, "152587890625"},
+	cheat{6, "762939453125"},
+	cheat{6, "3814697265625"},
+	cheat{6, "19073486328125"},
+	cheat{7, "95367431640625"},
+	cheat{7, "476837158203125"},
+	cheat{7, "2384185791015625"},
+	cheat{7, "11920928955078125"},
+	cheat{8, "59604644775390625"},
+	cheat{8, "298023223876953125"},
+	cheat{8, "1490116119384765625"},
+	cheat{9, "7450580596923828125"},
+	cheat{9, "37252902984619140625"},
+	cheat{9, "186264514923095703125"},
+	cheat{10, "931322574615478515625"},
+	cheat{10, "4656612873077392578125"},
+	cheat{10, "23283064365386962890625"},
+	cheat{10, "116415321826934814453125"},
+	cheat{11, "582076609134674072265625"},
+	cheat{11, "2910383045673370361328125"},
+	cheat{11, "14551915228366851806640625"},
+	cheat{12, "72759576141834259033203125"},
+	cheat{12, "363797880709171295166015625"},
+	cheat{12, "1818989403545856475830078125"},
+	cheat{13, "9094947017729282379150390625"},
+	cheat{13, "45474735088646411895751953125"},
+	cheat{13, "227373675443232059478759765625"},
+	cheat{13, "1136868377216160297393798828125"},
+	cheat{14, "5684341886080801486968994140625"},
+	cheat{14, "28421709430404007434844970703125"},
+	cheat{14, "142108547152020037174224853515625"},
+	cheat{15, "710542735760100185871124267578125"},
+	cheat{15, "3552713678800500929355621337890625"},
+	cheat{15, "17763568394002504646778106689453125"},
+	cheat{16, "88817841970012523233890533447265625"},
+	cheat{16, "444089209850062616169452667236328125"},
+	cheat{16, "2220446049250313080847263336181640625"},
+	cheat{16, "11102230246251565404236316680908203125"},
+	cheat{17, "55511151231257827021181583404541015625"},
+	cheat{17, "277555756156289135105907917022705078125"},
+	cheat{17, "1387778780781445675529539585113525390625"},
+	cheat{18, "6938893903907228377647697925567626953125"},
+	cheat{18, "34694469519536141888238489627838134765625"},
+	cheat{18, "173472347597680709441192448139190673828125"},
+	cheat{19, "867361737988403547205962240695953369140625"},
+}
+
+// A decimal is a number as decimal digits, d, as many as decimalDigits,
+// the most significant first, nd of them, with the point dp places in:
+// it multiplies and divides by powers of two a digit at a time and says
+// how a cut to fewer digits rounds. It is exact where a float's
+// arithmetic is not, and slow, so it reads the floats whose rounding
+// nineteen digits do not settle. trunc says digits that were not zero
+// lie past d; neg is the number's sign.
+struct decimal {
+	d     [decimalDigits]byte
+	nd    int
+	dp    int
+	neg   bool
+	trunc bool
+}
+
+// shift multiplies a by 2^k, or divides it when k is negative.
+func (a mut decimal) shift(k int) {
+	if a.nd == 0 {
+		return
+	}
+
+	for k > shiftMost {
+		a.leftShift(u64(shiftMost))
+		k -= shiftMost
+	}
+
+	for k < -shiftMost {
+		a.rightShift(u64(shiftMost))
+		k += shiftMost
+	}
+
+	match {
+		k > 0 => a.leftShift(u64(k)),
+		k < 0 => a.rightShift(u64(-k)),
+		_ => {},
+	}
+}
+
+// roundsUp reports whether a cut to nd digits rounds up: a tie goes to
+// the even digit, unless digits that were not zero lie past the tie.
+func (a ref decimal) roundsUp(nd int) bool {
+	if nd < 0 || nd >= a.nd {
+		return false
+	}
+
+	if a.d[nd] == '5' && nd+1 == a.nd {
+		return a.trunc || (nd > 0 && (a.d[nd-1]-'0')%2 != 0)
+	}
+
+	return a.d[nd] >= '5'
+}
+
+// rightShift divides a by 2^k, k at most shiftMost.
+func (a mut decimal) rightShift(k u64) {
+	r := 0
+	w := 0
+	n := u64(0)
+	for n>>k == 0 {
+		if r >= a.nd {
+			if n == 0 {
+				a.nd = 0
+				return
+			}
+
+			for n>>k == 0 {
+				n *= 10
+				r++
+			}
+
+			break
+		}
+
+		n = n*10 + u64(a.d[r]-'0')
+		r++
+	}
+
+	a.dp -= r - 1
+	mask := (u64(1) << k) - 1
+	for r < a.nd {
+		digit := n >> k
+		n &= mask
+		a.d[w] = byte(digit) + '0'
+		w++
+		n = n*10 + u64(a.d[r]-'0')
+		r++
+	}
+
+	for n > 0 {
+		digit := n >> k
+		n &= mask
+		match {
+			w < decimalDigits => {
+				a.d[w] = byte(digit) + '0'
+				w++
+			},
+			digit > 0 => a.trunc = true,
+			_ => {},
+		}
+
+		n *= 10
+	}
+
+	a.nd = w
+	a.trim()
+}
+
+// leftShift multiplies a by 2^k, k at most shiftMost.
+func (a mut decimal) leftShift(k u64) {
+	delta := cheats[k].delta
+	if a.below(ref cheats[k].cutoff) {
+		delta--
+	}
+
+	r := a.nd - 1
+	w := a.nd + delta
+	n := u64(0)
+	for r >= 0 {
+		n += u64(a.d[r]-'0') << k
+		quo := n / 10
+		rem := n - 10*quo
+		w--
+		match {
+			w < decimalDigits => a.d[w] = byte(rem) + '0',
+			rem != 0 => a.trunc = true,
+			_ => {},
+		}
+
+		n = quo
+		r--
+	}
+
+	for n > 0 {
+		quo := n / 10
+		rem := n - 10*quo
+		w--
+		match {
+			w < decimalDigits => a.d[w] = byte(rem) + '0',
+			rem != 0 => a.trunc = true,
+			_ => {},
+		}
+
+		n = quo
+	}
+
+	a.nd += delta
+	if a.nd > decimalDigits {
+		a.nd = decimalDigits
+	}
+
+	a.dp += delta
+	a.trim()
+}
+
+// below reports whether the digits of a are below the digits of s, a
+// digit missing from a counting as below any.
+func (a ref decimal) below(s ref string) bool {
+	for i := 0; i < s.Len(); i++ {
+		if i >= a.nd {
+			return true
+		}
+
+		if a.d[i] != s[i] {
+			return a.d[i] < s[i]
+		}
+	}
+
+	return false
+}
+
+// trim drops the zeros that end a.
+func (a mut decimal) trim() {
+	for a.nd > 0 && a.d[a.nd-1] == '0' {
+		a.nd--
+	}
+
+	if a.nd == 0 {
+		a.dp = 0
+	}
+}
+
+// read reads into d the decimal text readFloat accepted: its sign, its
+// digits, the point among them, and the exponent, which moves the
+// point.
+func (d mut decimal) read(s ref string) {
+	i := 0
+	match {
+		s[0] == plusSign => i++,
+		s[0] == minusSign => {
+			i++
+			d.neg = true
+		},
+		_ => {},
+	}
+
+	sawDot := false
+	for i < s.Len() {
+		c := s[i]
+		if c == digitSeparator {
+			i++
+			continue
+		}
+
+		if c == decimalPoint {
+			sawDot = true
+			d.dp = d.nd
+			i++
+			continue
+		}
+
+		if c < '0' || c > '9' {
+			break
+		}
+
+		match {
+			c == '0' && d.nd == 0 => d.dp--, // a leading zero
+			d.nd < decimalDigits => {
+				d.d[d.nd] = c
+				d.nd++
+			},
+			c != '0' => d.trunc = true,
+			_ => {},
+		}
+
+		i++
+	}
+
+	if !sawDot {
+		d.dp = d.nd
+	}
+
+	if i < s.Len() { // the exponent moves the point
+		i++
+		esign := 1
+		match {
+			s[i] == plusSign => i++,
+			s[i] == minusSign => {
+				i++
+				esign = -1
+			},
+			_ => {},
+		}
+
+		e := 0
+		for i < s.Len() {
+			if s[i] != digitSeparator && e < exponentMost {
+				e = e*10 + int(s[i]-'0')
+			}
+
+			i++
+		}
+
+		d.dp += e * esign
+	}
+}
+
+// roundedInteger gives d rounded to an integer, or the largest u64 for
+// one past it.
+func (d ref decimal) roundedInteger() u64 {
+	if d.dp > u64Digits {
+		return math.MaxUint64
+	}
+
+	n := u64(0)
+	i := 0
+	for i < d.dp && i < d.nd {
+		n = n*10 + u64(d.d[i]-'0')
+		i++
+	}
+
+	for i < d.dp {
+		n *= 10
+		i++
+	}
+
+	return n + (if d.roundsUp(d.dp) { u64(1) } else { 0 })
+}
