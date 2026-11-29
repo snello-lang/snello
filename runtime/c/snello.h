@@ -485,7 +485,11 @@ int32_t sn_unicode__norm_composition(int32_t a, int32_t b);
 int64_t sn_unicode__norm_mapping(int32_t r, bool compat, int64_t *at);
 int32_t sn_unicode__norm_mapped(int64_t at);
 int64_t sn_unicode__norm_quickCheck(int32_t r);
-int64_t sn_unicode__segment_next(sn_string s, int64_t at, int64_t kind);
+int64_t sn_unicode__segment_graphemeBreak(int32_t r);
+int64_t sn_unicode__segment_indicConjunctBreak(int32_t r);
+bool sn_unicode__segment_isExtendedPictographic(int32_t r);
+int64_t sn_unicode__segment_wordBreak(int32_t r);
+int64_t sn_unicode__segment_sentenceBreak(int32_t r);
 
 void sn_slice_free(sn_slice *s);
 

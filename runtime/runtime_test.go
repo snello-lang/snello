@@ -3272,9 +3272,8 @@ func hexText(rs []rune) string {
 	return strings.Join(parts, " ")
 }
 
-// The probe the case and segmentation tests share: each line of its
-// input is a mode and code points, and it answers with code points or
-// offsets.
+// The probe of the case test: each line of its input is a mode and
+// code points, and it answers with code points.
 const textProbe = `#include "snello.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -3325,16 +3324,6 @@ int main(void) {
             printf("\n");
             sn_string_drop(&u);
             sn_string_drop(&l);
-        } else { // grapheme, word or sentence: the boundaries' byte offsets
-            int kind = strcmp(mode, "grapheme") == 0 ? 0 : strcmp(mode, "word") == 0 ? 1 : 2;
-            int64_t off = 0;
-            printf("0");
-            while (off < s.len) {
-                off += sn_unicode__segment_next(s, off, kind);
-                printf(" %lld", (long long)off);
-            }
-
-            printf("\n");
         }
 
         sn_string_drop(&s);
@@ -3343,72 +3332,6 @@ int main(void) {
     return 0;
 }
 `
-
-// TestSegmentation checks the boundaries of grapheme clusters, words and
-// sentences against every line of GraphemeBreakTest.txt,
-// WordBreakTest.txt and SentenceBreakTest.txt: code points with ÷ where
-// a boundary is and × where none is.
-func TestSegmentation(t *testing.T) {
-	for _, tt := range []struct{ kind, file string }{
-		{"grapheme", "GraphemeBreakTest.txt"},
-		{"word", "WordBreakTest.txt"},
-		{"sentence", "SentenceBreakTest.txt"},
-	} {
-		t.Run(tt.kind, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join(ucd, tt.file))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			var input strings.Builder
-			var wants, texts []string
-			for _, line := range strings.Split(string(data), "\n") {
-				line, _, _ = strings.Cut(line, "#")
-				if strings.TrimSpace(line) == "" {
-					continue
-				}
-
-				var rs []rune
-				offsets := []string{}
-				size := 0
-				for f := range strings.FieldsSeq(line) {
-					switch f {
-					case "÷":
-						offsets = append(offsets, strconv.Itoa(size))
-					case "×":
-					default:
-						r := codes(t, f)[0]
-						rs = append(rs, r)
-						size += len(string(r))
-					}
-				}
-
-				wants = append(wants, strings.Join(offsets, " "))
-				texts = append(texts, line)
-				fmt.Fprintf(&input, "%s %s\n", tt.kind, hexText(rs))
-			}
-
-			got := probeLines(t, tt.kind, textProbe, input.String())
-			if len(got) != len(wants) {
-				t.Fatalf("the probe answered %d lines for %d cases", len(got), len(wants))
-			}
-
-			failures := 0
-			for i := range wants {
-				if got[i] != wants[i] {
-					failures++
-					if failures <= 10 {
-						t.Errorf("%s: got boundaries %s, want %s", strings.TrimSpace(texts[i]), got[i], wants[i])
-					}
-				}
-			}
-
-			if failures > 0 {
-				t.Fatalf("%d of %d cases fail", failures, len(wants))
-			}
-		})
-	}
-}
 
 // TestCaseMapping checks the full case mappings of strings against
 // SpecialCasing.txt and UnicodeData.txt for every assigned code point:
@@ -3508,51 +3431,6 @@ func TestCaseMapping(t *testing.T) {
 
 	if failures > 0 {
 		t.Fatalf("%d failures", failures)
-	}
-}
-
-// TestLinearTime runs sentence boundaries, whose naive form takes time
-// in the square of the input, over a long run of spaces or of closing
-// marks, where the square would take minutes, under a bound a linear
-// algorithm meets with room to spare.
-func TestLinearTime(t *testing.T) {
-	probe := `#include "snello.h"
-#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    (void)argc;
-    int64_t n = 200000;
-    uint8_t *p = sn_alloc((size_t)n * 4 + 4);
-    int64_t len = 0;
-    if (strcmp(argv[1], "spaces") == 0 || strcmp(argv[1], "closes") == 0) {
-        p[len++] = 'x';
-        p[len++] = '.';
-        for (int64_t i = 0; i < n; i++) {
-            p[len++] = argv[1][0] == 's' ? ' ' : ')';
-        }
-        sn_string s = {p, len, 0};
-        int64_t at = 0, k = 0;
-        while (at < len) {
-            at += sn_unicode__segment_next(s, at, 2);
-            k++;
-        }
-        printf("%lld\n", (long long)k);
-    }
-    sn_free(p);
-    return 0;
-}
-`
-	bin := buildProbe(t, filepath.Join(t.TempDir(), "linear"), probe)
-	for _, mode := range []string{"spaces", "closes", "marks"} {
-		start := time.Now()
-		out, err := testproc.Command(bin, mode).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", mode, err, out)
-		}
-
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("%s: 200,000 runes took %v; a linear algorithm takes milliseconds", mode, took)
-		}
 	}
 }
 

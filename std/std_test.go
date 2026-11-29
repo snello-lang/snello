@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1642,5 +1643,182 @@ func TestTitleCase(t *testing.T) {
 
 	if failures > 0 {
 		t.Fatalf("%d failures", failures)
+	}
+}
+
+// segmentProbe answers each line of its input, grapheme, word or
+// sentence and code points in hexadecimal, with the byte offsets of the
+// boundaries of that kind in the string they make, 0 first; and spaces
+// or closes with how many sentences "x." and 200,000 spaces, or closing
+// marks, make.
+const segmentProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/segment")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	sc.Buffer(1 << 20)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) == 0 {
+			continue
+		}
+
+		mode := words[0]
+		if mode == "spaces" || mode == "closes" {
+			fill := if mode == "spaces" { " " } else { ")" }
+			text := "x." + (strings.Repeat(fill, 200000) ?? "")
+			fmt.Println(segment.Count(segment.Sentence, ref text))
+			continue
+		}
+
+		var kind segment.Kind = segment.Sentence
+		if mode == "grapheme" {
+			kind = segment.Grapheme
+		} else if mode == "word" {
+			kind = segment.Word
+		}
+
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		s := string(rs)
+		var b strings.Builder
+		b.WriteString("0")
+		at := 0
+		for {
+			end := segment.Next(kind, ref s, at) ?? break
+			b.WriteString(" ")
+			b.WriteString(strconv.Itoa(end))
+			at = end
+		}
+
+		fmt.Println(b.String())
+	}
+}
+`
+
+// TestSegmentation checks the boundaries of grapheme clusters, words and
+// sentences against every line of GraphemeBreakTest.txt,
+// WordBreakTest.txt and SentenceBreakTest.txt: code points with ÷ where
+// a boundary is and × where none is.
+func TestSegmentation(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "segment", segmentProbe, false)
+	for _, tt := range []struct{ kind, file string }{
+		{"grapheme", "GraphemeBreakTest.txt"},
+		{"word", "WordBreakTest.txt"},
+		{"sentence", "SentenceBreakTest.txt"},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(ucd, tt.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var input strings.Builder
+			var wants, texts []string
+			for _, line := range strings.Split(string(data), "\n") {
+				line, _, _ = strings.Cut(line, "#")
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+
+				var rs []rune
+				offsets := []string{}
+				size := 0
+				for f := range strings.FieldsSeq(line) {
+					switch f {
+					case "÷":
+						offsets = append(offsets, strconv.Itoa(size))
+					case "×":
+					default:
+						r := codes(t, f)[0]
+						rs = append(rs, r)
+						size += len(string(r))
+					}
+				}
+
+				wants = append(wants, strings.Join(offsets, " "))
+				texts = append(texts, line)
+				fmt.Fprintf(&input, "%s %s\n", tt.kind, hexText(rs))
+			}
+
+			got := answers(t, bin, input.String())
+			if len(got) != len(wants) {
+				t.Fatalf("the probe answered %d lines for %d cases", len(got), len(wants))
+			}
+
+			failures := 0
+			for i := range wants {
+				if got[i] != wants[i] {
+					failures++
+					if failures <= 10 {
+						t.Errorf("%s: got boundaries %s, want %s", strings.TrimSpace(texts[i]), got[i], wants[i])
+					}
+				}
+			}
+
+			if failures > 0 {
+				t.Fatalf("%d of %d cases fail", failures, len(wants))
+			}
+		})
+	}
+}
+
+// TestSegmentationLinear runs sentence boundaries, whose naive form takes
+// time in the square of the input, over 200,000 spaces and over 200,000
+// closing marks, where the square would take minutes, under a bound a
+// linear algorithm meets with room to spare.
+func TestSegmentationLinear(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "segment", segmentProbe, false)
+	for _, mode := range []string{"spaces", "closes"} {
+		start := time.Now()
+		got := answers(t, bin, mode+"\n")
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: 200,000 runes took %v; a linear algorithm takes milliseconds", mode, took)
+		}
+
+		if len(got) != 1 {
+			t.Errorf("%s: the probe answered %q, want one count", mode, got)
+		}
+	}
+}
+
+// TestSegmentProperties holds unicode/segment's numbers for the break
+// properties to the runtime's: each constant, gcbX, wbX, sbX and incbX,
+// the value of SN_GCB_X, SN_WB_X, SN_SB_X and SN_INCB_X in internal.h,
+// whose enums number them in order, an underscore in a name dropped.
+func TestSegmentProperties(t *testing.T) {
+	header, err := os.ReadFile(filepath.Join("..", "runtime", "c", "internal.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src, err := os.ReadFile(filepath.Join("unicode", "segment", "segment.snello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]int{}
+	for _, block := range regexp.MustCompile(`enum \{([^}]*)\}`).FindAllStringSubmatch(string(header), -1) {
+		for i, name := range regexp.MustCompile(`SN_(GCB|WB|SB|INCB)_(\w+)`).FindAllStringSubmatch(block[1], -1) {
+			want[strings.ToLower(name[1])+strings.ReplaceAll(name[2], "_", "")] = i
+		}
+	}
+
+	consts := regexp.MustCompile(`(?m)^const ((?:gcb|wb|sb|incb)[A-Z]\w*) int = (\d+)$`).FindAllStringSubmatch(string(src), -1)
+	if len(consts) != len(want) {
+		t.Errorf("segment declares %d property constants, the runtime's header %d", len(consts), len(want))
+	}
+
+	for _, c := range consts {
+		n, _ := strconv.Atoi(c[2])
+		if v, ok := want[c[1]]; !ok || v != n {
+			t.Errorf("%s is %d in segment, %d (known %v) in the runtime's header", c[1], n, v, ok)
+		}
 	}
 }
