@@ -125,7 +125,7 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 		e.store(e.op("add i64 "+n.s+", 1", "i64"), e.gep("%sn_slice", p, 1))
 		e.jump(done)
 		e.label(slow)
-		e.rt("sn_slice_push", "void", value{"ptr", p}, value{"ptr", v}, size)
+		e.rtCold("sn_slice_push", "void", value{"ptr", p}, value{"ptr", v}, size)
 		e.jump(done)
 		e.label(done)
 		return unit
@@ -223,7 +223,7 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 		capacity := e.load("i64", e.gep("%sn_slice", p, 2))
 		e.branch(e.op("icmp sgt i64 "+need.s+", "+capacity.s, "i1").s, short, room) // a sub-slice's cap is below every length, so the runtime refuses it
 		e.label(short)
-		e.rt("sn_slice_reserve", "void", value{"ptr", p}, need, size, value{"ptr", e.constBytes("Extend")})
+		e.rtCold("sn_slice_reserve", "void", value{"ptr", p}, need, size, value{"ptr", e.constBytes("Extend")})
 		e.jump(room)
 		e.label(room)
 		et := e.irType(elem, x.Pos())

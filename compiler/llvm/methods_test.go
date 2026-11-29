@@ -53,6 +53,40 @@ func main() { rs := "añ".Runes(); print(len(rs)) }`), "sn_main")
 	}
 }
 
+// TestSliceGrowthCold holds the runtime calls by which Push and Extend
+// grow a slice to noinline cold, and no other call of the program.
+func TestSliceGrowthCold(t *testing.T) {
+	body := irFunction(t, emitSource(t, `package main
+func main() {
+	xs := []int{}
+	ys := []int{1}
+	xs.Push(len(ys))
+	xs.Extend(ref ys)
+	print(len(xs))
+}`), "sn_main")
+	cold := map[string]bool{"@sn_slice_push(": false, "@sn_slice_reserve(": false}
+	for _, line := range strings.Split(body, "\n") {
+		marked := strings.Contains(line, coldCallAttrs)
+		growth := false
+		for name := range cold {
+			if strings.Contains(line, name) {
+				growth = true
+				cold[name] = marked
+			}
+		}
+
+		if marked && !growth {
+			t.Errorf("a call other than a slice's growth is cold: %s", line)
+		}
+	}
+
+	for name, marked := range cold {
+		if !marked {
+			t.Errorf("the call of %s is not cold:\n%s", name, body)
+		}
+	}
+}
+
 // TestSlicePieces runs Copy at every length of a piece and past it,
 // CopyWithin over an overlap, Extend into room it has and Copy into a
 // view, in both builds.

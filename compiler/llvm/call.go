@@ -566,6 +566,20 @@ func isByteSlice(t types.Type) bool {
 // passed and returned through a slot, a small scalar is extended by
 // the caller. ret is the IR type of the result, or void.
 func (e *Emitter) rt(name, ret string, args ...value) value {
+	return e.rtCall(name, ret, "", args)
+}
+
+// rtCold is rt for a call on a path a program seldom takes, a slice's
+// growth or its refusal: never written into its caller, so that the
+// caller keeps the small frame of its usual path, whatever the
+// optimizer would inline of the runtime's.
+func (e *Emitter) rtCold(name, ret string, args ...value) value {
+	return e.rtCall(name, ret, coldCallAttrs, args)
+}
+
+// rtCall writes rt's call with attrs, the call site's attributes, after
+// its arguments.
+func (e *Emitter) rtCall(name, ret, attrs string, args []value) value {
 	sret := ""
 	if ret == "%sn_string" || ret == "%sn_slice" {
 		sret = e.slot(ret)
@@ -607,6 +621,8 @@ func (e *Emitter) rt(name, ret string, args ...value) value {
 	}
 
 	call.WriteByte(')')
+	call.WriteString(attrs)
+
 	if !declared {
 		decl.WriteByte(')')
 		e.declare(name, decl.String())

@@ -70,6 +70,10 @@ const (
 	sharedLinkage = "linkonce_odr hidden "
 	libraryFile   = "snello library"
 
+	// coldCallAttrs mark a call on a path a program seldom takes: never
+	// inlined there, and the path laid out apart from the usual one.
+	coldCallAttrs = " noinline cold"
+
 	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
 	// a byte copy and the store of a constant table are written with, and
 	// memmoveName and memmoveDecl the one whose ranges may overlap, which
