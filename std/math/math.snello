@@ -100,13 +100,39 @@ const twoTo58 f64 = 288230376151711744
 // larger one and fits the int the library's call takes.
 const ldexpBound int = 4096
 
-// The error function: the bounds of its ranges, the split of the tail's
-// two rational functions at 1/erfTailSplit, erx its value at 1 less the
-// part a rational function adds, erfx and erfx8 its slope at zero less
-// one and eight times that, below erfUnderflow the form that keeps a
-// tiny argument from underflowing, erfTailShift the part of the tail's
-// exponent taken out so that the rest is exact, and below erfcQuarter
-// the complement's form that subtracts from 1 rather than 0.5.
+// The error function and its complement, each computed on four ranges
+// of |x| by a rational function fitted to that range. The ranges, the
+// constants below and each function's coefficients, held in the
+// function that evaluates them, are those of FreeBSD's msun (s_erf.c),
+// whose comments derive each bound and error:
+//
+//   - Below erfSmallBound, 0.84375, erf(x) is x + x*P(x^2)/Q(x^2),
+//     within 2^-57.90 of (erf(x)-x)/x (erfSmall). The bound lies past
+//     erf's fixed point, near 0.6174, where erf(x) = x, and keeps the
+//     error under one unit in the last place. Below 2^-28 the x^2 terms
+//     no longer reach the last bit and erf(x) is x + erfx*x, erfx being
+//     2/sqrt(pi) - 1, the function's slope at zero less one. Below
+//     erfUnderflow, 2^-1015, erfx*x would be subnormal and lose bits,
+//     so the sum is taken eight times larger, with erfx8 = 8*erfx, and
+//     scaled back by an eighth, which is exact.
+//   - From 0.84375 to erfMidBound, 1.25, erf(x) is erx + P(s)/Q(s) with
+//     s = x - 1, within 2^-59.06 (erfMid). erx is 0.84506291151 rounded
+//     to 24 significant bits: close to erf over the range, so that the
+//     rational function, under 0.078 there, is a small correction, and
+//     short enough that 1 - erx is exact for the complement.
+//   - From 1.25 to erfcZeroBound, 28, erfc(x) is exp(-x^2 - 0.5625 +
+//     R(1/x^2)/S(1/x^2))/x, the form of the function's asymptotic
+//     series, with one pair of polynomials up to 1/erfTailSplit, about
+//     2.857, within 2^-62.57, and another past it, within 2^-61.52
+//     (erfTail). erfTailShift, 0.5625, is the constant part of the
+//     exponent, taken out so that R/S fits what is left.
+//   - From erfOneBound, 6, erf(x) is 1 to the last bit, and erfc(-x) 2;
+//     from 28, erfc(x) is below the smallest float and is 0.
+//
+// erfcQuarter, 0.25, is where the complement below 0.84375 changes
+// form: under it 1 - erf(x) loses nothing, and above it the sum is
+// taken from 0.5, 0.5 + ((0.5 - x) - x*R), which keeps the digits a
+// subtraction from 1 would lose.
 const erfSmallBound f64 = 0.84375
 const erfMidBound f64 = 1.25
 const erfOneBound f64 = 6
@@ -119,10 +145,22 @@ const erfUnderflow f64 = 2.848094538889218e-306
 const erfTailShift f64 = 0.5625
 const erfcQuarter f64 = 0.25
 
-// The gamma function: Stirling's formula from stirlingBound up, split
-// before its power overflows past maxStirling and +Inf past
-// stirlingOverflow; the square root of two pi; Euler's constant for an
-// argument near zero; and below gammaNearZero the form for one.
+// The gamma function, after Cephes' gamma.c, whose accuracy tables give
+// a relative error of at most 9.4e-16 on [-33, 33] and 2.3e-15 beyond:
+//
+//   - From stirlingBound, 33, up, Stirling's formula: x^(x-0.5) e^-x
+//     sqrt(2 pi) times a series in 1/x (gammaStirling), sqrtTwoPi
+//     being sqrt(2 pi). Past maxStirling, 143.01608, x^(x-0.5) alone
+//     overflows though the result does not yet, so the power is taken
+//     as two halves, x^(x/2-0.25), divided by e^x between them. Past
+//     stirlingOverflow, 200, the result is +Inf; it is from 171.62 on.
+//   - Below -33, the reflection formula, Gamma(x) Gamma(-x) =
+//     -pi / (x sin(pi x)), with Stirling's formula for Gamma(-x).
+//   - Between, the recurrence Gamma(x+1) = x Gamma(x) brings x into
+//     [2, 3), where a rational function of degree 6 over 7 holds.
+//     Within gammaNearZero, 1e-9, of zero the recurrence would divide
+//     by a tiny x; there Gamma(x) is 1/(x (1 + euler x)), the series'
+//     first terms, euler being Euler's constant.
 const stirlingBound f64 = 33
 const maxStirling f64 = 143.01608
 const stirlingOverflow f64 = 200
@@ -130,10 +168,28 @@ const sqrtTwoPi f64 = 2.506628274631000502417
 const euler f64 = 0.57721566490153286060651209008240243104215933593992
 const gammaNearZero f64 = 1e-09
 
-// The logarithm of the gamma function: its minimum's place ymin and the
-// tc, tf and tt that fix the approximation around it, the half-width of
-// that range, the argument below which the logarithm of 1/|x| is the
-// value, and the ranges' bounds.
+// The logarithm of the gamma function, after FreeBSD's msun
+// (e_lgamma_r.c), whose comments derive each range and error:
+//
+//   - The function has its minimum at lgammaMinimum, 1.4616..., and
+//     around it, from 0.27 below to 0.27 above, lgammaHalfWidth either
+//     way, it is lgammaTf + y^2 P(y) with y = x - lgammaTc, P of degree
+//     14, so that the approximation keeps the function's turn there.
+//     lgammaTc is the minimum's place as a float and lgammaTf the
+//     minimum's value; lgammaTt is the part of that value below
+//     lgammaTf's last bit, added back so that the sum is exact.
+//   - Below 2 and outside that range, a series in the distance to 1 or
+//     2 (lgammaBelowTwo); below lgammaLowBound, 0.9, lgamma(x) is taken
+//     as lgamma(1 + x) - log(x), so that the same approximations serve.
+//   - From 2 to lgammaSeriesBound, 8, the recurrence brings x into
+//     [2, 3), where lgamma(2 + s) is s/2 + s P(s)/Q(s), within
+//     2^-61.71 (lgammaBelowEight).
+//   - From 8 to 2^58, (x - 0.5)(log x - 1) plus a series in 1/x, within
+//     2^-58.74; past 2^58 the series no longer reaches the last bit and
+//     x (log x - 1) is the value.
+//   - Below lgammaTiny, 2^-70, lgamma(x) is -log(x) to the last bit. A
+//     negative x is read through the reflection formula, and one of at
+//     least 2^52 in size is a whole number, a pole.
 const lgammaMinimum f64 = 1.461632144968362245
 const lgammaTc f64 = 1.46163214496836224576e+00
 const lgammaTf f64 = -1.21486290535849611461e-01
@@ -475,6 +531,8 @@ func Atanh(x f64) f64 {
 // and otherwise the argument brought into [2, 3) by the recurrence and
 // a rational function there.
 func Gamma(x f64) f64 {
+	// Gamma(2 + y) for y in [0, 1) is P(y)/Q(y), P in gp of degree 6 and
+	// Q in gq of degree 7.
 	gp := [7]f64{
 		1.60119522476751861407e-04, 1.19135147006586384913e-03, 1.04213797561761569935e-02,
 		4.76367800457137231464e-02, 2.07448227648435975150e-01, 4.94214826801497100753e-01,
@@ -636,6 +694,8 @@ func Lgamma(x f64) (f64, int) {
 	} else if x < lgammaSeriesBound {
 		r = lgammaBelowEight(x)
 	} else if x < twoTo58 {
+		// (x - 0.5)(log x - 1) + w(1/x), w a constant and odd powers of 1/x,
+		// lw[0] being (log(2 pi) - 1)/2, within 2^-58.74.
 		lw := [7]f64{
 			4.18938533204672725052e-01, 8.33333333333329678849e-02, -2.77777777728775536470e-03,
 			7.93650558643019558500e-04, -5.95187557450339963135e-04, 8.36339918996282139126e-04,
@@ -939,6 +999,8 @@ func Max(x, y f64) f64 {
 // gammaStirling is Stirling's formula for the gamma function of x above
 // 33, in two factors whose product is the value, so that a quotient of
 // them is taken before either overflows; above 200 the first is +Inf.
+// gs is the series 1 + 1/(12x) + 1/(288x^2) - ... that corrects the
+// formula, fitted for 33 to 172 and evaluated in w = 1/x.
 func gammaStirling(x f64) (f64, f64) {
 	gs := [5]f64{
 		7.87311395793093628397e-04, -2.29549961613378126380e-04, -2.68132617805781232825e-03,
@@ -960,9 +1022,23 @@ func gammaStirling(x f64) (f64, f64) {
 }
 
 // lgammaBelowTwo is the logarithm of the gamma function for a positive
-// x below 2 that is not 1: three approximations, around the function's
-// minimum near 1.46, and on either side of it, each over the distance
-// to its own point, with -log(x) added for an x of 0.9 or less.
+// x below 2 that is not 1, by one of three approximations, each over
+// the distance y to its own point, with -log(x) added for an x of 0.9
+// or less, which is lgamma(1 + x) - log(x):
+//
+//   - From 0.27 above the minimum up to 2, and its shift by one below
+//     0.9, la with y = 2 - x: lgamma(2 - y) as the series whose
+//     coefficients are near (zeta(k) - 1)/k, la[0] being Euler's
+//     constant less 0.5 and la[1] (zeta(2) - 1)/2, evaluated in its even
+//     and odd terms apart, with the 0.5 y taken out exactly.
+//   - Within 0.27 of the minimum, lt with y = x - lgammaTc: lgammaTf +
+//     y^2 P(y), P of degree 14, evaluated as three polynomials in y^3,
+//     lt[0], lt[3], ... and lt[1], lt[4], ... and lt[2], lt[5], ..., so
+//     that each is short.
+//   - Below 0.27 under the minimum, lu over lv with y = x - 1, or x
+//     itself shifted by one: lgamma(1 + y) as -y/2 + y P(y)/Q(y), P and
+//     Q of degree 5, lu[0] being 0.5 less Euler's constant, the series'
+//     first term with the 0.5 taken out.
 func lgammaBelowTwo(x f64) f64 {
 	la := [12]f64{
 		7.72156649015328655494e-02, 3.22467033424113591611e-01, 6.73523010531292681824e-02,
@@ -1036,8 +1112,11 @@ func lgammaBelowTwo(x f64) f64 {
 }
 
 // lgammaBelowEight is the logarithm of the gamma function for x from 2
-// to 8: a rational function of the fraction of x, and the recurrence
-// down from x to 2 plus that fraction, as the logarithm of a product.
+// to 8: lgamma(2 + y) for the fraction y of x is y/2 + y P(y)/Q(y), P
+// in ls and Q in lr of degree 6, within 2^-61.71, the 0.5 y taken out
+// of the series s(1 - Euler) + ... since Euler's constant is near 0.5;
+// and the recurrence down from x to 2 + y adds the logarithm of the
+// product (y + 2)(y + 3)... of the steps, one logarithm for them all.
 func lgammaBelowEight(x f64) f64 {
 	lr := [7]f64{
 		1.0, 1.39200533467621045958e+00, 7.21935547567138069525e-01, 1.71933865632803078993e-01,
@@ -1102,8 +1181,10 @@ func sinPi(x f64) f64 {
 	return -x
 }
 
-// erfSmall is erf(x) - x divided by x for |x| < 0.84375, a rational
-// function of x squared.
+// erfSmall is erf(x) - x divided by x for |x| < 0.84375: the rational
+// function P(z)/Q(z) of z = x^2, P of degree 4 and Q of degree 5 with
+// its constant term 1, written as the zero qq[0] so that each index is
+// its power. It is within 2^-57.90 of the true value.
 func erfSmall(x f64) f64 {
 	pp := [5]f64{
 		1.28379167095512558561e-01, -3.25042107247001499370e-01, -2.84817495755985104766e-02,
@@ -1119,8 +1200,10 @@ func erfSmall(x f64) f64 {
 	return r / s
 }
 
-// erfMid is the error function less erx for 0.84375 <= x < 1.25, a
-// rational function of x - 1.
+// erfMid is the error function less erx for 0.84375 <= x < 1.25: the
+// rational function P(s)/Q(s) of s = x - 1, each of degree 6, Q's
+// constant term the 1 qa[0] stands for. It is within 2^-59.06 of
+// erf(x) - erx, and under 0.078 on the range.
 func erfMid(x f64) f64 {
 	pa := [7]f64{
 		-2.36211856075265944077e-03, 4.14856118683748331666e-01, -3.72207876035701323847e-01,
@@ -1137,10 +1220,14 @@ func erfMid(x f64) f64 {
 	return p / q
 }
 
-// erfTail is the part the error function and its complement share for
-// 0.84375 <= x < 6 and up to 28: exp(-x*x) times a rational function
-// of 1/x^2, the exponent split so that the square of x rounded to 21
-// significant bits is exact.
+// erfTail is erfc(x) for 1.25 <= x < 28, from which erf(x) is 1 less
+// it: exp(-x^2 - 0.5625 + R(t)/S(t))/x with t = 1/x^2, R of degree 7
+// and S of degree 8 up to 1/0.35 (ra, sa), R of degree 6 and S of
+// degree 7 past it (rb, sb), each S with its constant term 1 written as
+// the zero at index 0; within 2^-62.57 and 2^-61.52. The exponent is
+// split, -x^2 = -z^2 + (z-x)*(z+x), with z the x of 21 significant
+// bits highWordMask keeps, so that z^2 is exact and the rounding of
+// x^2 is not lost in the exponential.
 func erfTail(x f64) f64 {
 	ra := [8]f64{
 		-9.86494403484714822705e-03, -6.93858572707181764372e-01, -1.05586262253232909814e+01,
