@@ -40,8 +40,14 @@ const (
 	stripDebug = "-Wl,--strip-debug"
 
 	// deadStrip asks macOS's final link of a release build to leave out
-	// every function and datum nothing reaches.
-	deadStrip = "-Wl,-dead_strip"
+	// every function and datum nothing reaches, gcSections Linux's, and
+	// unreferenced Windows', which keeps them once a symbol table is
+	// asked for: under ThinLTO, a function another module imported and
+	// inlined stays defined in its own, called or not, which full LTO's
+	// internalizing had dropped.
+	deadStrip    = "-Wl,-dead_strip"
+	gcSections   = "-Wl,--gc-sections"
+	unreferenced = "-Wl,/opt:ref"
 
 	// leafFramePointer frees the frame pointer in a function that calls
 	// none, which a debug build's bound C keeps instead: gdb finds where a
@@ -352,7 +358,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	default:
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(dir, keptObjects), "-Wl,-plugin-opt=-function-sections=0", "-Wl,-plugin-opt=-data-sections=0")
+		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(dir, keptObjects), "-Wl,-plugin-opt=-function-sections", "-Wl,-plugin-opt=-data-sections") // a section for each function and datum, which the final link drops when nothing reaches it
 		cmd = append(append(cmd, ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
 	}
 
@@ -404,9 +410,15 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	case debug:
 	case t.OS == platform.Linux:
 		cmd = append(cmd, stripDebug)
+		if whole {
+			cmd = append(cmd, gcSections)
+		}
 	case t.OS == platform.Windows:
+		if whole {
+			cmd = append(cmd, unreferenced)
+		}
 	case whole:
-		cmd = append(cmd, deadStrip) // ThinLTO's objects keep every function of their module, called or not
+		cmd = append(cmd, deadStrip)
 	}
 
 	linkMap := ""

@@ -80,6 +80,11 @@ const (
 	lldMark       = "LLD"
 )
 
+// sections has each compile of ThinLTO's run apart put every function
+// and datum in a section of its own, as the linkers' own compiles do,
+// so that the final link leaves out what nothing reaches.
+var sections = []string{"-ffunction-sections", "-fdata-sections"}
+
 // linkers holds this process's answers of askLinker, by clang and
 // target.
 var linkers sync.Map
@@ -200,7 +205,7 @@ func thinBackends(cc string, t platform.Target, dir string, args, objs []string,
 		return nil, output, err
 	}
 
-	flags := append(append(append([]string{}, Release...), TargetFlags(cc, t)...), lineTableFlags(t)...)
+	flags := append(append(append(append([]string{}, Release...), TargetFlags(cc, t)...), lineTableFlags(t)...), sections...) // a section for each function and datum, which the final link drops when nothing reaches it
 	natives := make([]string, len(objs))
 	outs := make([][]byte, len(objs))
 	errs := make([]error, len(objs))
