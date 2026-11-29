@@ -72,7 +72,8 @@ func (e *Emitter) table(name string, from *types.Named, to *types.Trait, pos tok
 		})
 	}
 
-	put(&e.consts, "@", name, "_tab = ", e.helperLinkage(), "constant [", strconv.Itoa(len(entries)), " x ptr] [", strings.Join(entries, ", "), "]\n")
+	link := e.helperLinkage()
+	put(&e.consts, "@", name, "_tab = ", link, "constant [", strconv.Itoa(len(entries)), " x ptr] [", strings.Join(entries, ", "), "]", e.group(name+"_tab", link, true), "\n")
 }
 
 // adapter writes the table entry for one method: it takes the data

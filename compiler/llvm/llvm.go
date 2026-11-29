@@ -170,6 +170,7 @@ type Emitter struct {
 	part                   modulePart                      // which of the program's code the module holds
 	linkage                string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
 	exports                map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
+	groups                 []string                        // the definitions given a COMDAT group of their own name, which the module declares
 	done                   map[string]bool                 // the instances asked for, by name
 	work                   []instance                      // the instances still to write
 	registers              []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
@@ -494,6 +495,11 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 
 	out.Write(e.types.Bytes())
 	out.WriteString("\n")
+	sort.Strings(e.groups)
+	for _, name := range e.groups {
+		put(&out, "$", name, " = comdat any\n")
+	}
+
 	out.Write(e.consts.Bytes())
 	out.Write(traced.Bytes())
 	names := make([]string, 0, len(e.decls))
@@ -589,8 +595,33 @@ func (e *Emitter) helperLinkage() string {
 	return sharedLinkage
 }
 
-// quoteNames quotes each name of the module, a global's after @ or a
-// type's after %, that holds a byte past ASCII, a Snello name of another
+// group returns what puts the definition name, of linkage link, in a
+// COMDAT group of its own name when link is sharedLinkage, so that a
+// link keeps one of the copies the two modules of a split program may
+// each write: Windows' linker refuses a second definition outside a
+// group as a duplicate, and Linux's leaves the other copy out. macOS's
+// objects have no groups, and a shared definition there is weak alone.
+// data says whether name is a variable's or a constant's, whose group
+// is written after its value.
+func (e *Emitter) group(name, link string, data bool) string {
+	if link != sharedLinkage {
+		return ""
+	}
+
+	if system := e.cfg.OS; system == darwin || system == "" && runtime.GOOS == darwin {
+		return ""
+	}
+
+	e.groups = append(e.groups, name)
+	if data {
+		return ", comdat"
+	}
+
+	return " comdat"
+}
+
+// quoteNames quotes each name of the module, a global's after @, a
+// type's after % or a COMDAT group's after $, that holds a byte past ASCII, a Snello name of another
 // script's letters: the IR's plain names hold letters, digits and
 // plainNameChars alone, and LLVM's own printer quotes any other name as
 // it writes it. A string and a comment are left as they are. A module
@@ -625,7 +656,7 @@ func quoteNames(module []byte) []byte {
 
 			out = append(out, module[i:j]...)
 			i = j - 1
-		case c == '@' || c == '%':
+		case c == '@' || c == '%' || c == '$':
 			j, wide := i+1, false
 			for j < len(module) && nameByte(module[j]) {
 				wide = wide || module[j] >= utf8.RuneSelf
@@ -1154,7 +1185,7 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 		e.exports[name] = "declare hidden " + result + " @" + name + "(" + strings.Join(paramTypes(list), ", ") + ")"
 	}
 
-	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", e.ownAttrs(), funcAttrs, e.section, " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", e.ownAttrs(), funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.funcs, outer)
 	e.funcs.WriteString("}\n\n")
 	e.within, e.nclosure = outerWithin, outerClosures

@@ -738,7 +738,8 @@ func (e *Emitter) helper(name, result string, params []string, f func()) {
 	e.subprogram(name, "", token.NoPos, "")
 	e.fn.artificial = true // the backend's own code, all at line zero in a debug build
 	f()
-	put(&e.helpers, "define ", e.helperLinkage(), result, " @", name, "(") // straight into the helpers' text, piece by piece
+	link := e.helperLinkage()
+	put(&e.helpers, "define ", link, result, " @", name, "(") // straight into the helpers' text, piece by piece
 	for i, p := range params {
 		if i > 0 {
 			e.helpers.WriteString(", ")
@@ -747,7 +748,7 @@ func (e *Emitter) helper(name, result string, params []string, f func()) {
 		e.helpers.WriteString(p)
 	}
 
-	put(&e.helpers, ")", funcAttrs, e.section, " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	put(&e.helpers, ")", funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.helpers, outer)
 	e.helpers.WriteString("}\n\n")
 }

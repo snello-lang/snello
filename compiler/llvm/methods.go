@@ -1027,7 +1027,8 @@ func (e *Emitter) mapType(t *types.Map, pos token.Pos) string {
 		vdrop = "@" + e.elemDropper(lower.ElemDrop(t.Value()), t.Value(), pos)
 	}
 
-	put(&e.consts, "@", name, " = ", e.helperLinkage(), "constant %sn_map_type { i64 ", e.sizeOf(t.Key()).s, ", i64 ", e.sizeOf(t.Value()).s, ", ptr @", hash, ", ptr @", eq, ", ptr ", kdrop, ", ptr ", vdrop, " }\n")
+	link := e.helperLinkage()
+	put(&e.consts, "@", name, " = ", link, "constant %sn_map_type { i64 ", e.sizeOf(t.Key()).s, ", i64 ", e.sizeOf(t.Value()).s, ", ptr @", hash, ", ptr @", eq, ", ptr ", kdrop, ", ptr ", vdrop, " }", e.group(name, link, true), "\n")
 	return "@" + name
 }
 

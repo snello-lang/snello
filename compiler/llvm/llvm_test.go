@@ -354,6 +354,61 @@ func TestEmitSplitStable(t *testing.T) {
 	}
 }
 
+// TestSplitGroups links the two modules of a program split for Windows
+// with LLVM's linker: every definition both write, a drop, a map's
+// hash and its table, a trait's table, is in a COMDAT group of its own
+// name, of which the link keeps one, where Windows' linker refuses a
+// second definition outside a group as a duplicate. The modules are
+// compiled unoptimized, so that every definition reaches the link; the
+// runtime's functions, which the link is not given, are left
+// unresolved. A
+// module for macOS writes no group, which its objects cannot hold.
+func TestSplitGroups(t *testing.T) {
+	const src = "package main\nimport \"fmt\"\ntrait Named {\n\tfunc (s ref Self) Name() string\n}\nstruct Cell impl Named {\n\tname string\n}\nfunc (c ref Cell) Name() string { return c.name.Clone() }\nfunc main() {\n\tm := map[int]string{1: \"one\"}\n\tvar n Named = Cell{name: \"cell\"}\n\tfmt.Println(m[1], n.Name(), fmt.Sprint(len(m)))\n}\n"
+	for _, system := range []string{platform.Darwin, platform.Windows} {
+		program, library, err := emitSplit(t, "groups", src, Config{OS: system, Arch: platform.ARM64})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		grouped := bytes.Contains(program, []byte(" comdat")) && bytes.Contains(library, []byte(" comdat"))
+		if grouped != (system == platform.Windows) {
+			t.Fatalf("%s: COMDAT groups in both modules %v, want them on Windows alone", system, grouped)
+		}
+	}
+
+	linker, err := exec.LookPath("lld-link")
+	if err != nil {
+		t.Skip("no lld-link")
+	}
+
+	program, library, err := emitSplit(t, "groups", src, Config{OS: platform.Windows, Arch: platform.ARM64})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	triple := platform.Target{OS: platform.Windows, Arch: platform.ARM64}.Triple()
+	var objects []string
+	for name, module := range map[string][]byte{"program": program, "library": library} {
+		ir, object := filepath.Join(dir, name+".ll"), filepath.Join(dir, name+".obj")
+		if err := os.WriteFile(ir, module, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if out, err := exec.Command(Compiler(), "--target="+triple, "-Wno-override-module", "-O0", "-c", "-x", "ir", ir, "-o", object).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+
+		objects = append(objects, object)
+	}
+
+	out, err := exec.Command(linker, append([]string{"/dll", "/noentry", "/nodefaultlib", "/force:unresolved", "/out:" + filepath.Join(dir, "groups.dll")}, objects...)...).CombinedOutput()
+	if err != nil || bytes.Contains(out, []byte("duplicate symbol")) {
+		t.Errorf("the two modules do not link as one: %v\n%s", err, out)
+	}
+}
+
 // No name the library's module may define for the program's to call, a
 // function with a body, a method of a type that is not generic or a
 // variable of a standard package, is a name the runtime's C defines:
