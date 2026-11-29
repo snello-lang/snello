@@ -271,6 +271,14 @@ func TestModfRemainderFMA() {
 	whole, frac = math.Modf(math.NaN())
 	expect.True(math.IsNaN(whole))
 	expect.True(math.IsNaN(frac))
+	whole, frac = math.Modf(-2)
+	expect.Equal(ref whole, ref -2.0)
+	expect.True(frac == 0 && math.Signbit(frac)) // a whole number's fraction is a zero of its sign
+	whole, frac = math.Modf(-0.0)
+	expect.True(whole == 0 && math.Signbit(whole) && math.Signbit(frac))
+	whole, frac = math.Modf(math.Inf(1))
+	expect.True(math.IsInf(whole, 1))
+	expect.True(math.IsNaN(frac) && !math.Signbit(frac)) // the NaN the C library gives
 	expect.Equal(ref math.Remainder(7, 4), ref -1.0) // 7 is nearer to 8 than to 4
 	expect.Equal(ref math.Remainder(5, 2), ref 1.0)  // a tie goes to the even multiple, 4
 	expect.Equal(ref math.Remainder(-7, 4), ref 1.0)
@@ -389,6 +397,18 @@ func TestNextafterPow10Dim() {
 	expect.Equal(ref math.Pow10(22), ref 1e22)
 	expect.Equal(ref math.Pow10(308), ref 1e308)
 	expect.Equal(ref math.Pow10(-5), ref 1e-5)
+	exact := 1.0
+	for n := 0; n <= 22; n++ { // every power a float holds exactly
+		expect.Equal(ref math.Pow10(n), ref exact)
+		exact *= 10
+	}
+
+	for _, n := range ref []int{-100, -200, -308} { // a quotient of two powers: within one unit in the last place
+		power := math.Pow10(n)
+		near := expect.IsOk(strconv.ParseFloat(ref ("1e" + strconv.Itoa(n))))
+		expect.True(power == near || math.Nextafter(power, 0) == near || math.Nextafter(power, 1) == near)
+	}
+
 	expect.Equal(ref math.Pow10(-323), ref 1e-323)
 	expect.Equal(ref math.Pow10(-324), ref 0.0)
 	expect.True(math.IsInf(math.Pow10(309), 1))
@@ -419,30 +439,3 @@ func BenchmarkFloat64bits() {
 	x := 1.5
 	for testing.Loop() { x = math.Float64frombits(math.Float64bits(x) + 1) }
 }
-
-// TestPow10 holds Pow10 exact from 1 to 10^22, where a float holds the
-// power, within one unit in the last place of the nearest float below
-// 1, and zero and +Inf past the range.
-func TestPow10() {
-	exact := 1.0
-	for n := 0; n <= 22; n++ {
-		expect.Equal(ref math.Pow10(n), ref exact)
-		exact *= 10
-	}
-
-	expect.Equal(ref math.Pow10(-1), ref 0.1)
-	expect.Equal(ref math.Pow10(-22), ref 1e-22)
-	expect.Equal(ref math.Pow10(100), ref 1e100)
-	expect.Equal(ref math.Pow10(308), ref 1e308)
-	for _, n := range ref []int{-100, -200, -308} { // a quotient of two powers: within one unit in the last place
-		want := math.Pow10(n)
-		near := expect.IsOk(strconv.ParseFloat(ref ("1e" + strconv.Itoa(n))))
-		expect.True(want == near || math.Nextafter(want, 0) == near || math.Nextafter(want, 1) == near)
-	}
-	expect.Equal(ref math.Pow10(-323), ref 1e-323) // the smallest power a float holds, a subnormal
-	expect.Equal(ref math.Pow10(-324), ref 0.0)
-	expect.True(math.IsInf(math.Pow10(309), 1))
-	expect.True(math.IsInf(math.Pow10(9223372036854775807), 1))
-	expect.Equal(ref math.Pow10(-9223372036854775808), ref 0.0)
-}
-

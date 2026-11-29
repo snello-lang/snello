@@ -103,8 +103,10 @@ const ldexpBound int = 4096
 // The error function: the bounds of its ranges, the split of the tail's
 // two rational functions at 1/erfTailSplit, erx its value at 1 less the
 // part a rational function adds, erfx and erfx8 its slope at zero less
-// one and eight times that, and below erfUnderflow the form that keeps
-// a tiny argument from underflowing.
+// one and eight times that, below erfUnderflow the form that keeps a
+// tiny argument from underflowing, erfTailShift the part of the tail's
+// exponent taken out so that the rest is exact, and below erfcQuarter
+// the complement's form that subtracts from 1 rather than 0.5.
 const erfSmallBound f64 = 0.84375
 const erfMidBound f64 = 1.25
 const erfOneBound f64 = 6
@@ -114,6 +116,8 @@ const erx f64 = 8.45062911510467529297e-01
 const erfx f64 = 1.28379167095512586316e-01
 const erfx8 f64 = 1.02703333676410069053e+00
 const erfUnderflow f64 = 2.848094538889218e-306
+const erfTailShift f64 = 0.5625
+const erfcQuarter f64 = 0.25
 
 // The gamma function: Stirling's formula from stirlingBound up, split
 // before its power overflows past maxStirling and +Inf past
@@ -359,6 +363,10 @@ func Ldexp(frac f64, exp int) f64 {
 // part is itself and its fraction NaN, as the difference of two
 // infinities is; NaN gives NaN twice.
 func Modf(x f64) (f64, f64) {
+	if x > MaxFloat64 || x < -MaxFloat64 {
+		return (x, NaN())
+	}
+
 	whole := Trunc(x)
 	return (whole, Copysign(x-whole, x))
 }
@@ -727,7 +735,7 @@ func Erfc(x f64) f64 {
 		t := a
 		if a >= twoToMinus56 {
 			y := erfSmall(a)
-			if a < 0.25 {
+			if a < erfcQuarter {
 				t = a + a*y
 			} else {
 				t = 0.5 + (a*y + (a - 0.5))
@@ -1166,7 +1174,7 @@ func erfTail(x f64) f64 {
 	}
 
 	z := Float64frombits(Float64bits(x) & highWordMask)
-	return Exp(-z*z-0.5625) * Exp((z-x)*(z+x)+r/q) / x
+	return Exp(-z*z-erfTailShift) * Exp((z-x)*(z+x)+r/q) / x
 }
 
 // frexp breaks a finite x that is not zero into a fraction in [0.5, 1),
