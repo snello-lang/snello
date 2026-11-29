@@ -38,7 +38,10 @@ func sliced(xs []int, s string, at int) int { return count(xs, s[at:]) }
 
 func moved(v string) (string, string) { return (v.Clone(), v) }
 
-func main() {}
+func main() {
+	a, b := moved("v")
+	print(sliced([]int{1}, "ab", 1), a, b)
+}
 `)
 	if body := cFunction(t, out, "static SN_UNUSED sn_int sn__sliced(sn_slice_int xs, sn_string s, sn_int at)"); strings.Count(body, "sn_slice_int sn_t") != 1 {
 		t.Errorf("xs is saved again before s[at:], which moves nothing:\n%s", body)

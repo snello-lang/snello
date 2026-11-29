@@ -46,6 +46,7 @@ const (
 // owned string and drop it; and what a backend reports for a program
 // without fmt, which the checker loads into every program.
 const (
+	fmtPackage      = "fmt"
 	quoteStringFunc = "quoteString"
 	quoteRuneFunc   = "quoteRune"
 	QuotedOwned     = "sn_quoted_owned"
@@ -200,6 +201,13 @@ var lowered = map[string]bool{
 // it keeps for the running task and the package's where and parts read
 // back, and then writes the call as any other.
 var located = map[string]string{"testing.Log": "line", "testing.Logf": "line", "testing.Skip": "line"}
+
+// unformatted pairs each function whose format the compiler reads with
+// the function of its package it hands the formatted line to.
+var unformatted = map[string]string{
+	"testing.Logf": "Log",
+	"expect.Failf": "Fail",
+}
 
 // Located returns how the place of a call of fn is handed to it: call,
 // line, or "" for a function that is not told.
@@ -748,6 +756,15 @@ func WideOp(key string) (op string, ok bool) {
 	return "", false
 }
 
+// Unformatted reads the key of a function the compiler formats for, as
+// it formats fmt's, and returns the name of the function of the same
+// package it calls with the formatted line: testing.Log for
+// testing.Logf, expect.Fail for expect.Failf.
+func Unformatted(key string) (string, bool) {
+	plain, ok := unformatted[key]
+	return plain, ok
+}
+
 // FloatBits reads the key of a function of math that copies the bits of
 // a float into the unsigned integer of its width or back, which both
 // backends write in place of the call, as a move or as nothing: the
@@ -786,24 +803,13 @@ func FormatState(t types.Type) types.Type {
 // among the libraries of the program, which the checker loads fmt into,
 // or empty strings for a program without fmt, which prints nothing.
 func QuoteFuncs(info *types.Info, libraries []Library) (quoteString, quoteRune string) {
-	for _, lib := range libraries {
-		if lib.Path != "fmt" {
-			continue
-		}
+	str, r := quoteFuncObjects(info, libraries)
+	if str != nil {
+		quoteString = ObjName(str)
+	}
 
-		for _, d := range lib.Syntax.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Recv != nil {
-				continue
-			}
-
-			switch fd.Name.Name {
-			case quoteStringFunc:
-				quoteString = ObjName(info.Defs[fd.Name])
-			case quoteRuneFunc:
-				quoteRune = ObjName(info.Defs[fd.Name])
-			}
-		}
+	if r != nil {
+		quoteRune = ObjName(r)
 	}
 
 	return quoteString, quoteRune

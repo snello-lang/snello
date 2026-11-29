@@ -169,11 +169,15 @@ func EmitFiles(files []*token.File, fs []*ast.File, info *types.Info, libraries 
 		}
 	}
 
+	reached := lower.Reached(info, libraries, fs) // the functions the program can call, the rest left unwritten
 	for _, u := range units {
 		e.file = u.File
 		for _, d := range u.Syntax.Decls {
-			if d, ok := d.(*ast.FuncDecl); ok && e.generics[info.Defs[d.Name].(*types.Func)] == nil {
-				e.funcDecl(d)
+			if d, ok := d.(*ast.FuncDecl); ok {
+				fn := info.Defs[d.Name].(*types.Func)
+				if e.generics[fn] == nil && (reached == nil || reached[fn]) {
+					e.funcDecl(d)
+				}
 			}
 		}
 	}

@@ -85,11 +85,7 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 	case "testing.Logf", "expect.Failf": // the format read at compile time as fmt's are, the line handed to the unformatted function with the place of this call
 		fn := e.info.Uses[x.Fun.(*ast.SelectorExpr).Sel].(*types.Func)
 		e.locate(x, fn)
-		plain := "Log"
-		if key == "expect.Failf" {
-			plain = "Fail"
-		}
-
+		plain, _ := lower.Unformatted(key)
 		line := e.sprintf(x.Args[0], x.Args[1:])
 		target := fn.Pkg().Scope().Lookup(plain).(*types.Func)
 		e.inst("call void @" + lower.ObjName(target) + "(" + line.typed() + ")") // a ref string is the three words themselves
