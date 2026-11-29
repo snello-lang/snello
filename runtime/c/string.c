@@ -279,51 +279,6 @@ static sn_string whole(sn_string s, int kind) {
 sn_string sn_to_upper(sn_string s) { return whole(s, SN_UC_UPPER); }
 sn_string sn_to_lower(sn_string s) { return whole(s, SN_UC_LOWER); }
 
-// starts reports whether r is where a word's title case begins: a
-// cased rune, or a letter, number, symbol or private-use rune, so that
-// a quote before a word is passed over and a digit that starts one,
-// as in "3rd", is its start.
-static bool starts(int32_t r) {
-    if (sn_uc_cased(r)) {
-        return true;
-    }
-
-    int c = sn_rune_category(r);
-    char m = sn_category_name(c)[0];
-    return m == 'L' || m == 'N' || m == 'S' || c == SN_GC_Co;
-}
-
-// sn_strings_toTitle title-cases s as Unicode's toTitlecase does, its
-// start adjusted as starts says: in each word, by the word boundaries
-// of annex 29, the first rune that starts it to its full title case
-// mapping and every other rune to lower case, so "straße ﬁx" is "Straße
-// Fix", "'tis" is "'Tis" and "3RD" is "3rd".
-sn_string sn_strings_toTitle(sn_string s) {
-    sn_check_string(s);
-    int64_t n;
-    int32_t *rs = decoded(s, &n);
-    uint8_t *kinds = sn_alloc((size_t)(n > 0 ? n : 1));
-    int64_t k = 0;
-    for (int64_t at = 0; at < s.len;) {
-        int64_t end = at + sn_unicode__segment_next(s, at, 1);
-        bool first = true;
-        for (int64_t i = at; i < end; k++) {
-            int32_t r;
-            i += sn_utf8_decode(s.ptr + i, end - i, &r);
-            bool title = first && starts(r);
-            first = first && !title;
-            kinds[k] = title ? SN_UC_TITLE : SN_UC_LOWER;
-        }
-
-        at = end;
-    }
-
-    sn_string out = cased(s, SN_UC_LOWER, rs, n, kinds);
-    sn_free(kinds);
-    sn_free(rs);
-    return out;
-}
-
 // sn_string_from_rune and sn_string_from_runes build the string of one
 // rune or of a []rune, U+FFFD for a value that is not a code point: the
 // conversions string(r) and string(rs).
@@ -348,13 +303,17 @@ sn_string sn_string_from_runes(sn_slice rs) {
     return SN_OWNED(p, size);
 }
 
-// sn_strings_foldCount and sn_strings_foldRune read the full case
-// folding of a rune, statuses C and F of CaseFolding.txt, for the
-// strings package's EqualIgnoreCase: how many runes, and the entry that
-// holds them, and one of them.
-int64_t sn_strings_foldCount(int32_t r, int64_t *entry) { return sn_uc_special_entry(SN_UC_FOLD, r, entry); }
+// The strings package's reading of Unicode's case data, one lookup of
+// the tables each: how many runes the full mapping of a kind gives a
+// rune and the entry that holds them, one of those runes, and whether a
+// rune is cased or case-ignorable.
+int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry) { return sn_uc_special_entry((int)kind, r, entry); }
 
-int32_t sn_strings_foldRune(int64_t entry, int64_t i) { return sn_uc_special_rune(SN_UC_FOLD, entry, i); }
+int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i) { return sn_uc_special_rune((int)kind, entry, i); }
+
+bool sn_strings_isCased(int32_t r) { return sn_uc_cased(r); }
+
+bool sn_strings_isCaseIgnorable(int32_t r) { return sn_uc_case_ignorable(r); }
 
 // ascii_space is the white space below 0x80, by byte.
 static const uint8_t ascii_space[256] = { ['\t'] = 1, ['\n'] = 1, ['\v'] = 1, ['\f'] = 1, ['\r'] = 1, [' '] = 1 };

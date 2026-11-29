@@ -1529,3 +1529,118 @@ func TestEqualIgnoreCase(t *testing.T) {
 		t.Fatalf("%d failures", failures)
 	}
 }
+
+// titleProbe answers each line of its input, title and code points in
+// hexadecimal, with strings.ToTitle of the string they make, as code
+// points.
+const titleProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		var b strings.Builder
+		for i, r := range strings.ToTitle(ref string(rs)) {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+
+			b.WriteString(fmt.Sprintf("%04X", r))
+		}
+
+		fmt.Println(b.String())
+	}
+}
+`
+
+// TestTitleCase checks ToTitle of every code point UnicodeData.txt lists,
+// but a surrogate, alone: a word of one rune, so its title case
+// mapping, the one of SpecialCasing.txt that holds in every language,
+// else the simple one, the title field, or the upper case one when that
+// is empty; and for a rune that starts no word, its lower case, which
+// is itself or its title case for every one of them the file lists.
+func TestTitleCase(t *testing.T) {
+	read := func(file string) [][]string {
+		data, err := os.ReadFile(filepath.Join(ucd, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var lines [][]string
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			f := strings.Split(line, ";")
+			if len(f) < 3 {
+				continue
+			}
+
+			for i := range f {
+				f[i] = strings.TrimSpace(f[i])
+			}
+
+			lines = append(lines, f)
+		}
+
+		return lines
+	}
+
+	special := map[rune][]rune{}
+	for _, f := range read("SpecialCasing.txt") {
+		if len(f) >= 5 && f[4] == "" {
+			special[codes(t, f[0])[0]] = codes(t, f[2])
+		}
+	}
+
+	var runes []rune
+	var wants []string
+	var input strings.Builder
+	for _, f := range read("UnicodeData.txt") {
+		if len(f) < 15 || f[2] == "Cs" || strings.HasSuffix(f[1], "First>") || strings.HasSuffix(f[1], "Last>") {
+			continue
+		}
+
+		r := codes(t, f[0])[0]
+		want := []rune{r}
+		if f[14] != "" {
+			want = codes(t, f[14])
+		} else if f[12] != "" {
+			want = codes(t, f[12]) // a title mapping left empty is the upper case one
+		}
+
+		if m, ok := special[r]; ok {
+			want = m
+		}
+
+		runes = append(runes, r)
+		wants = append(wants, hexText(want))
+		fmt.Fprintf(&input, "title %04X\n", r)
+	}
+
+	got := answers(t, buildProgram(t, t.TempDir(), "title", titleProbe, false), input.String())
+	if len(got) != len(runes) {
+		t.Fatalf("the probe answered %d lines for %d runes", len(got), len(runes))
+	}
+
+	failures := 0
+	for i, r := range runes {
+		if got[i] != wants[i] {
+			failures++
+			if failures <= 10 {
+				t.Errorf("ToTitle of %04X: got %s, want %s", r, got[i], wants[i])
+			}
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
+}

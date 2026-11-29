@@ -3318,16 +3318,13 @@ int main(void) {
 
         sn_string s = encode(rs, n);
         if (strcmp(mode, "case") == 0) {
-            sn_string u = sn_to_upper(s), l = sn_to_lower(s), t = sn_strings_toTitle(s);
+            sn_string u = sn_to_upper(s), l = sn_to_lower(s);
             print(u);
             printf(";");
             print(l);
-            printf(";");
-            print(t);
             printf("\n");
             sn_string_drop(&u);
             sn_string_drop(&l);
-            sn_string_drop(&t);
         } else { // grapheme, word or sentence: the boundaries' byte offsets
             int kind = strcmp(mode, "grapheme") == 0 ? 0 : strcmp(mode, "word") == 0 ? 1 : 2;
             int64_t off = 0;
@@ -3416,8 +3413,8 @@ func TestSegmentation(t *testing.T) {
 // TestCaseMapping checks the full case mappings of strings against
 // SpecialCasing.txt and UnicodeData.txt for every assigned code point:
 // a mapping of SpecialCasing.txt that holds in every language, else the
-// simple mapping, upper, lower and title; and the final sigma in
-// context.
+// simple mapping, upper and lower; and the final sigma in context.
+// std/std_test.go's TestTitleCase checks title case, which is Snello.
 func TestCaseMapping(t *testing.T) {
 	facts := readUCD(t)
 	special := [3]map[rune][]rune{{}, {}, {}}
@@ -3485,9 +3482,9 @@ func TestCaseMapping(t *testing.T) {
 
 	for i, r := range runes {
 		f := facts[r]
-		simple := [3]rune{f.upper, f.lower, f.title}
+		simple := [2]rune{f.upper, f.lower}
 		parts := strings.Split(got[i], ";")
-		for k, name := range []string{"upper", "lower", "title"} {
+		for k, name := range []string{"upper", "lower"} {
 			want := []rune{simple[k]}
 			if m, ok := special[k][r]; ok {
 				want = m
