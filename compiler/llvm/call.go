@@ -265,6 +265,7 @@ func (e *Emitter) call(x *ast.CallExpr) value {
 		return e.funcCall(x, sel.Sel, e.info.Uses[sel.Sel].(*types.Func)) // a library function, instantiated when generic
 	}
 
+	defer e.forget(e.operandsFirst(sel.X, x.Args...)) // a receiver an argument changes, cs[0].Set(grow(mut cs)), is reached after it
 	fn, ok := e.info.Uses[sel.Sel].(*types.Func)
 	if !ok {
 		if sig, ok := lower.ValueType(e.typeOf(x.Fun)).(*types.Signature); ok && e.info.Uses[sel.Sel] != nil {

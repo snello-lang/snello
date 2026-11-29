@@ -218,13 +218,13 @@ b4:
   -> b1
 `},
 		{"func f() { print(id(mk()[0:1])) }", `b0:
-  t0 = make()
+  t0 = call()
   t1 = make()
-  t2 = call()
-  t3 = borrow ref t2
+  t2 = make()
+  t3 = borrow ref t0
   t4 = call(t3)
   t5 = call(t4)
-  drop t2
+  drop t0
   leave()
   ->
 `},

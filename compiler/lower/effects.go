@@ -168,6 +168,37 @@ func PlaceRoot(info *types.Info, x ast.Expr) types.Object {
 	}
 }
 
+// changedPlace returns the variable a change to the place x lands in,
+// mut x or x lent mut: the variable at its root, or nil when x is
+// reached through a borrow, whose target is not known here. A change
+// through r after r := mut xs lands in xs, which r does not name.
+func changedPlace(info *types.Info, x ast.Expr) types.Object {
+	if u, ok := x.(*ast.UnaryExpr); ok && (u.Op == token.MUT || u.Op == token.REF) {
+		x = u.X
+	}
+
+	for {
+		if _, borrow := info.Types[x].(*types.Ref); borrow {
+			return nil
+		}
+
+		switch y := x.(type) {
+		case *ast.Ident:
+			return info.Uses[y]
+		case *ast.ParenExpr:
+			x = y.X
+		case *ast.SelectorExpr:
+			x = y.X
+		case *ast.IndexExpr:
+			x = y.X
+		case *ast.UnaryExpr:
+			x = y.X
+		default:
+			return nil
+		}
+	}
+}
+
 // Mentions reports whether x may read the variable v: it names v, calls
 // a function value, which may read anything its closure captured, or is
 // an expression whose parts it does not look into, which may.
@@ -247,7 +278,8 @@ func OldReadFirst(info *types.Info, lhs, rhs ast.Expr, tok token.Kind) bool {
 // evaluating x may change: the operand of mut, the receiver a method
 // takes mut, a mut borrow passed on to a call, a channel received from
 // or handed to a call, which may receive from it; and with nil when x
-// changes what it cannot name, by calling a function value, handing
+// changes a place reached through a borrow (changedPlace) or what it
+// cannot name otherwise, by calling a function value, handing
 // one to a call, which may call it, or evaluating a match, an if, a ?
 // or a ??, whose arms it does not look into. f returns false to stop the walk,
 // and changedRoots reports whether it ran to the end.
@@ -280,7 +312,12 @@ func changedRoots(info *types.Info, x ast.Expr, f func(types.Object) bool) bool 
 	case *ast.CompositeLit:
 		return !AnyElement(x, func(y ast.Expr) bool { return !changedRoots(info, y, f) })
 	case *ast.UnaryExpr:
-		if x.Op == token.MUT || x.Op == token.ARROW {
+		switch x.Op {
+		case token.MUT:
+			if !f(changedPlace(info, x.X)) {
+				return false
+			}
+		case token.ARROW:
 			if !f(PlaceRoot(info, x.X)) {
 				return false
 			}
@@ -293,7 +330,7 @@ func changedRoots(info *types.Info, x ast.Expr, f func(types.Object) bool) bool 
 		}
 
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-			if takesMut(info, sel) && !f(PlaceRoot(info, sel.X)) {
+			if takesMut(info, sel) && !f(changedPlace(info, sel.X)) {
 				return false
 			}
 
@@ -303,7 +340,11 @@ func changedRoots(info *types.Info, x ast.Expr, f func(types.Object) bool) bool 
 		}
 
 		for _, a := range x.Args {
-			if (isChannel(info, a) || isMutBorrow(info, a)) && !f(PlaceRoot(info, a)) { // a handle or a mut borrow passed on: the callee may change what it reaches
+			if isChannel(info, a) && !f(PlaceRoot(info, a)) { // a handle passed on: the callee may change what it reaches
+				return false
+			}
+
+			if isMutBorrow(info, a) && !f(changedPlace(info, a)) { // a mut borrow passed on: the callee may change what it points to
 				return false
 			}
 

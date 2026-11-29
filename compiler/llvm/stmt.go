@@ -283,8 +283,11 @@ func (e *Emitter) appendString(p string, v value, rhs ast.Expr, pos token.Pos) {
 // while the assignment is written: m[tick()] = tick() puts the first
 // tick's value under the key, and ys[i] = f() writes ys at i as it was
 // before f changed it; with several places, every operand is saved
-// before any store. A map's entry is made by the store, after the
-// values. It returns what it saved, for forget.
+// before any store. An operand that may change its own place, as
+// grow(mut xs) changes xs[0][grow(mut xs)], is evaluated before the
+// place is reached by operandsFirst, as the store reaches it. A map's
+// entry is made by the store, after the values. It returns what it
+// saved, for forget.
 func (e *Emitter) orderAssignment(lhs, rhs []ast.Expr) []ast.Expr {
 	var opsSmall [8]ast.Expr
 	ops := opsSmall[:0]
@@ -299,19 +302,91 @@ func (e *Emitter) orderAssignment(lhs, rhs []ast.Expr) []ast.Expr {
 			continue
 		}
 
-		if e.fn.pre == nil {
-			e.fn.pre = make(map[ast.Expr]string)
-		}
-
-		e.fn.pre[op] = e.spill(e.expr(op))
-		saved = append(saved, op)
+		saved = append(saved, e.save(op))
 	}
 
 	return saved
 }
 
-// forget drops what orderAssignment saved, once the assignment is
-// written.
+// operandsFirst evaluates the operands of the place x, the index and
+// key of each element on the way, then those of after, the bounds a
+// slice expression takes of x or the arguments of a method called on
+// it, before any part of x is reached, when one of them may change what
+// x reaches: each up to the last that may is saved, in the order
+// written, as saveAhead saves it, and x is reached after. A bound or an
+// argument that grows the slice x is in, as grow(mut xs) grows xs in
+// xs[0][grow(mut xs)], so leaves no address of the old elements behind;
+// the checker's form of x reaches it after its operands too. A place
+// reached from a value made here is reached as the value is made, and
+// nothing reaches into a temporary. It returns what it saved, for
+// forget.
+func (e *Emitter) operandsFirst(x ast.Expr, after ...ast.Expr) []ast.Expr {
+	if _, variable := lower.PlaceRoot(e.info, x).(*types.Var); !variable {
+		return nil
+	}
+
+	var opsSmall [8]ast.Expr
+	ops := opsSmall[:0]
+	lower.PlaceOperands(x, func(op ast.Expr) { ops = append(ops, op) })
+	for _, op := range after {
+		if op != nil {
+			ops = append(ops, op)
+		}
+	}
+
+	last := -1
+	for k, op := range ops {
+		if lower.MayChange(e.info, op, x) {
+			last = k
+		}
+	}
+
+	var saved []ast.Expr
+	for _, op := range ops[:last+1] {
+		saved = e.saveAhead(op, saved)
+	}
+
+	return saved
+}
+
+// saveAhead saves the operand op ahead of the place it is evaluated
+// before, appending what it saved to saved: a value, its own; a borrow
+// written out, ref p or mut p, only the operands of the place p, which
+// is reached at its turn, after what changes it; any other place, the
+// operands of the place, then its value, which an operation that reads
+// it takes and one that lends it leaves, reaching the place at its turn
+// with its operands saved. A constant, or an operand saved already, is
+// left as it is.
+func (e *Emitter) saveAhead(op ast.Expr, saved []ast.Expr) []ast.Expr {
+	if _, done := e.fn.pre[op]; done || lower.IsConstant(e.info, op) {
+		return saved
+	}
+
+	if u, ok := op.(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) {
+		lower.PlaceOperands(u.X, func(in ast.Expr) { saved = e.saveAhead(in, saved) })
+		return saved
+	}
+
+	if e.isPlace(op) {
+		lower.PlaceOperands(op, func(in ast.Expr) { saved = e.saveAhead(in, saved) })
+	}
+
+	return append(saved, e.save(op))
+}
+
+// save evaluates the operand op into a slot that expr reads back, and
+// returns op.
+func (e *Emitter) save(op ast.Expr) ast.Expr {
+	if e.fn.pre == nil {
+		e.fn.pre = make(map[ast.Expr]string)
+	}
+
+	e.fn.pre[op] = e.spill(e.expr(op))
+	return op
+}
+
+// forget drops what orderAssignment or operandsFirst saved, once the
+// assignment or the place is written.
 func (e *Emitter) forget(saved []ast.Expr) {
 	for _, x := range saved {
 		delete(e.fn.pre, x)

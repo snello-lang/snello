@@ -22,8 +22,10 @@ import (
 // checked, or on a map, and returns the element's address; write says
 // whether the element is about to be assigned, and then its collection
 // is a place being changed too, m[k][i] = v making the entry m[k] when
-// k is new.
+// k is new. x is reached after its operands when one of them may change
+// what it reaches (operandsFirst).
 func (e *Emitter) index(x *ast.IndexExpr, write bool) string {
+	defer e.forget(e.operandsFirst(x))
 	scrutinee := e.scrutinee
 	if write {
 		scrutinee = e.changed
@@ -90,8 +92,11 @@ func (e *Emitter) checkIndex(i, n value) value {
 // sliceExpr writes x[lo:hi], a view of part of a slice or string. The
 // length and the base are read after both bounds, since a bound may
 // call a function that changes x through a mut borrow: the check and the
-// view are of the value as it is when the bounds are known.
+// view are of the value as it is when the bounds are known. x itself is
+// reached after the bounds and its own operands when one of them may
+// change what it reaches (operandsFirst).
 func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
+	defer e.forget(e.operandsFirst(x.X, x.Low, x.High))
 	p, t := e.scrutinee(x.X)
 	lo := value{"i64", "0"}
 	if x.Low != nil {

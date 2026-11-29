@@ -111,8 +111,9 @@ func main() {
 
 // TestMayChange checks which values may change what *r reads, through
 // a mut borrow a value passed on holds, a struct, an option or a
-// receiver, and which change nothing it reads: each function reads *r
-// and then makes its value.
+// receiver, or a mut borrow held in a variable, whose target is not
+// known, and which change nothing it reads: each function reads a
+// place and then makes its value.
 func TestMayChange(t *testing.T) {
 	f, info := checkSource(t, `package main
 struct Lent { p mut int }
@@ -130,6 +131,10 @@ func option(r mut int) { k := *r; v := bumpSome(Some(r)); print(k, v) }
 func borrowOfHolder(r mut int, l mut Lent) { k := *r; v := bumpThrough(l); print(k, v) }
 func copied(r mut int) { k := *r; v := twice(*r); print(k, v) }
 func plain(r mut int, q Plain) { k := *r; v := q.Get(); print(k, v) }
+func grow(xs mut []int) int { xs.Push(1); return 1 }
+func heldBorrow(r mut []int, xs []int) { k := xs[0]; v := grow(r); print(k, v) }
+func sameOwned(xs []int) { k := xs[0]; v := grow(mut xs); print(k, v) }
+func otherOwned(xs []int, ys []int) { k := xs[0]; v := grow(mut ys); print(k, v) }
 func main() {}`)
 	tests := []struct {
 		fn   string
@@ -142,6 +147,9 @@ func main() {}`)
 		{"borrowOfHolder", true}, // a mut borrow of a struct holding one
 		{"copied", false},        // a copy of what r points to
 		{"plain", false},         // a ref method on a value holding no borrow
+		{"heldBorrow", true},     // a mut borrow in a variable, which may borrow xs
+		{"sameOwned", true},      // xs itself lent mut
+		{"otherOwned", false},    // another variable lent mut
 	}
 	for _, tt := range tests {
 		var body []ast.Stmt

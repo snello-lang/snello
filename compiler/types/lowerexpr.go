@@ -82,24 +82,25 @@ func (l *lowering) valueOf(e ast.Expr, want Type) Operand {
 	return l.made(e, nil, false)
 }
 
-// view lowers the slice expression x: its bounds, then a borrow of what
-// it slices made at pos. A view lent mut, mut xs[1:], borrows mut, so
+// view lowers the slice expression x, left to right: what it slices,
+// the indexes and keys on the way, then its bounds, then a borrow of
+// what it slices made at pos, which is reached after all of them. A view lent mut, mut xs[1:], borrows mut, so
 // that what it lends for changing is lent so where the view is made,
 // and its header, which mut points at, is a slot of the function, as
 // the backend stores it: any variable may keep the view while it is
 // not written again, and nothing past the function's end.
 func (l *lowering) view(x *ast.SliceExpr, mut bool, pos token.Pos) Operand {
+	p, ok := l.placeOrPart(x.X) // xs[i:j] is a borrow of xs, lent for the statement unless a call takes it
+	if !ok {
+		p = l.value(x.X, nil) // a slice of a value made here borrows the temporary that holds it
+	}
+
 	if x.Low != nil {
 		l.value(x.Low, Typ[Int])
 	}
 
 	if x.High != nil {
 		l.value(x.High, Typ[Int])
-	}
-
-	p, ok := l.placeOrPart(x.X) // xs[i:j] is a borrow of xs, lent for the statement unless a call takes it
-	if !ok {
-		p = l.value(x.X, nil) // a slice of a value made here borrows the temporary that holds it
 	}
 
 	v := l.temp(l.ref(l.typeOf(x.X), mut), !mut, x.X)
