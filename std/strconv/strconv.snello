@@ -803,17 +803,9 @@ func hexValue(c byte) int {
 	return -1
 }
 
-// formatBits writes u in a base from 2 to 36, after a minus sign when
-// neg says so. The runtime provides it.
-func formatBits(u u64, base int, neg bool) string
-
 // formatFixed writes f with prec digits after the point, prec not
 // negative. The runtime provides it.
 func formatFixed(f f64, prec int) string
-
-// appendBits writes u in the base given after a minus sign when neg
-// says so, after the bytes of b. The runtime provides it.
-func appendBits(b mut []byte, u u64, base int, neg bool)
 
 // appendFloat writes f in its shortest form, as an f32 when single says
 // so, after the bytes of b. The runtime provides it.

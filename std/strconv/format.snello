@@ -1,0 +1,159 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+import "math/bits"
+
+// smallDigits are the digits of every base up to thirty-six, the
+// letters small; pairs are 00 to 99, two digits a number, by which base
+// ten writes two digits a step; decimalBase is ten, and twoDigits,
+// fourDigits and eightDigits are the powers of ten that split off as
+// many digits, all in the arithmetic of a u64; and mostDigits is the
+// most a u64 takes in any base, sixty-four binary digits and a sign.
+const smallDigits = "0123456789abcdefghijklmnopqrstuvwxyz"
+const pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+const decimalBase u64 = 10
+const twoDigits u64 = 100
+const fourDigits u64 = 10000
+const eightDigits u64 = 100000000
+const mostDigits int = 65
+
+// formatBits returns u in base, from 2 to 36, in small letters, after a
+// minus sign when neg says so: its digits written into a slice of
+// their own, which the string takes whole.
+func formatBits(u u64, base int, neg bool) string {
+	b := make([]byte, 0, mostDigits)
+	appendBits(mut b, u, base, neg)
+	return string(take(mut b))
+}
+
+// appendBits writes u in base, from 2 to 36, after the bytes of b, after
+// a minus sign when neg says so: base ten by appendDecimal and any other
+// by appendInBase, each into a buffer on the stack copied after b once,
+// so that nothing is allocated but the room b may need.
+func appendBits(b mut []byte, u u64, base int, neg bool) {
+	if u64(base) == decimalBase {
+		appendDecimal(mut b, u, neg)
+	} else {
+		appendInBase(mut b, u, u64(base), neg)
+	}
+}
+
+// appendInBase writes u in base, from 2 to 36 and not ten, after the
+// bytes of b, after a minus sign when neg says so: the digits last first
+// into a buffer on the stack, a power of two by shifts and any other base
+// by dividing, and copied after b once.
+func appendInBase(b mut []byte, u u64, base u64, neg bool) {
+	var buf [mostDigits]byte
+	i := mostDigits
+	match {
+		base&(base-1) == 0 => {
+			shift := u64(bits.TrailingZeros64(base))
+			mask := base - 1
+			for u >= base {
+				i--
+				buf[i] = smallDigits[int(u&mask)]
+				u >>= shift
+			}
+		},
+		_ => {
+			for u >= base {
+				i--
+				buf[i] = smallDigits[int(u%base)]
+				u /= base
+			}
+		},
+	}
+
+	i--
+	buf[i] = smallDigits[int(u)]
+	if neg {
+		i--
+		buf[i] = minusSign
+	}
+
+	b.Extend(ref buf[i:])
+}
+
+// appendDecimal writes u in base ten after the bytes of b, after a minus
+// sign when neg says so. A number below a hundred, most of what a
+// program writes, is pushed after b as it is, one or two digits. Any
+// other is written into a buffer on the stack last digit first and
+// copied after b once: eight digits for each division of u by a hundred
+// million, which the arithmetic of a u32 then splits, so that a long
+// number divides a u64 once for every eight digits; then the rest,
+// below a hundred million, four digits a step and the two or one left.
+// A pair's place in pairs is a remainder of a division by a hundred,
+// below 200, so reading pairs needs no check, and each pair is read and
+// written first byte first, so that the two are one load and one store.
+func appendDecimal(b mut []byte, u u64, neg bool) {
+	if u < twoDigits {
+		if neg {
+			b.Push(minusSign)
+		}
+
+		if u >= decimalBase {
+			b.Push(pairs[int(u)*2])
+		}
+
+		b.Push(pairs[int(u)*2+1])
+		return
+	}
+
+	var buf [mostDigits]byte
+	i := mostDigits
+	for u >= eightDigits {
+		chunk := u32(u % eightDigits)
+		u /= eightDigits
+		i -= 8
+		writeQuad(mut buf, i+4, chunk%u32(fourDigits))
+		writeQuad(mut buf, i, chunk/u32(fourDigits))
+	}
+
+	for u >= fourDigits {
+		i -= 4
+		writeQuad(mut buf, i, u32(u%fourDigits))
+		u /= fourDigits
+	}
+
+	if u >= twoDigits {
+		low := int(u%twoDigits) * 2
+		u /= twoDigits
+		i -= 2
+		buf[i] = pairs[low]
+		buf[i+1] = pairs[low+1]
+	}
+
+	match {
+		u >= decimalBase => {
+			at := int(u) * 2
+			i -= 2
+			buf[i] = pairs[at]
+			buf[i+1] = pairs[at+1]
+		},
+		_ => {
+			i--
+			buf[i] = smallDigits[int(u)]
+		},
+	}
+
+	if neg {
+		i--
+		buf[i] = minusSign
+	}
+
+	b.Extend(ref buf[i:])
+}
+
+// writeQuad writes q, below ten thousand, as four digits into buf from
+// at, its leading zeros among them: two pairs from pairs.
+func writeQuad(buf mut [mostDigits]byte, at int, q u32) {
+	high := int(q/u32(twoDigits)) * 2
+	low := int(q%u32(twoDigits)) * 2
+	buf[at] = pairs[high]
+	buf[at+1] = pairs[high+1]
+	buf[at+2] = pairs[low]
+	buf[at+3] = pairs[low+1]
+}

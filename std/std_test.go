@@ -572,6 +572,36 @@ func main() {
 }
 `
 
+// intProbe answers each line of its input, an integer in hexadecimal and
+// a base, with the number in that base as FormatUint writes it, as
+// FormatInt writes its negation, and as AppendInt and AppendUint write
+// both after a prefix, for TestFormatInt.
+const intProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		u := strconv.ParseUint(words[0], 16) ?? 0
+		base := strconv.Atoi(words[1]) ?? 10
+		b := []byte("p")
+		strconv.AppendUint(mut b, u, base)
+		strconv.AppendInt(mut b, 0-int(u), base)
+		var out strings.Builder
+		out.WriteString(strconv.FormatUint(u, base) ?? "")
+		out.WriteString(" ")
+		out.WriteString(strconv.FormatInt(0-int(u), base) ?? "")
+		out.WriteString(" ")
+		out.WriteString(string(b))
+		fmt.Println(out.String())
+	}
+}
+`
+
 // floatProbe answers each line of its input with what ParseFloat and
 // ParseFloat32 make of it: 0 and the bits in hexadecimal, or 1 for a
 // text that is no number and 2 for one past the largest float, and no
@@ -2004,4 +2034,43 @@ func floatTexts() []string {
 	}
 
 	return texts
+}
+
+// TestFormatInt holds strconv's writing of integers to Go's strconv in
+// every base from 2 to 36, through intProbe: the largest u64, the
+// smallest int, every power of the base and one below it, and numbers of
+// every length, positive and negated, written alone and after a prefix.
+func TestFormatInt(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	var lines, want []string
+	for base := 2; base <= 36; base++ {
+		us := []uint64{0, 1, 9, 10, 99, 100, 1<<63 - 1, 1 << 63, 1<<64 - 1}
+		for p := uint64(1); p < 1<<63/uint64(base); p *= uint64(base) {
+			us = append(us, p, p-1, p*uint64(base)-1)
+		}
+
+		for range 40 {
+			us = append(us, r.Uint64()>>r.IntN(64))
+		}
+
+		for _, u := range us {
+			lines = append(lines, strconv.FormatUint(u, 16)+" "+strconv.Itoa(base))
+			neg := strconv.FormatInt(-int64(u), base)
+			want = append(want, strconv.FormatUint(u, base)+" "+neg+" p"+strconv.FormatUint(u, base)+neg)
+		}
+	}
+
+	got := answers(t, buildProgram(t, t.TempDir(), "ints", intProbe, false), strings.Join(lines, "\n")+"\n")
+	if len(got) != len(want) {
+		t.Fatalf("the probe answered %d of %d numbers", len(got), len(want))
+	}
+
+	bad := 0
+	for i := range want {
+		if got[i] != want[i] {
+			if bad++; bad <= 10 {
+				t.Errorf("%s: got %q, want %q", lines[i], got[i], want[i])
+			}
+		}
+	}
 }

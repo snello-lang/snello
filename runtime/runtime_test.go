@@ -3927,7 +3927,6 @@ int main(void) {
         switch (op) {
         case 'i': show(sn_int_base((int64_t)bits, a, b != 0)); break;
         case 'u': show(sn_uint_base(bits, a, b != 0)); break;
-        case 'b': show(sn_strconv_formatBits(bits, a, b != 0)); break;
         case 'c': show(sn_char((int64_t)bits)); break;
         case 'e': show(sn_f64_e(v, a)); break;
         case 'g': show(sn_f64_g(v, a)); break;
@@ -3973,9 +3972,6 @@ int main(void) {
 		ask('i', u, base, up, upper(strconv.FormatInt(int64(u), base), up))
 		ask('u', u, base, up, upper(strconv.FormatUint(u, base), up))
 		ask('z', u, base, width, zeroPadded(strconv.FormatInt(int64(u), base), width))
-		base = 2 + r.IntN(35)
-		ask('b', u, base, 0, strconv.FormatUint(u, base))
-		ask('b', u, base, 1, "-"+strconv.FormatUint(u, base))
 		n := r.IntN(9)
 		raw := make([]byte, 8)
 		for i := range raw {

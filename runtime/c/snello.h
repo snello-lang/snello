@@ -771,9 +771,7 @@ sn_string sn_os_TempDir(void);
 void sn_os_environ(void *out); // a []string that holds nothing
 void sn_os_env_free(void);     // the copies kept for the program's life, the environment and its own path, released at the end of a debug build
 uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high);
-sn_string sn_strconv_formatBits(uint64_t u, int64_t base, bool neg);
 sn_string sn_strconv_formatFixed(double v, int64_t prec);
-void sn_strconv_appendBits(sn_slice_u8 *b, uint64_t u, int64_t base, bool neg);
 void sn_strconv_appendFloat(sn_slice_u8 *b, double v, bool single);
 void sn_strconv_appendFixed(sn_slice_u8 *b, double v, int64_t prec);
 int64_t sn_time_now(void);
