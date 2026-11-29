@@ -24,6 +24,7 @@ import (
 	"io"
 	"math"
 	"math/bits"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -58,6 +59,21 @@ const highBytes u64 = 0x8080808080808080
 const wordPatterns int = 4
 const wordBytes int = 8
 const bitsPerByte u64 = 8
+
+// foldMost is the most runes one rune's full case folding has, and
+// endOfFolding what a folding gives past the end of its string, no rune.
+const foldMost int = 3
+const endOfFolding rune = -1
+
+// A folding reads a string through its full case folding: at is where
+// the next rune of the string starts, and the runes of the last one's
+// folding not yet taken are runes from head up to count.
+struct folding {
+	at    int
+	head  int
+	count int
+	runes [foldMost]rune
+}
 
 // A Builder accumulates text piece by piece and gives it back as one
 // string, cheaper than joining with + at every step, which copies the
@@ -910,9 +926,67 @@ func repeat(s ref string, n int) string
 // mappings. The runtime provides it.
 func toTitle(s ref string) string
 
-// equalIgnoreCase compares s and t by their full case folding. The
-// runtime provides it.
-func equalIgnoreCase(s ref string, t ref string) bool
+// equalIgnoreCase reports whether s and t are equal under full case
+// folding, statuses C and F of CaseFolding.txt: Unicode's default
+// caseless match. Each string is read a rune at a time, through the
+// runes of its folding, and the two are compared as they come.
+func equalIgnoreCase(s ref string, t ref string) bool {
+	var a folding
+	var b folding
+	for {
+		x := a.next(s)
+		y := b.next(t)
+		if x != y {
+			return false
+		}
+
+		if x == endOfFolding {
+			return true
+		}
+	}
+}
+
+// next returns the next rune of the full case folding of s, read from
+// where f stands, or endOfFolding at the end of s.
+func (f mut folding) next(s ref string) rune {
+	if f.head == f.count {
+		if f.at >= s.Len() {
+			return endOfFolding
+		}
+
+		if c := s[f.at]; c < byte(utf8.RuneSelf) { // no ASCII rune has a full folding, and its simple one is its lower case
+			f.at++
+			return rune(if c >= 'A' && c <= 'Z' { c + ('a' - 'A') } else { c })
+		}
+
+		r, width := utf8.DecodeRuneInString(s[f.at:])
+		f.at += width
+		entry := 0
+		f.count = foldCount(r, mut entry)
+		f.head = 0
+		if f.count == 0 {
+			f.runes[0] = unicode.CaseFold(r)
+			f.count = 1
+		} else {
+			for k := 0; k < f.count && k < foldMost; k++ {
+				f.runes[k] = foldRune(entry, k)
+			}
+		}
+	}
+
+	r := f.runes[f.head]
+	f.head++
+	return r
+}
+
+// foldCount is how many runes the full case folding of r has, 0 when
+// it is the simple folding alone, and writes in entry where they are,
+// for foldRune. The runtime provides it, one lookup in its tables.
+func foldCount(r rune, entry mut int) int
+
+// foldRune is the rune at i of the folding at entry, or -1 for one
+// outside it. The runtime provides it, one read of its tables.
+func foldRune(entry int, i int) rune
 
 // toValidUTF8 returns s with each run of bytes that are not UTF-8
 // replaced by rep, once a run: each run of valid bytes is copied whole,

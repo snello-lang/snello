@@ -348,59 +348,13 @@ sn_string sn_string_from_runes(sn_slice rs) {
     return SN_OWNED(p, size);
 }
 
-// A folder reads a string's runes through full case folding, the runes
-// of one rune's folding queued until taken.
-typedef struct {
-    sn_string s;
-    int64_t i;
-    int32_t queue[3];
-    int head, n;
-} folder;
+// sn_strings_foldCount and sn_strings_foldRune read the full case
+// folding of a rune, statuses C and F of CaseFolding.txt, for the
+// strings package's EqualIgnoreCase: how many runes, and the entry that
+// holds them, and one of them.
+int64_t sn_strings_foldCount(int32_t r, int64_t *entry) { return sn_uc_special_entry(SN_UC_FOLD, r, entry); }
 
-// folded takes the next rune of the folding, returning false at the
-// end of the string.
-static bool folded(folder *f, int32_t *r) {
-    if (f->head == f->n) {
-        if (f->i >= f->s.len) {
-            return false;
-        }
-
-        int32_t c;
-        f->i += sn_utf8_decode(f->s.ptr + f->i, f->s.len - f->i, &c);
-        f->n = sn_uc_special(SN_UC_FOLD, c, f->queue);
-        if (f->n == 0) {
-            f->queue[0] = sn_rune_fold(c);
-            f->n = 1;
-        }
-
-        f->head = 0;
-    }
-
-    *r = f->queue[f->head++];
-    return true;
-}
-
-// sn_strings_equalIgnoreCase reports whether s and t are equal under full
-// case folding, statuses C and F of CaseFolding.txt: Unicode's default
-// caseless match.
-bool sn_strings_equalIgnoreCase(sn_string s, sn_string t) {
-    folder a = { s, 0, { 0 }, 0, 0 }, b = { t, 0, { 0 }, 0, 0 };
-    for (;;) {
-        int32_t x, y;
-        bool more = folded(&a, &x), other = folded(&b, &y);
-        if (more != other) {
-            return false;
-        }
-
-        if (!more) {
-            return true;
-        }
-
-        if (x != y) {
-            return false;
-        }
-    }
-}
+int32_t sn_strings_foldRune(int64_t entry, int64_t i) { return sn_uc_special_rune(SN_UC_FOLD, entry, i); }
 
 // ascii_space is the white space below 0x80, by byte.
 static const uint8_t ascii_space[256] = { ['\t'] = 1, ['\n'] = 1, ['\v'] = 1, ['\f'] = 1, ['\r'] = 1, [' '] = 1 };

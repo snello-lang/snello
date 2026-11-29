@@ -408,7 +408,7 @@ func ask(t *testing.T, letter byte, input string) string {
 			}
 
 			asked.dir = dir
-			buildAnswerer(t, dir)
+			buildProgram(t, dir, "answerer", answerer, true)
 		}
 
 		cmd := testproc.Command(filepath.Join(asked.dir, "answerer"))
@@ -471,11 +471,12 @@ func ask(t *testing.T, letter byte, input string) string {
 // input that made it hang, not a fuzzer that stops.
 const askLimit = 20 * time.Second
 
-// buildAnswerer compiles the answerer into dir as a debug build, with
-// the runtime's checks.
-func buildAnswerer(t *testing.T, dir string) {
+// buildProgram compiles the program src into dir as name, a debug
+// build, with the runtime's checks, when debug says so, and returns the
+// binary's path.
+func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 	t.Helper()
-	f, file, err := parser.ParseFile("answerer.snello", []byte(answerer))
+	f, file, err := parser.ParseFile(name+".snello", []byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,14 +493,17 @@ func buildAnswerer(t *testing.T, dir string) {
 		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
 	}
 
-	src, err := llvm.Emit(llvm.Config{Debug: true}, file, f, info, libs...)
+	module, err := llvm.Emit(llvm.Config{Debug: debug}, file, f, info, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, out, err := llvm.Build(dir, "answerer", src, platform.Host(), true, lower.Bindings(info, libs)...); err != nil {
+	bin, out, err := llvm.Build(dir, name, module, platform.Host(), debug, lower.Bindings(info, libs)...)
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+
+	return bin
 }
 
 // reasonOf is the answerer's word for an error of Go's strconv.
@@ -1083,4 +1087,445 @@ func TestMain(m *testing.M) {
 	}
 
 	os.Exit(code)
+}
+
+// ucd holds the files of Unicode's data the conformance tests read.
+var ucd = filepath.Join("..", "runtime", "testdata", "ucd", "18.0.0")
+
+// normProbe answers each line of its input, a mode and code points in
+// hexadecimal, through unicode/norm: norm, the string in the four forms;
+// self, each code point given that is not in one of the forms, with the
+// form's number; agree, the forms in which IsNormalString disagrees with
+// normalizing and comparing, for the whole string; agreeEach, the same
+// for each code point alone; marks, the length of NFC of a letter and
+// the given count of two marks of different classes, alternating.
+const normProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/norm")
+
+// show writes the runes of s as code points in hexadecimal, a space
+// between two.
+func show(s ref string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+
+		b.WriteString(fmt.Sprintf("%04X", r))
+	}
+
+	return b.String()
+}
+
+func main() {
+	forms := []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD}
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	sc.Buffer(1 << 20)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) == 0 {
+			continue
+		}
+
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		s := string(rs)
+		mode := words[0]
+		if mode == "norm" {
+			var b strings.Builder
+			for f, form := range ref forms {
+				if f > 0 {
+					b.WriteString(";")
+				}
+
+				b.WriteString(show(ref norm.String(*form, ref s)))
+			}
+
+			fmt.Println(b.String())
+		} else if mode == "self" {
+			for _, r := range rs {
+				one := string([]rune{r})
+				for f, form := range ref forms {
+					if !norm.IsNormalString(*form, ref one) {
+						fmt.Printf("%04X %d\n", r, f)
+					}
+				}
+			}
+		} else if mode == "agree" {
+			var b strings.Builder
+			for f, form := range ref forms {
+				if norm.IsNormalString(*form, ref s) != (norm.String(*form, ref s) == s) {
+					b.WriteString(fmt.Sprintf("%d ", f))
+				}
+			}
+
+			fmt.Println(b.String())
+		} else if mode == "agreeEach" {
+			for _, r := range rs {
+				one := string([]rune{r})
+				for f, form := range ref forms {
+					if norm.IsNormalString(*form, ref one) != (norm.String(*form, ref one) == one) {
+						fmt.Printf("%04X %d\n", r, f)
+					}
+				}
+			}
+		} else if mode == "marks" {
+			marks := []rune{'a'}
+			for i := 0; i < int(rs[0]); i++ {
+				marks.Push(if i%2 == 0 { rune(0x0316) } else { rune(0x0301) })
+			}
+
+			fmt.Println(norm.String(norm.NFC, ref string(marks)).Len())
+		}
+	}
+}
+`
+
+// normAnswers builds normProbe and returns its answers to input, a line
+// each.
+func normAnswers(t *testing.T, input string) []string {
+	t.Helper()
+	return answers(t, buildProgram(t, t.TempDir(), "norm", normProbe, false), input)
+}
+
+// answers runs the binary bin on input and returns what it printed, a
+// line each.
+func answers(t *testing.T, bin, input string) []string {
+	t.Helper()
+	cmd := testproc.Command(bin)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the probe: %v", err)
+	}
+
+	text := strings.TrimSuffix(string(out), "\n")
+	if text == "" {
+		return nil
+	}
+
+	return strings.Split(text, "\n")
+}
+
+// codes reads a sequence of hexadecimal code points.
+func codes(t *testing.T, s string) []rune {
+	t.Helper()
+	var out []rune
+	for f := range strings.FieldsSeq(s) {
+		n, err := strconv.ParseUint(f, 16, 32)
+		if err != nil {
+			t.Fatalf("bad code point %q", f)
+		}
+
+		out = append(out, rune(n))
+	}
+
+	return out
+}
+
+// hexText writes runes as the probe reads and writes them.
+func hexText(rs []rune) string {
+	parts := make([]string, len(rs))
+	for i, r := range rs {
+		parts[i] = fmt.Sprintf("%04X", r)
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// TestNormalization checks the four forms against every line of
+// NormalizationTest.txt, with the columns its header prescribes: for
+// c1 to c5, NFC gives c2 of the first three and c4 of the last two,
+// NFD c3 and c5, NFKC c4 and NFKD c5; and checks that every code point
+// the file's Part 1 does not list is in every form already.
+func TestNormalization(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var input strings.Builder
+	var cases [][5][]rune
+	listed := map[rune]bool{}
+	part := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "@Part") {
+			part = strings.Fields(line)[0]
+			continue
+		}
+
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Split(line, ";")
+		if len(f) < 6 {
+			continue
+		}
+
+		var c [5][]rune
+		for i := range c {
+			c[i] = codes(t, f[i])
+		}
+
+		if part == "@Part1" {
+			listed[c[0][0]] = true
+		}
+
+		cases = append(cases, c)
+		for i := range c {
+			fmt.Fprintf(&input, "norm %s\n", hexText(c[i]))
+		}
+	}
+
+	var rest []rune
+	for r := rune(0); r <= 0x10FFFF; r++ {
+		if !listed[r] && (r < 0xD800 || r > 0xDFFF) {
+			rest = append(rest, r)
+		}
+	}
+
+	for i := 0; i < len(rest); i += 200 {
+		fmt.Fprintf(&input, "self %s\n", hexText(rest[i:min(i+200, len(rest))]))
+	}
+
+	got := normAnswers(t, input.String())
+	if len(got) < 5*len(cases) {
+		t.Fatalf("the probe answered %d lines for %d cases", len(got), 5*len(cases))
+	}
+
+	forms := []string{"NFC", "NFD", "NFKC", "NFKD"}
+	failures := 0
+	for k, c := range cases {
+		for col := 0; col < 5; col++ {
+			want := [4][]rune{c[1], c[2], c[3], c[4]} // NFC, NFD, NFKC, NFKD of c1, c2, c3
+			if col >= 3 {
+				want = [4][]rune{c[3], c[4], c[3], c[4]}
+			}
+
+			parts := strings.Split(got[5*k+col], ";")
+			for f := range forms {
+				if parts[f] != hexText(want[f]) {
+					failures++
+					if failures <= 10 {
+						t.Errorf("%s(%s), column %d: got %s, want %s", forms[f], hexText(c[col]), col+1, parts[f], hexText(want[f]))
+					}
+				}
+			}
+		}
+	}
+
+	forms4 := []string{"NFC", "NFD", "NFKC", "NFKD"}
+	for _, line := range got[5*len(cases):] {
+		failures++
+		if failures <= 20 {
+			code, form, _ := strings.Cut(line, " ")
+			f, _ := strconv.Atoi(form)
+			t.Errorf("U+%s, which Part 1 does not list, is not in %s", code, forms4[min(max(f, 0), 3)])
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
+}
+
+// TestQuickCheck checks that IsNormalString, which answers from the
+// quick-check values and goes on to normalize only for their maybe,
+// agrees with normalizing and comparing: for every code point alone and
+// for every string of NormalizationTest.txt, in all four forms.
+func TestQuickCheck(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var input strings.Builder
+	cases := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Split(line, ";")
+		if len(f) < 6 {
+			continue
+		}
+
+		for i := 0; i < 5; i++ {
+			fmt.Fprintf(&input, "agree %s\n", hexText(codes(t, f[i])))
+			cases++
+		}
+	}
+
+	var all []rune
+	for r := rune(0); r <= 0x10FFFF; r++ {
+		if r < 0xD800 || r > 0xDFFF {
+			all = append(all, r)
+		}
+	}
+
+	for i := 0; i < len(all); i += 200 {
+		fmt.Fprintf(&input, "agreeEach %s\n", hexText(all[i:min(i+200, len(all))]))
+	}
+
+	got := normAnswers(t, input.String())
+	failures := 0
+	for i, line := range got {
+		if i < cases && strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		failures++
+		if failures <= 10 {
+			t.Errorf("the quick check disagrees with normalizing: line %d: %q", i+1, line)
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d disagreements", failures)
+	}
+}
+
+// TestNormalizationLinear normalizes a letter and 200,000 marks of two
+// classes, alternating, which a naive canonical order sorts in time in
+// the square of the run, under a bound the counting sort meets with
+// room to spare.
+func TestNormalizationLinear(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "norm", normProbe, false)
+	start := time.Now()
+	got := answers(t, bin, "marks 30D40\n") // 200,000
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("200,000 marks took %v; a linear algorithm takes milliseconds", took)
+	}
+
+	if len(got) != 1 {
+		t.Errorf("the probe answered %q, want one length", got)
+	}
+}
+
+// foldProbe answers each line of its input, fold, a count k and code
+// points in hexadecimal, with 1 when strings.EqualIgnoreCase holds the
+// first k runes equal to the rest, and 0 when it does not.
+const foldProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) < 2 {
+			continue
+		}
+
+		k := int(strconv.ParseUint(words[1], 16) ?? 0)
+		a := []rune{}
+		b := []rune{}
+		for i := 2; i < len(words); i++ {
+			r := rune(strconv.ParseUint(words[i], 16) ?? 0)
+			if i-2 < k {
+				a.Push(r)
+			} else {
+				b.Push(r)
+			}
+		}
+
+		fmt.Println(if strings.EqualIgnoreCase(ref string(a), ref string(b)) { 1 } else { 0 })
+	}
+}
+`
+
+// TestEqualIgnoreCase checks EqualIgnoreCase against CaseFolding.txt's
+// full folding, statuses C and F: every rune with an entry equal to its
+// folding, and every rune with an upper case in UnicodeData.txt equal to
+// it exactly when the two fold alike; and three cases besides: A and b
+// are not equal, ss and ß are by the full folding, and ß is not s.
+func TestEqualIgnoreCase(t *testing.T) {
+	read := func(file string) [][]string {
+		data, err := os.ReadFile(filepath.Join(ucd, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var lines [][]string
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			f := strings.Split(line, ";")
+			if len(f) < 3 {
+				continue
+			}
+
+			for i := range f {
+				f[i] = strings.TrimSpace(f[i])
+			}
+
+			lines = append(lines, f)
+		}
+
+		return lines
+	}
+
+	full := map[rune][]rune{}
+	for _, f := range read("CaseFolding.txt") {
+		if f[1] == "C" || f[1] == "F" {
+			full[codes(t, f[0])[0]] = codes(t, f[2])
+		}
+	}
+
+	foldOf := func(r rune) string { // the full folding, C and F: a rune with no entry folds to itself
+		if m, ok := full[r]; ok {
+			return hexText(m)
+		}
+
+		return hexText([]rune{r})
+	}
+
+	var folds [][2][]rune
+	var equal []bool
+	for r, m := range full {
+		folds = append(folds, [2][]rune{{r}, m})
+		equal = append(equal, true)
+	}
+
+	for _, f := range read("UnicodeData.txt") {
+		if len(f) > 12 && f[12] != "" && f[2] != "Cs" { // a rune and its upper case are equal when their foldings are, not always: dotless i folds to itself
+			r, upper := codes(t, f[0])[0], codes(t, f[12])[0]
+			if upper != r {
+				folds = append(folds, [2][]rune{{r}, {upper}})
+				equal = append(equal, foldOf(r) == foldOf(upper))
+			}
+		}
+	}
+
+	var input strings.Builder
+	for _, f := range folds {
+		fmt.Fprintf(&input, "fold %X %s %s\n", len(f[0]), hexText(f[0]), hexText(f[1]))
+	}
+
+	input.WriteString("fold 1 0041 0062\nfold 2 0073 0073 00DF\nfold 1 00DF 0073\n")
+	got := answers(t, buildProgram(t, t.TempDir(), "fold", foldProbe, false), input.String())
+	if len(got) != len(folds)+3 {
+		t.Fatalf("the probe answered %d lines, want %d", len(got), len(folds)+3)
+	}
+
+	failures := 0
+	for i, f := range folds {
+		if want := map[bool]string{false: "0", true: "1"}[equal[i]]; got[i] != want {
+			failures++
+			if failures <= 10 {
+				t.Errorf("EqualIgnoreCase(%s, %s): got %s, want %s", hexText(f[0]), hexText(f[1]), got[i], want)
+			}
+		}
+	}
+
+	if tail := got[len(folds):]; strings.Join(tail, " ") != "0 1 0" {
+		t.Errorf("EqualIgnoreCase of A and b, ss and ß, ß and s: got %v, want 0 1 0", tail)
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
 }

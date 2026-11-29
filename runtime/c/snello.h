@@ -477,9 +477,13 @@ int64_t sn_unicode__utf8_decodeLastString(sn_string s, int32_t *r);
 sn_string sn_strings_toTitle(sn_string s);
 sn_string sn_string_from_rune(int32_t r);
 sn_string sn_string_from_runes(sn_slice rs);
-bool sn_strings_equalIgnoreCase(sn_string s, sn_string t);
-sn_string sn_unicode__norm_normalize(sn_string s, int64_t form);
-bool sn_unicode__norm_isNormal(sn_string s, int64_t form);
+int64_t sn_strings_foldCount(int32_t r, int64_t *entry);
+int32_t sn_strings_foldRune(int64_t entry, int64_t i);
+int64_t sn_unicode__norm_combiningClass(int32_t r);
+int32_t sn_unicode__norm_composition(int32_t a, int32_t b);
+int64_t sn_unicode__norm_mapping(int32_t r, bool compat, int64_t *at);
+int32_t sn_unicode__norm_mapped(int64_t at);
+int64_t sn_unicode__norm_quickCheck(int32_t r);
 int64_t sn_unicode__segment_next(sn_string s, int64_t at, int64_t kind);
 
 void sn_slice_free(sn_slice *s);

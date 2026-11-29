@@ -3272,8 +3272,9 @@ func hexText(rs []rune) string {
 	return strings.Join(parts, " ")
 }
 
-// The probe the normalization and case tests share: each line of its
-// input is a mode and code points, and it answers with code points.
+// The probe the case and segmentation tests share: each line of its
+// input is a mode and code points, and it answers with code points or
+// offsets.
 const textProbe = `#include "snello.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -3316,52 +3317,7 @@ int main(void) {
         }
 
         sn_string s = encode(rs, n);
-        if (strcmp(mode, "norm") == 0) {
-            for (int f = 0; f < 4; f++) {
-                sn_string t = sn_unicode__norm_normalize(s, f);
-                print(t);
-                printf(f < 3 ? ";" : "\n");
-                sn_string_drop(&t);
-            }
-        } else if (strcmp(mode, "self") == 0) { // every code point given that does not normalize to itself in every form
-            for (int i = 0; i < n; i++) {
-                sn_string one = encode(&rs[i], 1);
-                for (int f = 0; f < 4; f++) {
-                    if (!sn_unicode__norm_isNormal(one, f)) {
-                        printf("%04X %d\n", rs[i], f);
-                    }
-                }
-
-                sn_string_drop(&one);
-            }
-        } else if (strcmp(mode, "agree") == 0) { // the quick check against normalizing and comparing, for the whole string
-            for (int f = 0; f < 4; f++) {
-                sn_string t = sn_unicode__norm_normalize(s, f);
-                bool same = t.len == s.len && memcmp(t.ptr, s.ptr, (size_t)s.len) == 0;
-                if (sn_unicode__norm_isNormal(s, f) != same) {
-                    printf("%d ", f);
-                }
-
-                sn_string_drop(&t);
-            }
-
-            printf("\n");
-        } else if (strcmp(mode, "agreeEach") == 0) { // the same, each code point given alone, printing the ones that disagree
-            for (int i = 0; i < n; i++) {
-                sn_string one = encode(&rs[i], 1);
-                for (int f = 0; f < 4; f++) {
-                    sn_string t = sn_unicode__norm_normalize(one, f);
-                    bool same = t.len == one.len && memcmp(t.ptr, one.ptr, (size_t)one.len) == 0;
-                    if (sn_unicode__norm_isNormal(one, f) != same) {
-                        printf("%04X %d\n", rs[i], f);
-                    }
-
-                    sn_string_drop(&t);
-                }
-
-                sn_string_drop(&one);
-            }
-        } else if (strcmp(mode, "case") == 0) {
+        if (strcmp(mode, "case") == 0) {
             sn_string u = sn_to_upper(s), l = sn_to_lower(s), t = sn_strings_toTitle(s);
             print(u);
             printf(";");
@@ -3372,12 +3328,6 @@ int main(void) {
             sn_string_drop(&u);
             sn_string_drop(&l);
             sn_string_drop(&t);
-        } else if (strcmp(mode, "fold") == 0) { // a count k, then k runes against the rest
-            int k = rs[0];
-            sn_string a = encode(rs + 1, k), b = encode(rs + 1 + k, n - 1 - k);
-            printf("%d\n", sn_strings_equalIgnoreCase(a, b));
-            sn_string_drop(&a);
-            sn_string_drop(&b);
         } else { // grapheme, word or sentence: the boundaries' byte offsets
             int kind = strcmp(mode, "grapheme") == 0 ? 0 : strcmp(mode, "word") == 0 ? 1 : 2;
             int64_t off = 0;
@@ -3396,100 +3346,6 @@ int main(void) {
     return 0;
 }
 `
-
-// TestNormalization checks the four forms against every line of
-// NormalizationTest.txt, with the columns its header prescribes: for
-// c1 to c5, NFC gives c2 of the first three and c4 of the last two,
-// NFD c3 and c5, NFKC c4 and NFKD c5; and checks that every code point
-// the file's Part 1 does not list is in every form already.
-func TestNormalization(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var input strings.Builder
-	var cases [][5][]rune
-	listed := map[rune]bool{}
-	part := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "@Part") {
-			part = strings.Fields(line)[0]
-			continue
-		}
-
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Split(line, ";")
-		if len(f) < 6 {
-			continue
-		}
-
-		var c [5][]rune
-		for i := range c {
-			c[i] = codes(t, f[i])
-		}
-
-		if part == "@Part1" {
-			listed[c[0][0]] = true
-		}
-
-		cases = append(cases, c)
-		for i := range c {
-			fmt.Fprintf(&input, "norm %s\n", hexText(c[i]))
-		}
-	}
-
-	var rest []rune
-	for r := rune(0); r <= 0x10FFFF; r++ {
-		if !listed[r] && (r < 0xD800 || r > 0xDFFF) {
-			rest = append(rest, r)
-		}
-	}
-
-	for i := 0; i < len(rest); i += 200 {
-		fmt.Fprintf(&input, "self %s\n", hexText(rest[i:min(i+200, len(rest))]))
-	}
-
-	got := probeLines(t, "norm", textProbe, input.String())
-	if len(got) < 5*len(cases) {
-		t.Fatalf("the probe answered %d lines for %d cases", len(got), 5*len(cases))
-	}
-
-	forms := []string{"NFC", "NFD", "NFKC", "NFKD"}
-	failures := 0
-	for k, c := range cases {
-		for col := 0; col < 5; col++ {
-			want := [4][]rune{c[1], c[2], c[3], c[4]} // NFC, NFD, NFKC, NFKD of c1, c2, c3
-			if col >= 3 {
-				want = [4][]rune{c[3], c[4], c[3], c[4]}
-			}
-
-			parts := strings.Split(got[5*k+col], ";")
-			for f := range forms {
-				if parts[f] != hexText(want[f]) {
-					failures++
-					if failures <= 10 {
-						t.Errorf("%s(%s), column %d: got %s, want %s", forms[f], hexText(c[col]), col+1, parts[f], hexText(want[f]))
-					}
-				}
-			}
-		}
-	}
-
-	forms4 := []string{"NFC", "NFD", "NFKC", "NFKD"}
-	for _, line := range got[5*len(cases):] {
-		failures++
-		if failures <= 20 {
-			code, form, _ := strings.Cut(line, " ")
-			f, _ := strconv.Atoi(form)
-			t.Errorf("U+%s, which Part 1 does not list, is not in %s", code, forms4[min(max(f, 0), 3)])
-		}
-	}
-
-	if failures > 0 {
-		t.Fatalf("%d failures", failures)
-	}
-}
 
 // TestSegmentation checks the boundaries of grapheme clusters, words and
 // sentences against every line of GraphemeBreakTest.txt,
@@ -3560,14 +3416,11 @@ func TestSegmentation(t *testing.T) {
 // TestCaseMapping checks the full case mappings of strings against
 // SpecialCasing.txt and UnicodeData.txt for every assigned code point:
 // a mapping of SpecialCasing.txt that holds in every language, else the
-// simple mapping, upper, lower and title; the final sigma in context;
-// and EqualIgnoreCase against CaseFolding.txt's full folding, statuses C and
-// F: every rune equal to its folding, and to its upper case exactly
-// when the two fold alike.
+// simple mapping, upper, lower and title; and the final sigma in
+// context.
 func TestCaseMapping(t *testing.T) {
 	facts := readUCD(t)
 	special := [3]map[rune][]rune{{}, {}, {}}
-	full := map[rune][]rune{}
 	read := func(file string, each func(f []string)) {
 		data, err := os.ReadFile(filepath.Join(ucd, file))
 		if err != nil {
@@ -3595,12 +3448,6 @@ func TestCaseMapping(t *testing.T) {
 			special[0][r], special[1][r], special[2][r] = codes(t, f[3]), codes(t, f[1]), codes(t, f[2])
 		}
 	})
-	read("CaseFolding.txt", func(f []string) {
-		r := codes(t, f[0])[0]
-		if f[1] == "C" || f[1] == "F" {
-			full[r] = codes(t, f[2])
-		}
-	})
 
 	var input strings.Builder
 	var runes []rune
@@ -3623,36 +3470,9 @@ func TestCaseMapping(t *testing.T) {
 		fmt.Fprintf(&input, "case %s\n", c[0])
 	}
 
-	foldOf := func(r rune) string { // the full folding, C and F: a rune with no entry folds to itself
-		if m, ok := full[r]; ok {
-			return hexText(m)
-		}
-
-		return hexText([]rune{r})
-	}
-
-	var folds [][2][]rune
-	var equal []bool
-	for r := range full {
-		folds = append(folds, [2][]rune{{r}, full[r]})
-		equal = append(equal, true)
-	}
-
-	for _, r := range runes {
-		if f := facts[r]; f.upper != r { // a rune and its upper case are equal when their foldings are, not always: dotless i folds to itself
-			folds = append(folds, [2][]rune{{r}, {f.upper}})
-			equal = append(equal, foldOf(r) == foldOf(f.upper))
-		}
-	}
-
-	for _, f := range folds {
-		fmt.Fprintf(&input, "fold %X %s %s\n", len(f[0]), hexText(f[0]), hexText(f[1]))
-	}
-
-	fmt.Fprintf(&input, "fold 1 0041 0062\nfold 2 0073 0073 00DF\nfold 1 00DF 0073\n") // not equal, equal by full folding, a prefix is not equal
 	got := probeLines(t, "case", textProbe, input.String())
-	if len(got) != len(runes)+len(sigma)+len(folds)+3 {
-		t.Fatalf("the probe answered %d lines, want %d", len(got), len(runes)+len(sigma)+len(folds)+3)
+	if len(got) != len(runes)+len(sigma) {
+		t.Fatalf("the probe answered %d lines, want %d", len(got), len(runes)+len(sigma))
 	}
 
 	failures := 0
@@ -3689,80 +3509,15 @@ func TestCaseMapping(t *testing.T) {
 		}
 	}
 
-	for i, f := range folds {
-		if want := map[bool]string{false: "0", true: "1"}[equal[i]]; got[len(runes)+len(sigma)+i] != want {
-			fail("EqualIgnoreCase(%s, %s): got %s, want %s", hexText(f[0]), hexText(f[1]), got[len(runes)+len(sigma)+i], want)
-		}
-	}
-
-	if tail := got[len(got)-3:]; strings.Join(tail, " ") != "0 1 0" {
-		fail("EqualIgnoreCase of A and b, ss and ß, ß and s: got %v, want 0 1 0", tail)
-	}
-
 	if failures > 0 {
 		t.Fatalf("%d failures", failures)
 	}
 }
 
-// TestQuickCheck checks that IsNormalString, which answers from the
-// quick-check values and goes on to normalize only for their maybe,
-// agrees with normalizing and comparing: for every code point alone and
-// for every string of NormalizationTest.txt, in all four forms.
-func TestQuickCheck(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var input strings.Builder
-	cases := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Split(line, ";")
-		if len(f) < 6 {
-			continue
-		}
-
-		for i := 0; i < 5; i++ {
-			fmt.Fprintf(&input, "agree %s\n", hexText(codes(t, f[i])))
-			cases++
-		}
-	}
-
-	var all []rune
-	for r := rune(0); r <= 0x10FFFF; r++ {
-		if r < 0xD800 || r > 0xDFFF {
-			all = append(all, r)
-		}
-	}
-
-	for i := 0; i < len(all); i += 200 {
-		fmt.Fprintf(&input, "agreeEach %s\n", hexText(all[i:min(i+200, len(all))]))
-	}
-
-	got := probeLines(t, "quick", textProbe, input.String())
-	failures := 0
-	for i, line := range got {
-		if i < cases && strings.TrimSpace(line) == "" {
-			continue
-		}
-
-		failures++
-		if failures <= 10 {
-			t.Errorf("the quick check disagrees with normalizing: line %d: %q", i+1, line)
-		}
-	}
-
-	if failures > 0 {
-		t.Fatalf("%d disagreements", failures)
-	}
-}
-
-// TestLinearTime runs the two algorithms whose naive forms take time in
-// the square of the input, sentence boundaries over a long run of
-// spaces or closing marks, and canonical ordering over a long run of
-// marks, on inputs where the square would take minutes, under a bound
-// a linear algorithm meets with room to spare.
+// TestLinearTime runs sentence boundaries, whose naive form takes time
+// in the square of the input, over a long run of spaces or of closing
+// marks, where the square would take minutes, under a bound a linear
+// algorithm meets with room to spare.
 func TestLinearTime(t *testing.T) {
 	probe := `#include "snello.h"
 #include <stdio.h>
@@ -3785,15 +3540,6 @@ int main(int argc, char **argv) {
             k++;
         }
         printf("%lld\n", (long long)k);
-    } else {
-        p[len++] = 'a';
-        for (int64_t i = 0; i < n; i++) { // U+0316, class 220, then U+0301, class 230, alternating
-            len += sn_utf8_encode(i % 2 == 0 ? 0x0316 : 0x0301, p + len);
-        }
-        sn_string s = {p, len, 0};
-        sn_string t = sn_unicode__norm_normalize(s, 0);
-        printf("%lld\n", (long long)t.len);
-        sn_string_drop(&t);
     }
     sn_free(p);
     return 0;
