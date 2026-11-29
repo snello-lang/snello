@@ -9,7 +9,7 @@
 // internal.h declares; each part of the language and the library has a
 // file of its own: slice.c and sort.c, driftsort, for slices,
 // string.c for strings, format.c, parse.c and decimal.c for
-// numbers as text, map.c for maps, bufio.c, os.c, print.c, math.c and
+// numbers as text, map.c for maps, os.c, print.c, math.c and
 // time.c for their packages, and chan.c and sync.c for channels and
 // locks. alloc.c is the allocator, unicode.c the tables of case, white
 // space and printable runes that mkunicode.go writes, pow10.c the
@@ -17,9 +17,9 @@
 // sched.c the scheduler that runs the tasks, scope.c the scopes their
 // cancellation and deadlines belong to, net.c the sockets over its
 // poller and lookup.c the addresses and the names they look up, and
-// trace.c the trace a panic prints. Both
-// backends write these files next to the program they emit and compile
-// them with it; debug.c is the checking build's tracker of every block.
+// trace.c the trace a panic prints. The
+// build compiles these files once and keeps the objects every program
+// links with; debug.c is the checking build's tracker of every block.
 package runtime
 
 //go:generate go run mkunicode.go
@@ -30,12 +30,12 @@ import (
 	"path/filepath"
 )
 
-//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/format.c c/parse.c c/decimal.c c/map.c c/bufio.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/norm.c c/segment.c c/pow10.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c
+//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/format.c c/parse.c c/decimal.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/norm.c c/segment.c c/pow10.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c
 var files embed.FS
 
 // sources are the runtime's files a build compiles.
 var sources = []string{
-	"snello.c", "slice.c", "sort.c", "string.c", "format.c", "parse.c", "decimal.c", "map.c", "bufio.c",
+	"snello.c", "slice.c", "sort.c", "string.c", "format.c", "parse.c", "decimal.c", "map.c",
 	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c", "norm.c", "segment.c", "pow10.c",
 	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c",
 }
@@ -46,7 +46,7 @@ var sources = []string{
 // not.
 var Native = map[string]bool{"tracetable.c": true}
 
-// headers are the runtime's headers: snello.h, which the program's C
+// headers are the runtime's headers: snello.h, which a package's C
 // includes too, and internal.h, which only the runtime's files do.
 var headers = []string{"snello.h", "internal.h", "system.h"}
 

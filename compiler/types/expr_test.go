@@ -384,7 +384,7 @@ func TestArticle(t *testing.T) {
 	}
 }
 
-// What the checker records for the backends at each x? whose error
+// What the checker records for the backend at each x? whose error
 // type differs from the function's: the variant it wraps the error in,
 // and nothing for a trait value or the same type.
 func TestWraps(t *testing.T) {

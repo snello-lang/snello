@@ -245,16 +245,18 @@ const morning int = 1
 const afternoon int = 2
 
 // What Format writes besides digits: the room it keeps past the layout
-// for what the longest directive writes, the offset of UTC in RFC
-// 3339's form and without the colon, the zone's names, and the length
-// of a time in RFC 3339's layout within the years four digits write,
-// which are written and read in place; a name's first three letters,
-// %b and %a; the halves of the day %p writes. Then the flags
-// of a time in RFC 3339's layout within four digits of year. The flags
-// of a numeric directive: a dash for no zeros before the number, an
-// underscore for spaces in their place. lowerCaseBit is the bit that
-// makes an ASCII letter lower case, for a name read in either case.
+// for what the longest directive writes, a composite such as %c, and
+// the most any other directive writes, an int's nineteen digits and
+// its sign; the offset of UTC in RFC 3339's form and without the
+// colon, the zone's names, and the length of a time in RFC 3339's
+// layout within the years four digits write, which are written and
+// read in place; a name's first three letters, %b and %a; the halves
+// of the day %p writes. The flags of a numeric directive: a dash for
+// no zeros before the number, an underscore for spaces in their place.
+// lowerCaseBit is the bit that makes an ASCII letter lower case, for a
+// name read in either case.
 const formatRoom int = 48
+const directiveMost int = 20
 const rfc3339Len int = 25
 const fourDigitYears int = 10000
 const shortNameLen int = 3
@@ -280,16 +282,22 @@ const layoutCTime = "%a %b %e %H:%M:%S %Y"
 
 // The widths of the numbers Parse reads where they lie: a year's four
 // digits, which may be more, a day of the year's three, a fraction's
-// nine, and two for the rest; and how many digits a year may have.
+// nine, and two for the rest; how many digits a year may have; and
+// what two digits count to, the base a year of four is two pairs in.
 const yearWidth int = 4
 const yearMostDigits int = 12
 const yearDayWidth int = 3
 const fractionWidth int = 9
 const twoWidth int = 2
+const twoDigitBase int = 100
 
 // rfc3339ShortLen is the least a time in RFC 3339's layout has: the
-// date, T and the clock, before any fraction or offset.
+// date, T and the clock, before any fraction or offset; it is also the
+// length of a time in DateTime's layout, the date, a space and the
+// clock. The separator each layout has between the date and the clock.
 const rfc3339ShortLen int = 19
+const rfc3339Separator byte = 'T'
+const dateTimeSeparator byte = ' '
 
 // A Duration is a span of time, counted in nanoseconds, as an i64: the
 // longest is about 290 years either way. It is a number: it adds,
@@ -860,6 +868,13 @@ func Parse(layout ref string, value ref string) Result<Time, ParseError> {
 		wrong = parseRFC3339(value, layout == RFC3339Nano, mut at, mut li, mut r)
 	}
 
+	// DateTime read in place; a text it does not take is read by the
+	// layout, which says what is wrong.
+	if layout == DateTime && value.Len() == rfc3339ShortLen && readDateClock(value, dateTimeSeparator, mut r) == textMatches {
+		wrong = textMatches
+		at = rfc3339ShortLen
+	}
+
 	if wrong == notInPlace { // another layout, or a text not of the shape: read by the layout, which says what is wrong
 		wrong = parseInto(layout, value, mut at, mut li, mut r)
 	}
@@ -1176,8 +1191,9 @@ func (t Time) Format(layout ref string) string {
 		return rfc3339Text(ref m, digits)
 	}
 
-	out := make([]byte, 0, layout.Len()+formatRoom)
-	formatInto(mut out, layout, ref m)
+	out := make([]byte, layout.Len()+formatRoom)
+	written := formatInto(mut out, layout, ref m)
+	out.Truncate(written)
 	return string(take(mut out))
 }
 
@@ -1514,34 +1530,70 @@ func (m ref moment) yday() int {
 	return m.t.YearDay()
 }
 
-// formatInto adds the moment to out as the layout says, each directive
-// as the layout constants' comment lists it. A composite directive, %F
-// or %c, is the layout it stands for, written byte by byte and directive
-// by directive as the layout is, so that writing never calls itself;
-// none of those layouts holds a composite or ends in a percent sign.
-func formatInto(out mut []byte, layout ref string, m ref moment) {
+// formatInto writes the moment into out from its start as the layout
+// says, each directive as the layout constants' comment lists it, and
+// returns how many bytes it wrote. out is made longer whenever what is
+// left of it would not hold a byte of the layout's own, the most a
+// directive writes, directiveMost, or what a composite writes,
+// formatRoom, so that a byte costs a store at the place w keeps. A
+// composite directive, %F or %c, is the layout it stands for, written
+// byte by byte and directive by directive as the layout is, so that
+// writing never calls itself; none of those layouts
+// holds a composite or ends in a percent sign.
+func formatInto(out mut []byte, layout ref string, m ref moment) int {
+	w := 0
 	i := 0
 	for i < layout.Len() {
 		if layout[i] != percentSign {
-			out.Push(layout[i])
+			if w == len(out) {
+				widen(mut out, formatRoom)
+			}
+
+			out[w] = layout[i]
+			w++
 			i++
 			continue
 		}
 
 		i++
+		if len(out)-w < directiveMost {
+			widen(mut out, formatRoom)
+		}
+
 		if i == layout.Len() {
-			out.Push(percentSign)
+			out[w] = percentSign
+			w++
 			break
 		}
 
+		if two := twoDigits(layout[i], m) { // the commonest directives, with no flag to read
+			putTwo(mut out, w, two)
+			w += twoWidth
+			i++
+			continue
+		}
+
+		if layout[i] == 'Y' && m.year >= 0 && m.year < fourDigitYears {
+			putTwo(mut out, w, m.year/twoDigitBase)
+			putTwo(mut out, w+twoWidth, m.year%twoDigitBase)
+			w += yearWidth
+			i++
+			continue
+		}
+
 		if composite := compositeLayout(layout[i]) {
+			if len(out)-w < formatRoom {
+				widen(mut out, formatRoom)
+			}
+
 			k := 0
 			for k < composite.Len() {
 				if composite[k] != percentSign {
-					out.Push(composite[k])
+					out[w] = composite[k]
+					w++
 					k++
 				} else {
-					k = formatDirective(mut out, ref composite, k+1, m)
+					k, w = formatDirective(mut out, w, ref composite, k+1, m)
 				}
 			}
 
@@ -1549,7 +1601,31 @@ func formatInto(out mut []byte, layout ref string, m ref moment) {
 			continue
 		}
 
-		i = formatDirective(mut out, layout, i, m)
+		i, w = formatDirective(mut out, w, layout, i, m)
+	}
+
+	return w
+}
+
+// widen makes out room bytes longer, for a layout whose directives
+// write more than the room Format gave past the layout's own bytes.
+func widen(out mut []byte, room int) {
+	out.Grow(room)
+	for k := 0; k < room; k++ {
+		out.Push(0)
+	}
+}
+
+// twoDigits is the number a directive of two digits with no flag
+// writes of the moment, or None for any other directive.
+func twoDigits(d byte, m ref moment) int? {
+	return match d {
+		'm' => Some(m.month),
+		'd' => Some(m.day),
+		'H' => Some(m.hour),
+		'M' => Some(m.minute),
+		'S' => Some(m.second),
+		_ => None,
 	}
 }
 
@@ -1569,11 +1645,12 @@ func compositeLayout(d byte) string? {
 	}
 }
 
-// formatDirective adds what the directive of layout at i, the byte
-// after the percent sign, writes of the moment, and returns where the
-// layout goes on: its flag, a dash or an underscore, its fraction's
-// digits, %.3f, or its colon, %:z, read first.
-func formatDirective(out mut []byte, layout ref string, i int, m ref moment) int {
+// formatDirective writes into out at w what the directive of layout at
+// i, the byte after the percent sign, writes of the moment, and returns
+// where the layout goes on and where out does: its flag, a dash or an
+// underscore, its fraction's digits, %.3f, or its colon, %:z, read
+// first.
+func formatDirective(out mut []byte, w int, layout ref string, i int, m ref moment) (int, int) {
 	flag := noFlag
 	if layout[i] == noZerosFlag || layout[i] == spacesFlag {
 		flag = layout[i]
@@ -1593,8 +1670,7 @@ func formatDirective(out mut []byte, layout ref string, i int, m ref moment) int
 		}
 
 		i++ // the f
-		pushFraction(mut out, m.nsec, digits)
-		return i
+		return (i, putPointFraction(mut out, w, m.nsec, digits))
 	}
 
 	colon := i < layout.Len() && layout[i] == ':'
@@ -1603,63 +1679,64 @@ func formatDirective(out mut []byte, layout ref string, i int, m ref moment) int
 	}
 
 	if i == layout.Len() {
-		return i
+		return (i, w)
 	}
 
 	d := layout[i]
 	i++
 	match d {
-		'Y' => pushNumber(mut out, m.year, yearWidth, flag),
-		'm' => pushNumber(mut out, m.month, twoWidth, flag),
-		'd' => pushNumber(mut out, m.day, twoWidth, flag),
+		'Y' => w = putNumber(mut out, w, m.year, yearWidth, flag),
+		'm' => w = putNumber(mut out, w, m.month, twoWidth, flag),
+		'd' => w = putNumber(mut out, w, m.day, twoWidth, flag),
 		'e' => {
 			if flag == noFlag {
-				pushNumber(mut out, m.day, twoWidth, spacesFlag)
+				w = putNumber(mut out, w, m.day, twoWidth, spacesFlag)
 			} else {
-				pushNumber(mut out, m.day, twoWidth, flag)
+				w = putNumber(mut out, w, m.day, twoWidth, flag)
 			}
 		},
-		'H' => pushNumber(mut out, m.hour, twoWidth, flag),
-		'M' => pushNumber(mut out, m.minute, twoWidth, flag),
-		'S' => pushNumber(mut out, m.second, twoWidth, flag),
-		'I' => pushNumber(mut out, (m.hour+hoursPerHalfDay-1)%hoursPerHalfDay+1, twoWidth, flag),
-		'p' => pushText(mut out, ref halfDayName(m.hour)),
+		'H' => w = putNumber(mut out, w, m.hour, twoWidth, flag),
+		'M' => w = putNumber(mut out, w, m.minute, twoWidth, flag),
+		'S' => w = putNumber(mut out, w, m.second, twoWidth, flag),
+		'I' => w = putNumber(mut out, w, (m.hour+hoursPerHalfDay-1)%hoursPerHalfDay+1, twoWidth, flag),
+		'p' => w = putText(mut out, w, ref halfDayName(m.hour)),
 		'P' => {
 			for _, c := range halfDayName(m.hour).Bytes() {
-				out.Push(c | lowerCaseBit)
+				out[w] = c | lowerCaseBit
+				w++
 			}
 		},
-		'f' => pushNumber(mut out, m.nsec, fractionWidth, flag),
+		'f' => w = putNumber(mut out, w, m.nsec, fractionWidth, flag),
 		'z' => {
 			if colon {
-				pushText(mut out, utcColonOffset)
+				w = putText(mut out, w, utcColonOffset)
 			} else {
-				pushText(mut out, utcOffset)
+				w = putText(mut out, w, utcOffset)
 			}
 		},
-		'Z' => pushText(mut out, utcName),
-		'B' => pushText(mut out, ref monthName(m.month)),
-		'b' => pushText(mut out, ref monthName(m.month)[0:shortNameLen]),
-		'h' => pushText(mut out, ref monthName(m.month)[0:shortNameLen]),
-		'A' => pushText(mut out, ref weekdayName(m.weekday())),
-		'a' => pushText(mut out, ref weekdayName(m.weekday())[0:shortNameLen]),
-		'j' => pushNumber(mut out, m.yday(), yearDayWidth, flag),
-		'y' => pushNumber(mut out, yearOfCentury(m.year), twoWidth, flag),
-		'C' => pushNumber(mut out, (m.year-yearOfCentury(m.year))/int(yearsPerCentury), twoWidth, flag),
-		'u' => pushNumber(mut out, m.weekday()+1, 1, flag),
-		'w' => pushNumber(mut out, (m.weekday()+1)%7, 1, flag),
-		'U' => pushNumber(mut out, (m.yday()+6-(m.weekday()+1)%7)/7, twoWidth, flag),
-		'W' => pushNumber(mut out, (m.yday()+6-m.weekday())/7, twoWidth, flag),
-		'G' => pushNumber(mut out, isoYear(m), yearWidth, flag),
-		'g' => pushNumber(mut out, yearOfCentury(isoYear(m)), twoWidth, flag),
-		'V' => pushNumber(mut out, isoWeek(m), twoWidth, flag),
-		's' => pushNumber(mut out, int(m.t.sec), 1, flag),
-		'n' => out.Push('\n'),
-		't' => out.Push('\t'),
-		_ => out.Push(d), // %%; a layout the compiler passed has no other
+		'Z' => w = putText(mut out, w, utcName),
+		'B' => w = putText(mut out, w, ref monthName(m.month)),
+		'b' => w = putText(mut out, w, ref monthName(m.month)[0:shortNameLen]),
+		'h' => w = putText(mut out, w, ref monthName(m.month)[0:shortNameLen]),
+		'A' => w = putText(mut out, w, ref weekdayName(m.weekday())),
+		'a' => w = putText(mut out, w, ref weekdayName(m.weekday())[0:shortNameLen]),
+		'j' => w = putNumber(mut out, w, m.yday(), yearDayWidth, flag),
+		'y' => w = putNumber(mut out, w, yearOfCentury(m.year), twoWidth, flag),
+		'C' => w = putNumber(mut out, w, (m.year-yearOfCentury(m.year))/int(yearsPerCentury), twoWidth, flag),
+		'u' => w = putNumber(mut out, w, m.weekday()+1, 1, flag),
+		'w' => w = putNumber(mut out, w, (m.weekday()+1)%7, 1, flag),
+		'U' => w = putNumber(mut out, w, (m.yday()+6-(m.weekday()+1)%7)/7, twoWidth, flag),
+		'W' => w = putNumber(mut out, w, (m.yday()+6-m.weekday())/7, twoWidth, flag),
+		'G' => w = putNumber(mut out, w, isoYear(m), yearWidth, flag),
+		'g' => w = putNumber(mut out, w, yearOfCentury(isoYear(m)), twoWidth, flag),
+		'V' => w = putNumber(mut out, w, isoWeek(m), twoWidth, flag),
+		's' => w = putNumber(mut out, w, int(m.t.sec), 1, flag),
+		'n' => w = putByte(mut out, w, '\n'),
+		't' => w = putByte(mut out, w, '\t'),
+		_ => w = putByte(mut out, w, d), // %%; a layout the compiler passed has no other
 	}
 
-	return i
+	return (i, w)
 }
 
 // isoThursday is the year and the day of the year of the Thursday of
@@ -1750,18 +1827,20 @@ func weekdayName(weekday int) string {
 	}
 }
 
-// pushNumber adds v to out in at least width digits, with zeros before
-// it, or spaces when the flag is an underscore, or nothing when it is a
-// dash; a negative v has its sign first.
-func pushNumber(out mut []byte, v int, width int, flag byte) {
+// putNumber writes v into out at w in at least width digits, with
+// zeros before it, or spaces when the flag is an underscore, or nothing
+// when it is a dash; a negative v has its sign first. It returns where
+// out goes on.
+func putNumber(out mut []byte, w int, v int, width int, flag byte) int {
 	if width == twoWidth && flag == noFlag && v >= 0 && v < 100 { // an hour, a day: the commonest
-		pushTwo(mut out, v)
-		return
+		putTwo(mut out, w, v)
+		return w + twoWidth
 	}
 
 	u := u64(v)
 	if v < 0 {
-		out.Push('-')
+		out[w] = '-'
+		w++
 		u = 0 - u
 	}
 
@@ -1777,18 +1856,19 @@ func pushNumber(out mut []byte, v int, width int, flag byte) {
 	}
 
 	if flag != noZerosFlag {
+		pad := if flag == spacesFlag { byte(' ') } else { byte('0') }
 		for k := n; k < width; k++ {
-			if flag == spacesFlag {
-				out.Push(' ')
-			} else {
-				out.Push('0')
-			}
+			out[w] = pad
+			w++
 		}
 	}
 
 	for k := n - 1; k >= 0; k-- {
-		out.Push(digits[k])
+		out[w] = digits[k]
+		w++
 	}
+
+	return w
 }
 
 // rfc3339Text writes m in RFC 3339's layout, with a point and that many
@@ -1801,8 +1881,8 @@ func rfc3339Text(m ref moment, digits int) string {
 	}
 
 	out := make([]byte, size)
-	putTwo(mut out, 0, m.year/100)
-	putTwo(mut out, 2, m.year%100)
+	putTwo(mut out, 0, m.year/twoDigitBase)
+	putTwo(mut out, 2, m.year%twoDigitBase)
 	out[4] = '-'
 	putTwo(mut out, 5, m.month)
 	out[7] = '-'
@@ -1847,24 +1927,22 @@ func fractionDigits(nsec int) int {
 	return digitsPerSecond
 }
 
-// pushFraction adds the fraction of a second, a point and the digits of
-// nsec: as many as asked, or for none asked as fractionDigits says.
-func pushFraction(out mut []byte, nsec int, digits int) {
+// putPointFraction writes the fraction of a second into out at w, a
+// point and the digits of nsec: as many as asked, or for none asked as
+// fractionDigits says, and nothing for no digits. It returns where out
+// goes on.
+func putPointFraction(out mut []byte, w int, nsec int, digits int) int {
 	if digits == 0 {
 		digits = fractionDigits(nsec)
 	}
 
 	if digits == 0 {
-		return
+		return w
 	}
 
-	out.Push('.')
-	at := len(out)
-	for k := 0; k < digits; k++ {
-		out.Push('0')
-	}
-
-	putFraction(mut out, at, nsec, digits)
+	out[w] = '.'
+	putFraction(mut out, w+1, nsec, digits)
+	return w + 1 + digits
 }
 
 // putFraction writes the first digits of the nine of nsec into out at
@@ -1886,15 +1964,16 @@ func putTwo(out mut []byte, at int, v int) {
 	out[at+1] = byte('0' + v%10)
 }
 
-// pushTwo adds v, from 0 to 99, as two digits.
-func pushTwo(out mut []byte, v int) {
-	out.Push(byte('0' + v/10))
-	out.Push(byte('0' + v%10))
+// putByte writes c into out at w, and returns where out goes on.
+func putByte(out mut []byte, w int, c byte) int {
+	out[w] = c
+	return w + 1
 }
 
-// pushText adds the bytes of s to out.
-func pushText(out mut []byte, s ref string) {
-	out.Extend(s.Bytes())
+// putText writes the bytes of s into out at w, and returns where out
+// goes on.
+func putText(out mut []byte, w int, s ref string) int {
+	return w + (mut out[w:]).Copy(s.Bytes())
 }
 
 // parseInto reads value from at as layout says into r, and returns
@@ -1918,6 +1997,48 @@ func parseInto(layout ref string, value ref string, at mut int, li mut int, r mu
 
 			i++
 			a++
+			continue
+		}
+
+		// The commonest directives, read in the loop itself: two digits
+		// where they lie, held to the field's range, each arm naming its
+		// directive so that setField is written for it alone.
+		wrong := match layout[i+1] {
+			'm' => r.readTwoDigits('m', value, a),
+			'd' => r.readTwoDigits('d', value, a),
+			'H' => r.readTwoDigits('H', value, a),
+			'M' => r.readTwoDigits('M', value, a),
+			'S' => r.readTwoDigits('S', value, a),
+			_ => notInPlace,
+		}
+
+		if wrong != notInPlace {
+			*li = i + 1
+			if wrong != textMatches {
+				return wrong
+			}
+
+			i += 2
+			a += twoWidth
+			continue
+		}
+
+		if layout[i+1] == 'Y' { // a year, read as its directive with no flag reads it
+			*li = i + 1
+			if year := fourDigitYearAt(value, a) { // the commonest: four digits and no more, as two pairs
+				r.year = year
+				i += 2
+				a += yearWidth
+				continue
+			}
+
+			wrong, next := parseNumber('Y', noFlag, value, a, r)
+			if wrong != textMatches {
+				return wrong
+			}
+
+			i += 2
+			a = next
 			continue
 		}
 
@@ -1952,23 +2073,6 @@ func parseInto(layout ref string, value ref string, at mut int, li mut int, r mu
 			continue
 		}
 
-		// The commonest directives, read in the loop itself: two digits
-		// where they lie, held to the field's range.
-		if isTwoDigitField(layout[i+1]) {
-			*li = i + 1
-			if x := twoDigitsAt(value, a) {
-				if wrong := r.setField(layout[i+1], x) {
-					return wrong
-				}
-
-				i += 2
-				a += twoWidth
-				continue
-			}
-
-			return wrongField
-		}
-
 		if wrong := parseDirectiveAt(layout, value, mut i, mut a, li, r); wrong != textMatches {
 			return wrong
 		}
@@ -1987,17 +2091,13 @@ func parseDirectiveAt(layout ref string, value ref string, i mut int, a mut int,
 	x := *a
 	*li = k
 	if isTwoDigitField(layout[k]) {
-		if digits := twoDigitsAt(value, x) {
-			if wrong := r.setField(layout[k], digits) {
-				return wrong
-			}
-
+		wrong := r.readTwoDigits(layout[k], value, x)
+		if wrong == textMatches {
 			*i = k + 1
 			*a = x + twoWidth
-			return textMatches
 		}
 
-		return wrongField
+		return wrong
 	}
 
 	flag := noFlag
@@ -2058,13 +2158,13 @@ func parseDirectiveAt(layout ref string, value ref string, i mut int, a mut int,
 	return textMatches
 }
 
-// parseRFC3339 reads value in RFC 3339's layout, with the fraction of a
-// second when nano says so, each field where it lies: four digits of
-// year, the date, T, the clock, the fraction, and Z or an offset with a
-// colon. It returns textMatches, or notInPlace for a text not of that
-// shape, which the layout then reads for its message.
-func parseRFC3339(value ref string, nano bool, at mut int, li mut int, r mut reading) int {
-	if value.Len() < rfc3339ShortLen || value[4] != '-' || value[7] != '-' || value[10] != 'T' {
+// readDateClock reads the date and the clock of value in place, each
+// field where RFC 3339 and DateTime put it: four digits of year, the
+// date, separator, and the clock. It returns textMatches, what is wrong
+// with a field out of its range, or notInPlace for a text not of that
+// shape.
+func readDateClock(value ref string, separator byte, r mut reading) int {
+	if value.Len() < rfc3339ShortLen || value[4] != '-' || value[7] != '-' || value[10] != separator {
 		return notInPlace
 	}
 
@@ -2083,8 +2183,8 @@ func parseRFC3339(value ref string, nano bool, at mut int, li mut int, r mut rea
 	// year takes bytes 0 to 3 and its dash byte 4, so the month starts at
 	// 5; each later field starts three bytes after the one before, its
 	// two digits and the separator between them, the day at 8 past the
-	// dash at 7, the hour at 11 past the T at 10, the minute at 14 past
-	// the colon at 13, the second at 17 past the colon at 16. The
+	// dash at 7, the hour at 11 past the separator at 10, the minute at
+	// 14 past the colon at 13, the second at 17 past the colon at 16. The
 	// separators were checked above, at those same indexes, and
 	// rfc3339ShortLen, 19, is the first byte after the second, where a
 	// fraction or the offset begins. rfc3339Text writes each field at
@@ -2099,6 +2199,20 @@ func parseRFC3339(value ref string, nano bool, at mut int, li mut int, r mut rea
 		} else {
 			return notInPlace
 		}
+	}
+
+	return textMatches
+}
+
+// parseRFC3339 reads value in RFC 3339's layout, with the fraction of a
+// second when nano says so, each field where it lies: four digits of
+// year, the date, T, the clock, the fraction, and Z or an offset with a
+// colon. It returns textMatches, what is wrong with a field out of its
+// range, or notInPlace for a text not of that shape, which the layout
+// then reads for its message.
+func parseRFC3339(value ref string, nano bool, at mut int, li mut int, r mut reading) int {
+	if wrong := readDateClock(value, rfc3339Separator, r); wrong != textMatches {
+		return wrong
 	}
 
 	a := rfc3339ShortLen
@@ -2133,6 +2247,19 @@ func isTwoDigitField(d byte) bool {
 	}
 }
 
+// fourDigitYearAt is the year four digits at a in value make, with no
+// digit after them, or None for any other text: a year of more digits,
+// or with a sign, which parseNumber reads.
+func fourDigitYearAt(value ref string, a int) int? {
+	if a+yearWidth < value.Len() && isDigit(value[a+yearWidth]) {
+		return None
+	}
+
+	high := twoDigitsAt(value, a)?
+	low := twoDigitsAt(value, a+twoWidth)?
+	return Some(high*twoDigitBase + low)
+}
+
 // twoDigitsAt is the number two digits at a in value make, or None for
 // anything else there.
 func twoDigitsAt(value ref string, a int) int? {
@@ -2165,6 +2292,17 @@ func readFraction(value ref string, a int, digits int, r mut reading) int? {
 
 	r.nsec = x
 	return Some(a + 1 + count)
+}
+
+// readTwoDigits reads the two digits at a in value as the field the
+// directive d reads, held to its range: textMatches, what is wrong with
+// a field out of its range, or wrongField for no two digits there.
+func (r mut reading) readTwoDigits(d byte, value ref string, a int) int {
+	if x := twoDigitsAt(value, a) {
+		return r.setField(d, x) ?? textMatches
+	}
+
+	return wrongField
 }
 
 // setField stores x as the field the directive d reads, the month, the

@@ -198,12 +198,13 @@ func TestReader() {
 }
 
 // Grow makes room that the writes after it use, and does nothing for a
-// count of zero or less.
+// count of zero or less, or one no int adds to the length.
 func TestGrow() {
 	var b strings.Builder
 	b.Grow(64)
 	b.Grow(-1) // nothing
 	b.WriteString("grown")
+	b.Grow(9223372036854775807) // no int adds it to the length of five: nothing
 	expect.Equal(ref b.String(), "grown")
 	expect.Equal(ref b.Len(), ref 5)
 }

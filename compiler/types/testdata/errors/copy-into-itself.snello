@@ -1,0 +1,14 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: Copy's source is lent while the slice is lent mut, so the two
+// never overlap and a copy reads nothing it has just written. Fix:
+// CopyWithin, which moves a range of the slice within it.
+
+package p
+
+func f() int {
+	xs := []int{1, 2}
+	return xs.Copy(ref xs) // ERROR "cannot borrow xs as mut: xs is borrowed as ref"
+}

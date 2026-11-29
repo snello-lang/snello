@@ -27,7 +27,7 @@ const mainPackage = "main"
 
 // A Program is the main package as loaded: its source files and their
 // syntax, checked as the program with the packages they import, which
-// the backends compile with it, and the package the checker made of
+// the backend compiles with it, and the package the checker made of
 // it, which CheckMain looks at.
 type Program struct {
 	Files  []*token.File
@@ -491,7 +491,7 @@ func checkTestImports(names []string, syntax []*ast.File, standard bool) error {
 
 // cFiles returns the .c and .h files of dir built for t, sorted by
 // name, each with its directory: the C side of the package the
-// directory holds, which the backends compile with the program, chosen
+// directory holds, which the backend compiles with the program, chosen
 // by their names as the package's .snello files are, shim_linux.c.
 func cFiles(dir string, t platform.Target) ([]string, error) {
 	files, _, err := filesOf(dir, isC, t)

@@ -354,10 +354,10 @@ func TestHelperProcess(t *testing.T) {
 		w.remove()
 		os.Exit(exitCode(err, io.Discard))
 	case "run":
-		code, _ := runProgram(os.Getenv(helperDirEnv), "llvm", false, nil, nil, os.Stdout, os.Stderr, testproc.Command)
+		code, _ := runProgram(os.Getenv(helperDirEnv), false, nil, nil, os.Stdout, os.Stderr, testproc.Command)
 		os.Exit(code)
 	case "test", "testjson":
-		os.Exit(runTests(os.Getenv(helperDirEnv), "llvm", []string{"-v"}, os.Getenv(helperEnv) == "testjson", os.Stdout, os.Stderr, testproc.Command))
+		os.Exit(runTests(os.Getenv(helperDirEnv), []string{"-v"}, os.Getenv(helperEnv) == "testjson", os.Stdout, os.Stderr, testproc.Command))
 	case "window":
 		for range startWindowRounds {
 			w, err := newWorkDir(buildDirPattern)

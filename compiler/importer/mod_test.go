@@ -307,7 +307,7 @@ func TestOwnPackages(t *testing.T) {
 		{"import \"local\"\nfunc f() {}", []string{"local is a field of the standard library's types that stay in their task; a program does not write it"}},
 		{"import \"foreign\"\nfunc f() {}", []string{"cannot define new methods on non-local type io.Error"}},
 		{"import \"shapes\"\nfunc (c ref shapes.Circle) Twice() f64 { return c.Radius * 2 }", []string{"cannot define new methods on non-local type shapes.Circle"}},
-		{"import \"a.b\"\nimport y \"a_b\"\nfunc f() int { return x.X() + y.X() }", nil}, // two paths sharing a symbol prefix load; the backends refuse them, lower.CheckPrefixes
+		{"import \"a.b\"\nimport y \"a_b\"\nfunc f() int { return x.X() + y.X() }", nil}, // two paths sharing a symbol prefix load; the backend refuses them, lower.CheckPrefixes
 		{"import \"fmt\"\nfunc f() { fmt.Println(1) }", nil},                             // the standard library still answers first
 	}
 	for _, tt := range tests {

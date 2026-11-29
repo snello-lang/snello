@@ -55,7 +55,7 @@ type Form struct {
 	succs    []int         // what every block's Succs slice into
 	closures []closureForm // the closures written in the body, whose passes run under the body's
 	kept     []keptUse     // the closure values the body puts where a closure that borrows may not go
-	order    []int         // the blocks control can reach from the first, each before the blocks it goes on to unless an edge goes back: what control cannot reach is lowered for the emitters and checked by no pass
+	order    []int         // the blocks control can reach from the first, each before the blocks it goes on to unless an edge goes back: what control cannot reach is lowered for the emitter and checked by no pass
 }
 
 // A keptUse is a value of a function type the body puts where a closure
@@ -91,7 +91,7 @@ type TempInfo struct {
 	Given   bool   // a call or a defer takes it, or a statement with several values stores it: what it lends is lent until then
 	Carried bool   // made of a value that reads a variable its statement stores: it holds what the value lends before any store
 	View    bool   // a borrow a slice expression makes, a view into the place it slices rather than the place's value
-	Slot    bool   // a mut view's header, which lives in a slot of the function as both backends store it: written each time its borrow is made, dropped where the function ends
+	Slot    bool   // a mut view's header, which lives in a slot of the function as the backend stores it: written each time its borrow is made, dropped where the function ends
 	Named   string // for a borrow made for a construct that holds it, what a message calls the holder: the arm written for each variant
 }
 

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// What the runtime's files share and the program's C does not see: the
+// What the runtime's files share and a package's C does not see: the
 // helpers snello.c defines for the others, and the types and the lock of
 // the queues a task waits on, which chan.c and sync.c both use. The
 // names begin with sn_, as snello.h's do, since a function here is

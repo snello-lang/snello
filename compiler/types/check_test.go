@@ -168,6 +168,10 @@ var handledErrors = map[string]bool{
 	"move-out-of-slice.snello":   true,
 	"move-out-of-borrow.snello":  true,
 	"partial-move.snello":        true,
+	// Slice methods over their elements' bytes.
+	"copy-not-copy.snello":    true,
+	"copy-into-itself.snello": true,
+	"text-across-push.snello": true,
 	// Borrows.
 	"mut-while-ref.snello":            true,
 	"two-mut.snello":                  true,

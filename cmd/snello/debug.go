@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/lower"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/testrun"
 	"github.com/snello-lang/snello/std"
@@ -122,14 +122,14 @@ var (
 )
 
 // debug builds the program at path, a file or a directory, as build
-// -debug does through backend, and runs the platform's debugger,
+// -debug does, and runs the platform's debugger,
 // through start, on the binary, with args, the arguments after the
 // program's path, for the program, Snello's script loaded and the
 // standard library's sources where the debugger looks for them: the
 // command loads the script, since neither debugger loads one a binary
 // names unless the user has trusted its place. It returns the
 // debugger's exit code.
-func debug(path, backend string, args []string, start testrun.Command) int {
+func debug(path string, args []string, start testrun.Command) int {
 	_, isDir, ok := programFiles(path, platform.Host(), os.Stderr)
 	if !ok {
 		return exitFailure
@@ -147,7 +147,7 @@ func debug(path, backend string, args []string, start testrun.Command) int {
 		return exitFailure
 	}
 
-	if code := build(path, backend, platform.Host(), true, ""); code != 0 {
+	if code := build(path, platform.Host(), true, ""); code != 0 {
 		return code
 	}
 
@@ -298,7 +298,7 @@ func cdbArgs(support string, more ...string) []string {
 // that no file another user placed under a name known in advance is
 // ever run as the script.
 func debugSupport() (dir string, done func(), err error) {
-	base, ok := c.CacheDir()
+	base, ok := native.CacheDir()
 	if !ok {
 		tmp, err := os.MkdirTemp("", supportTemp)
 		if err != nil {

@@ -645,7 +645,7 @@ func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig 
 		arg, elem = 0, paramType(sig, 0)
 	case "Insert":
 		arg, elem = 1, paramType(sig, 1)
-	case "Extend":
+	case "Extend", "Copy": // each element of the slice lent is kept in the receiver
 		if r, ok := paramType(sig, 0).(*Ref); ok {
 			if s, ok := r.elem.(*Slice); ok {
 				arg, elem = 0, s
@@ -668,7 +668,7 @@ func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig 
 		return
 	}
 
-	if tmp := m.keptTemporary(args, arg+1, sel.Sel.Name == "Extend"); tmp != nil { // Extend takes the slice lent: its elements are what is kept; Push and Insert keep the borrow they are given
+	if tmp := m.keptTemporary(args, arg+1, sel.Sel.Name == "Extend" || sel.Sel.Name == "Copy"); tmp != nil { // Extend takes the slice lent: its elements are what is kept; Push and Insert keep the borrow they are given
 		c.errorf(x.Pos(), keepTemporary(tmp))
 		return
 	}

@@ -7,7 +7,7 @@
 # output beside it, which is the examples suite's own rule for a
 # program that is finished; one without is pending on a library it
 # waits for. Then the two examples of several packages, and the
-# programs the backends' tests share. The compiler is bin/snello,
+# programs the backend's tests share. The compiler is bin/snello,
 # which make build wrote.
 set -eu
 for file in examples/*/*.snello; do
@@ -20,6 +20,6 @@ for dir in examples/packaged examples/bound; do
     bin/snello check "$dir"
 done
 
-for file in compiler/emit/internal/backendtest/testdata/*.snello; do
+for file in compiler/internal/backendtest/testdata/*.snello; do
     bin/snello check "$file"
 done

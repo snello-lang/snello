@@ -136,7 +136,7 @@ func (b mut Builder) Write(p ref []byte) Result<int, io.Error> {
 // WriteString appends the bytes of s, which it only reads, to the
 // builder, in one copy that grows the buffer at most once.
 func (b mut Builder) WriteString(s ref string) {
-	appendString(mut b.buf, s)
+	b.buf.Extend(s.Bytes())
 }
 
 // WriteByte appends the one byte c to the builder, as it is: a byte of
@@ -187,8 +187,8 @@ func (b mut Builder) Reset() {
 //
 //	b.Grow(len(name) + 2) // then two writes that allocate nothing
 func (b mut Builder) Grow(n int) {
-	if n > 0 {
-		reserve(mut b.buf, n)
+	if n > 0 && n <= math.MaxInt-len(b.buf) {
+		b.buf.Grow(n)
 	}
 }
 
@@ -210,7 +210,7 @@ func (r mut Reader) Read(buf mut []byte) Result<int, io.Error> {
 		return Ok(0)
 	}
 
-	n := copyString(mut buf, r.s[r.at:])
+	n := buf.Copy(r.s[r.at:].Bytes())
 	r.at += n
 	return Ok(n)
 }
@@ -329,7 +329,7 @@ func (r ref Reader) ReadAt(buf mut []byte, off u64) Result<int, io.Error> {
 		return Ok(0)
 	}
 
-	return Ok(copyString(mut buf, r.s[int(off):]))
+	return Ok(buf.Copy(r.s[int(off):].Bytes()))
 }
 
 // Len returns the number of bytes of the string not read yet: none
@@ -420,13 +420,13 @@ func Join(parts ref []string, sep ref string) string {
 	buf := make([]byte, 0, size) // the whole result, allocated once and given to the string
 	for i, p := range parts {
 		if i > 0 {
-			appendString(mut buf, sep)
+			buf.Extend(sep.Bytes())
 		}
 
-		appendString(mut buf, p)
+		buf.Extend(p.Bytes())
 	}
 
-	return ownString(buf)
+	return string(take(mut buf))
 }
 
 // Fields splits s around runs of white space, the runes
@@ -802,7 +802,7 @@ func (r ref Replacer) lookup(s ref string, i int) (int, int) {
 func (r ref Replacer) replaceBytes(s ref string) string {
 	b := []byte(s)
 	mapBytes(mut b, ref r.bytes)
-	return ownString(b)
+	return string(take(mut b))
 }
 
 // replaceByteText writes s into a builder, skipping to each mapped
@@ -887,10 +887,6 @@ func (r ref Replacer) replaceEvery(s ref string) string {
 	return b.String()
 }
 
-// appendString appends the bytes of s to b in one copy, growing b
-// once. The runtime provides it.
-func appendString(b mut []byte, s ref string)
-
 // repeat writes s n times into one allocation, by doubling: s once,
 // then what is written so far again, until the length is reached. The
 // runtime provides it.
@@ -907,18 +903,6 @@ func equalIgnoreCase(s ref string, t ref string) bool
 // toValidUTF8 returns s with each run of bytes that are not UTF-8
 // replaced by rep. The runtime provides it.
 func toValidUTF8(s ref string, rep ref string) string
-
-// reserve makes room in b for n more bytes, growing it once as a Push
-// grows. The runtime provides it.
-func reserve(b mut []byte, n int)
-
-// copyString copies the bytes of src that fit to the start of dst and
-// returns how many. The runtime provides it, by memcpy.
-func copyString(dst mut []byte, src ref string) int
-
-// ownString makes b, which it takes, the string's bytes, with no copy.
-// The runtime provides it.
-func ownString(b []byte) string
 
 // mapBytes replaces each byte of b by the byte of table, of 256, at its
 // value. The runtime provides it.

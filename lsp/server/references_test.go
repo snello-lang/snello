@@ -16,9 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/toolchain"
@@ -468,7 +469,7 @@ func TestRenameScope(t *testing.T) {
 // library from the copy of its file a definition opened, in the
 // workspace's modules, its declaration in the copy among them.
 func TestReferencesFromStd(t *testing.T) {
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	n := navigate(t, protocol.ClientCapabilities{})
 	loc := n.definition(place{"main.snello", "fmt.", "Println(c.Name()"})
 	if loc == nil {
@@ -669,8 +670,8 @@ func applyEdits(t *testing.T, text []byte, edits []protocol.TextEdit) []byte {
 	return text
 }
 
-// buildAndRun builds the program in dir through the C backend and
-// returns what it prints; a machine without a C compiler skips it.
+// buildAndRun builds the program in dir and returns what it prints; a
+// machine without the compilers a build needs skips it.
 func buildAndRun(t *testing.T, dir string) []byte {
 	t.Helper()
 	names, err := importer.SourceFiles(dir, platform.Host())
@@ -689,14 +690,14 @@ func buildAndRun(t *testing.T, dir string) []byte {
 		libs = append(libs, lower.Library{Path: lib.Path, File: lib.File, Syntax: lib.Syntax, CFiles: lib.CFiles, Links: lib.Links, Std: lib.Std})
 	}
 
-	src, err := c.EmitFiles(prog.Files, prog.Syntax, info, libs...)
+	src, err := llvm.EmitFiles(llvm.Config{}, prog.Files, prog.Syntax, info, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	bin, log, err := c.Build(t.TempDir(), "renamed", src, platform.Host(), false, lower.Bindings(info, libs)...)
+	bin, log, err := llvm.Build(t.TempDir(), "renamed", src, platform.Host(), false, lower.Bindings(info, libs)...)
 	if missing := (*toolchain.MissingError)(nil); errors.As(err, &missing) {
-		t.Skipf("no C compiler: %v", err)
+		t.Skipf("no compiler: %v", err)
 	}
 
 	if err != nil {

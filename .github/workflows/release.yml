@@ -81,8 +81,8 @@ jobs:
 
   smoke:
     # The first five minutes on each platform, from the archive alone:
-    # snello doctor, snello new, then run and test through both
-    # backends, release and debug; Windows with clang and lld-link
+    # snello doctor, snello new, then run and test in both
+    # builds, release and debug; Windows with clang and lld-link
     # from LLVM's own installer, as a developer installs them.
     name: first five minutes on ${{ matrix.os }}
     needs: compare
@@ -130,7 +130,7 @@ jobs:
       - name: Check the first five minutes
         run: sh release/smoke.sh
         env:
-          CC: clang # the C backend's compiler on Windows, where there is no cc; harmless elsewhere
+          CC: clang # the C compiler on Windows, where there is no cc; harmless elsewhere
           CLANG: clang
 
   notes:

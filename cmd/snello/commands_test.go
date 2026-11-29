@@ -76,8 +76,9 @@ func TestHelpCommand(t *testing.T) {
 // TestCommandErrors holds the messages of a command line given wrongly:
 // an unknown command, -version among them, with what to run for help;
 // an unknown command after help; a flag the command does not have, a
-// wrong count of arguments and an unknown backend, each with the
-// command's usage line.
+// wrong count of arguments, each with the command's usage line, the
+// backend's flag among the flags no command has; and a target that is
+// none.
 func TestCommandErrors(t *testing.T) {
 	tests := []struct {
 		args []string
@@ -89,8 +90,7 @@ func TestCommandErrors(t *testing.T) {
 		{[]string{helpCommand, "a", "b"}, "usage: snello help [COMMAND]\nrun snello help help for its help\n"},
 		{[]string{buildCommand}, "usage: snello build [flags] FILE|DIR\nrun snello help build for its help\n"},
 		{[]string{buildCommand, "-x", "a.snello"}, "flag provided but not defined: -x\nusage: snello build [flags] FILE|DIR\n"},
-		{[]string{buildCommand, "-backend", "z", "a.snello"}, "snello build: unknown backend \"z\": llvm or c\n"},
-		{[]string{testCommand, "-backend", "z", "dir"}, "snello test: unknown backend \"z\": llvm or c\n"},
+		{[]string{buildCommand, "-backend", "llvm", "a.snello"}, "flag provided but not defined: -backend\nusage: snello build [flags] FILE|DIR\n"},
 		{[]string{buildCommand, "-target", "freebsd/amd64", "a.snello"}, "snello build: unknown target freebsd/amd64: the targets are darwin/amd64, darwin/arm64, linux/amd64, linux/arm64, windows/amd64 and windows/arm64\n"},
 		{[]string{emitCommand, "-target", "linux", "a.snello"}, "snello emit: malformed target \"linux\": a target is SYSTEM/PROCESSOR, linux/arm64\n"},
 		{[]string{checkCommand, "-target", "linux/386", "a.snello"}, "snello check: unknown target linux/386: the targets are darwin/amd64, darwin/arm64, linux/amd64, linux/arm64, windows/amd64 and windows/arm64\n"},

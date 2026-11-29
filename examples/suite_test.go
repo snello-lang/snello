@@ -19,10 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/types"
@@ -32,7 +31,7 @@ import (
 // programs returns the paths of the example programs of one file: the
 // Snello files in each example's folder, one in most, two in tree. A
 // folder with a snello.mod holds one program of several packages,
-// packaged and bound, which the backends' tests build as snello build
+// packaged and bound, which the backend's tests build as snello build
 // DIR takes it.
 func programs(t testing.TB) []string {
 	matches, err := filepath.Glob(filepath.Join("*", "*.snello"))
@@ -53,15 +52,9 @@ func programs(t testing.TB) []string {
 	return paths
 }
 
-// backends are the two the suite runs every example through: the
-// LLVM backend, the default, and the C backend, the reference
-// implementation the LLVM backend is held to.
-var backends = []string{"llvm", "c"}
-
 // compile parses, checks and emits a program with the library packages
-// it imports through the backend, returning the source the backend
-// writes or the first error.
-func compile(path, backend string) ([]byte, []lower.Binding, error) {
+// it imports, returning the module or the first error.
+func compile(path string) ([]byte, []lower.Binding, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -84,25 +77,8 @@ func compile(path, backend string) ([]byte, []lower.Binding, error) {
 		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
 	}
 
-	bindings := lower.Bindings(info, libs)
-	if backend == "llvm" {
-		out, err := llvm.Emit(llvm.Config{}, file, f, info, libs...)
-		return out, bindings, err
-	}
-
-	out, err := c.Emit(file, f, info, libs...)
-	return out, bindings, err
-}
-
-// build compiles what a backend emitted into dir, with the C side of
-// the packages that bind C, as a release or a debug build, and returns
-// the binary.
-func build(dir, name, backend string, src []byte, debug bool, bindings []lower.Binding) (string, []byte, error) {
-	if backend == "llvm" {
-		return llvm.Build(dir, name, src, platform.Host(), debug, bindings...)
-	}
-
-	return c.Build(dir, name, src, platform.Host(), debug, bindings...)
+	out, err := llvm.Emit(llvm.Config{}, file, f, info, libs...)
+	return out, lower.Bindings(info, libs), err
 }
 
 // pendingExamples are the programs without an expected output yet, and
@@ -118,12 +94,11 @@ func beside(path, ext string) string {
 }
 
 // TestExamples builds every example program that has its expected
-// output beside it, name.out, through both backends, as a release
-// build and as a debug build, runs it with the files its fixture
-// folder, name.files, holds, or drives it over a socket when a script,
-// name.script, lies beside it, and compares what it prints: the
-// differential test of the two backends, which must print the same
-// thing as each other and as the output recorded. A program without an expected output must be
+// output beside it, name.out, as a release build and as a debug build,
+// runs it with the files its fixture folder, name.files, holds, or
+// drives it over a socket when a script, name.script, lies beside it,
+// and compares what it prints with the output recorded. A program
+// without an expected output must be
 // on the pending list, with its reason; the time each step takes is
 // logged, which is how the compile time of the suite is recorded.
 func TestExamples(t *testing.T) {
@@ -153,46 +128,37 @@ func TestExamples(t *testing.T) {
 
 		green++
 		t.Run(name, func(t *testing.T) {
-			printed := make(map[string]string)
-			for _, backend := range backends {
-				start := time.Now()
-				src, bindings, err := compile(path, backend)
-				if err != nil {
-					t.Fatalf("%s does not compile through %s: %v", path, backend, err)
-				}
-
-				front += time.Since(start)
-				for _, debug := range []bool{false, true} {
-					start = time.Now()
-					dir := t.TempDir()
-					bin, out, err := build(dir, name, backend, src, debug, bindings)
-					if err != nil {
-						t.Fatalf("%s (debug %v): %v\n%s", backend, debug, err, out)
-					}
-
-					back += time.Since(start)
-					placeFixtures(t, beside(path, ".files"), dir)
-					stdout, err := run(bin, dir, script)
-					if err != nil {
-						t.Fatalf("%s, debug %v: %v", backend, debug, err)
-					}
-
-					if string(stdout) != string(want) {
-						t.Errorf("%s, debug %v: printed\n%s--- expected ---\n%s", backend, debug, stdout, want)
-					}
-
-					printed[backend] = string(stdout)
-				}
+			start := time.Now()
+			src, bindings, err := compile(path)
+			if err != nil {
+				t.Fatalf("%s does not compile: %v", path, err)
 			}
 
-			if printed["llvm"] != printed["c"] {
-				t.Errorf("the backends disagree:\n--- llvm ---\n%s--- c ---\n%s", printed["llvm"], printed["c"])
+			front += time.Since(start)
+			for _, debug := range []bool{false, true} {
+				start = time.Now()
+				dir := t.TempDir()
+				bin, out, err := llvm.Build(dir, name, src, platform.Host(), debug, bindings...)
+				if err != nil {
+					t.Fatalf("debug %v: %v\n%s", debug, err, out)
+				}
+
+				back += time.Since(start)
+				placeFixtures(t, beside(path, ".files"), dir)
+				stdout, err := run(bin, dir, script)
+				if err != nil {
+					t.Fatalf("debug %v: %v", debug, err)
+				}
+
+				if string(stdout) != string(want) {
+					t.Errorf("debug %v: printed\n%s--- expected ---\n%s", debug, stdout, want)
+				}
 			}
 		})
 	}
 
 	t.Logf("%d examples green, %d pending: %s", green, len(pending), strings.Join(pending, ", "))
-	t.Logf("compile time: %v in the compiler, %v in clang and cc for two builds through each backend", front.Round(time.Millisecond), back.Round(time.Millisecond))
+	t.Logf("compile time: %v in the compiler, %v in clang and cc for two builds of each", front.Round(time.Millisecond), back.Round(time.Millisecond))
 }
 
 // run runs the binary bin in dir and returns what it printed on
@@ -236,8 +202,7 @@ func placeFixtures(t *testing.T, fixtures, dir string) {
 }
 
 // BenchmarkExamples measures the compiler on the examples that run:
-// parsing, checking and emitting each through the default backend,
-// without clang.
+// parsing, checking and emitting each, without clang.
 func BenchmarkExamples(b *testing.B) {
 	var paths []string
 	for _, path := range programs(b) {
@@ -249,7 +214,7 @@ func BenchmarkExamples(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		for _, path := range paths {
-			if _, _, err := compile(path, "llvm"); err != nil {
+			if _, _, err := compile(path); err != nil {
 				b.Fatal(err)
 			}
 		}

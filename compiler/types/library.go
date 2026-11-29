@@ -124,6 +124,12 @@ func sliceMethod(t *Slice, name string) *Signature {
 		return reads(nil, NewOption(ref(elem)))
 	case "Truncate":
 		return changes([]*Var{param("n", Typ[Int])}, Unit)
+	case "Copy":
+		return changes([]*Var{param("src", ref(t))}, Typ[Int])
+	case "CopyWithin":
+		return changes([]*Var{param("lo", Typ[Int]), param("hi", Typ[Int])}, Unit)
+	case "Grow":
+		return changes([]*Var{param("n", Typ[Int])}, Unit)
 	}
 
 	if b, ok := elem.(*Basic); ok && b.kind == Uint8 { // a []byte itself, not a slice of a type declared over one, whose Eq may be its own
@@ -175,6 +181,8 @@ func byteSliceMethod(t *Slice, name string) *Signature {
 		return reads([]*Var{param("cutset", ref(t))}, ref(t))
 	case "CutPrefix", "CutSuffix":
 		return reads([]*Var{param("p", ref(t))}, NewOption(ref(t)))
+	case "Text":
+		return reads(nil, ref(Typ[String]))
 	}
 
 	return nil
@@ -182,8 +190,10 @@ func byteSliceMethod(t *Slice, name string) *Signature {
 
 // elementBound names the trait a slice method needs of the element,
 // which the checker asks as it asks a generic function's bound: the
-// search needs Eq, the sort Ord, and Extend and Clone the Clone they
-// copy with.
+// search needs Eq, the sort Ord, Extend and Clone the Clone they copy
+// with, and Copy and CopyWithin elements that are Copy, which they
+// move as bytes: an element that owns something would leave two owners
+// of it, or one overwritten and never dropped.
 func elementBound(name string) *Trait {
 	switch name {
 	case "Contains", "RemoveValue", "Index":
@@ -192,6 +202,8 @@ func elementBound(name string) *Trait {
 		return OrdTrait
 	case "Extend", "Clone":
 		return CloneTrait
+	case "Copy", "CopyWithin":
+		return CopyTrait
 	}
 
 	return nil
@@ -203,25 +215,26 @@ func elementBound(name string) *Trait {
 // element by element, so that a slice of slices can be searched, as
 // == on two slices cannot say; for both Eq and Clone, by a borrow of
 // what meets it, the pieces Split and Fields lend compared by what they
-// view and copied as the borrows they are; and for Clone by any Copy
-// element, which copies as its bytes.
+// view and copied as the borrows they are; for Copy by a borrow, which
+// is copied as its address; and for Clone by any Copy element, which
+// copies as its bytes.
 func elementHas(t Type, tr *Trait) bool {
 	if r, ok := t.(*Ref); ok {
 		switch tr {
-		case CloneTrait:
-			return true // a borrow copies
+		case CloneTrait, CopyTrait:
+			return !r.mut // a ref copies; a mut borrow is one of a kind, and a copy would be a second
 		case EqTrait:
 			return elementHas(r.elem, tr)
 		}
 
-		return false // a borrow has no order the backends sort by
+		return false // a borrow has no order the backend sorts by
 	}
 
 	if inner, ok := t.Underlying().(*Slice); ok && tr == EqTrait {
 		return elementHas(inner.elem, tr)
 	}
 
-	return implements(t, tr) || tr == CloneTrait && IsCopy(t)
+	return implements(t, tr) || (tr == CloneTrait || tr == CopyTrait) && IsCopy(t)
 }
 
 func mapMethod(t *Map, name string) *Signature {

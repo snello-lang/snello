@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/testrun"
@@ -38,8 +38,8 @@ import (
 
 // TestPackages runs the standard library's own tests, written in
 // Snello in each package's _test.snello files, through the runner
-// snello test uses, under the library's privileges, through both
-// backends; every package with a test file must pass.
+// snello test uses, under the library's privileges; every package with
+// a test file must pass.
 func TestPackages(t *testing.T) {
 	var paths []string
 	fs.WalkDir(std.Sources, ".", func(name string, d fs.DirEntry, err error) error {
@@ -56,27 +56,25 @@ func TestPackages(t *testing.T) {
 	}
 
 	for _, p := range paths {
-		for _, backend := range []string{"llvm", "c"} {
-			t.Run(p+"/"+backend, func(t *testing.T) {
-				plan, err := testrun.PlanStd(p)
-				if err != nil {
-					t.Fatal(err)
-				}
+		t.Run(p, func(t *testing.T) {
+			plan, err := testrun.PlanStd(p)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-				bin, err := plan.Build(backend, t.TempDir(), false)
-				if err != nil {
-					t.Fatal(err)
-				}
+			bin, err := plan.Build(t.TempDir(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-				var out bytes.Buffer
-				cmd := testproc.Command(bin, "-v")
-				cmd.Dir = p // the package's directory, so that testdata/ is beside it, as snello test std/NAME runs it
-				cmd.Stdout, cmd.Stderr = &out, &out
-				if err := cmd.Run(); err != nil || !strings.Contains(out.String(), "\nok  \t"+p+"\t") {
-					t.Errorf("%s: %v\n%s", p, err, out.String())
-				}
-			})
-		}
+			var out bytes.Buffer
+			cmd := testproc.Command(bin, "-v")
+			cmd.Dir = p // the package's directory, so that testdata/ is beside it, as snello test std/NAME runs it
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Run(); err != nil || !strings.Contains(out.String(), "\nok  \t"+p+"\t") {
+				t.Errorf("%s: %v\n%s", p, err, out.String())
+			}
+		})
 	}
 }
 
@@ -473,8 +471,8 @@ func ask(t *testing.T, letter byte, input string) string {
 // input that made it hang, not a fuzzer that stops.
 const askLimit = 20 * time.Second
 
-// buildAnswerer compiles the answerer into dir as a debug build through
-// the C backend.
+// buildAnswerer compiles the answerer into dir as a debug build, with
+// the runtime's checks.
 func buildAnswerer(t *testing.T, dir string) {
 	t.Helper()
 	f, file, err := parser.ParseFile("answerer.snello", []byte(answerer))
@@ -494,12 +492,12 @@ func buildAnswerer(t *testing.T, dir string) {
 		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
 	}
 
-	src, err := c.Emit(file, f, info, libs...)
+	src, err := llvm.Emit(llvm.Config{Debug: true}, file, f, info, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, out, err := c.Build(dir, "answerer", src, platform.Host(), true, lower.Bindings(info, libs)...); err != nil {
+	if _, out, err := llvm.Build(dir, "answerer", src, platform.Host(), true, lower.Bindings(info, libs)...); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }

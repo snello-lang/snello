@@ -67,7 +67,7 @@ The events, each in its block, in the order the program does them:
 | copy: `v` takes the loans another variable holds | a `ref` borrow read out of a variable or a field, `q := r` or `r = h.src`; a moved `mut` borrow, `q := p`; a closure copied, `h := g` |
 | assignment to `v`, or to a part of it | `v = e`, `v.f = e`, and a declaration, which gives the variable its first value; recorded after the value is made, where the store reaches the place |
 | access to a place: read, write, move, `ref` or `mut` | the accesses rule 4 checks |
-| drop of `v` | where the block that declares `v` ends, on every path out of it, last declared first, as the backends drop |
+| drop of `v` | where the block that declares `v` ends, on every path out of it, last declared first, as the backend drops |
 
 A borrow lent for one call or statement, and a borrow of a temporary, end with their call or statement and need no graph: they are checked where they are made.
 

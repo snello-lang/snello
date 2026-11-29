@@ -86,7 +86,7 @@ func (l *lowering) valueOf(e ast.Expr, want Type) Operand {
 // it slices made at pos. A view lent mut, mut xs[1:], borrows mut, so
 // that what it lends for changing is lent so where the view is made,
 // and its header, which mut points at, is a slot of the function, as
-// both backends store it: any variable may keep the view while it is
+// the backend stores it: any variable may keep the view while it is
 // not written again, and nothing past the function's end.
 func (l *lowering) view(x *ast.SliceExpr, mut bool, pos token.Pos) Operand {
 	if x.Low != nil {
@@ -462,7 +462,7 @@ func (l *lowering) funcLit(x *ast.FuncLit) Operand {
 }
 
 // captures records what the closure x captures, read off its form, for the
-// typing's record and the emitters: a spawned closure takes what it
+// typing's record and the emitter: a spawned closure takes what it
 // captures with it, as a task has frames of its own, so each capture that
 // is not copied in moves, when its type may cross to another task; and a
 // closure that holds a value, copied or moved, hides the type it holds.

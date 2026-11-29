@@ -299,7 +299,7 @@ func FormatBool(b bool) string {
 
 // AppendBool writes true or false after the bytes of b.
 func AppendBool(b mut []byte, v bool) {
-	appendString(mut b, ref FormatBool(v))
+	b.Extend(FormatBool(v).Bytes())
 }
 
 // Quote returns s, which it only borrows, as a string literal in
@@ -316,7 +316,7 @@ func Quote(s ref string) string {
 // AppendQuote writes s as a literal in double quotes, as Quote writes
 // it, after the bytes of b.
 func AppendQuote(b mut []byte, s ref string) {
-	appendString(mut b, ref Quote(s))
+	b.Extend(Quote(s).Bytes())
 }
 
 // Unquote reads the literal s, which it only borrows, and returns the
@@ -819,10 +819,6 @@ func formatFixed(f f64, prec int) string
 // appendBits writes u in the base given after a minus sign when neg
 // says so, after the bytes of b. The runtime provides it.
 func appendBits(b mut []byte, u u64, base int, neg bool)
-
-// appendString appends the bytes of s to b in one copy, growing b once.
-// The runtime provides it.
-func appendString(b mut []byte, s ref string)
 
 // appendFloat writes f in its shortest form, as an f32 when single says
 // so, after the bytes of b. The runtime provides it.

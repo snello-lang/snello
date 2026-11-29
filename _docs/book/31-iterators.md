@@ -197,16 +197,16 @@ A type argument may hold a borrow, `ref int` here and `deque.Iter<int>` for `I`,
 
 An adapter is a struct of the iterator it wraps and its function, and each instance is compiled for its own types, so a chain is a loop with the calls written into it. On an arm64 Mac, the sum of the squares of the even numbers among a million, twenty times over (`bench/iterators.snello`, and `bench/iterators.go` for Go, its adapters over Go's range-over-function iterators), costs per item, in nanoseconds, the median of ten runs:
 
-| | LLVM backend | C backend | Go |
-|---|---|---|---|
-| `iter.Over(ref xs).Filter(isEven).Map(square).Fold(0, add)` over a slice | 0.6 | 0.5 | 0.6 |
-| the loop written by hand over the same slice | 0.3 | 0.3 | 1.2 |
-| the same chain from the back, `iter.Over(ref xs).Rev()` | 0.5 | 0.4 | 0.6 |
-| `d.Iter().Filter(isEven).Map(square).Fold(0, add)` over a deque | 0.5 | 0.6 | |
-| the loop written by hand over the same deque | 0.4 | 0.4 | |
-| a chain over an iterator that counts | 0.9 | 0.8 | 0.6 |
+| | Snello | Go |
+|---|---|---|
+| `iter.Over(ref xs).Filter(isEven).Map(square).Fold(0, add)` over a slice | 0.6 | 0.6 |
+| the loop written by hand over the same slice | 0.3 | 1.2 |
+| the same chain from the back, `iter.Over(ref xs).Rev()` | 0.5 | 0.6 |
+| `d.Iter().Filter(isEven).Map(square).Fold(0, add)` over a deque | 0.5 | |
+| the loop written by hand over the same deque | 0.4 | |
+| a chain over an iterator that counts | 0.9 | 0.6 |
 
-The loop by hand is vectorized and the chain, a loop that leaves from inside, is not, so the chain costs half again as much through either backend; a chain over a slice costs what Go's does, and from the back less, where Go's loop by hand over the slice costs four times Snello's. The chain over an iterator that counts is the one row Go wins. `../design/01-language-design.md` has the numbers beside other programs'. Both programs hold one collection at a time, the deque's room reserved once, and the Go program walks a ring written as the deque is, since Go has none; the Snello program's peak is 10 MB against Go's 21, since the slice is built in the room the dropped deque leaves, where Go's collector has not freed the slice when the ring is allocated.
+The loop by hand is vectorized and the chain, a loop that leaves from inside, is not, so the chain costs half again as much; a chain over a slice costs what Go's does, and from the back less, where Go's loop by hand over the slice costs four times Snello's. The chain over an iterator that counts is the one row Go wins. `../design/01-language-design.md` has the numbers beside other programs'. Both programs hold one collection at a time, the deque's room reserved once, and the Go program walks a ring written as the deque is, since Go has none; the Snello program's peak is 10 MB against Go's 21, since the slice is built in the room the dropped deque leaves, where Go's collector has not freed the slice when the ring is allocated.
 
 ## For maintainers
 
@@ -218,4 +218,4 @@ An implementation that keeps its trait's word, one whose trait declares a result
 
 Inference binds a bare type parameter to what a borrow passed to it borrows, but binds a borrow itself when it meets one inside a type, `Iterator<V>` against `Iterator<ref int>`; and a method's own type parameter bounded by its trait's parameters, `Zip<J: Iterator<V>, V>` or `Chain<J: Iterator<T>>`, is checked with the trait's arguments in place (`satisfiesIn`).
 
-The C backend calls a function value through a copy of it, as the LLVM backend does, so that an adapter's field does not escape into the call and the C compiler makes the call direct. The tests are `TestPassing` and `TestIterRefusals` in `compiler/types/passing_test.go`, `TestWord` in `word_test.go` and `TestHide` in `hide_test.go`, the programs `iter-*` and `generic-*` under `compiler/types/testdata/errors/`, and `std/iter/iter_test.snello` through both backends.
+The emitter calls a function value through a copy of it, so that an adapter's field does not escape into the call and the optimizer makes the call direct. The tests are `TestPassing` and `TestIterRefusals` in `compiler/types/passing_test.go`, `TestWord` in `word_test.go` and `TestHide` in `hide_test.go`, the programs `iter-*` and `generic-*` under `compiler/types/testdata/errors/`, and `std/iter/iter_test.snello`.

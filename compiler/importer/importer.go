@@ -53,7 +53,7 @@ var stdPaths = sync.OnceValue(func() []string {
 // A Package is one source file of a library package as loaded: its
 // import path, the file and its syntax, and the package the checker
 // built from all of its files. A package of several files is several
-// entries, in the order of their names, each the backends' unit.
+// entries, in the order of their names, each the backend's unit.
 type Package struct {
 	Path   string
 	File   *token.File

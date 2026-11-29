@@ -432,11 +432,6 @@ SN_HELD int64_t sn_os_seek(int64_t fd, int64_t whence, int64_t off, uint64_t *at
 }
 #endif
 
-// sn_io_reserve makes room in b for n more bytes in one allocation:
-// io.ReadAll's slice of the exact length, before its blocks are copied
-// in.
-SN_HELD void sn_io_reserve(sn_slice_u8 *buf, int64_t n) { sn_strings_reserve(buf, n); }
-
 #if !defined(_WIN32) // the modes, the directories and the host of Linux and macOS; os_windows.c has Windows'
 // mode_from_sys is the os.FileMode of a file the system reports the mode
 // of.

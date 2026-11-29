@@ -353,6 +353,9 @@ func TestParseRefuses() {
 	expect.Equal(ref refusalReason(time.Parse("%A, %-d %B %Y", "Tuesday, 11 November 2026")), "weekday does not match the date")
 	expect.Equal(ref refusalReason(time.Parse(time.DateOnly, "2026-11-11x")), "extra text \"x\"")
 	expect.Equal(ref refusalReason(time.Parse(time.DateTime, "2026-11-11")), "cannot find \" \" at \"\"")
+	expect.Equal(ref refusalReason(time.Parse(time.DateTime, "2026-13-11 21:04:05")), "month out of range") // a text of DateTime's length the in-place read does not take: the layout read for its message
+	expect.Equal(ref refusalReason(time.Parse(time.DateTime, "2026-11-11T21:04:05")), "cannot find \" \" at \"T21:04:05\"")
+	expect.Equal(ref refusalReason(time.Parse(time.DateTime, "2026-11-11 21:04:5x")), "cannot parse \"5x\" as %S")
 	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-11-11 21:04:05Z")), "cannot find \"T\" at \" 21:04:05Z\"")
 	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-1a-11T21:04:05Z")), "cannot parse \"1a-11T21:04:05Z\" as %m") // a text that does not fit the layout's shape: the layout read for its message
 	expect.Equal(ref refusalReason(time.Parse(time.RFC3339, "2026-13-11T21:04:05Z")), "month out of range")

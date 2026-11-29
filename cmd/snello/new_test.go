@@ -18,7 +18,7 @@ import (
 // TestNewModule starts a module as snello new does: the module file
 // with the compiler's version, the program and its test, and the
 // commands that enter, build, run and test it; the module's tests pass
-// and its program runs, through both backends; a directory that exists
+// and its program runs; a directory that exists
 // is refused and left as it was.
 func TestNewModule(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hello")
@@ -38,16 +38,14 @@ func TestNewModule(t *testing.T) {
 		}
 	}
 
-	for _, backend := range []string{"llvm", "c"} {
-		var out, errs strings.Builder
-		if code := runWith([]string{testCommand, "-backend", backend, dir}, &out, &errs, testproc.Command); code != exitSuccess || !strings.HasPrefix(out.String(), "ok  \thello\t") {
-			t.Errorf("%s: the module's tests exited %d, printed %q and said %q", backend, code, out.String(), errs.String())
-		}
+	var out, errs strings.Builder
+	if code := runWith([]string{testCommand, dir}, &out, &errs, testproc.Command); code != exitSuccess || !strings.HasPrefix(out.String(), "ok  \thello\t") {
+		t.Errorf("the module's tests exited %d, printed %q and said %q", code, out.String(), errs.String())
+	}
 
-		out.Reset()
-		if code := runWith([]string{runCommand, "-backend", backend, dir}, &out, &errs, testproc.Command); code != exitSuccess || out.String() != "Hello, Snello!\n" {
-			t.Errorf("%s: the module's program exited %d and printed %q", backend, code, out.String())
-		}
+	out.Reset()
+	if code := runWith([]string{runCommand, dir}, &out, &errs, testproc.Command); code != exitSuccess || out.String() != "Hello, Snello!\n" {
+		t.Errorf("the module's program exited %d and printed %q", code, out.String())
 	}
 
 	said.Reset()

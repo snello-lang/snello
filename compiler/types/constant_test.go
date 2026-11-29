@@ -37,7 +37,7 @@ func constAt(t *testing.T, src string) (Type, Constant) {
 }
 
 // The folding agrees with run-time arithmetic: the compiler's own on
-// the same values, which is what both backends compute.
+// the same values, which is what the backend computes.
 func TestFoldIntegers(t *testing.T) {
 	neg, two := -7, 2
 	for _, tt := range []struct {
@@ -128,7 +128,7 @@ func TestConversionKinds(t *testing.T) {
 	}
 }
 
-// The value of each constant expression is recorded for the backends:
+// The value of each constant expression is recorded for the backend:
 // the value of a constant, and each field of a struct constant.
 func TestFoldRecorded(t *testing.T) {
 	src := "package p\nstruct P { x int; s string }\nconst N = 2\nconst v = P{x: N * 3, s: \"a\" + \"b\"}\nconst w = N + 1"
@@ -178,7 +178,7 @@ func TestFoldRecorded(t *testing.T) {
 }
 
 // A field's default is folded in its field's type and recorded for the
-// backends, a constant declared after the struct included.
+// backend, a constant declared after the struct included.
 func TestFoldDefaults(t *testing.T) {
 	src := "package p\nstruct S { a int = N * 2; b f64 = 1; c string = \"x\" + \"y\"; d u8 = 255 }\nconst N = 21"
 	f, file, err := parser.ParseFile("test.snello", []byte(src))

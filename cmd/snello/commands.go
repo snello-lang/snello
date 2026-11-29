@@ -15,7 +15,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/testrun"
 	"github.com/snello-lang/snello/compiler/version"
@@ -52,11 +51,10 @@ const (
 	exitFailure = 1
 	exitUsage   = 2
 
-	// The flags: the backend, a build for a debugger, those test passes
-	// on to the program it builds, each written after flagStart, and
-	// the JSON env and test print; a test program runs each test once
-	// unless -count says otherwise.
-	backendFlag  = "backend"
+	// The flags: a build for a debugger, those test passes on to the
+	// program it builds, each written after flagStart, and the JSON env
+	// and test print; a test program runs each test once unless -count
+	// says otherwise.
 	debugFlag    = "debug"
 	targetFlag   = "target"
 	verboseFlag  = "v"
@@ -103,10 +101,8 @@ const (
 	program       = "snello"
 	wordSeparator = " "
 
-	// backendUsage and debugUsage describe the flags of a build; the
-	// word in backquotes is the value's name in the help.
-	backendUsage = "the backend, `llvm|c`; c is the reference backend"
-	debugUsage   = "build for a debugger, unoptimized, with the runtime's checks"
+	// debugUsage describes the debug flag of a build.
+	debugUsage = "build for a debugger, unoptimized, with the runtime's checks"
 
 	// testProgramSuffix ends the name of the program test -c builds.
 	testProgramSuffix = ".test"
@@ -231,7 +227,7 @@ func commandsFor(start testrun.Command) []*command {
 		{name: depsCommand, minArgs: 0, maxArgs: 0, short: "print the dependencies by version, and who requires each", declare: declareDeps},
 		{name: docCommand, args: docArgs, minArgs: 0, maxArgs: 1, short: "print a package's documentation, or a name's", declare: declareDoc},
 		{name: doctorCommand, minArgs: 0, maxArgs: 0, short: "check what a build needs, and say how to fix what is missing", declare: declareDoctor},
-		{name: emitCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "print the IR, or the C, that build compiles", declare: declareCompile(emitCommand, false, emit)},
+		{name: emitCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "print the IR that build compiles", declare: declareCompile(emitCommand, false, emit)},
 		{name: envCommand, args: envArgs, minArgs: 0, maxArgs: 1, short: "print what a build reads here, each with where it comes from", declare: declareEnv},
 		{name: fetchCommand, minArgs: 0, maxArgs: 0, short: "fetch every dependency into the module cache, for a build with no network", declare: declareFetch},
 		{name: helpCommand, args: commandArg, minArgs: 0, maxArgs: 1, short: "print the commands, or a command's help", declare: declareHelp},
@@ -340,24 +336,12 @@ func hasFlags(fs *flag.FlagSet) bool {
 	return has
 }
 
-// checkBackend reports whether backend names a backend, and says on
-// stderr what the command named does when it does not.
-func checkBackend(name, backend string, stderr io.Writer) bool {
-	if isBackend(backend) {
-		return true
-	}
-
-	fmt.Fprintf(stderr, "%s %s: unknown backend %q: %s or %s\n", program, name, backend, lower.LLVMBackend, lower.CBackend)
-	return false
-}
-
 // declareCompile declares the flags of build, or of emit, both named
-// by name, the backend, a build for a debugger, the target, and where
-// the binary goes when output says the command writes one, and the work
-// that hands them to work, build's or emit's.
-func declareCompile(name string, output bool, work func(path, backend string, target platform.Target, debug bool, out string) int) func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
+// by name, a build for a debugger, the target, and where the binary
+// goes when output says the command writes one, and the work that
+// hands them to work, build's or emit's.
+func declareCompile(name string, output bool, work func(path string, target platform.Target, debug bool, out string) int) func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 	return func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
-		backend := declareBackend(fs)
 		debug := fs.Bool(debugFlag, false, debugUsage)
 		target := declareTarget(fs)
 		out := new(string)
@@ -366,16 +350,12 @@ func declareCompile(name string, output bool, work func(path, backend string, ta
 		}
 
 		return func(args []string) int {
-			if !checkBackend(name, *backend, stderr) {
-				return exitUsage
-			}
-
 			t, ok := checkTarget(name, *target, stderr)
 			if !ok {
 				return exitUsage
 			}
 
-			return work(args[0], *backend, t, *debug, *out)
+			return work(args[0], t, *debug, *out)
 		}
 	}
 }
@@ -403,12 +383,6 @@ func checkTarget(name, target string, stderr io.Writer) (platform.Target, bool) 
 	return t, true
 }
 
-// declareBackend declares the backend flag on fs, which build, emit,
-// debug and test take, and returns where it is parsed to.
-func declareBackend(fs *flag.FlagSet) *string {
-	return fs.String(backendFlag, lower.LLVMBackend, backendUsage)
-}
-
 // declareCheck declares the flag of check, the target, whose files it
 // checks.
 func declareCheck(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
@@ -423,8 +397,8 @@ func declareCheck(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string
 	}
 }
 
-// declareDebug declares the flags of debug, the backend and the setup
-// an editor's debugger asks for; the arguments after the program's path
+// declareDebug declares the flag of debug, the setup an editor's
+// debugger asks for; the arguments after the program's path
 // are the program's.
 func declareDebug(start testrun.Command) func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 	return func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
@@ -435,13 +409,8 @@ func declareDebug(start testrun.Command) func(fs *flag.FlagSet, stdout, stderr i
 // declaredDebug declares debug's flags on fs, the debugger started
 // through start.
 func declaredDebug(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Command) func(args []string) int {
-	backend := declareBackend(fs)
 	setup := fs.String(setupFlag, "", "print the commands the debugger `lldb|gdb` runs first, for an editor that starts it, and write what they read")
 	return func(args []string) int {
-		if !checkBackend(debugCommand, *backend, stderr) {
-			return exitUsage
-		}
-
 		if *setup != "" {
 			return printSetup(*setup, stdout, stderr)
 		}
@@ -451,7 +420,7 @@ func declaredDebug(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Com
 			return exitUsage
 		}
 
-		return debug(args[0], *backend, args[1:], start)
+		return debug(args[0], args[1:], start)
 	}
 }
 
@@ -513,14 +482,9 @@ func declareRun(start testrun.Command) func(fs *flag.FlagSet, stdout, stderr io.
 // declaredRun declares run's flags on fs, the program started through
 // start.
 func declaredRun(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Command) func(args []string) int {
-	backend := declareBackend(fs)
 	debug := fs.Bool(debugFlag, false, debugUsage)
 	return func(args []string) int {
-		if !checkBackend(runCommand, *backend, stderr) {
-			return exitUsage
-		}
-
-		code, sig := runProgram(args[0], *backend, *debug, args[1:], os.Stdin, stdout, stderr, start)
+		code, sig := runProgram(args[0], *debug, args[1:], os.Stdin, stdout, stderr, start)
 		if sig != nil {
 			raise(sig) // the command ends as the program did, which a shell running a script needs to stop it
 		}
@@ -534,8 +498,8 @@ func declareParse(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string
 	return func(args []string) int { return parse(args[0], stdout) }
 }
 
-// declareTest declares the flags of test: the backend, and those it
-// passes on to the program it builds, which runs the tests.
+// declareTest declares the flags of test: those it passes on to the
+// program it builds, which runs the tests, and its own.
 func declareTest(start testrun.Command) func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 	return func(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 		return declaredTest(fs, stdout, stderr, start)
@@ -545,17 +509,12 @@ func declareTest(start testrun.Command) func(fs *flag.FlagSet, stdout, stderr io
 // declaredTest declares test's flags on fs, the program started through
 // start.
 func declaredTest(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Command) func(args []string) int {
-	backend := declareBackend(fs)
 	o := declareTestOptions(fs)
 	asJSON := fs.Bool(jsonFlag, false, "print the run as events, one JSON object a line, for an editor or a tool")
 	compileOnly := fs.Bool(compileFlag, false, "build the tests into a program and do not run it; the program takes the flags above when it runs")
 	out := fs.String(outFlag, "", "with -c, write the program to `FILE`; the package's name and .test in this directory when not given")
 	debug := fs.Bool(debugFlag, false, "with -c, "+debugUsage)
 	return func(args []string) int {
-		if !checkBackend(testCommand, *backend, stderr) {
-			return exitUsage
-		}
-
 		if (*debug || *out != "") && !*compileOnly {
 			fmt.Fprintln(stderr, "snello test: -debug and -o are for the program -c builds; a test run is a release build")
 			return exitUsage
@@ -567,10 +526,10 @@ func declaredTest(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Comm
 		}
 
 		if *compileOnly {
-			return buildTests(args[0], *backend, *out, *debug, stderr)
+			return buildTests(args[0], *out, *debug, stderr)
 		}
 
-		return runTests(args[0], *backend, o.programFlags(), *asJSON, stdout, stderr, start)
+		return runTests(args[0], o.programFlags(), *asJSON, stdout, stderr, start)
 	}
 }
 

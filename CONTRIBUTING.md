@@ -8,7 +8,7 @@ The work is planned on GitHub. The pinned [Roadmap](https://github.com/snello-la
 
 | Label | Where |
 |---|---|
-| `compiler/runtime` | The compiler under `compiler/`, its backends, the C runtime under `runtime/`, and the tools under `cmd/` |
+| `compiler/runtime` | The compiler under `compiler/`, its emitter, the C runtime under `runtime/`, and the tools under `cmd/` |
 | `corelibs` | The standard library under `std/`, written in Snello |
 | `lib` | The libraries that ship outside the compiler under `lib/` |
 
@@ -16,7 +16,7 @@ Comment on an issue before starting it, so two people do not build the same thin
 
 ## Setting up
 
-You need Go 1.27.2 or later, `clang` for the LLVM backend, and a C compiler, `cc`, for the C backend; on Windows clang is both, with Visual Studio's Build Tools beside it, and the binaries are named with `.exe`. The compiler has no dependencies beyond Go's standard library.
+You need Go 1.27.2 or later, `clang`, which compiles the IR the compiler writes, and a C compiler, `cc`, which compiles a debug build's runtime and links it; on Windows clang is both, with Visual Studio's Build Tools beside it, and the binaries are named with `.exe`. The compiler has no dependencies beyond Go's standard library.
 
 ```
 git clone https://github.com/snello-lang/snello
@@ -41,7 +41,7 @@ gofmt -l .
 go test ./...
 ```
 
-`gofmt -l .` must print nothing. `go test ./...` builds and runs every example through both backends, as a release build and as a debug build, so it needs `clang` and `cc` and takes a few minutes; `go test ./compiler/...` is the quick loop while you work.
+`gofmt -l .` must print nothing. `go test ./...` builds and runs every example as a release build and as a debug build, so it needs `clang` and `cc` and takes a few minutes; `go test ./compiler/...` is the quick loop while you work.
 
 The Makefile runs Snello's own tests through `snello test`: `make test` runs the library's and the examples' tests, `make test-std` and `make test-examples` each half, and `make check` runs `snello check` over the examples. `make doc` shows what `snello doc` prints, each form and flag once, and `make doc-serve` serves the pages at `http://localhost:6060/`. Each runs inside the Linux image CI uses, built from `build/Dockerfile`, so it needs Docker; `NATIVE=1` runs it on your machine instead. `build/run.sh go test ./...` runs the Go tests inside the same image. CI runs the tests on x86-64 Linux, arm64 Linux, arm64 macOS and x86-64 Windows, and on arm64 Windows without blocking a change; on Windows `make` runs under Git's Bash with `NATIVE=1`.
 
@@ -50,6 +50,8 @@ The Makefile runs Snello's own tests through `snello test`: `make test` runs the
 - **One issue, one pull request.** Keep it to the issue's scope, and check off its acceptance criteria as you meet them.
 - **Tests with the change.** Every Go file has its `_test.go`. A checker change comes with the programs it must refuse, each with its expected message. Use only Go's `testing` package.
 - **Docs with the change.** A change to the language updates its design note and its chapter of [the book](_docs/book/) in the same pull request.
+- **Snello is not Go.** Snello takes Go's syntax and is as simple as Go, and is otherwise its own language, not a drop-in replacement for Go: Go's simplicity is the bar, never Go's approach. A change is argued from what Snello needs, its memory safety without a garbage collector, its ownership rules, its simplicity and its measured performance; what Go or another language does is a comparison worth making in the design notes, never the reason, and a behaviour or a flaw is not kept because Go has it.
+- **The library is Snello, the runtime is C.** The logic of a package under `std/`, every decision, loop, retry and error message, is written in Snello. C is written only for a native that makes one call of the system or of a system library, and for the runtime's own scheduler, allocator, channels, timers, poller, signal thread and panics. A method the language predeclares is written by the compiler into the code it emits, not added to the runtime. A capability Snello lacks is a language feature to propose in an issue, not a C helper. C written before the rule is still in the runtime and moves into Snello; nothing is added to it. [The design of the standard library](_docs/design/05-standard-library.md#how-the-library-is-built) states the rule and lists that C.
 - **The style.** [The coding standards](CODING_STANDARDS.md) say how code is written here; every file of code or of the build, `.go`, `.snello`, `.c`, `.sh`, the Dockerfiles and the `Makefile` among them, starts with the license header they show. Markdown is not hard-wrapped, and Snello code in it is fenced as `go`, since GitHub does not highlight Snello.
 - **Conventional Commits.** Commit messages and the pull request's title are `type(scope)!: subject`: the type one of `feat`, `fix`, `docs`, `test`, `ci`, `chore`, `refactor`, `perf` or `revert`, the subject in lower case with no period, body lines at most 100 characters. CI checks both, and a squash merge makes the title the commit on `main`.
 - **You are the author.** You must be able to explain and defend every line in review. Contributors working with AI tools also follow [AGENTS.md](AGENTS.md), which forbids crediting a tool as an author.

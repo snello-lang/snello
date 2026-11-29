@@ -83,10 +83,6 @@ void sn_strconv_appendBits(sn_slice_u8 *b, uint64_t u, int64_t base, bool neg) {
     sn_strings_appendString(b, SN_STR((const uint8_t *)p, end - p));
 }
 
-// sn_strconv_appendString appends the bytes of s to b, as the builder's
-// WriteString does.
-void sn_strconv_appendString(sn_slice_u8 *b, sn_string s) { sn_strings_appendString(b, s); }
-
 // sn_int_base and sn_uint_base print an integer as %x, %X, %o and %b
 // do, in base 16, 8 or 2: a negative number as a minus sign and its
 // magnitude, -ff.

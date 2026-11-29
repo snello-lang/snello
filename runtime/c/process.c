@@ -129,7 +129,7 @@ static sigset_t caught; // the signals the runtime catches, blocked in every thr
 
 // value is a signal's value of signal.Signal, written as the channel's
 // element: the enum's tag in the first four bytes of a cell of eight,
-// which is the element's size on either backend, zero past the tag.
+// which is the element's size, zero past the tag.
 typedef union {
     int32_t tag;
     uint64_t cell;

@@ -411,10 +411,10 @@ func TestFloatsAndText() {
 	expect.Equal(ref expect.IsOk(json.Marshal(ref string([]byte{0x61, 0xff, 0x62}))), "\"a\\ufffdb\"")
 }
 
-// A string is scanned eight bytes at a time for what must be escaped,
-// so a quote, a backslash, a control character and a rune of several
-// bytes are found at every offset of a word, and a string of only
-// clean bytes of every length round-trips as it is.
+// A string is scanned for what must be escaped, so a quote, a
+// backslash, a control character and a rune of several bytes are found
+// at every offset, alone and all together, and a string of only clean
+// bytes of every length round-trips as it is.
 func TestScannedStrings() {
 	for _, special := range []string{`"`, `\`, "\t", "\x01", "é", "\U0001F600"} {
 		for at := 0; at < 20; at++ {
@@ -425,6 +425,8 @@ func TestScannedStrings() {
 		}
 	}
 
+	mixed := "a\"\\\t\x01\x1féb\"\"\\\\\x00 ~日\U0001F600z" // every kind, side by side and among letters
+	expect.Equal(ref expect.IsOk(json.Unmarshal<string>(ref expect.IsOk(json.Marshal(ref mixed)))), ref mixed)
 	for n := 0; n < 20; n++ {
 		s := strings.Repeat("x", n) ?? ""
 		expect.Equal(ref expect.IsOk(json.Marshal(ref s)), ref ("\"" + s + "\""))

@@ -5,11 +5,11 @@
 // Package toolchain checks what a build needs from the system it runs
 // on: clang, which reads the IR the LLVM backend writes, a link with
 // link-time optimization, which a release build links with, and a C
-// compiler, which the C backend and a debug build compile with; and
+// compiler, which a debug build compiles and links with; and
 // says, for each thing missing, the command that installs it on that
 // system. Each check tries the thing, as a build would use it, rather
 // than read a version number, since vendors number their clang each
-// their own way. The backends find their compilers through it, report
+// their own way. The backend finds its compilers through it, reports
 // one that cannot be started or cannot run as its errors say, and the
 // driver's doctor runs every check.
 package toolchain
@@ -403,8 +403,7 @@ func checkLTO(dir string, haveClang bool) Check {
 }
 
 // checkCC finds the C compiler, asks its version, and compiles a
-// program of C with it, in dir, as the C backend and a debug build
-// compile.
+// program of C with it, in dir, as a debug build compiles.
 func checkCC(dir string) Check {
 	c := Check{Name: "C compiler", Needed: true}
 	cc := CC()

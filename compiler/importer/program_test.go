@@ -602,7 +602,7 @@ func TestRecovered(t *testing.T) {
 
 // TestRecoveredNoPanic checks, as a load that asks checks a file that
 // does not parse, every example's file and every feature program the
-// backends are tested on, each cut in the two ways a file being
+// backend is tested on, each cut in the two ways a file being
 // typed is: ended part way, and with a stretch taken out, at places
 // spread over the file, a completion's place at the cut; the check
 // reports the parse's errors and never panics, whatever the parser left.
@@ -613,7 +613,7 @@ func TestRecoveredNoPanic(t *testing.T) {
 		t.Fatalf("no examples: %v", err)
 	}
 
-	features, err := filepath.Glob(filepath.Join("..", "emit", "internal", "backendtest", "testdata", "*.snello"))
+	features, err := filepath.Glob(filepath.Join("..", "internal", "backendtest", "testdata", "*.snello"))
 	if err != nil || len(features) == 0 {
 		t.Fatalf("no feature programs: %v", err)
 	}

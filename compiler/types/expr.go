@@ -1149,7 +1149,7 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 // returning one of a different type to: as a trait value when to is a
 // trait from implements, or wrapped in the one variant of to's enum
 // whose only field has type from, which Info.Wraps records for the
-// backends. Two such variants are ambiguous, and anything else is
+// backend. Two such variants are ambiguous, and anything else is
 // refused with the reason.
 func (c *Checker) passError(e *ast.TryExpr, from, to Type) {
 	head := "? cannot pass on an error of type " + from.String() + " from a function returning " + c.sig.results.String()

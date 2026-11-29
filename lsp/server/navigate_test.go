@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/emit/c"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/version"
 	"github.com/snello-lang/snello/lsp/jsonrpc"
@@ -132,7 +132,7 @@ func TestDefinition(t *testing.T) {
 	}
 
 	cache := t.TempDir()
-	t.Setenv(c.CacheEnv, cache)
+	t.Setenv(native.CacheEnv, cache)
 	got := n.definition(place{"main.snello", "fmt.", "Println(c.Name()"})
 	copied := filepath.Join(cache, stdCopies, version.Current, "fmt", "fmt.snello")
 	src, err := std.Sources.ReadFile("fmt/fmt.snello")
@@ -174,13 +174,13 @@ func TestDefinition(t *testing.T) {
 		t.Errorf("a copy that differs from the compiler's is written again: %v, %q", err, on)
 	}
 
-	t.Setenv(c.CacheEnv, c.CacheOff)
+	t.Setenv(native.CacheEnv, native.CacheOff)
 	for name, at := range map[string]place{
 		"a standard package's":         {"main.snello", "fmt.", "Println(c.Name()"},
 		"a name the language declares": {"main.snello", "func (t ref Triangle) Corners() ", "int"},
 	} {
-		if m := n.call(protocol.MethodDefinition, n.params(at)); m.Error == nil || !strings.Contains(m.Error.Message, c.CacheEnv) {
-			t.Errorf("%s with the cache off: %+v, want an error naming %s", name, m.Error, c.CacheEnv)
+		if m := n.call(protocol.MethodDefinition, n.params(at)); m.Error == nil || !strings.Contains(m.Error.Message, native.CacheEnv) {
+			t.Errorf("%s with the cache off: %+v, want an error naming %s", name, m.Error, native.CacheEnv)
 		}
 	}
 
@@ -279,7 +279,7 @@ func TestHover(t *testing.T) {
 // of the compiler's reports nothing and answers nothing.
 func TestStdCopy(t *testing.T) {
 	cache := t.TempDir()
-	t.Setenv(c.CacheEnv, cache)
+	t.Setenv(native.CacheEnv, cache)
 	n := navigate(t, protocol.ClientCapabilities{})
 	loc := n.definition(place{"main.snello", "fmt.", "Println(c.Name()"})
 	if loc == nil {
@@ -385,7 +385,7 @@ func TestMarkdownOf(t *testing.T) {
 // version's or another's, from one that is not.
 func TestStdPaths(t *testing.T) {
 	cache := t.TempDir()
-	t.Setenv(c.CacheEnv, cache)
+	t.Setenv(native.CacheEnv, cache)
 	copies := filepath.Join(cache, stdCopies, version.Current)
 	abs := filepath.Join(cache, "a.snello")
 	for name, want := range map[string]string{"fmt/fmt.snello": filepath.Join(copies, "fmt", "fmt.snello"), abs: abs, "../fmt.snello": ""} {
@@ -404,7 +404,7 @@ func TestStdPaths(t *testing.T) {
 		}
 	}
 
-	t.Setenv(c.CacheEnv, c.CacheOff)
+	t.Setenv(native.CacheEnv, native.CacheOff)
 	if got := stdPathOf("fmt/fmt.snello"); got != "" {
 		t.Errorf("with the cache off: %q", got)
 	}
@@ -493,7 +493,7 @@ func TestBuiltinFile(t *testing.T) {
 // a call; and not the arrow of a send, which is no type. Each hover gives the form as the place writes it and
 // the comment builtinFile writes for the form.
 func TestFormNavigation(t *testing.T) {
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	dir := writeModule(t, map[string]string{"main.snello": "package main\n\nimport \"fmt\"\n\nstruct S { m map[string]int; xs []int }\n\nfunc f(x ref S, y mut S) { fmt.Println(len(x.xs), len(y.m)) }\n\nfunc g(a [3]int, p *S, c chan int, o int?) {}\n\nfunc h(in <-chan int, out chan<- int) { out <- 1 }\n\nfunc main() {\n\ts := S{m: map[string]int{}, xs: []int{}}\n\tu := S{m: map[string]int{}, xs: []int{}}\n\tf(ref s, mut u)\n}\n"})
 	n := navigateIn(t, protocol.ClientCapabilities{}, dir, "main.snello")
 	for _, tt := range []struct {
@@ -646,7 +646,7 @@ func TestKeywordNavigation(t *testing.T) {
 // own. Each hover has the comment builtinFile writes for it, and each
 // definition is the name in the file's copy in the cache.
 func TestBuiltinNavigation(t *testing.T) {
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	dir := writeModule(t, map[string]string{"main.snello": `package main
 
 import "fmt"

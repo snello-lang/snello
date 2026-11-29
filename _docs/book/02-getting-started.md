@@ -20,7 +20,7 @@ snello 0.1.0 (8477985) devel darwin/arm64
 
 `snello help` lists every command with a line saying what it does, and `snello help build` the flags and arguments of one, as `go help build` does; `-h` after a command prints the same.
 
-`snello doctor` checks what a build needs from your system, by trying each thing as a build uses it: clang, which compiles what Snello writes and must be version 15 or later; a link with link-time optimization, which a release build links with; a C compiler, which the C backend and a debug build compile with; and, apart from the build, whether `snello`'s directory is on your path. A check that fails prints the command that fixes it on your system, and the command exits 1 when a build would fail:
+`snello doctor` checks what a build needs from your system, by trying each thing as a build uses it: clang, which compiles what Snello writes and must be version 15 or later; a link with link-time optimization, which a release build links with; a C compiler, which a debug build compiles the runtime and links with; and, apart from the build, whether `snello`'s directory is on your path. A check that fails prints the command that fixes it on your system, and the command exits 1 when a build would fail:
 
 ```
 $ snello doctor
@@ -92,7 +92,7 @@ snello build hello.snello
 
 `snello build` writes a native executable named after the file, in the current directory, or after the directory when given one, with `.exe` when it is built for Windows: `snello build DIR` builds every `.snello` file in it as one program, which the section on packages below comes to. The file name must end in `.snello`. More programs are under `examples/` in the repository, each with the output it prints beside it. The binary contains Snello's runtime and nothing else; it does not need the compiler, or anything the compiler was built with, to run.
 
-`snello build` writes LLVM IR and has clang compile it, with the optimizer that implies; `snello build -backend c FILE` builds the same program through the C backend, the reference implementation, which hands C to the system's C compiler. The two produce binaries that print the same thing, and the compiler's own tests hold them to it. `snello build -debug FILE` builds the same program with a checking runtime, which stops it on a value used after its release and reports, at the end, the values never released. Chapter 5 says what it catches and why; a program that passes the checker should never trip it, so it is a tool for finding the compiler's mistakes, not the program's.
+`snello build` writes LLVM IR and has clang compile it, with the optimizer that implies. `snello build -debug FILE` builds the same program with a checking runtime, which stops it on a value used after its release and reports, at the end, the values never released. Chapter 5 says what it catches and why; a program that passes the checker should never trip it, so it is a tool for finding the compiler's mistakes, not the program's.
 
 The first build compiles Snello's runtime, the C every program links, and keeps it in the cache directory of your system, which chapter 32 names for each system; every later build with the same compiler and mode compiles only the program, which takes a fraction of a second. `SNELLO_CACHE=DIR` keeps it in `DIR` instead, and `SNELLO_CACHE=off` compiles the runtime with every build. Removing the directory clears it.
 
@@ -102,7 +102,7 @@ The first build compiles Snello's runtime, the C every program links, and keeps 
 
 A build for another platform needs three things the compiler does not carry: a C compiler that builds for the target, the target's system files, its C library above all, and a linker that writes the target's binaries.
 
-- **On Linux, for the other processor**, Debian and Ubuntu package all three: clang and lld, and the other processor's C library and the compiler's support library, `sudo apt install clang lld libc6-dev-amd64-cross libgcc-14-dev-amd64-cross` on Debian 13 for amd64 from an arm64 machine (`arm64` in the names for the other way, and the release's gcc version in `libgcc-N-dev`). Clang finds the files where the packages put them, and nothing more is set. `qemu-user` runs the other processor's programs, `qemu-x86_64 -L /usr/x86_64-linux-gnu ./hello`, for a try before the program is copied. The C backend may build with gcc instead, a gcc built for the target named by `CC`, `CC=x86_64-linux-gnu-gcc` from Debian's `gcc-x86-64-linux-gnu`, which links with its own linker.
+- **On Linux, for the other processor**, Debian and Ubuntu package all three: clang and lld, and the other processor's C library and the compiler's support library, `sudo apt install clang lld libc6-dev-amd64-cross libgcc-14-dev-amd64-cross` on Debian 13 for amd64 from an arm64 machine (`arm64` in the names for the other way, and the release's gcc version in `libgcc-N-dev`). Clang finds the files where the packages put them, and nothing more is set. `qemu-user` runs the other processor's programs, `qemu-x86_64 -L /usr/x86_64-linux-gnu ./hello`, for a try before the program is copied.
 - **On macOS, for Linux**, LLVM's linker, `brew install lld`, and the Linux system's files in a directory of their own, a sysroot, named by the target's variable, `SNELLO_SYSROOT_linux_amd64` for `-target linux/amd64` (chapter 32 lists them). A sysroot is a Linux system's `/usr/include` and its libraries; `build/sysroot.sh linux/amd64 DIR` in the compiler's repository writes one from Debian's image with Docker, and the program then runs on Debian, or on any Linux with that C library or a later one.
 - **On macOS, for the other processor**, nothing more: the SDK the compiler already has builds for both. An Apple Mac runs an Intel program under Rosetta. A program built for macOS, for either processor and on any macOS, runs on macOS 14.4 and every later version.
 - **macOS from Linux** is refused: Apple's SDK and linker run on macOS alone.
@@ -118,7 +118,7 @@ llvm: building for linux/amd64 on darwin/arm64 takes a Linux system's headers an
 
 ## The other commands
 
-`snello check FILE` runs the parser and the checker and prints every error with its position, or nothing when the program is correct. It is what `snello build` runs first, and it is useful on its own while writing. `snello emit FILE` prints the IR that `snello build` compiles, for reading what the compiler made of a program; `snello emit -backend c FILE` prints the C source.
+`snello check FILE` runs the parser and the checker and prints every error with its position, or nothing when the program is correct. It is what `snello build` runs first, and it is useful on its own while writing. `snello emit FILE` prints the IR module that `snello build` compiles, for reading what the compiler made of a program.
 
 `snello doc` prints a package's documentation, the comments on its declarations: `snello doc strings` the overview of a package, `snello doc strings.Builder` a name with its methods, and `snello doc` alone the package in the current directory (chapter 37).
 

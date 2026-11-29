@@ -16,8 +16,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/compiler/version"
@@ -110,17 +110,17 @@ func compilerSetting(env, name string) setting {
 // cacheSettingOf returns the runtime's cache: the directory, or off,
 // by the variable or because the system names no cache directory.
 func cacheSettingOf() setting {
-	dir, ok := c.CacheDir()
+	dir, ok := native.CacheDir()
 	switch {
-	case os.Getenv(c.CacheEnv) != "" && !ok:
-		return setting{c.CacheEnv, c.CacheOff, c.CacheEnv}
-	case os.Getenv(c.CacheEnv) != "":
-		return setting{c.CacheEnv, dir, c.CacheEnv}
+	case os.Getenv(native.CacheEnv) != "" && !ok:
+		return setting{native.CacheEnv, native.CacheOff, native.CacheEnv}
+	case os.Getenv(native.CacheEnv) != "":
+		return setting{native.CacheEnv, dir, native.CacheEnv}
 	case !ok:
-		return setting{c.CacheEnv, c.CacheOff, noCacheDir}
+		return setting{native.CacheEnv, native.CacheOff, noCacheDir}
 	}
 
-	return setting{c.CacheEnv, dir, systemCache}
+	return setting{native.CacheEnv, dir, systemCache}
 }
 
 // modCacheSetting returns the module cache's directory.

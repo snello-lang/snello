@@ -17,7 +17,7 @@ const (
 )
 
 // fmtPath is the package the compiler's printing is written against,
-// loaded into every program checked, since the code the backends write
+// loaded into every program checked, since the code the backend writes
 // for a value printed calls fmt's own functions.
 const fmtPath = "fmt"
 

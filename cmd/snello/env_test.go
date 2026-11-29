@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/compiler/version"
@@ -57,7 +57,7 @@ func rows(t *testing.T) map[string][2]string {
 func TestEnv(t *testing.T) {
 	t.Setenv(toolchain.ClangEnv, "")
 	t.Setenv(toolchain.CCEnv, "")
-	t.Setenv(c.CacheEnv, "")
+	t.Setenv(native.CacheEnv, "")
 	t.Setenv(importer.ModCacheEnv, "")
 	t.Setenv(sysroot, "")
 	t.Chdir(t.TempDir())
@@ -72,14 +72,14 @@ func TestEnv(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{targetSetting, toolchain.ClangEnv, toolchain.CCEnv, c.CacheEnv, importer.ModCacheEnv, tempSetting().Name} {
+	for _, name := range []string{targetSetting, toolchain.ClangEnv, toolchain.CCEnv, native.CacheEnv, importer.ModCacheEnv, tempSetting().Name} {
 		if _, ok := got[name]; !ok {
 			t.Errorf("env lacks %s", name)
 		}
 	}
 
-	if got[c.CacheEnv][1] != systemCache || got[toolchain.CCEnv][1] != onPath {
-		t.Errorf("with nothing set, the cache is %q and cc %q", got[c.CacheEnv], got[toolchain.CCEnv])
+	if got[native.CacheEnv][1] != systemCache || got[toolchain.CCEnv][1] != onPath {
+		t.Errorf("with nothing set, the cache is %q and cc %q", got[native.CacheEnv], got[toolchain.CCEnv])
 	}
 
 	for name := range got {
@@ -96,7 +96,7 @@ func TestEnv(t *testing.T) {
 	}
 
 	t.Setenv(toolchain.ClangEnv, clang)
-	t.Setenv(c.CacheEnv, c.CacheOff)
+	t.Setenv(native.CacheEnv, native.CacheOff)
 	t.Setenv(sysroot, "/opt/sysroot")
 	if err := os.WriteFile(importer.ModFile, []byte("snello 0.1.0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestEnv(t *testing.T) {
 	got = rows(t)
 	for name, want := range map[string][2]string{
 		toolchain.ClangEnv: {clang, toolchain.ClangEnv + namesIt},
-		c.CacheEnv:         {c.CacheOff, c.CacheEnv},
+		native.CacheEnv:    {native.CacheOff, native.CacheEnv},
 		sysroot:            {"/opt/sysroot", sysroot},
 		moduleSetting:      {filepath.Join(cwd, importer.ModFile), "snello 0.1.0"},
 	} {

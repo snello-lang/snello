@@ -123,7 +123,7 @@ func TestSourceExamples(t *testing.T) {
 	}
 }
 
-// TestRunExamples runs a package's examples through both backends: one
+// TestRunExamples runs a package's examples: one
 // that prints what it must, one whose lines come in any order, one that
 // prints otherwise and one that panics fail with what they printed, one
 // with no output comment is not run, and -run picks among them.
@@ -165,36 +165,34 @@ func ExampleArea_silent() {
 		"named/n.snello":      "package named\n\nfunc Area() int { return 1 }\n",
 		"named/n_test.snello": "package named\n\nfunc ExampleAreaa() {}\n",
 	})
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(filepath.Join(root, "geo"), backend, []string{"-v"}, &out, &out, nil, testproc.Command)
-		if err != nil {
-			t.Fatalf("%s: %v", backend, err)
-		}
+	var out bytes.Buffer
+	code, err := Run(filepath.Join(root, "geo"), []string{"-v"}, &out, &out, nil, testproc.Command)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
 
-		got := timeless(out.String())
-		for _, want := range []string{
-			"=== RUN   ExampleArea\n--- PASS: ExampleArea (0.00s)\n", "--- PASS: ExampleArea_both (0.00s)\n",
-			"--- FAIL: ExampleArea_wrong (0.00s)\ngot:\n4\nwant:\n5\n", "--- FAIL: ExampleArea_panics (0.00s)\n    boom\n",
-		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("%s: output lacks %q:\n%s", backend, want, got)
-			}
+	got := timeless(out.String())
+	for _, want := range []string{
+		"=== RUN   ExampleArea\n--- PASS: ExampleArea (0.00s)\n", "--- PASS: ExampleArea_both (0.00s)\n",
+		"--- FAIL: ExampleArea_wrong (0.00s)\ngot:\n4\nwant:\n5\n", "--- FAIL: ExampleArea_panics (0.00s)\n    boom\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
 		}
+	}
 
-		if code != 1 || strings.Contains(got, "never run") || strings.Contains(got, "ExampleArea_silent") {
-			t.Errorf("%s: exit %d, output:\n%s", backend, code, got)
-		}
+	if code != 1 || strings.Contains(got, "never run") || strings.Contains(got, "ExampleArea_silent") {
+		t.Errorf("exit %d, output:\n%s", code, got)
+	}
 
-		out.Reset()
-		if _, err := Run(filepath.Join(root, "named"), backend, nil, &out, &out, nil, testproc.Command); err == nil || !strings.Contains(err.Error(), "ExampleAreaa names nothing in package named") {
-			t.Errorf("%s: an example with no output comment naming nothing: %v", backend, err)
-		}
+	out.Reset()
+	if _, err := Run(filepath.Join(root, "named"), nil, &out, &out, nil, testproc.Command); err == nil || !strings.Contains(err.Error(), "ExampleAreaa names nothing in package named") {
+		t.Errorf("an example with no output comment naming nothing: %v", err)
+	}
 
-		out.Reset()
-		code, err = Run(filepath.Join(root, "geo"), backend, []string{"-run", "ExampleArea_both"}, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tgeo\t") {
-			t.Errorf("%s: -run ExampleArea_both exited %d, %v, printed %q", backend, code, err, out.String())
-		}
+	out.Reset()
+	code, err = Run(filepath.Join(root, "geo"), []string{"-run", "ExampleArea_both"}, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tgeo\t") {
+		t.Errorf("-run ExampleArea_both exited %d, %v, printed %q", code, err, out.String())
 	}
 }

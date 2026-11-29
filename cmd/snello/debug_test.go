@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/lower"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/internal/testproc"
 	snelloruntime "github.com/snello-lang/snello/runtime"
@@ -156,7 +156,7 @@ func stopAt(t *testing.T, src, mark string) int {
 // TestDebugger builds the debuggee as snello build -debug does, from two
 // directories above its own, so that its file is named by a path, and
 // with the build's directory removed, so that macOS reads the bundle,
-// through both backends, and drives the platform's debugger over it in
+// and drives the platform's debugger over it in
 // batch mode with Snello's script loaded: a breakpoint at a line of a
 // closure, of the second of two loops, of a function, of the program's
 // own package and of a task; the captured variable, the loop's variable
@@ -177,90 +177,68 @@ func TestDebugger(t *testing.T) {
 		t.Skip(debugger + where)
 	}
 
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	support, done, err := debugSupport()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	defer done()
-	type variant struct{ backend, cc string }
-	variants := []variant{{"llvm", ""}, {"c", ""}}
-	if goruntime.GOOS != darwin && goruntime.GOOS != windows && c.IsGCC("gcc") { // a gcc on Windows builds for MinGW alone, which the build refuses
-		variants = append(variants, variant{"c", "gcc"}) // the compiler most Linux systems build C with
+	dir := t.TempDir()
+	src := filepath.Join("src", "prog") // the binary, prog, is written beside src
+	for path, text := range map[string]string{filepath.Join(src, "main.snello"): debuggee, filepath.Join("geo", "geo.snello"): geo, "snello.mod": "// the debuggee's module\nsnello 0.1.0\n"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	for _, b := range variants {
-		t.Run(b.backend+b.cc, func(t *testing.T) {
-			if b.cc != "" {
-				t.Setenv("CC", b.cc)
-			}
+	t.Chdir(dir)
+	if code := build(src, platform.Host(), true, ""); code != 0 {
+		t.Fatalf("snello build -debug exited %d", code)
+	}
 
-			dir := t.TempDir()
-			src := filepath.Join("src", "prog") // the binary, prog, is written beside src
-			for path, text := range map[string]string{filepath.Join(src, "main.snello"): debuggee, filepath.Join("geo", "geo.snello"): geo, "snello.mod": "// the debuggee's module\nsnello 0.1.0\n"} {
-				if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
-					t.Fatal(err)
-				}
+	name := "sum" // as the program names it
+	out := runDebugger(t, debugger, bin, support)
+	if debugger == cdb {
+		checkCDB(t, out)
+		if out := runToFunction(t, debugger, bin, name); !strings.Contains(out, "n = 0n7") { // in base ten, which cdb marks
+			t.Errorf("a breakpoint on %s does not stop there with its parameter in its slot:\n%s", name, out)
+		}
 
-				if err := os.WriteFile(filepath.Join(dir, path), []byte(text), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
+		return
+	}
 
-			t.Chdir(dir)
-			if code := build(src, b.backend, platform.Host(), true, ""); code != 0 {
-				t.Fatalf("snello build -debug exited %d", code)
-			}
+	want := []string{
+		"n = 7", "total = 0", "i = 0", // a parameter and the locals of the stop in sum
+		"total += i", // the source, found by its path from the directory built in
+		"main.snello:" + strconv.Itoa(stopAt(t, debuggee, "sum")-1), // the loop's line, which the step goes to
+		"j = 0", // the second loop's variable, under its own name
+		"main.snello:" + strconv.Itoa(stopAt(t, debuggee, "second")),
+		`"snello"`, "Some(5)", "Rect(2, 3)", "Ok(4)", "len=3", // the caller's values as the program writes them
+		"none = None", "some = Some(", // options of a pointer
+		"first = Some(1)", "empty = None", "lent = Some(Rect(2, 3))", // options of a borrow, the address and null
+		"parked", "wait at main.snello:", // the task waiting on the channel, at its line
+		"w = 2", "geo.snello:" + strconv.Itoa(stopAt(t, geo, "own")), // a function of the program's own package
+		"main at main.snello:", // main, waiting on the task's reply, listed while the task stops
+		"count = 0",            // a captured variable, under its own name
+	}
 
-			name := "sum" // as the program names it, through the LLVM backend
-			if b.backend == "c" {
-				name = "sn__sum" // by its symbol, the one name C gives a function
-			}
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("the session does not show %q:\n%s", w, out)
+		}
+	}
 
-			out := runDebugger(t, debugger, bin, support, b.backend)
-			if debugger == cdb {
-				checkCDB(t, out)
-				if out := runToFunction(t, debugger, bin, name); !strings.Contains(out, "n = 0n7") { // in base ten, which cdb marks
-					t.Errorf("a breakpoint on %s does not stop there with its parameter in its slot:\n%s", name, out)
-				}
+	if strings.Contains(out, "Traceback") || strings.Contains(out, "Error:") {
+		t.Errorf("the script failed:\n%s", out)
+	}
 
-				return
-			}
-
-			want := []string{
-				"n = 7", "total = 0", "i = 0", // a parameter and the locals of the stop in sum
-				"total += i", // the source, found by its path from the directory built in
-				"main.snello:" + strconv.Itoa(stopAt(t, debuggee, "sum")-1), // the loop's line, which the step goes to
-				"j = 0", // the second loop's variable, under its own name
-				"main.snello:" + strconv.Itoa(stopAt(t, debuggee, "second")),
-				`"snello"`, "Some(5)", "Rect(2, 3)", "Ok(4)", "len=3", // the caller's values as the program writes them
-				"none = None", "some = Some(", // options of a pointer
-				"first = Some(1)", "empty = None", "lent = Some(Rect(2, 3))", // options of a borrow, the address and null in the LLVM backend's build
-				"parked", "wait at main.snello:", // the task waiting on the channel, at its line
-				"w = 2", "geo.snello:" + strconv.Itoa(stopAt(t, geo, "own")), // a function of the program's own package
-				"main at main.snello:", // main, waiting on the task's reply, listed while the task stops
-			}
-			if b.backend == "llvm" {
-				want = append(want, "count = 0") // a captured variable, under its own name
-			} else {
-				want = append(want, "sn_main") // the caller in the backtrace, by its symbol, the one name C gives it
-			}
-
-			for _, w := range want {
-				if !strings.Contains(out, w) {
-					t.Errorf("the session does not show %q:\n%s", w, out)
-				}
-			}
-
-			if strings.Contains(out, "Traceback") || strings.Contains(out, "Error:") {
-				t.Errorf("the script failed:\n%s", out)
-			}
-
-			if out := runToFunction(t, debugger, bin, name); !strings.Contains(out, name+"(n=7)") && !strings.Contains(out, name+" (n=7)") {
-				t.Errorf("a breakpoint on %s does not stop there with its parameter in its slot:\n%s", name, out)
-			}
-		})
+	if out := runToFunction(t, debugger, bin, name); !strings.Contains(out, name+"(n=7)") && !strings.Contains(out, name+" (n=7)") {
+		t.Errorf("a breakpoint on %s does not stop there with its parameter in its slot:\n%s", name, out)
 	}
 }
 
@@ -291,7 +269,7 @@ func runToFunction(t *testing.T, debugger, bin, name string) string {
 // current directory, in batch mode, through the stops TestDebugger
 // names, each a breakpoint that stops once, and returns what it
 // printed.
-func runDebugger(t *testing.T, debugger, bin, support, backend string) string {
+func runDebugger(t *testing.T, debugger, bin, support string) string {
 	t.Helper()
 	script := filepath.Join(support, scriptName)
 	stops := []string{
@@ -345,7 +323,7 @@ func runDebugger(t *testing.T, debugger, bin, support, backend string) string {
 	defer cancel()
 	out, err := testproc.CommandContext(ctx, bin, args...).CombinedOutput()
 	if ctx.Err() != nil {
-		t.Fatalf("%s on the %s build did not finish within %v; it may be waiting for a permission to debug:\n%s", debugger, backend, debuggerTimeout, out)
+		t.Fatalf("%s did not finish within %v; it may be waiting for a permission to debug:\n%s", debugger, debuggerTimeout, out)
 	}
 
 	if err != nil {
@@ -508,7 +486,7 @@ func TestPlatformDebugger(t *testing.T) {
 // the cache off written for one session into a directory of its own,
 // which the session's end removes.
 func TestDebugSupport(t *testing.T) {
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	dir, done, err := debugSupport()
 	if err != nil {
 		t.Fatal(err)
@@ -565,7 +543,7 @@ func TestDebugSupport(t *testing.T) {
 // debugger's name is refused, and so is debug with neither a program
 // nor -setup.
 func TestDebuggerSetup(t *testing.T) {
-	t.Setenv(c.CacheEnv, t.TempDir())
+	t.Setenv(native.CacheEnv, t.TempDir())
 	for name, load := range map[string]string{lldb: lldbImport, gdb: gdbSource} {
 		var out, errs strings.Builder
 		if code := run([]string{debugCommand, "-setup", name}, &out, &errs); code != exitSuccess {

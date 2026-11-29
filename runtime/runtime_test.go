@@ -3057,7 +3057,7 @@ func bit(b bool) int {
 }
 
 // buildProbe compiles a C program against the whole runtime in dir, as
-// the C backend compiles a program and with its flags, as a debug build
+// a build compiles the runtime and with its flags, as a debug build
 // so that the runtime's checks and its leak report run; it skips the
 // test without a C compiler.
 func buildProbe(t *testing.T, dir, src string) string {
@@ -3945,25 +3945,15 @@ int main(void) {
 	}
 }
 
-// TestPiecesAndScans holds the appends, which copy a short piece
-// without memcpy, and the JSON scan, which reads eight bytes at a time,
-// to byte-by-byte references: pieces of every length to forty appended
-// to a builder and to a string, and scans of random texts of quotes,
-// backslashes, control characters, bytes of 0x80 and more and letters,
-// from random offsets, with and without stopping at the high bytes.
-func TestPiecesAndScans(t *testing.T) {
+// TestPieces holds the appends, which copy a short piece without
+// memcpy, to a byte-by-byte reference: pieces of every length to forty
+// appended to a builder and to a string.
+func TestPieces(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
 #include <string.h>
 static uint64_t seed = 88172645463325252ull;
 static uint64_t next(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
-static int64_t ref_scan(sn_string s, int64_t at, bool high) {
-    for (int64_t i = at; i < s.len; i++) {
-        uint8_t c = (uint8_t)s.ptr[i];
-        if (c == '"' || c == '\\' || c < 0x20 || (high && c >= 0x80)) return i;
-    }
-    return s.len;
-}
 int main(void) {
     static uint8_t piece[41], want[4000];
     int bad = 0;
@@ -3982,60 +3972,10 @@ int main(void) {
     }
     sn_slice_free((sn_slice *)&built);
     sn_string_drop(&joined);
-    static uint8_t text[200];
-    static const uint8_t specials[] = {'"', '\\', 0, 0x1f, 0x80, 0xff, 'a', 'b', ' ', '~'};
-    for (int iter = 0; iter < 20000 && bad < 10; iter++) {
-        int64_t n = (int64_t)(next() % 200);
-        for (int64_t i = 0; i < n; i++) text[i] = next() % 8 == 0 ? specials[next() % sizeof specials] : (uint8_t)('a' + next() % 26);
-        sn_string s = {text, n, 0};
-        int64_t at = (int64_t)(next() % (uint64_t)(n + 2)) - 1;
-        bool high = next() % 2;
-        int64_t got = sn_encoding__json_scanString(s, at, high), w = ref_scan(s, at < 0 ? 0 : at, high);
-        if (got != w) { printf("scan at %lld high %d: %lld want %lld\n", (long long)at, high, (long long)got, (long long)w); bad++; }
-    }
     return bad;
 }
 `
 	bin := buildProbe(t, filepath.Join(t.TempDir(), "pieces"), probe)
-	if out, err := testproc.Command(bin).CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-// TestJSONBlock holds a Decoder's block to its two operations: grow
-// lengthens it by zeros, keeping what it holds, in place while its
-// capacity allows and else to exactly the new length, so that a block
-// stopped at its limit holds no more than it was asked to; and slide
-// moves a range of it to its start.
-func TestJSONBlock(t *testing.T) {
-	probe := `#include "internal.h"
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    int bad = 0;
-    sn_slice_u8 b = {sn_alloc(8), 8, 8};
-    memcpy((void *)b.ptr, "abcdefgh", 8);
-    sn_encoding__json_grow(&b, 5);
-    if (b.len != 13 || b.cap != 13) { printf("grown to len %lld cap %lld, want 13 13\n", (long long)b.len, (long long)b.cap); bad++; }
-    if (memcmp(b.ptr, "abcdefgh\0\0\0\0\0", 13) != 0) { printf("grown block holds the wrong bytes\n"); bad++; }
-    sn_slice_u8 roomy = {sn_alloc(100), 10, 100};
-    memset((void *)roomy.ptr, 'x', 100);
-    const uint8_t *before = roomy.ptr;
-    sn_encoding__json_grow(&roomy, 20);
-    if (roomy.ptr != before || roomy.len != 30 || roomy.cap != 100) { printf("grown in place: len %lld cap %lld moved %d\n", (long long)roomy.len, (long long)roomy.cap, roomy.ptr != before); bad++; }
-    for (int i = 10; i < 30; i++) if (roomy.ptr[i] != 0) { printf("byte %d not zeroed\n", i); bad++; break; }
-    sn_encoding__json_grow(&roomy, 0);
-    sn_encoding__json_grow(&roomy, -4);
-    if (roomy.len != 30) { printf("a growth by nothing changed the length to %lld\n", (long long)roomy.len); bad++; }
-    memcpy((void *)b.ptr, "0123456789abc", 13);
-    sn_encoding__json_slide(&b, 4, 9);
-    if (memcmp(b.ptr, "45678", 5) != 0) { printf("slide moved the wrong bytes\n"); bad++; }
-    sn_slice_free((sn_slice *)&b);
-    sn_slice_free((sn_slice *)&roomy);
-    return bad;
-}
-`
-	bin := buildProbe(t, filepath.Join(t.TempDir(), "block"), probe)
 	if out, err := testproc.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

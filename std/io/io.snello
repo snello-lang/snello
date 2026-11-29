@@ -419,7 +419,7 @@ func ReadAll<R: Reader>(r mut R) Result<[]byte, Error> {
 	}
 
 	all := []byte{}
-	reserve(mut all, total+filled)
+	all.Grow(total + filled)
 	for _, block := range ref blocks {
 		all.Extend(block)
 	}
@@ -548,10 +548,6 @@ func (m mut ChainedReader<A, B>) Read(buf mut []byte) Result<int, Error> {
 func (d mut Discard) Write(buf ref []byte) Result<int, Error> {
 	return Ok(len(buf))
 }
-
-// reserve makes room in b for n more bytes, in at most one allocation.
-// The runtime provides it.
-func reserve(b mut []byte, n int)
 
 // reason returns the system's text for an error number, with its first
 // letter in lower case. The runtime provides it.

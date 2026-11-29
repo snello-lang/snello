@@ -102,7 +102,7 @@ func (info *Info) attr(obj Object, t Type) (Attribute, bool) {
 
 // checkAttrs checks the attributes written in the file f, declaration
 // by declaration in the order written, so that each mistake is reported
-// once and in order, and records each for the backends.
+// once and in order, and records each for the backend.
 func (c *Checker) checkAttrs(f *ast.File) {
 	if f.Attrs == nil {
 		return

@@ -69,7 +69,7 @@ func cloneValue(v reflect.Value) reflect.Value {
 // Rewrite replaces each expression under n, n itself aside, with what f
 // returns for it, after rewriting the expressions under it: f returns
 // its argument for an expression it keeps. The checker rewrites a
-// function's x.[f] into the selector the backends write for each field.
+// function's x.[f] into the selector the backend writes for each field.
 func Rewrite(n Node, f func(Expr) Expr) {
 	if n != nil {
 		rewriteValue(reflect.ValueOf(n), f)

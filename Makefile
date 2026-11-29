@@ -7,7 +7,7 @@
 # and a green job in CI mean the same thing: make build, the compiler
 # into bin/snello, the one Go command here since the compiler is
 # written in Go; make test, snello test over the library's and the
-# examples' packages through both backends, which make test-std and
+# examples' packages, which make test-std and
 # make test-examples run apart; make check, snello check over the
 # examples; make fmt, gofmt over the Go files and clang-format over
 # the C, run before every commit; make doc, what snello doc prints,

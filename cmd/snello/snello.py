@@ -10,8 +10,8 @@ or Err(e), an enum as its case and fields, and a map as its count. The
 command `tasks` lists every task of a debug build with its state, and a
 waiting task's stack in the form of a panic's trace.
 
-Both backends describe a type under the C backend's names, so one set
-of rules serves both. The tasks are read through the table a debug
+The compiler describes a type under its C name, so that one set
+of rules serves every type. The tasks are read through the table a debug
 build's runtime publishes, sn_debugger, so that this file holds no
 layout of the runtime's. The half for lldb or for gdb is chosen by the
 debugger that imports the file.
@@ -20,7 +20,7 @@ debugger that imports the file.
 import struct
 import sys
 
-# The names the backends describe the runtime's records and the
+# The names the backend describes the runtime's records and the
 # compiler's types by: an enum's tag is of the enumeration TAG_PREFIX
 # and the enum's name, and each case is CASE_PREFIX, the length of the
 # enum's name, the name and the case's, joined by CASE_SEPARATOR; a
