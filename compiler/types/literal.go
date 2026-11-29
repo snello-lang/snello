@@ -21,7 +21,7 @@ import (
 // integer or a character that the integer type it takes cannot hold is
 // refused, as Go refuses a constant that overflows: arithmetic wraps, a
 // number written down does not, and one written past its type would be
-// another number in each backend. An integer that begins with a zero is
+// another number once compiled. An integer that begins with a zero is
 // in base eight, and one with an 8 or a 9 in it is no number of that
 // base: it is refused for the digit, which is what is wrong with it,
 // and not for its size.

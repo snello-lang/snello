@@ -7,8 +7,46 @@
 // U+00E9, or as e and a combining accent, U+0065 U+0301. NFD
 // decomposes every rune and NFC composes it again; NFKD and NFKC also
 // replace a compatibility character by its plain form, ﬁ by fi and ² by
-// 2. The forms are annex 15 of the standard, over the runtime's tables.
+// 2. The forms are annex 15 of the standard, over the runtime's tables
+// of Unicode's data.
 package norm
+
+import "unicode/utf8"
+
+// The Hangul syllables' algorithm, section 3.12 of the standard: the
+// first syllable and the first leading, vowel and trailing jamo, and
+// how many there are of each; a syllable is a leading jamo, a vowel and
+// a trailing jamo or none.
+const hangulBase rune = 0xAC00
+const leadingBase rune = 0x1100
+const vowelBase rune = 0x1161
+const trailingBase rune = 0x11A7
+const leadingCount rune = 19
+const vowelCount rune = 21
+const trailingCount rune = 28
+const vowelTrailingCount rune = vowelCount * trailingCount
+const syllableCount rune = leadingCount * vowelTrailingCount
+
+// The bits of a rune's quick-check value, as the runtime's tables hold
+// them: the rune is in no string of the form, or only maybe in one.
+const nfdNo int = 1
+const nfcNo int = 2
+const nfcMaybe int = 4
+const nfkdNo int = 8
+const nfkcNo int = 16
+const nfkcMaybe int = 32
+
+// The answers of the quick check: the string is in the form, is not,
+// or only normalizing it can tell.
+const quickYes int = 0
+const quickNo int = 1
+const quickMaybe int = 2
+
+// combiningClasses is how many combining classes there are, 0 to 255,
+// which the canonical order's counting sort counts by; noComposition is
+// what composition returns for a pair with none.
+const combiningClasses int = 256
+const noComposition rune = -1
 
 // A Form is one of the four normalization forms.
 enum Form impl Copy, Eq {
@@ -36,7 +74,7 @@ enum Form impl Copy, Eq {
 //	norm.String(norm.NFC, "é") == "é" // true
 //	norm.String(norm.NFKC, "ﬁ²")                 // "fi2"
 func String(f Form, s ref string) string {
-	return normalize(s, formCode(f))
+	return normalize(s, f)
 }
 
 // IsNormalString reports whether s is in the form f already, so that
@@ -44,23 +82,243 @@ func String(f Form, s ref string) string {
 // quick check, which reads the string once and allocates nothing, and
 // by normalizing it only when the quick check cannot tell.
 func IsNormalString(f Form, s ref string) bool {
-	return isNormal(s, formCode(f))
+	q := quick(s, f)
+	if q != quickMaybe {
+		return q == quickYes
+	}
+
+	return normalize(s, f) == s
 }
 
-// formCode returns the number the runtime knows the form f by.
-func formCode(f Form) int {
-	return match f {
-		NFC => 0,
-		NFD => 1,
-		NFKC => 2,
-		NFKD => 3,
+// normalize returns s in the form f, a new string: every rune
+// decomposed, canonically, or by compatibility as well for NFKD and
+// NFKC; each run of marks put in canonical order; and for NFC and NFKC
+// the runes composed again.
+func normalize(s ref string, f Form) string {
+	compat := f == NFKC || f == NFKD
+	rs := make([]rune, 0, s.Len())
+	pending := []rune{}
+	for _, r := range s {
+		decompose(mut rs, r, compat, mut pending)
+	}
+
+	order(mut rs)
+	if f == NFC || f == NFKC {
+		compose(mut rs)
+	}
+
+	return string(rs)
+}
+
+// decompose adds the full decomposition of r to out: a Hangul syllable
+// by its algorithm, and any other rune by its mapping, each rune of
+// which is decomposed in turn, to the end. pending holds the runes
+// still to decompose, the next one last, so that a mapping's runes are
+// decomposed in order with no call of decompose in another.
+func decompose(out mut []rune, r rune, compat bool, pending mut []rune) {
+	pending.Push(r)
+	for {
+		c := pending.Pop() ?? break
+		if c >= hangulBase && c < hangulBase+syllableCount {
+			syllable := c - hangulBase
+			out.Push(leadingBase + syllable/vowelTrailingCount)
+			out.Push(vowelBase + syllable%vowelTrailingCount/trailingCount)
+			if syllable%trailingCount != 0 {
+				out.Push(trailingBase + syllable%trailingCount)
+			}
+
+			continue
+		}
+
+		at := 0
+		n := mapping(c, compat, mut at)
+		if n == 0 {
+			out.Push(c)
+			continue
+		}
+
+		for i := n - 1; i >= 0; i-- {
+			pending.Push(mapped(at + i))
+		}
 	}
 }
 
-// normalize returns s in the form numbered form. The runtime provides
-// it.
-func normalize(s ref string, form int) string
+// order puts every run of marks, the runes of a combining class above
+// zero between two starters, in canonical order.
+func order(rs mut []rune) {
+	i := 0
+	for i < len(rs) {
+		if combiningClass(rs[i]) == 0 {
+			i++
+			continue
+		}
 
-// isNormal reports whether s is in the form numbered form already. The
-// runtime provides it.
-func isNormal(s ref string, form int) bool
+		j := i
+		for j < len(rs) && combiningClass(rs[j]) != 0 {
+			j++
+		}
+
+		sortRun(mut rs, i, j)
+		i = j
+	}
+}
+
+// sortRun puts the marks of rs from lo up to hi in canonical order,
+// stably by combining class: a counting sort over the classes, so that
+// a run of any length, which untrusted text may hold, takes time in
+// proportion to it.
+func sortRun(rs mut []rune, lo int, hi int) {
+	if hi-lo < 2 {
+		return
+	}
+
+	var count [combiningClasses + 1]int
+	for i := lo; i < hi; i++ {
+		count[combiningClass(rs[i])+1] += 1
+	}
+
+	for c := 1; c <= combiningClasses; c++ {
+		count[c] += count[c-1]
+	}
+
+	sorted := make([]rune, hi-lo)
+	for i := lo; i < hi; i++ {
+		c := combiningClass(rs[i])
+		sorted[count[c]] = rs[i]
+		count[c] += 1
+	}
+
+	for i := 0; i < len(sorted); i++ {
+		rs[lo+i] = sorted[i]
+	}
+}
+
+// compose composes rs in place: each rune with the last starter, when
+// no rune between them is a starter or has a combining class as high
+// or higher, and the pair has a composition.
+func compose(rs mut []rune) {
+	if len(rs) == 0 {
+		return
+	}
+
+	starter := 0
+	out := 1
+	started := combiningClass(rs[0]) == 0 // a string that starts with a mark has no starter to compose with until one comes
+	last := 0                             // the combining class of the last rune kept since the starter
+	for i := 1; i < len(rs); i++ {
+		c := rs[i]
+		cc := combiningClass(c)
+		composed := if started { pair(rs[starter], c) } else { noComposition }
+		if composed != noComposition && (last < cc || last == 0) {
+			rs[starter] = composed
+			continue
+		}
+
+		if cc == 0 {
+			starter = out
+			started = true
+			last = 0
+		} else {
+			last = cc
+		}
+
+		rs[out] = c
+		out++
+	}
+
+	rs.Truncate(out)
+}
+
+// pair returns the composition of a and b, a Hangul one included, or
+// noComposition.
+func pair(a rune, b rune) rune {
+	if a >= leadingBase && a < leadingBase+leadingCount && b >= vowelBase && b < vowelBase+vowelCount {
+		return hangulBase + ((a-leadingBase)*vowelCount+(b-vowelBase))*trailingCount
+	}
+
+	if a >= hangulBase && a < hangulBase+syllableCount && (a-hangulBase)%trailingCount == 0 && b > trailingBase && b < trailingBase+trailingCount {
+		return a + (b - trailingBase)
+	}
+
+	return composition(a, b)
+}
+
+// quick is the quick check of the standard's annex 15, section 9:
+// whether s is in the form f, from the quick-check values and the
+// combining classes alone, answering quickYes, quickNo, or quickMaybe
+// when only normalizing can tell.
+func quick(s ref string, f Form) int {
+	no := match f {
+		NFC => nfcNo,
+		NFD => nfdNo,
+		NFKC => nfkcNo,
+		NFKD => nfkdNo,
+	}
+
+	maybe := match f {
+		NFC => nfcMaybe,
+		NFKC => nfkcMaybe,
+		_ => 0,
+	}
+
+	result := quickYes
+	last := 0
+	i := 0
+	for i < s.Len() {
+		if s[i] < byte(utf8.RuneSelf) { // ASCII is in every form, and a starter
+			i++
+			last = 0
+			continue
+		}
+
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && width == 1 {
+			return quickNo // a byte that is not UTF-8 normalizes to U+FFFD, so the string is not normal
+		}
+
+		i += width
+		cc := combiningClass(r)
+		if last > cc && cc != 0 {
+			return quickNo
+		}
+
+		q := quickCheck(r)
+		if q&no != 0 {
+			return quickNo
+		}
+
+		if q&maybe != 0 {
+			result = quickMaybe
+		}
+
+		last = cc
+	}
+
+	return result
+}
+
+// combiningClass is the canonical combining class of r, 0 for a
+// starter. The runtime provides it, one lookup in its tables.
+func combiningClass(r rune) int
+
+// composition is the primary composite of a and b, or noComposition
+// for a pair with none or one the exclusions leave out. The runtime
+// provides it, one lookup in its tables.
+func composition(a rune, b rune) rune
+
+// mapping is how many runes the decomposition mapping of r has,
+// canonical, or by compatibility as well when compat says so, 0 for a
+// rune with none, and writes in at where the mapping starts among the
+// mappings mapped reads. The runtime provides it, one lookup in its
+// tables.
+func mapping(r rune, compat bool, at mut int) int
+
+// mapped is the rune at the offset at of the mappings, or -1 for an
+// offset outside them, which mapping never gives. The runtime provides
+// it, one read of its tables.
+func mapped(at int) rune
+
+// quickCheck is the quick-check value of r, its bits nfdNo, nfcNo,
+// nfcMaybe, nfkdNo, nfkcNo and nfkcMaybe. The runtime provides it, one
+// lookup in its tables.
+func quickCheck(r rune) int

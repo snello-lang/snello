@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/compiler/version"
@@ -343,7 +343,7 @@ func pathOfFile(file *token.File, src []byte) (string, error) {
 
 	path := stdPathOf(file.Name())
 	if path == "" {
-		return "", errors.New("no cache to copy the standard library's " + file.Name() + " to: " + c.CacheEnv + " is " + c.CacheOff)
+		return "", errors.New("no cache to copy the standard library's " + file.Name() + " to: " + native.CacheEnv + " is " + native.CacheOff)
 	}
 
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, src) {
@@ -362,7 +362,7 @@ func stdPathOf(name string) string {
 		return name
 	}
 
-	cache, ok := c.CacheDir()
+	cache, ok := native.CacheDir()
 	if !ok || !fs.ValidPath(name) {
 		return ""
 	}
@@ -389,7 +389,7 @@ func checkoutStd(file string) string {
 // library's copies in the cache, and the import path of the package it
 // is a copy of, "" for a copy of another version's.
 func stdCopyOf(dir string) (path string, ok bool) {
-	cache, ok := c.CacheDir()
+	cache, ok := native.CacheDir()
 	if !ok {
 		return "", false
 	}

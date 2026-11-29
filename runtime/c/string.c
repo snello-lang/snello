@@ -89,6 +89,24 @@ int sn_string_cmp(sn_string a, sn_string b) {
     return a.len < b.len ? -1 : a.len > b.len;
 }
 
+// sn_bytes_into_string makes the bytes of b, which it takes, a string's:
+// a string's cap is its allocation's size, as a slice's is, so the
+// buffer passes over whole, with no copy. No bytes give the empty
+// string, since an owned string of no bytes has no block, and a block
+// of no bytes is freed.
+sn_string sn_bytes_into_string(sn_slice_u8 b) {
+    sn_check_slice((sn_slice *)&b);
+    if (b.len == 0) {
+        if (b.ptr != NULL) { // a block of no bytes is a block too
+            sn_free(b.ptr);
+        }
+
+        return SN_STR("", 0);
+    }
+
+    return (sn_string){ b.ptr, b.len, b.cap };
+}
+
 sn_string sn_string_clone(sn_string s) {
     sn_check_string(s);
     // An owned string of no bytes would be a block with cap 0, which
@@ -261,95 +279,6 @@ static sn_string whole(sn_string s, int kind) {
 sn_string sn_to_upper(sn_string s) { return whole(s, SN_UC_UPPER); }
 sn_string sn_to_lower(sn_string s) { return whole(s, SN_UC_LOWER); }
 
-// starts reports whether r is where a word's title case begins: a
-// cased rune, or a letter, number, symbol or private-use rune, so that
-// a quote before a word is passed over and a digit that starts one,
-// as in "3rd", is its start.
-static bool starts(int32_t r) {
-    if (sn_uc_cased(r)) {
-        return true;
-    }
-
-    int c = sn_rune_category(r);
-    char m = sn_category_name(c)[0];
-    return m == 'L' || m == 'N' || m == 'S' || c == SN_GC_Co;
-}
-
-// sn_strings_toTitle title-cases s as Unicode's toTitlecase does, its
-// start adjusted as starts says: in each word, by the word boundaries
-// of annex 29, the first rune that starts it to its full title case
-// mapping and every other rune to lower case, so "straße ﬁx" is "Straße
-// Fix", "'tis" is "'Tis" and "3RD" is "3rd".
-sn_string sn_strings_toTitle(sn_string s) {
-    sn_check_string(s);
-    int64_t n;
-    int32_t *rs = decoded(s, &n);
-    uint8_t *kinds = sn_alloc((size_t)(n > 0 ? n : 1));
-    int64_t k = 0;
-    for (int64_t at = 0; at < s.len;) {
-        int64_t end = at + sn_unicode__segment_next(s, at, 1);
-        bool first = true;
-        for (int64_t i = at; i < end; k++) {
-            int32_t r;
-            i += sn_utf8_decode(s.ptr + i, end - i, &r);
-            bool title = first && starts(r);
-            first = first && !title;
-            kinds[k] = title ? SN_UC_TITLE : SN_UC_LOWER;
-        }
-
-        at = end;
-    }
-
-    sn_string out = cased(s, SN_UC_LOWER, rs, n, kinds);
-    sn_free(kinds);
-    sn_free(rs);
-    return out;
-}
-
-// sn_strings_toValidUTF8 copies s with each run of bytes that are not
-// UTF-8 replaced by rep, once a run.
-sn_string sn_strings_toValidUTF8(sn_string s, sn_string rep) {
-    sn_check_string(s);
-    sn_check_string(rep);
-    int64_t size = 0;
-    uint8_t *p = NULL;
-    for (int pass = 0; pass < 2; pass++) {
-        int64_t at = 0;
-        bool bad = false;
-        for (int64_t i = 0; i < s.len;) {
-            int32_t r;
-            int w = sn_utf8_decode(s.ptr + i, s.len - i, &r);
-            if (r == 0xFFFD && w == 1) {
-                if (!bad) {
-                    if (pass == 1) {
-                        memcpy(p + at, rep.ptr, (size_t)rep.len);
-                    }
-
-                    at += rep.len;
-                }
-
-                bad = true;
-            } else {
-                if (pass == 1) {
-                    memcpy(p + at, s.ptr + i, (size_t)w);
-                }
-
-                at += w;
-                bad = false;
-            }
-
-            i += w;
-        }
-
-        if (pass == 0) {
-            size = at;
-            p = sn_alloc((size_t)(size > 0 ? size : 1));
-        }
-    }
-
-    return SN_OWNED(p, size);
-}
-
 // sn_string_from_rune and sn_string_from_runes build the string of one
 // rune or of a []rune, U+FFFD for a value that is not a code point: the
 // conversions string(r) and string(rs).
@@ -374,59 +303,17 @@ sn_string sn_string_from_runes(sn_slice rs) {
     return SN_OWNED(p, size);
 }
 
-// A folder reads a string's runes through full case folding, the runes
-// of one rune's folding queued until taken.
-typedef struct {
-    sn_string s;
-    int64_t i;
-    int32_t queue[3];
-    int head, n;
-} folder;
+// The strings package's reading of Unicode's case data, one lookup of
+// the tables each: how many runes the full mapping of a kind gives a
+// rune and the entry that holds them, one of those runes, and whether a
+// rune is cased or case-ignorable.
+int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry) { return sn_uc_special_entry((int)kind, r, entry); }
 
-// folded takes the next rune of the folding, returning false at the
-// end of the string.
-static bool folded(folder *f, int32_t *r) {
-    if (f->head == f->n) {
-        if (f->i >= f->s.len) {
-            return false;
-        }
+int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i) { return sn_uc_special_rune((int)kind, entry, i); }
 
-        int32_t c;
-        f->i += sn_utf8_decode(f->s.ptr + f->i, f->s.len - f->i, &c);
-        f->n = sn_uc_special(SN_UC_FOLD, c, f->queue);
-        if (f->n == 0) {
-            f->queue[0] = sn_rune_fold(c);
-            f->n = 1;
-        }
+bool sn_strings_isCased(int32_t r) { return sn_uc_cased(r); }
 
-        f->head = 0;
-    }
-
-    *r = f->queue[f->head++];
-    return true;
-}
-
-// sn_strings_equalIgnoreCase reports whether s and t are equal under full
-// case folding, statuses C and F of CaseFolding.txt: Unicode's default
-// caseless match.
-bool sn_strings_equalIgnoreCase(sn_string s, sn_string t) {
-    folder a = { s, 0, { 0 }, 0, 0 }, b = { t, 0, { 0 }, 0, 0 };
-    for (;;) {
-        int32_t x, y;
-        bool more = folded(&a, &x), other = folded(&b, &y);
-        if (more != other) {
-            return false;
-        }
-
-        if (!more) {
-            return true;
-        }
-
-        if (x != y) {
-            return false;
-        }
-    }
-}
+bool sn_strings_isCaseIgnorable(int32_t r) { return sn_uc_case_ignorable(r); }
 
 // ascii_space is the white space below 0x80, by byte.
 static const uint8_t ascii_space[256] = { ['\t'] = 1, ['\n'] = 1, ['\v'] = 1, ['\f'] = 1, ['\r'] = 1, [' '] = 1 };
@@ -1416,196 +1303,6 @@ sn_string sn_strings_repeat(sn_string s, int64_t n) {
     }
 
     return SN_OWNED(p, total);
-}
-
-// sn_strings_ownString makes the bytes of b, which it takes, a string's:
-// a string's cap is its allocation's size, as a slice's is, so the
-// buffer passes over whole, with no copy.
-sn_string sn_strings_ownString(sn_slice_u8 b) {
-    sn_check_slice((sn_slice *)&b);
-    if (b.len == 0) {
-        if (b.ptr != NULL) { // a block of no bytes is a block too
-            sn_free(b.ptr);
-        }
-
-        return SN_STR("", 0);
-    }
-
-    return (sn_string){ b.ptr, b.len, b.cap };
-}
-
-// sn_encoding__json_slide moves the bytes of a Decoder's block from lo
-// up to hi to its start, by memmove, as bufio's buffers move theirs.
-void sn_encoding__json_slide(sn_slice_u8 *buf, int64_t lo, int64_t hi) { sn_bufio_slide(buf, lo, hi); }
-
-// sn_encoding__json_grow lengthens a Decoder's block by n bytes, zero,
-// in place when its capacity allows and else in one allocation of
-// exactly the new length, since the Decoder decides how its block
-// grows, doubling it and stopping at its limit. A length past what an
-// int holds is never asked for, since no block is that long, and
-// leaves the block as it was, which its reader then fills with nothing.
-void sn_encoding__json_grow(sn_slice_u8 *buf, int64_t n) {
-    sn_slice *b = (sn_slice *)buf; // the same three words
-    sn_check_slice(b);
-    sn_slice_own(b, "grow");
-    int64_t need;
-    if (n <= 0 || __builtin_add_overflow(b->len, n, &need)) {
-        return;
-    }
-
-    if (need > sn_slice_cap(b)) {
-        uint8_t *p = sn_alloc((size_t)need);
-        if (b->len > 0) {
-            memcpy(p, b->ptr, (size_t)b->len);
-        }
-
-        if (b->cap != SN_CALLER) { // a caller's frame holds it
-            sn_free(b->ptr);
-        }
-
-        b->ptr = p;
-        b->cap = need;
-    }
-
-    memset((uint8_t *)b->ptr + b->len, 0, (size_t)n);
-    b->len = need;
-}
-
-// sn_encoding__json_textOf lends the bytes of b as a string, with no copy: a
-// view, of cap 0 as a literal is, which owns nothing.
-sn_string sn_encoding__json_textOf(sn_slice_u8 b) {
-    sn_check_slice((sn_slice *)&b);
-    return SN_STR(b.ptr, b.len);
-}
-
-// sn_encoding__json_scanString returns the offset of the first byte of
-// s at or after at, which reads from 0 when negative, that a JSON string
-// cannot hold as it is, a quote, a backslash or a control character,
-// and, when high says so, a byte of 0x80 or more; or s.len when there
-// is none. Eight bytes at a time: a
-// word's bytes that are a quote or a backslash are those zero after
-// the exclusive or with a word of them, and a zero byte or one below
-// 0x20 is found by the borrow its subtraction leaves in its high bit,
-// which only an earlier byte's borrow can set falsely, so the lowest
-// bit set is a byte found; the lowest byte comes first, as the targets
-// order bytes. The writer stops at every byte of 0x80 or more, since a
-// rune that is not UTF-8 is written as U+FFFD; the reader keeps them.
-int64_t sn_encoding__json_scanString(sn_string s, int64_t at, bool high) {
-    sn_check_string(s);
-    const uint64_t ones = 0x0101010101010101u, highs = 0x8080808080808080u;
-    const uint64_t quotes = ones * '"', backslashes = ones * '\\', controls = ones * 0x20;
-    const uint8_t *p = (const uint8_t *)s.ptr;
-    int64_t i = at < 0 ? 0 : at;
-    for (; s.len - i >= 8; i += 8) {
-        uint64_t w;
-        memcpy(&w, p + i, 8);
-        uint64_t q = w ^ quotes, b = w ^ backslashes;
-        uint64_t found = ((q - ones) & ~q) | ((b - ones) & ~b) | ((w - controls) & ~w);
-        found &= highs;
-        if (high) {
-            found |= w & highs;
-        }
-
-        if (found != 0) {
-            return i + __builtin_ctzll(found) / 8;
-        }
-    }
-
-    for (; i < s.len; i++) {
-        uint8_t c = p[i];
-        if (c == '"' || c == '\\' || c < 0x20 || (high && c >= 0x80)) {
-            return i;
-        }
-    }
-
-    return s.len;
-}
-
-// sn_strings_reserve makes room in b for n more bytes, growing it once
-// as a Push grows: the strings package's Builder.Grow. A room no int
-// can measure is a hint that cannot be taken, and changes nothing.
-void sn_strings_reserve(sn_slice_u8 *buf, int64_t n) {
-    sn_slice *b = (sn_slice *)buf; // the same three words
-    sn_slice_own(b, "Grow");
-    int64_t need;
-    if (__builtin_add_overflow(b->len, n, &need)) {
-        return;
-    }
-
-    sn_slice_grow(b, need, 1);
-}
-
-// sn_strings_copyString copies the bytes of s that fit to the start of
-// dst and returns how many: the strings package's Reader.
-int64_t sn_strings_copyString(sn_slice_u8 *dst, sn_string s) {
-    sn_check_slice((sn_slice *)dst);
-    sn_check_string(s);
-    int64_t n = dst->len < s.len ? dst->len : s.len;
-    if (n > 0) {
-        memcpy(dst->ptr, s.ptr, (size_t)n);
-    }
-
-    return n;
-}
-
-// sn_strings_mapBytes replaces each byte of b by the byte of table at
-// its value, a table of 256: the Replacer's pass when every pair is a
-// byte for a byte.
-void sn_strings_mapBytes(sn_slice_u8 *b, sn_slice_u8 table) {
-    sn_check_slice((sn_slice *)b);
-    sn_check_slice((sn_slice *)&table);
-    if (table.len < 256) {
-        return;
-    }
-
-    uint8_t *p = b->ptr;
-    for (int64_t i = 0; i < b->len; i++) {
-        p[i] = table.ptr[p[i]];
-    }
-}
-
-// sn_strings_skipTo returns the offset of the first byte of s at or
-// after from that is one of firsts, or the length of s: the Replacer's
-// run between two places where an old string may start. Up to four
-// bytes are found a word of eight at a time, each byte of the word
-// compared with every one of them at once; more are looked up in
-// starts, a table of 256 bytes with a value other than zero at each of
-// firsts.
-int64_t sn_strings_skipTo(sn_string s, int64_t from, sn_slice_u8 firsts, sn_slice_u8 starts) {
-    sn_check_string(s);
-    sn_check_slice((sn_slice *)&firsts);
-    sn_check_slice((sn_slice *)&starts);
-    int64_t i = from < 0 ? 0 : from;
-    if (firsts.len == 0 || starts.len < 256 || i > s.len) {
-        return s.len;
-    }
-
-    if (firsts.len <= 4) {
-        const uint64_t lo = 0x0101010101010101u, hi = 0x8080808080808080u;
-        uint64_t patterns[4];
-        for (int64_t k = 0; k < 4; k++) {
-            patterns[k] = lo * firsts.ptr[k < firsts.len ? k : 0];
-        }
-
-        for (; s.len - i >= 8; i += 8) {
-            uint64_t w;
-            memcpy(&w, s.ptr + i, 8);
-            uint64_t marks = 0;
-            for (int k = 0; k < 4; k++) {
-                uint64_t z = w ^ patterns[k];
-                marks |= (z - lo) & ~z & hi; // a mark above a true one may be false; the lowest is true
-            }
-
-            if (marks != 0) {
-                return i + __builtin_ctzll(marks) / 8;
-            }
-        }
-    }
-
-    for (; i < s.len && starts.ptr[s.ptr[i]] == 0; i++) {
-    }
-
-    return i;
 }
 
 // sn_strings_appendString appends the bytes of s to b in one copy,

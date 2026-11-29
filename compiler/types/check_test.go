@@ -168,6 +168,10 @@ var handledErrors = map[string]bool{
 	"move-out-of-slice.snello":   true,
 	"move-out-of-borrow.snello":  true,
 	"partial-move.snello":        true,
+	// Slice methods over their elements' bytes.
+	"copy-not-copy.snello":    true,
+	"copy-into-itself.snello": true,
+	"text-across-push.snello": true,
 	// Borrows.
 	"mut-while-ref.snello":            true,
 	"two-mut.snello":                  true,
@@ -320,6 +324,10 @@ var handledErrors = map[string]bool{
 	"iter-item-ties-receiver.snello": true,
 	// A word-keeping method's result holds what its arguments hold.
 	"word-argument-held.snello": true,
+	// An array is sliced only where a place holds it, and a constant
+	// bound of the slice is held to its length.
+	"array-slice-temporary.snello": true,
+	"array-slice-bounds.snello":    true,
 }
 
 func TestNegativePrograms(t *testing.T) {
@@ -540,7 +548,7 @@ func (imp *sourceImporter) Import(path string) (*Package, error) {
 
 	src, ok := imp.srcs[path]
 	if !ok {
-		return nil, errors.New("package " + path + " is not in the standard library")
+		return nil, fmt.Errorf("package %s is not in the standard library: %w", path, ErrNoPackage)
 	}
 
 	f, file, err := parser.ParseFile(path+".snello", []byte(src))

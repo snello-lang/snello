@@ -8,8 +8,8 @@
 # by its digest so that two builds are the same image; Go at the
 # version go.mod names, passed in by the Makefile, from go.dev over
 # HTTPS; clang and lld as Debian's stable release ships them; gcc as
-# well, the cc of most Linux systems, which the C backend's tests build
-# a set of programs with so that its warnings are met too; clang-format
+# well, the cc of most Linux systems, which compiles the runtime and a
+# package's C for a debug build, so that its warnings are met too; clang-format
 # and black for make fmt, the C's and the Python's formatters; gdb, with
 # its Python, which the debugger's test drives on Linux; the C library
 # and libgcc of the other Linux processor, Debian's cross packages,

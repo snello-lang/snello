@@ -49,6 +49,6 @@ A program that reads files has them in `name.files/` beside it, copied beside th
 
 ## The suite
 
-`go test ./examples` builds every program here that has its `.out`, through both backends, as a release and a debug build, and compares what it prints; a program without one must be named as pending in `suite_test.go`, with what it waits for. The two programs of several packages, the folders with a `snello.mod`, are built by the backends' tests.
+`go test ./examples` builds every program here that has its `.out`, as a release and a debug build, and compares what it prints; a program without one must be named as pending in `suite_test.go`, with what it waits for. The two programs of several packages, the folders with a `snello.mod`, are built by the compiler's tests.
 
-The programs that test one feature at a time are in `compiler/emit/internal/backendtest/testdata/`, and the programs the checker must refuse, one per rule with its message, are in `compiler/types/testdata/errors/`.
+The programs that test one feature at a time are in `compiler/internal/backendtest/testdata/`, and the programs the checker must refuse, one per rule with its message, are in `compiler/types/testdata/errors/`.

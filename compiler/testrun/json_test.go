@@ -274,7 +274,7 @@ func TestConvertSplit(t *testing.T) {
 	}
 }
 
-// TestRunJSON runs a package's tests as events through both backends:
+// TestRunJSON runs a package's tests as events:
 // the program frames its report, and the converter turns each outcome
 // into its events; a package that does not compile is its error and
 // its failure.
@@ -287,50 +287,48 @@ func TestRunJSON(t *testing.T) {
 		"bad/b_test.snello": "package bad\n\nfunc TestTwo() {}\n",
 	})
 
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		if code := RunJSON(filepath.Join(root, "p"), backend, nil, &out, nil, testproc.Command); code != 1 {
-			t.Errorf("%s: exited %d, want 1\n%s", backend, code, out.String())
-		}
+	var out bytes.Buffer
+	if code := RunJSON(filepath.Join(root, "p"), nil, &out, nil, testproc.Command); code != 1 {
+		t.Errorf("exited %d, want 1\n%s", code, out.String())
+	}
 
-		if packages := packagesOf(t, out.Bytes()); len(packages) != 1 || !packages["example.com/m/p"] && !packages["p"] {
-			t.Errorf("%s: the events name the packages %v, want one", backend, packages)
-		}
+	if packages := packagesOf(t, out.Bytes()); len(packages) != 1 || !packages["example.com/m/p"] && !packages["p"] {
+		t.Errorf("the events name the packages %v, want one", packages)
+	}
 
-		results := map[string]string{}
-		failures := map[string]Event{}
-		for _, ev := range decode(t, out.Bytes(), false) {
-			switch ev.Action {
-			case ActionPass, ActionFail, ActionSkip:
-				results[ev.Test] = ev.Action
-			case ActionFailure:
-				failures[ev.Test] = ev
-			}
-		}
-
-		wantResults := map[string]string{"TestPass": ActionPass, "TestPass/one": ActionPass, "TestLogged": ActionFail, "TestBoom": ActionFail, "TestSkip": ActionSkip, "TestSlice": ActionFail, "ExampleTwo": ActionFail, "": ActionFail}
-		for name, action := range wantResults {
-			if results[name] != action {
-				t.Errorf("%s: %q ended %q, want %q", backend, name, results[name], action)
-			}
-		}
-
-		testFile, _ := filepath.Abs(filepath.Join(root, "p", "p_test.snello"))
-		if f := failures["TestLogged"]; f.File != testFile || f.Line != lineIn(jsonTest, "ref Two(), ref 3") || f.Got == nil || *f.Got != "2" || f.Want == nil || *f.Want != "3" {
-			t.Errorf("%s: TestLogged's failure %+v", backend, f)
-		}
-
-		if f := failures["TestBoom"]; f.File != testFile || f.Line != lineIn(jsonTest, `panic("boom")`) || !strings.HasPrefix(f.Message, "boom") {
-			t.Errorf("%s: TestBoom's failure %+v", backend, f)
-		}
-
-		if f := failures["ExampleTwo"]; f.Got == nil || *f.Got != "2\nx" || f.Want == nil || *f.Want != "2\ny" {
-			t.Errorf("%s: ExampleTwo's failure %+v", backend, f)
+	results := map[string]string{}
+	failures := map[string]Event{}
+	for _, ev := range decode(t, out.Bytes(), false) {
+		switch ev.Action {
+		case ActionPass, ActionFail, ActionSkip:
+			results[ev.Test] = ev.Action
+		case ActionFailure:
+			failures[ev.Test] = ev
 		}
 	}
 
-	var out bytes.Buffer
-	if code := RunJSON(filepath.Join(root, "bad"), "llvm", nil, &out, nil, testproc.Command); code != 1 {
+	wantResults := map[string]string{"TestPass": ActionPass, "TestPass/one": ActionPass, "TestLogged": ActionFail, "TestBoom": ActionFail, "TestSkip": ActionSkip, "TestSlice": ActionFail, "ExampleTwo": ActionFail, "": ActionFail}
+	for name, action := range wantResults {
+		if results[name] != action {
+			t.Errorf("%q ended %q, want %q", name, results[name], action)
+		}
+	}
+
+	testFile, _ := filepath.Abs(filepath.Join(root, "p", "p_test.snello"))
+	if f := failures["TestLogged"]; f.File != testFile || f.Line != lineIn(jsonTest, "ref Two(), ref 3") || f.Got == nil || *f.Got != "2" || f.Want == nil || *f.Want != "3" {
+		t.Errorf("TestLogged's failure %+v", f)
+	}
+
+	if f := failures["TestBoom"]; f.File != testFile || f.Line != lineIn(jsonTest, `panic("boom")`) || !strings.HasPrefix(f.Message, "boom") {
+		t.Errorf("TestBoom's failure %+v", f)
+	}
+
+	if f := failures["ExampleTwo"]; f.Got == nil || *f.Got != "2\nx" || f.Want == nil || *f.Want != "2\ny" {
+		t.Errorf("ExampleTwo's failure %+v", f)
+	}
+
+	out.Reset()
+	if code := RunJSON(filepath.Join(root, "bad"), nil, &out, nil, testproc.Command); code != 1 {
 		t.Errorf("a package that does not compile: exited %d", code)
 	}
 

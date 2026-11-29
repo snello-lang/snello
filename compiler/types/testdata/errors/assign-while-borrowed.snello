@@ -91,3 +91,10 @@ func storedThrough() {
     *h.r, n = "z".Clone(), clearAll(mut v)  // ERROR "cannot borrow v as mut: v is already borrowed as mut by h"
     print(n)
 }
+
+func arrayViewed() {
+    var a [4]int
+    v := ref a[1:]
+    a[0] = 9                              // ERROR "cannot assign to a[0]: a is borrowed by v"
+    fmt.Println(v)
+}

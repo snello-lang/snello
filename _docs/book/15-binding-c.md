@@ -1,6 +1,6 @@
 # 15. Binding C
 
-`examples/bound/` runs every form below through both backends, as a release and a debug build.
+`examples/bound/` runs every form below, as a release and a debug build.
 
 The standard library is small on purpose, and what it leaves out is written as libraries outside the compiler, on the packages of chapter 2. Many such libraries are not written from scratch: a database, a compression format or a cryptographic suite already exists as a C library on every system, and the library a Snello program wants is a thin layer over it. This chapter is how a package of your own reaches C: declares a function C defines, passes values to it and gets them back, holds what C hands it, and tells the build which system library C needs.
 
@@ -143,7 +143,7 @@ bool snm_sysname_isKernel(sn_string name) {
 }
 ```
 
-Each platform's build sees one definition of `isKernel` and one `kernel`, and the program prints `true` on Linux, on macOS and on Windows, where the backends' tests run it as on the others. A C file named for a system or processor Snello does not build for, `shim_freebsd.c` or `cpu_ppc64le.c`, is left out, so a C library copied into a package whole, with a file for every processor, needs no file renamed.
+Each platform's build sees one definition of `isKernel` and one `kernel`, and the program prints `true` on Linux, on macOS and on Windows, where the compiler's tests run it as on the others. A C file named for a system or processor Snello does not build for, `shim_freebsd.c` or `cpu_ppc64le.c`, is left out, so a C library copied into a package whole, with a file for every processor, needs no file renamed.
 
 ## What the C side keeps to
 

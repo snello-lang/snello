@@ -8,9 +8,8 @@
 // rune's UTF-8, an integer's decimal digits, a write of every byte to a
 // descriptor, a random number per thread, and the queues a task waits
 // on for a channel or a lock. Each part of the library's runtime has a
-// file of its own: slice.c, sort.c, string.c, format.c, quote.c,
-// parse.c, map.c, bufio.c, os.c, print.c, math.c, time.c, chan.c and
-// sync.c.
+// file of its own: slice.c, sort.c, string.c, format.c, map.c, os.c,
+// print.c, math.c, time.c, chan.c and sync.c.
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE     // glibc's syscall, for the futex the queue lock sleeps on
@@ -95,16 +94,25 @@ _Noreturn void sn_bounds(int64_t i, int64_t len) {
 // sn_slice_grow makes room for at least need elements, doubling as Snello's
 // Push amortizes to constant time. A slice laid out in a caller's frame,
 // SN_CALLER, always moves to a buffer of its own, of at least its length,
-// and the frame's is not freed.
+// and the frame's is not freed. A need below zero, which is a length and
+// a count that passed the largest int, or above the elements a block's
+// size can count, ends the program, as make does for such a capacity:
+// the block would be smaller than the capacity says, and writes past it
+// would follow. The doubling stops at that same most.
 void sn_slice_grow(sn_slice *s, int64_t need, size_t size) {
     sn_check_slice(s);
+    int64_t most = size == 0 ? INT64_MAX : (int64_t)((size_t)PTRDIFF_MAX / size);
+    if (need < 0 || need > most) {
+        sn_panic(SN_STR("growslice: cap out of range", 27));
+    }
+
     bool framed = s->cap == SN_CALLER;
     if (need <= s->cap && !framed) {
         return;
     }
 
     int64_t have = framed ? s->len : s->cap;
-    int64_t cap = have < 4 ? 4 : have * 2;
+    int64_t cap = have < 4 ? 4 : (have > most / 2 ? most : have * 2);
     if (cap < need) {
         cap = need;
     }

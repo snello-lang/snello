@@ -285,7 +285,7 @@ func (l *lowering) newBlock() int {
 
 // start begins writing block b, after ending the one being written. A
 // block no edge reaches, the statements after a return in every arm, is
-// written all the same, since the emitters emit them; the passes check
+// written all the same, since the emitter emits them; the passes check
 // what control reaches.
 func (l *lowering) start(b int) {
 	l.endBlock()
@@ -354,7 +354,7 @@ func (l *lowering) joinTo(join int) {
 
 // emit writes an instruction into the block being written; none where
 // control cannot reach. A move of an owned place no Drop reads is
-// recorded for the emitters, which empty the place: a move the pass
+// recorded for the emitter, which empties the place: a move the pass
 // refuses, out of a borrow, a container or a value a Drop reads, or of a
 // part a loop over a type's parts names, is recorded by neither.
 func (l *lowering) emit(in Instr) {

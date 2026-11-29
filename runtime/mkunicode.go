@@ -19,8 +19,10 @@
 // classes, decompositions and canonical compositions of normalization;
 // and the grapheme, word and sentence break properties of text
 // segmentation, with Extended_Pictographic and Indic_Conjunct_Break.
-// The algorithms over them are written by hand in rune.c, norm.c and
-// segment.c, so this file holds data and lookups and nothing else.
+// The algorithms over them are Snello, in the unicode packages and in
+// strings, over the lookups of rune.c and string.c, but for the full
+// case mappings of the predeclared ToUpper and ToLower, which string.c
+// writes; so this file holds data and lookups and nothing else.
 // Snello's text follows the Unicode standard itself, at the version
 // named here, whatever toolchain builds the compiler.
 //
@@ -971,6 +973,57 @@ int sn_uc_special(int kind, int32_t r, int32_t out[3]) {
     }
 }
 
+// special_table gives the table of the full mappings of kind and its
+// length.
+static const ucd_full *special_table(int kind, int64_t *n) {
+    switch (kind) {
+    case SN_UC_UPPER:
+        *n = LEN(special_upper);
+        return special_upper;
+    case SN_UC_LOWER:
+        *n = LEN(special_lower);
+        return special_lower;
+    case SN_UC_TITLE:
+        *n = LEN(special_title);
+        return special_title;
+    default:
+        *n = LEN(fold_full);
+        return fold_full;
+    }
+}
+
+// sn_uc_special_entry returns how many runes the full mapping of kind
+// gives r, as sn_uc_special does, 0 for none, and writes which entry of
+// the table holds them, for sn_uc_special_rune to read one search later.
+int sn_uc_special_entry(int kind, int32_t r, int64_t *entry) {
+    int64_t n;
+    const ucd_full *t = special_table(kind, &n);
+    int64_t lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int64_t mid = lo + (hi - lo) / 2;
+        if (r < t[mid].r) {
+            hi = mid - 1;
+        } else if (r > t[mid].r) {
+            lo = mid + 1;
+        } else {
+            *entry = mid;
+            return t[mid].n;
+        }
+    }
+
+    *entry = 0;
+    return 0;
+}
+
+// sn_uc_special_rune is the rune at i of the entry of the table of kind,
+// or -1, no rune, for an entry or an i outside it, which nothing reads
+// past.
+int32_t sn_uc_special_rune(int kind, int64_t entry, int64_t i) {
+    int64_t n;
+    const ucd_full *t = special_table(kind, &n);
+    return entry >= 0 && entry < n && i >= 0 && i < t[entry].n ? t[entry].to[i] : -1;
+}
+
 bool sn_uc_cased(int32_t r) { return value(cased, LEN(cased), r) != 0; }
 bool sn_uc_case_ignorable(int32_t r) { return value(case_ignorable, LEN(case_ignorable), r) != 0; }
 int sn_uc_ccc(int32_t r) { return r < 0x300 ? 0 : value(ccc, LEN(ccc), r); }
@@ -995,6 +1048,20 @@ int sn_uc_decomp(int32_t r, bool compat, const int32_t **out) {
 
     return 0;
 }
+
+// sn_uc_mapping returns how many runes the decomposition mapping of r
+// has, as sn_uc_decomp does, and writes where in the mappings it starts,
+// for sn_uc_mapped to read them one search later.
+int sn_uc_mapping(int32_t r, bool compat, int64_t *at) {
+    const int32_t *to;
+    int n = sn_uc_decomp(r, compat, &to);
+    *at = n > 0 ? to - decomposed : 0;
+    return n;
+}
+
+// sn_uc_mapped is the rune at the offset at of the mappings, or -1, no
+// rune, for an offset outside them, which nothing reads past.
+int32_t sn_uc_mapped(int64_t at) { return at >= 0 && at < LEN(decomposed) ? decomposed[at] : -1; }
 
 int32_t sn_uc_compose(int32_t a, int32_t b) {
     int64_t lo = 0, hi = LEN(comps) - 1;

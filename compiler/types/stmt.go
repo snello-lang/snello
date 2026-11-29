@@ -889,7 +889,7 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 
 // IteratorNext returns the method that makes a value of type t an
 // iterator a range loop calls: Next, on a mut receiver, taking nothing
-// and returning an option, the item; or nil. The backends call it to
+// and returning an option, the item; or nil. The backend calls it to
 // write the loop as the checker read it.
 func IteratorNext(t Type) *Func {
 	n, ok := t.(*Named)

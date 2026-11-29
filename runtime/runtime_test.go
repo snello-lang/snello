@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"math/bits"
 	"math/rand/v2"
 	"os"
@@ -3057,7 +3056,7 @@ func bit(b bool) int {
 }
 
 // buildProbe compiles a C program against the whole runtime in dir, as
-// the C backend compiles a program and with its flags, as a debug build
+// a build compiles the runtime and with its flags, as a debug build
 // so that the runtime's checks and its leak report run; it skips the
 // test without a C compiler.
 func buildProbe(t *testing.T, dir, src string) string {
@@ -3272,8 +3271,8 @@ func hexText(rs []rune) string {
 	return strings.Join(parts, " ")
 }
 
-// The probe the normalization and case tests share: each line of its
-// input is a mode and code points, and it answers with code points.
+// The probe of the case test: each line of its input is a mode and
+// code points, and it answers with code points.
 const textProbe = `#include "snello.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -3316,78 +3315,14 @@ int main(void) {
         }
 
         sn_string s = encode(rs, n);
-        if (strcmp(mode, "norm") == 0) {
-            for (int f = 0; f < 4; f++) {
-                sn_string t = sn_unicode__norm_normalize(s, f);
-                print(t);
-                printf(f < 3 ? ";" : "\n");
-                sn_string_drop(&t);
-            }
-        } else if (strcmp(mode, "self") == 0) { // every code point given that does not normalize to itself in every form
-            for (int i = 0; i < n; i++) {
-                sn_string one = encode(&rs[i], 1);
-                for (int f = 0; f < 4; f++) {
-                    if (!sn_unicode__norm_isNormal(one, f)) {
-                        printf("%04X %d\n", rs[i], f);
-                    }
-                }
-
-                sn_string_drop(&one);
-            }
-        } else if (strcmp(mode, "agree") == 0) { // the quick check against normalizing and comparing, for the whole string
-            for (int f = 0; f < 4; f++) {
-                sn_string t = sn_unicode__norm_normalize(s, f);
-                bool same = t.len == s.len && memcmp(t.ptr, s.ptr, (size_t)s.len) == 0;
-                if (sn_unicode__norm_isNormal(s, f) != same) {
-                    printf("%d ", f);
-                }
-
-                sn_string_drop(&t);
-            }
-
-            printf("\n");
-        } else if (strcmp(mode, "agreeEach") == 0) { // the same, each code point given alone, printing the ones that disagree
-            for (int i = 0; i < n; i++) {
-                sn_string one = encode(&rs[i], 1);
-                for (int f = 0; f < 4; f++) {
-                    sn_string t = sn_unicode__norm_normalize(one, f);
-                    bool same = t.len == one.len && memcmp(t.ptr, one.ptr, (size_t)one.len) == 0;
-                    if (sn_unicode__norm_isNormal(one, f) != same) {
-                        printf("%04X %d\n", rs[i], f);
-                    }
-
-                    sn_string_drop(&t);
-                }
-
-                sn_string_drop(&one);
-            }
-        } else if (strcmp(mode, "case") == 0) {
-            sn_string u = sn_to_upper(s), l = sn_to_lower(s), t = sn_strings_toTitle(s);
+        if (strcmp(mode, "case") == 0) {
+            sn_string u = sn_to_upper(s), l = sn_to_lower(s);
             print(u);
             printf(";");
             print(l);
-            printf(";");
-            print(t);
             printf("\n");
             sn_string_drop(&u);
             sn_string_drop(&l);
-            sn_string_drop(&t);
-        } else if (strcmp(mode, "fold") == 0) { // a count k, then k runes against the rest
-            int k = rs[0];
-            sn_string a = encode(rs + 1, k), b = encode(rs + 1 + k, n - 1 - k);
-            printf("%d\n", sn_strings_equalIgnoreCase(a, b));
-            sn_string_drop(&a);
-            sn_string_drop(&b);
-        } else { // grapheme, word or sentence: the boundaries' byte offsets
-            int kind = strcmp(mode, "grapheme") == 0 ? 0 : strcmp(mode, "word") == 0 ? 1 : 2;
-            int64_t off = 0;
-            printf("0");
-            while (off < s.len) {
-                off += sn_unicode__segment_next(s, off, kind);
-                printf(" %lld", (long long)off);
-            }
-
-            printf("\n");
         }
 
         sn_string_drop(&s);
@@ -3397,177 +3332,14 @@ int main(void) {
 }
 `
 
-// TestNormalization checks the four forms against every line of
-// NormalizationTest.txt, with the columns its header prescribes: for
-// c1 to c5, NFC gives c2 of the first three and c4 of the last two,
-// NFD c3 and c5, NFKC c4 and NFKD c5; and checks that every code point
-// the file's Part 1 does not list is in every form already.
-func TestNormalization(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var input strings.Builder
-	var cases [][5][]rune
-	listed := map[rune]bool{}
-	part := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "@Part") {
-			part = strings.Fields(line)[0]
-			continue
-		}
-
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Split(line, ";")
-		if len(f) < 6 {
-			continue
-		}
-
-		var c [5][]rune
-		for i := range c {
-			c[i] = codes(t, f[i])
-		}
-
-		if part == "@Part1" {
-			listed[c[0][0]] = true
-		}
-
-		cases = append(cases, c)
-		for i := range c {
-			fmt.Fprintf(&input, "norm %s\n", hexText(c[i]))
-		}
-	}
-
-	var rest []rune
-	for r := rune(0); r <= 0x10FFFF; r++ {
-		if !listed[r] && (r < 0xD800 || r > 0xDFFF) {
-			rest = append(rest, r)
-		}
-	}
-
-	for i := 0; i < len(rest); i += 200 {
-		fmt.Fprintf(&input, "self %s\n", hexText(rest[i:min(i+200, len(rest))]))
-	}
-
-	got := probeLines(t, "norm", textProbe, input.String())
-	if len(got) < 5*len(cases) {
-		t.Fatalf("the probe answered %d lines for %d cases", len(got), 5*len(cases))
-	}
-
-	forms := []string{"NFC", "NFD", "NFKC", "NFKD"}
-	failures := 0
-	for k, c := range cases {
-		for col := 0; col < 5; col++ {
-			want := [4][]rune{c[1], c[2], c[3], c[4]} // NFC, NFD, NFKC, NFKD of c1, c2, c3
-			if col >= 3 {
-				want = [4][]rune{c[3], c[4], c[3], c[4]}
-			}
-
-			parts := strings.Split(got[5*k+col], ";")
-			for f := range forms {
-				if parts[f] != hexText(want[f]) {
-					failures++
-					if failures <= 10 {
-						t.Errorf("%s(%s), column %d: got %s, want %s", forms[f], hexText(c[col]), col+1, parts[f], hexText(want[f]))
-					}
-				}
-			}
-		}
-	}
-
-	forms4 := []string{"NFC", "NFD", "NFKC", "NFKD"}
-	for _, line := range got[5*len(cases):] {
-		failures++
-		if failures <= 20 {
-			code, form, _ := strings.Cut(line, " ")
-			f, _ := strconv.Atoi(form)
-			t.Errorf("U+%s, which Part 1 does not list, is not in %s", code, forms4[min(max(f, 0), 3)])
-		}
-	}
-
-	if failures > 0 {
-		t.Fatalf("%d failures", failures)
-	}
-}
-
-// TestSegmentation checks the boundaries of grapheme clusters, words and
-// sentences against every line of GraphemeBreakTest.txt,
-// WordBreakTest.txt and SentenceBreakTest.txt: code points with ÷ where
-// a boundary is and × where none is.
-func TestSegmentation(t *testing.T) {
-	for _, tt := range []struct{ kind, file string }{
-		{"grapheme", "GraphemeBreakTest.txt"},
-		{"word", "WordBreakTest.txt"},
-		{"sentence", "SentenceBreakTest.txt"},
-	} {
-		t.Run(tt.kind, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join(ucd, tt.file))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			var input strings.Builder
-			var wants, texts []string
-			for _, line := range strings.Split(string(data), "\n") {
-				line, _, _ = strings.Cut(line, "#")
-				if strings.TrimSpace(line) == "" {
-					continue
-				}
-
-				var rs []rune
-				offsets := []string{}
-				size := 0
-				for f := range strings.FieldsSeq(line) {
-					switch f {
-					case "÷":
-						offsets = append(offsets, strconv.Itoa(size))
-					case "×":
-					default:
-						r := codes(t, f)[0]
-						rs = append(rs, r)
-						size += len(string(r))
-					}
-				}
-
-				wants = append(wants, strings.Join(offsets, " "))
-				texts = append(texts, line)
-				fmt.Fprintf(&input, "%s %s\n", tt.kind, hexText(rs))
-			}
-
-			got := probeLines(t, tt.kind, textProbe, input.String())
-			if len(got) != len(wants) {
-				t.Fatalf("the probe answered %d lines for %d cases", len(got), len(wants))
-			}
-
-			failures := 0
-			for i := range wants {
-				if got[i] != wants[i] {
-					failures++
-					if failures <= 10 {
-						t.Errorf("%s: got boundaries %s, want %s", strings.TrimSpace(texts[i]), got[i], wants[i])
-					}
-				}
-			}
-
-			if failures > 0 {
-				t.Fatalf("%d of %d cases fail", failures, len(wants))
-			}
-		})
-	}
-}
-
 // TestCaseMapping checks the full case mappings of strings against
 // SpecialCasing.txt and UnicodeData.txt for every assigned code point:
 // a mapping of SpecialCasing.txt that holds in every language, else the
-// simple mapping, upper, lower and title; the final sigma in context;
-// and EqualIgnoreCase against CaseFolding.txt's full folding, statuses C and
-// F: every rune equal to its folding, and to its upper case exactly
-// when the two fold alike.
+// simple mapping, upper and lower; and the final sigma in context.
+// std/std_test.go's TestTitleCase checks title case, which is Snello.
 func TestCaseMapping(t *testing.T) {
 	facts := readUCD(t)
 	special := [3]map[rune][]rune{{}, {}, {}}
-	full := map[rune][]rune{}
 	read := func(file string, each func(f []string)) {
 		data, err := os.ReadFile(filepath.Join(ucd, file))
 		if err != nil {
@@ -3595,12 +3367,6 @@ func TestCaseMapping(t *testing.T) {
 			special[0][r], special[1][r], special[2][r] = codes(t, f[3]), codes(t, f[1]), codes(t, f[2])
 		}
 	})
-	read("CaseFolding.txt", func(f []string) {
-		r := codes(t, f[0])[0]
-		if f[1] == "C" || f[1] == "F" {
-			full[r] = codes(t, f[2])
-		}
-	})
 
 	var input strings.Builder
 	var runes []rune
@@ -3623,36 +3389,9 @@ func TestCaseMapping(t *testing.T) {
 		fmt.Fprintf(&input, "case %s\n", c[0])
 	}
 
-	foldOf := func(r rune) string { // the full folding, C and F: a rune with no entry folds to itself
-		if m, ok := full[r]; ok {
-			return hexText(m)
-		}
-
-		return hexText([]rune{r})
-	}
-
-	var folds [][2][]rune
-	var equal []bool
-	for r := range full {
-		folds = append(folds, [2][]rune{{r}, full[r]})
-		equal = append(equal, true)
-	}
-
-	for _, r := range runes {
-		if f := facts[r]; f.upper != r { // a rune and its upper case are equal when their foldings are, not always: dotless i folds to itself
-			folds = append(folds, [2][]rune{{r}, {f.upper}})
-			equal = append(equal, foldOf(r) == foldOf(f.upper))
-		}
-	}
-
-	for _, f := range folds {
-		fmt.Fprintf(&input, "fold %X %s %s\n", len(f[0]), hexText(f[0]), hexText(f[1]))
-	}
-
-	fmt.Fprintf(&input, "fold 1 0041 0062\nfold 2 0073 0073 00DF\nfold 1 00DF 0073\n") // not equal, equal by full folding, a prefix is not equal
 	got := probeLines(t, "case", textProbe, input.String())
-	if len(got) != len(runes)+len(sigma)+len(folds)+3 {
-		t.Fatalf("the probe answered %d lines, want %d", len(got), len(runes)+len(sigma)+len(folds)+3)
+	if len(got) != len(runes)+len(sigma) {
+		t.Fatalf("the probe answered %d lines, want %d", len(got), len(runes)+len(sigma))
 	}
 
 	failures := 0
@@ -3665,9 +3404,9 @@ func TestCaseMapping(t *testing.T) {
 
 	for i, r := range runes {
 		f := facts[r]
-		simple := [3]rune{f.upper, f.lower, f.title}
+		simple := [2]rune{f.upper, f.lower}
 		parts := strings.Split(got[i], ";")
-		for k, name := range []string{"upper", "lower", "title"} {
+		for k, name := range []string{"upper", "lower"} {
 			want := []rune{simple[k]}
 			if m, ok := special[k][r]; ok {
 				want = m
@@ -3689,127 +3428,8 @@ func TestCaseMapping(t *testing.T) {
 		}
 	}
 
-	for i, f := range folds {
-		if want := map[bool]string{false: "0", true: "1"}[equal[i]]; got[len(runes)+len(sigma)+i] != want {
-			fail("EqualIgnoreCase(%s, %s): got %s, want %s", hexText(f[0]), hexText(f[1]), got[len(runes)+len(sigma)+i], want)
-		}
-	}
-
-	if tail := got[len(got)-3:]; strings.Join(tail, " ") != "0 1 0" {
-		fail("EqualIgnoreCase of A and b, ss and ß, ß and s: got %v, want 0 1 0", tail)
-	}
-
 	if failures > 0 {
 		t.Fatalf("%d failures", failures)
-	}
-}
-
-// TestQuickCheck checks that IsNormalString, which answers from the
-// quick-check values and goes on to normalize only for their maybe,
-// agrees with normalizing and comparing: for every code point alone and
-// for every string of NormalizationTest.txt, in all four forms.
-func TestQuickCheck(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var input strings.Builder
-	cases := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Split(line, ";")
-		if len(f) < 6 {
-			continue
-		}
-
-		for i := 0; i < 5; i++ {
-			fmt.Fprintf(&input, "agree %s\n", hexText(codes(t, f[i])))
-			cases++
-		}
-	}
-
-	var all []rune
-	for r := rune(0); r <= 0x10FFFF; r++ {
-		if r < 0xD800 || r > 0xDFFF {
-			all = append(all, r)
-		}
-	}
-
-	for i := 0; i < len(all); i += 200 {
-		fmt.Fprintf(&input, "agreeEach %s\n", hexText(all[i:min(i+200, len(all))]))
-	}
-
-	got := probeLines(t, "quick", textProbe, input.String())
-	failures := 0
-	for i, line := range got {
-		if i < cases && strings.TrimSpace(line) == "" {
-			continue
-		}
-
-		failures++
-		if failures <= 10 {
-			t.Errorf("the quick check disagrees with normalizing: line %d: %q", i+1, line)
-		}
-	}
-
-	if failures > 0 {
-		t.Fatalf("%d disagreements", failures)
-	}
-}
-
-// TestLinearTime runs the two algorithms whose naive forms take time in
-// the square of the input, sentence boundaries over a long run of
-// spaces or closing marks, and canonical ordering over a long run of
-// marks, on inputs where the square would take minutes, under a bound
-// a linear algorithm meets with room to spare.
-func TestLinearTime(t *testing.T) {
-	probe := `#include "snello.h"
-#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    (void)argc;
-    int64_t n = 200000;
-    uint8_t *p = sn_alloc((size_t)n * 4 + 4);
-    int64_t len = 0;
-    if (strcmp(argv[1], "spaces") == 0 || strcmp(argv[1], "closes") == 0) {
-        p[len++] = 'x';
-        p[len++] = '.';
-        for (int64_t i = 0; i < n; i++) {
-            p[len++] = argv[1][0] == 's' ? ' ' : ')';
-        }
-        sn_string s = {p, len, 0};
-        int64_t at = 0, k = 0;
-        while (at < len) {
-            at += sn_unicode__segment_next(s, at, 2);
-            k++;
-        }
-        printf("%lld\n", (long long)k);
-    } else {
-        p[len++] = 'a';
-        for (int64_t i = 0; i < n; i++) { // U+0316, class 220, then U+0301, class 230, alternating
-            len += sn_utf8_encode(i % 2 == 0 ? 0x0316 : 0x0301, p + len);
-        }
-        sn_string s = {p, len, 0};
-        sn_string t = sn_unicode__norm_normalize(s, 0);
-        printf("%lld\n", (long long)t.len);
-        sn_string_drop(&t);
-    }
-    sn_free(p);
-    return 0;
-}
-`
-	bin := buildProbe(t, filepath.Join(t.TempDir(), "linear"), probe)
-	for _, mode := range []string{"spaces", "closes", "marks"} {
-		start := time.Now()
-		out, err := testproc.Command(bin, mode).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", mode, err, out)
-		}
-
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("%s: 200,000 runes took %v; a linear algorithm takes milliseconds", mode, took)
-		}
 	}
 }
 
@@ -3945,25 +3565,15 @@ int main(void) {
 	}
 }
 
-// TestPiecesAndScans holds the appends, which copy a short piece
-// without memcpy, and the JSON scan, which reads eight bytes at a time,
-// to byte-by-byte references: pieces of every length to forty appended
-// to a builder and to a string, and scans of random texts of quotes,
-// backslashes, control characters, bytes of 0x80 and more and letters,
-// from random offsets, with and without stopping at the high bytes.
-func TestPiecesAndScans(t *testing.T) {
+// TestPieces holds the appends, which copy a short piece without
+// memcpy, to a byte-by-byte reference: pieces of every length to forty
+// appended to a builder and to a string.
+func TestPieces(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
 #include <string.h>
 static uint64_t seed = 88172645463325252ull;
 static uint64_t next(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
-static int64_t ref_scan(sn_string s, int64_t at, bool high) {
-    for (int64_t i = at; i < s.len; i++) {
-        uint8_t c = (uint8_t)s.ptr[i];
-        if (c == '"' || c == '\\' || c < 0x20 || (high && c >= 0x80)) return i;
-    }
-    return s.len;
-}
 int main(void) {
     static uint8_t piece[41], want[4000];
     int bad = 0;
@@ -3982,60 +3592,10 @@ int main(void) {
     }
     sn_slice_free((sn_slice *)&built);
     sn_string_drop(&joined);
-    static uint8_t text[200];
-    static const uint8_t specials[] = {'"', '\\', 0, 0x1f, 0x80, 0xff, 'a', 'b', ' ', '~'};
-    for (int iter = 0; iter < 20000 && bad < 10; iter++) {
-        int64_t n = (int64_t)(next() % 200);
-        for (int64_t i = 0; i < n; i++) text[i] = next() % 8 == 0 ? specials[next() % sizeof specials] : (uint8_t)('a' + next() % 26);
-        sn_string s = {text, n, 0};
-        int64_t at = (int64_t)(next() % (uint64_t)(n + 2)) - 1;
-        bool high = next() % 2;
-        int64_t got = sn_encoding__json_scanString(s, at, high), w = ref_scan(s, at < 0 ? 0 : at, high);
-        if (got != w) { printf("scan at %lld high %d: %lld want %lld\n", (long long)at, high, (long long)got, (long long)w); bad++; }
-    }
     return bad;
 }
 `
 	bin := buildProbe(t, filepath.Join(t.TempDir(), "pieces"), probe)
-	if out, err := testproc.Command(bin).CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-// TestJSONBlock holds a Decoder's block to its two operations: grow
-// lengthens it by zeros, keeping what it holds, in place while its
-// capacity allows and else to exactly the new length, so that a block
-// stopped at its limit holds no more than it was asked to; and slide
-// moves a range of it to its start.
-func TestJSONBlock(t *testing.T) {
-	probe := `#include "internal.h"
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    int bad = 0;
-    sn_slice_u8 b = {sn_alloc(8), 8, 8};
-    memcpy((void *)b.ptr, "abcdefgh", 8);
-    sn_encoding__json_grow(&b, 5);
-    if (b.len != 13 || b.cap != 13) { printf("grown to len %lld cap %lld, want 13 13\n", (long long)b.len, (long long)b.cap); bad++; }
-    if (memcmp(b.ptr, "abcdefgh\0\0\0\0\0", 13) != 0) { printf("grown block holds the wrong bytes\n"); bad++; }
-    sn_slice_u8 roomy = {sn_alloc(100), 10, 100};
-    memset((void *)roomy.ptr, 'x', 100);
-    const uint8_t *before = roomy.ptr;
-    sn_encoding__json_grow(&roomy, 20);
-    if (roomy.ptr != before || roomy.len != 30 || roomy.cap != 100) { printf("grown in place: len %lld cap %lld moved %d\n", (long long)roomy.len, (long long)roomy.cap, roomy.ptr != before); bad++; }
-    for (int i = 10; i < 30; i++) if (roomy.ptr[i] != 0) { printf("byte %d not zeroed\n", i); bad++; break; }
-    sn_encoding__json_grow(&roomy, 0);
-    sn_encoding__json_grow(&roomy, -4);
-    if (roomy.len != 30) { printf("a growth by nothing changed the length to %lld\n", (long long)roomy.len); bad++; }
-    memcpy((void *)b.ptr, "0123456789abc", 13);
-    sn_encoding__json_slide(&b, 4, 9);
-    if (memcmp(b.ptr, "45678", 5) != 0) { printf("slide moved the wrong bytes\n"); bad++; }
-    sn_slice_free((sn_slice *)&b);
-    sn_slice_free((sn_slice *)&roomy);
-    return bad;
-}
-`
-	bin := buildProbe(t, filepath.Join(t.TempDir(), "block"), probe)
 	if out, err := testproc.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -4338,262 +3898,6 @@ int main(void) {
 	}
 }
 
-// floatTexts writes texts for the float readers: the numbers of Go's
-// own tests, then for doubles and floats of every magnitude, the
-// subnormals among them, the text in the shortest form, with an
-// exponent and digits to spare, in hexadecimal and as a fraction; the
-// point halfway to the next one written out in full, which a reader
-// must round to the even side, with a digit added, taken away and
-// changed after it, which it must not, the digit added standing past
-// the eight hundredth too, further than the exact reading keeps
-// digits; and texts changed a byte at a time, most of them no number.
-func floatTexts() []string {
-	r := rand.New(rand.NewPCG(1, 2))
-	texts := []string{
-		"", "0", "-0", "+1", "1.5", "-2e3", "1e400", "-1e400", "1e-400", ".5", "5.", ".", "e1", "1e", "1e+", "1_000.5", "1__0", "_1", "1_", "0x1p-2", "0X1.8p1", "0x1", "0x_1p0", "0x1p", "0x.p1",
-		"inf", "+Infinity", "-INF", "infinit", "infinityx", "nan", "NaN", "+nan", "-nan", "nan(1)", " 1", "1 ", "1.5x", "0b1", "1e1_0", "1e_10", "1e99999999999999999999", "1e-99999999999999999999",
-		"0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001e100", "100000000000000000000000000000000000000000000000000000000000000000000000000000e-70",
-		"0x1.fffffffffffff7fffp1023", "0x1.fffffffffffff8p1023", "0x0.0000000000001p-1022", "0x1p-1075", "0x1.00000000000008p0", "0x1.000001p0", "0x1.0000010000000000000001p0", "0x8p-1078",
-		"4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1.7976931348623158e308", "1.7976931348623159e308", "3.4028235e38", "3.4028236e38", "1.401298464324817e-45", "7e-46",
-	}
-
-	for i := 0; i < 12000; i++ {
-		var v float64
-		switch r.IntN(4) {
-		case 0:
-			v = math.Float64frombits(r.Uint64())
-		case 1:
-			v = math.Float64frombits(r.Uint64() & (1<<52 - 1)) // a subnormal
-		case 2:
-			v = float64(math.Float32frombits(r.Uint32()))
-		default:
-			v = math.Ldexp(float64(r.Int64N(1<<53)), r.IntN(200)-100)
-		}
-
-		if v != v || math.IsInf(v, 0) {
-			continue
-		}
-
-		texts = append(texts,
-			strconv.FormatFloat(v, 'g', -1, 64), strconv.FormatFloat(v, 'e', r.IntN(40), 64), strconv.FormatFloat(v, 'x', -1, 64), strconv.FormatFloat(v, 'x', r.IntN(20), 64),
-			strconv.FormatFloat(float64(float32(v)), 'g', -1, 32))
-		if a := math.Abs(v); a > 1e-30 && a < 1e30 {
-			texts = append(texts, strconv.FormatFloat(v, 'f', r.IntN(40), 64))
-		}
-
-		for _, narrow := range []bool{false, true} {
-			above := math.Nextafter(v, math.Inf(1))
-			if narrow {
-				f := float32(v)
-				v, above = float64(f), float64(math.Nextafter32(f, float32(math.Inf(1))))
-			}
-
-			if math.IsInf(v, 0) || math.IsInf(above, 0) {
-				continue
-			}
-
-			half := new(big.Float).SetPrec(2200).SetFloat64(v)
-			half.Add(half, new(big.Float).SetPrec(2200).SetFloat64(above))
-			half.Quo(half, big.NewFloat(2))
-			digits, exp, _ := strings.Cut(half.Text('e', 800), "e")
-			digits = strings.TrimRight(digits, "0")
-			texts = append(texts, digits+"e"+exp, digits+"1e"+exp, digits+strings.Repeat("0", r.IntN(30))+"1e"+exp)
-			if i%16 == 0 {
-				texts = append(texts, digits+strings.Repeat("0", 830-len(digits))+"1e"+exp)
-			}
-			if len(digits) > 3 {
-				texts = append(texts, digits[:len(digits)-1]+"e"+exp, digits[:2+r.IntN(len(digits)-2)]+"e"+exp)
-			}
-		}
-	}
-
-	const alphabet = "0123456789.eEpPxX_+-infINFnaNtyY bo"
-	for i, n := 0, len(texts); i < n; i += 5 {
-		b := []byte(texts[i])
-		if len(b) == 0 || len(b) > 60 {
-			continue
-		}
-
-		for range 3 {
-			c := append([]byte(nil), b...)
-			switch r.IntN(3) {
-			case 0:
-				c[r.IntN(len(c))] = alphabet[r.IntN(len(alphabet))]
-			case 1:
-				j := r.IntN(len(c) + 1)
-				c = append(c[:j], append([]byte{alphabet[r.IntN(len(alphabet))]}, c[j:]...)...)
-			default:
-				j := r.IntN(len(c))
-				c = append(c[:j], c[j+1:]...)
-			}
-
-			texts = append(texts, string(c))
-		}
-	}
-
-	return texts
-}
-
-// TestParseFloat holds the runtime's float readers to Go's strconv on
-// the texts of floatTexts: the same texts are numbers, the same are
-// past the largest float, and every other reads as the same bits, as a
-// double and as a float.
-func TestParseFloat(t *testing.T) {
-	probe := `#include "snello.h"
-#include <stdio.h>
-#include <string.h>
-int main(void) {
-    static char line[1 << 16];
-    while (fgets(line, sizeof line, stdin) != NULL) {
-        size_t n = strlen(line);
-        if (n > 0 && line[n - 1] == '\n') n--;
-        sn_string s = {(const uint8_t *)line, (int64_t)n, 0};
-        double d = 0;
-        float f = 0;
-        int64_t cd = sn_strconv_parseFloat(s, &d), cf = sn_strconv_parseFloat32(s, &f);
-        uint64_t bd;
-        uint32_t bf;
-        memcpy(&bd, &d, 8);
-        memcpy(&bf, &f, 4);
-        printf("%lld %016llx %lld %08x\n", (long long)cd, (unsigned long long)(cd ? 0 : bd), (long long)cf, cf ? 0 : bf);
-    }
-    return 0;
-}
-`
-	code := func(err error) int {
-		switch {
-		case err == nil:
-			return 0
-		case err.(*strconv.NumError).Err == strconv.ErrRange:
-			return 2
-		}
-
-		return 1
-	}
-
-	texts := floatTexts()
-	got := probeLines(t, "parsefloat", probe, strings.Join(texts, "\n")+"\n")
-	if len(got) != len(texts) {
-		t.Fatalf("the probe answered %d of %d texts", len(got), len(texts))
-	}
-
-	bad := 0
-	for i, s := range texts {
-		d, errD := strconv.ParseFloat(s, 64)
-		f, errF := strconv.ParseFloat(s, 32)
-		bd, bf := math.Float64bits(d), math.Float32bits(float32(f))
-		switch { // a NaN is the one the runtime makes, and a text that does not read gives no bits
-		case errD != nil:
-			bd = 0
-		case d != d:
-			bd = 0x7ff8000000000001
-		}
-
-		switch {
-		case errF != nil:
-			bf = 0
-		case f != f:
-			bf = 0x7fc00000
-		}
-
-		if want := fmt.Sprintf("%d %016x %d %08x", code(errD), bd, code(errF), bf); got[i] != want {
-			if bad++; bad <= 10 {
-				t.Errorf("%.120q: got %s, want %s", s, got[i], want)
-			}
-		}
-	}
-}
-
-// TestUnquote holds the runtime's quote reader to Go's strconv.Unquote
-// on literals of the three kinds, well formed and not, made from
-// pieces that meet every rule of the syntax and changed a byte at a
-// time; the one text they differ on is the empty character literal,
-// which Go takes for the empty string. The probe reads each text from
-// a block of its own size, so that a read past it is a read past the
-// block.
-func TestUnquote(t *testing.T) {
-	probe := `#include "snello.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-static int hex(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
-int main(void) {
-    static char line[1 << 16];
-    while (fgets(line, sizeof line, stdin) != NULL) {
-        size_t n = strlen(line);
-        if (n > 0 && line[n - 1] == '\n') n--;
-        uint8_t *bytes = malloc(n / 2 + 1);
-        for (size_t i = 0; i < n / 2; i++) bytes[i] = (uint8_t)(hex(line[2 * i]) << 4 | hex(line[2 * i + 1]));
-        bool ok;
-        sn_string out = sn_strconv_unquote((sn_string){bytes, (int64_t)(n / 2), 0}, &ok);
-        printf("%d ", ok);
-        for (int64_t i = 0; i < out.len; i++) printf("%02x", out.ptr[i]);
-        printf("\n");
-        sn_string_drop(&out);
-        free(bytes);
-    }
-    return 0;
-}
-`
-	r := rand.New(rand.NewPCG(3, 4))
-	pieces := []string{
-		"a", "b", "\\", "\"", "'", "`", "\n", "\r", "\t", "x", "u", "U", "0", "1", "7", "8", "f", "F", "g", "\x80", "\xff", "é", "日", "\U0001F600", "\xed\xa0\x80",
-		`\n`, `\x41`, `\u00e9`, `\U0001F600`, `\377`, `\400`, `\ud800`, `\U00110000`, `\'`, `\"`, " ", "\x00", "\x7f",
-	}
-
-	texts := []string{"", `"`, `""`, "''", "``", "`", "'", `"a`, `a"`, `"a"b"`, "`a`b`", "'ab'", "'\xff'", "\"\xff\"", `'\''`, `'"'`, `"'"`}
-	for range 60000 {
-		s := ""
-		for range r.IntN(8) {
-			s += pieces[r.IntN(len(pieces))]
-		}
-
-		switch r.IntN(6) {
-		case 0:
-			s = strconv.Quote(s)
-		case 1:
-			s = "\"" + s + "\""
-		case 2:
-			s = "'" + s + "'"
-		case 3:
-			s = "`" + s + "`"
-		case 4:
-			s = strconv.QuoteRune(rune(r.IntN(0x11000)))
-		}
-
-		texts = append(texts, s)
-		if b := []byte(s); len(b) > 0 && r.IntN(3) == 0 {
-			b[r.IntN(len(b))] = byte(r.IntN(256))
-			texts = append(texts, string(b))
-		}
-	}
-
-	var in strings.Builder
-	for _, s := range texts {
-		in.WriteString(hex.EncodeToString([]byte(s)))
-		in.WriteByte('\n')
-	}
-
-	got := probeLines(t, "unquote", probe, in.String())
-	if len(got) != len(texts) {
-		t.Fatalf("the probe answered %d of %d texts", len(got), len(texts))
-	}
-
-	bad := 0
-	for i, s := range texts {
-		want := "0 "
-		if text, err := strconv.Unquote(s); err == nil && s != "''" {
-			want = "1 " + hex.EncodeToString([]byte(text))
-		}
-
-		if got[i] != want {
-			if bad++; bad <= 10 {
-				t.Errorf("%q: got %s, want %s", s, got[i], want)
-			}
-		}
-	}
-}
-
 // TestNumberFormats holds what the runtime writes for the verbs of a
 // base, a character and an exponent, for the zero flag and for
 // strconv's FormatInt and FormatFloat to Go's fmt and strconv: integers
@@ -4623,7 +3927,6 @@ int main(void) {
         switch (op) {
         case 'i': show(sn_int_base((int64_t)bits, a, b != 0)); break;
         case 'u': show(sn_uint_base(bits, a, b != 0)); break;
-        case 'b': show(sn_strconv_formatBits(bits, a, b != 0)); break;
         case 'c': show(sn_char((int64_t)bits)); break;
         case 'e': show(sn_f64_e(v, a)); break;
         case 'g': show(sn_f64_g(v, a)); break;
@@ -4669,9 +3972,6 @@ int main(void) {
 		ask('i', u, base, up, upper(strconv.FormatInt(int64(u), base), up))
 		ask('u', u, base, up, upper(strconv.FormatUint(u, base), up))
 		ask('z', u, base, width, zeroPadded(strconv.FormatInt(int64(u), base), width))
-		base = 2 + r.IntN(35)
-		ask('b', u, base, 0, strconv.FormatUint(u, base))
-		ask('b', u, base, 1, "-"+strconv.FormatUint(u, base))
 		n := r.IntN(9)
 		raw := make([]byte, 8)
 		for i := range raw {
@@ -4765,11 +4065,12 @@ func zeroPadded(s string, width int) string {
 	return sign + s
 }
 
-// TestNumbersWhateverTheLocale reads and writes floats after the
-// program's locale is set to one that writes a comma for the point, as
-// a C library a program binds may set it: the runtime reads and writes
-// a point all the same, since no float goes through the C library. It
-// is skipped where the system has no such locale.
+// TestNumbersWhateverTheLocale writes floats after the program's locale
+// is set to one that writes a comma for the point, as a C library a
+// program binds may set it: the runtime writes a point all the same,
+// since no float goes through the C library. Reading a float is
+// strconv's Snello, which never asks the C library. It is skipped where
+// the system has no such locale.
 func TestNumbersWhateverTheLocale(t *testing.T) {
 	probe := `#include "snello.h"
 #include <locale.h>
@@ -4787,9 +4088,8 @@ int main(void) {
         puts("no locale");
         return 0;
     }
-    double d = 0;
-    float f = 0;
-    printf("%lld %lld %lld\n", (long long)sn_strconv_parseFloat(SN_STR("1.5", 3), &d), (long long)sn_strconv_parseFloat32(SN_STR("2.5", 3), &f), (long long)sn_strconv_parseFloat(SN_STR("1,5", 3), &d));
+    double d = 1.5;
+    float f = 2.5f;
     show(sn_f64_to_string(d));
     show(sn_f32_to_string(f));
     show(sn_f64_fixed(1.5, 2));
@@ -4807,7 +4107,7 @@ int main(void) {
 	}
 
 	want := []string{
-		"0 0 1", "1.5", "2.5", "1.50", "1.50000000000000000000", "100000000000000000000.000", "1.5", "1.50000000000000000000e+00",
+		"1.5", "2.5", "1.50", "1.50000000000000000000", "100000000000000000000.000", "1.5", "1.50000000000000000000e+00",
 		"0.100000000000000005551115123126",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

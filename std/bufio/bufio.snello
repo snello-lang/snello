@@ -212,13 +212,13 @@ func (b mut Writer<W>) Write(p ref []byte) Result<int, io.Error> {
 			return Ok(nn)
 		}
 
-		k := copyBytes(mut b.buf[b.buffered:], p[nn:])
+		k := (mut b.buf[b.buffered:]).Copy(p[nn:])
 		b.buffered += k
 		nn += k
 		b.Flush()?
 	}
 
-	k := copyBytes(mut b.buf[b.buffered:], p[nn:])
+	k := (mut b.buf[b.buffered:]).Copy(p[nn:])
 	b.buffered += k
 	return Ok(nn + k)
 }
@@ -242,13 +242,13 @@ func (b mut Writer<W>) WriteString(s ref string) Result<int, io.Error> {
 			return Ok(nn)
 		}
 
-		k := copyString(mut b.buf[b.buffered:], s[nn:])
+		k := (mut b.buf[b.buffered:]).Copy(s[nn:].Bytes())
 		b.buffered += k
 		nn += k
 		b.Flush()?
 	}
 
-	k := copyString(mut b.buf[b.buffered:], s[nn:])
+	k := (mut b.buf[b.buffered:]).Copy(s[nn:].Bytes())
 	b.buffered += k
 	return Ok(nn + k)
 }
@@ -320,7 +320,7 @@ func (b mut Writer<W>) Flush() Result<(), io.Error> {
 			Err(e) => e,
 		}
 
-		slide(mut b.buf, written, b.buffered)
+		b.buf.CopyWithin(written, b.buffered)
 		b.buffered -= written
 		b.err = Some(failed.Clone())
 		return Err(failed)
@@ -408,7 +408,7 @@ func (r mut Reader<R>) Read(p mut []byte) Result<int, io.Error> {
 		r.end = n
 	}
 
-	k := copyBytes(p, r.buf[r.start:r.end])
+	k := p.Copy(r.buf[r.start:r.end])
 	r.start += k
 	r.lastByte = int(r.buf[r.start-1])
 	return Ok(k)
@@ -494,7 +494,7 @@ func (r mut Reader<R>) ReadString(delim byte) Result<string?, io.Error> {
 				return Ok(Some(string(r.buf[from:r.start])))
 			}
 
-			appendBytes(mut long, r.buf[from:r.start])
+			long.Extend(r.buf[from:r.start])
 			Ok(Some(string(long)))
 		},
 	}
@@ -508,7 +508,7 @@ func (r mut Reader<R>) ReadBytes(delim byte) Result<([]byte)?, io.Error> {
 	return match r.readUntil(delim)? {
 		None => Ok(None),
 		Some((long, from)) => {
-			appendBytes(mut long, r.buf[from:r.start])
+			long.Extend(r.buf[from:r.start])
 			Ok(Some(long))
 		},
 	}
@@ -551,8 +551,7 @@ func (r mut Reader<R>) Peek(n int) Result<ref []byte, io.Error> {
 func (r mut Reader<R>) ReadSlice(delim byte) Result<(ref []byte)?, io.Error> {
 	r.lastRuneWidth = nothingToUnread
 	for {
-		i := indexByte(r.buf[r.start:r.end], delim)
-		if i >= 0 {
+		if i := r.buf[r.start:r.end].Index(ref delim) {
 			from := r.start
 			r.start += i + 1
 			r.lastByte = int(delim)
@@ -700,8 +699,7 @@ func NewScannerSplit<R: io.Reader>(r mut R, split func(data ref []byte, atEOF bo
 // line. NewScanner reads the same lines, by a search that resumes where
 // it stopped, so a Scanner of lines is faster than one of ScanLines.
 func ScanLines(data ref []byte, atEOF bool) Split? {
-	i := indexByte(data, newline)
-	if i >= 0 {
+	if i := data.Index(ref newline) {
 		return Some(Split{Start: 0, End: withoutCarriageReturn(data, i), Advance: i + 1})
 	}
 
@@ -919,8 +917,7 @@ func (r mut Reader<R>) readUntil(delim byte) Result<([]byte, int)?, io.Error> {
 	r.lastRuneWidth = nothingToUnread
 	long := []byte{} // the first parts of a line longer than the buffer
 	for {
-		i := indexByte(r.buf[r.start:r.end], delim)
-		if i >= 0 {
+		if i := r.buf[r.start:r.end].Index(ref delim) {
 			from := r.start
 			r.start += i + 1
 			r.lastByte = int(delim)
@@ -928,7 +925,7 @@ func (r mut Reader<R>) readUntil(delim byte) Result<([]byte, int)?, io.Error> {
 		}
 
 		if r.end-r.start == len(r.buf) { // full of one line: set it aside and read on
-			appendBytes(mut long, r.buf[r.start:r.end])
+			long.Extend(r.buf[r.start:r.end])
 			r.start = r.end
 		}
 
@@ -936,7 +933,7 @@ func (r mut Reader<R>) readUntil(delim byte) Result<([]byte, int)?, io.Error> {
 			Ok(more) => more,
 			Err(e) => {
 				if len(long) > 0 { // what was set aside goes back in front, for the next call
-					appendBytes(mut long, r.buf[r.start:r.end])
+					long.Extend(r.buf[r.start:r.end])
 					r.buf = long
 					r.start = 0
 					r.end = len(r.buf)
@@ -968,7 +965,7 @@ func (r mut Reader<R>) readUntil(delim byte) Result<([]byte, int)?, io.Error> {
 // under it may have more by then.
 func (r mut Reader<R>) fill() Result<bool, io.Error> {
 	if r.start > 0 {
-		slide(mut r.buf, r.start, r.end)
+		r.buf.CopyWithin(r.start, r.end)
 		r.end -= r.start
 		r.start = 0
 	}
@@ -1048,7 +1045,7 @@ func (s mut Scanner<R>) refill() bool {
 	}
 
 	if s.start > 0 {
-		slide(mut s.buf, s.start, s.end)
+		s.buf.CopyWithin(s.start, s.end)
 		s.end -= s.start
 		s.searched -= s.start
 		s.start = 0
@@ -1065,7 +1062,7 @@ func (s mut Scanner<R>) refill() bool {
 		}
 
 		bigger := make([]byte, min(max(2*len(s.buf), blockSize), s.maxTokenSize))
-		copyBytes(mut bigger, s.buf[0:s.end])
+		bigger.Copy(s.buf[0:s.end])
 		s.buf = bigger
 	}
 
@@ -1140,29 +1137,9 @@ func (s mut Scanner<R>) scanWord() bool {
 // findNewline returns the index of the first newline in what has not
 // been looked at yet, from searched on, or None.
 func (s ref Scanner<R>) findNewline() int? {
-	i := indexByte(s.buf[s.searched:s.end], newline)
-	if i < 0 {
-		return None
+	if i := s.buf[s.searched:s.end].Index(ref newline) {
+		return Some(s.searched + i)
 	}
 
-	return Some(s.searched + i)
+	return None
 }
-
-// The functions below have no body: the runtime provides them.
-
-// copyBytes copies the bytes of src that fit to the start of dst, the
-// two possibly overlapping, and returns how many, by memmove.
-func copyBytes(dst mut []byte, src ref []byte) int
-
-// copyString is copyBytes from a string.
-func copyString(dst mut []byte, src ref string) int
-
-// indexByte returns the index of the first c in p, or -1, by memchr.
-func indexByte(p ref []byte, c byte) int
-
-// appendBytes appends the bytes of p to b in one copy, growing b once.
-func appendBytes(b mut []byte, p ref []byte)
-
-// slide moves the bytes of b from lo up to hi to its start, where a
-// buffer keeps what it has not handed out.
-func slide(b mut []byte, lo int, hi int)

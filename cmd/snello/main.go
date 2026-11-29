@@ -18,9 +18,7 @@
 // values never released; on macOS the debugging information is gathered
 // into FILE.dSYM beside the binary. `snello debug FILE [ARGS]` builds it
 // so and runs lldb, or gdb on Linux, on it, with Snello's formatters and
-// tasks command loaded. `snello build -backend c FILE` builds it through
-// the C backend, the reference implementation, and the system's C
-// compiler. `snello test DIR` builds the tests of a package, its
+// tasks command loaded. `snello test DIR` builds the tests of a package, its
 // _test.snello files, with a generated main and runs them. `snello init
 // [DIR]` makes the current directory, or DIR, the root of a module,
 // writing its snello.mod with the version of this compiler, and
@@ -28,7 +26,7 @@
 // the platform. Three more commands inspect the compiler by hand:
 // `snello lex FILE` prints the token stream, `snello parse FILE` the
 // syntax tree with its comments, and `snello emit FILE|DIR` the IR
-// module, or with -backend c the C source, that build would compile;
+// module that build would compile;
 // `snello check FILE|DIR` prints what the checker finds. `snello new
 // DIR` starts a module in a new directory, with a program and its test,
 // and `snello run FILE|DIR [ARGS]` builds a program, runs it with ARGS,
@@ -45,10 +43,10 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/scanner"
@@ -82,7 +80,7 @@ func main() {
 // out, or at the package's name and .test in this directory, which runs
 // them with the flags snello test passes it; debug builds it for a
 // debugger.
-func buildTests(dir, backend, out string, debug bool, stderr io.Writer) int {
+func buildTests(dir, out string, debug bool, stderr io.Writer) int {
 	if out == "" {
 		out = programName(dir, true) + testProgramSuffix
 		if platform.Host().OS == platform.Windows {
@@ -97,7 +95,7 @@ func buildTests(dir, backend, out string, debug bool, stderr io.Writer) int {
 	}
 
 	defer work.remove()
-	if err := testrun.BuildTest(dir, backend, out, debug, stderr, work); err != nil {
+	if err := testrun.BuildTest(dir, out, debug, stderr, work); err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitFailure
 	}
@@ -106,12 +104,12 @@ func buildTests(dir, backend, out string, debug bool, stderr io.Writer) int {
 }
 
 // runTests builds the tests of the package in dir into a program and
-// runs it through the backend, started through start, passing pass, the
+// runs it, started through start, passing pass, the
 // flags meant for the program, whose exit code is the command's; asJSON
 // prints the run as events instead, a build's error among them. In a
 // checkout of the compiler, std/NAME is a standard package, run from
 // its sources as edited with the library's privileges.
-func runTests(dir, backend string, pass []string, asJSON bool, stdout, stderr io.Writer, start testrun.Command) int {
+func runTests(dir string, pass []string, asJSON bool, stdout, stderr io.Writer, start testrun.Command) int {
 	work, err := newWorkDir(buildDirPattern) // a termination of the command ends the test program too, and the build goes
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -120,10 +118,10 @@ func runTests(dir, backend string, pass []string, asJSON bool, stdout, stderr io
 
 	defer work.remove()
 	if asJSON {
-		return testrun.RunJSON(dir, backend, pass, stdout, work, start)
+		return testrun.RunJSON(dir, pass, stdout, work, start)
 	}
 
-	code, err := testrun.Run(dir, backend, pass, stdout, stderr, work, start)
+	code, err := testrun.Run(dir, pass, stdout, stderr, work, start)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitFailure
@@ -273,10 +271,9 @@ func warnModule(w io.Writer, names []string) {
 	}
 }
 
-// emit prints what build would compile: the C source, or the IR
-// module, for reading.
-func emit(path, backend string, target platform.Target, debug bool, _ string) int {
-	src, _, ok := emitSource(path, backend, target, debug, os.Stderr)
+// emit prints what build would compile, the IR module, for reading.
+func emit(path string, target platform.Target, debug bool, _ string) int {
+	src, _, ok := emitSource(path, target, debug, os.Stderr)
 	if !ok {
 		return exitFailure
 	}
@@ -286,10 +283,10 @@ func emit(path, backend string, target platform.Target, debug bool, _ string) in
 }
 
 // build compiles a program, a file or a directory, to a native binary
-// at out, or named after it in the current directory, through the
-// backend asked for; debug asks for the runtime's checks.
-func build(path, backend string, target platform.Target, debug bool, out string) int {
-	bin, name, work, ok := compile(path, backend, target, debug, os.Stderr)
+// at out, or named after it in the current directory; debug asks for
+// the runtime's checks.
+func build(path string, target platform.Target, debug bool, out string) int {
+	bin, name, work, ok := compile(path, target, debug, os.Stderr)
 	if !ok {
 		return exitFailure
 	}
@@ -306,7 +303,7 @@ func build(path, backend string, target platform.Target, debug bool, out string)
 	}
 
 	if err == nil && debug {
-		log, err = c.Bundle(bin, name, target) // before the build's directory, which holds the objects the bundle is gathered from, is removed
+		log, err = native.Bundle(bin, name, target) // before the build's directory, which holds the objects the bundle is gathered from, is removed
 	}
 
 	if err != nil {
@@ -317,20 +314,19 @@ func build(path, backend string, target platform.Target, debug bool, out string)
 	return exitSuccess
 }
 
-// compile builds the program at path, a file or a directory, through
-// the backend, and returns the binary's path, in the build's work
-// directory, which its remove removes, and the name a build gives it,
-// printing to stderr the errors of whichever step fails; debug asks for
-// the runtime's checks. The directory is made once the program has
-// loaded, and is guarded as workDir says, so that a build leaves
-// nothing behind however it ends.
-func compile(path, backend string, target platform.Target, debug bool, stderr io.Writer) (bin, name string, work *workDir, ok bool) {
+// compile builds the program at path, a file or a directory, and
+// returns the binary's path, in the build's work directory, which its
+// remove removes, and the name a build gives it, printing to stderr the
+// errors of whichever step fails; debug asks for the runtime's checks.
+// The directory is made once the program has loaded, and is guarded as
+// workDir says, so that a build leaves nothing behind however it ends.
+func compile(path string, target platform.Target, debug bool, stderr io.Writer) (bin, name string, work *workDir, ok bool) {
 	_, isDir, ok := programFiles(path, target, stderr)
 	if !ok {
 		return "", "", nil, false
 	}
 
-	src, bindings, ok := emitSource(path, backend, target, debug, stderr)
+	src, library, bindings, ok := buildSource(path, target, debug, stderr)
 	if !ok {
 		return "", "", nil, false
 	}
@@ -341,20 +337,14 @@ func compile(path, backend string, target platform.Target, debug bool, stderr io
 		return "", "", nil, false
 	}
 
-	var out []byte
-	if backend == lower.LLVMBackend {
-		bin, out, err = llvm.Build(work.path, programName(path, isDir), src, target, debug, bindings...)
-	} else {
-		bin, out, err = c.Build(work.path, programName(path, isDir), src, target, debug, bindings...)
-	}
-
+	bin, out, err := llvm.BuildSplit(work.path, programName(path, isDir), src, library, target, debug, bindings...)
 	if err != nil {
 		work.remove()
 		var missing *toolchain.MissingError
 		if errors.As(err, &missing) {
-			fmt.Fprintln(stderr, missing) // what to do, which needs no backend's name before it
+			fmt.Fprintln(stderr, missing) // what to do, said as the doctor says it
 		} else {
-			fmt.Fprintf(stderr, "%s: %v\n%s", backend, err, out)
+			fmt.Fprintf(stderr, "%v\n%s", err, out)
 		}
 
 		return "", "", nil, false
@@ -363,17 +353,30 @@ func compile(path, backend string, target platform.Target, debug bool, stderr io
 	return bin, filepath.Base(bin), work, true // the target's name for it, name.exe for Windows
 }
 
-// emitSource loads a program, a file or a directory, and emits it
-// through the backend, printing the errors of whichever step fails,
-// with the C side of every package that binds C, for the build. A
-// package that is not a program is refused as CheckMain says, since
-// only check takes one. The LLVM backend emits a debug build's checks
-// itself, so it is told; the C backend's are a flag of the C compiler.
-// The errors and the module's warning go to stderr.
-func emitSource(path, backend string, target platform.Target, debug bool, stderr io.Writer) ([]byte, []lower.Binding, bool) {
+// emitSource loads a program, a file or a directory, and emits its
+// module, printing the errors of whichever step fails, with the C side
+// of every package that binds C, for the build. A package that is not a
+// program is refused as CheckMain says, since only check takes one. A
+// debug build's checks are emitted into the module, so the backend is
+// told. The errors and the module's warning go to stderr.
+func emitSource(path string, target platform.Target, debug bool, stderr io.Writer) ([]byte, []lower.Binding, bool) {
+	out, _, bindings, ok := loadAndEmit(path, target, debug, false, stderr)
+	return out, bindings, ok
+}
+
+// buildSource is emitSource for a build: the program written as two
+// modules, the program's and the library's, as llvm.EmitSplit writes
+// them, which the build compiles the library's of once.
+func buildSource(path string, target platform.Target, debug bool, stderr io.Writer) (program, library []byte, bindings []lower.Binding, ok bool) {
+	return loadAndEmit(path, target, debug, true, stderr)
+}
+
+// loadAndEmit loads the program at path and emits it as one module, or
+// as the program's and the library's when split.
+func loadAndEmit(path string, target platform.Target, debug, split bool, stderr io.Writer) ([]byte, []byte, []lower.Binding, bool) {
 	names, _, ok := programFiles(path, target, stderr)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
 	warnModule(stderr, names)
@@ -385,27 +388,28 @@ func emitSource(path, backend string, target platform.Target, debug bool, stderr
 		}
 	}
 
-	var out []byte
+	var out, library []byte
 	var bindings []lower.Binding
 	if err == nil {
 		libs := libraries(imp)
 		bindings = lower.Bindings(info, libs)
-		if backend == lower.LLVMBackend {
-			out, err = llvm.EmitFiles(llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}, prog.Files, prog.Syntax, info, libs...)
+		cfg := llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}
+		if split {
+			out, library, err = llvm.EmitSplit(cfg, prog.Files, prog.Syntax, info, libs...)
+		} else {
+			out, err = llvm.EmitFiles(cfg, prog.Files, prog.Syntax, info, libs...)
 			if err == nil {
 				out, _ = llvm.Targeted(out) // as build compiles it, so that emit prints the same module; without clang, the module as emitted
 			}
-		} else {
-			out, err = c.EmitFiles(prog.Files, prog.Syntax, info, libs...)
 		}
 	}
 
 	if err != nil {
 		printErrors(stderr, err)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
-	return out, bindings, true
+	return out, library, bindings, true
 }
 
 // programFiles returns the source files of the program at path, as go
@@ -457,8 +461,8 @@ func programName(path string, dir bool) string {
 	return strings.TrimSuffix(filepath.Base(path), importer.SourceExt)
 }
 
-// libraries returns the packages the importer loaded, as the backends
-// take them.
+// libraries returns the packages the importer loaded, as the backend
+// takes them.
 func libraries(imp *importer.Importer) []lower.Library {
 	pkgs := imp.Packages()
 	libs := make([]lower.Library, len(pkgs))
@@ -467,11 +471,6 @@ func libraries(imp *importer.Importer) []lower.Library {
 	}
 
 	return libs
-}
-
-// isBackend reports whether name is a backend's: llvm, or c.
-func isBackend(name string) bool {
-	return name == lower.LLVMBackend || name == lower.CBackend
 }
 
 // printErrors writes each error of a list on its own line.

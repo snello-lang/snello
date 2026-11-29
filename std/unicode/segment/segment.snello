@@ -12,7 +12,86 @@
 // strings.Fields does.
 package segment
 
-import "unicode"
+import (
+	"unicode"
+	"unicode/utf8"
+)
+
+// The Grapheme_Cluster_Break values the runtime's tables give, numbered
+// as they are.
+const gcbOther int = 0
+const gcbCR int = 1
+const gcbLF int = 2
+const gcbControl int = 3
+const gcbExtend int = 4
+const gcbZWJ int = 5
+const gcbRI int = 6
+const gcbPrepend int = 7
+const gcbSpacingMark int = 8
+const gcbL int = 9
+const gcbV int = 10
+const gcbT int = 11
+const gcbLV int = 12
+const gcbLVT int = 13
+
+// The Word_Break values the runtime's tables give, numbered as they are.
+const wbOther int = 0
+const wbCR int = 1
+const wbLF int = 2
+const wbNewline int = 3
+const wbExtend int = 4
+const wbZWJ int = 5
+const wbRI int = 6
+const wbFormat int = 7
+const wbKatakana int = 8
+const wbHebrewLetter int = 9
+const wbALetter int = 10
+const wbSingleQuote int = 11
+const wbDoubleQuote int = 12
+const wbMidNumLet int = 13
+const wbMidLetter int = 14
+const wbMidNum int = 15
+const wbNumeric int = 16
+const wbExtendNumLet int = 17
+const wbWSegSpace int = 18
+
+// The Sentence_Break values the runtime's tables give, numbered as they
+// are.
+const sbOther int = 0
+const sbCR int = 1
+const sbLF int = 2
+const sbExtend int = 3
+const sbSep int = 4
+const sbFormat int = 5
+const sbSp int = 6
+const sbLower int = 7
+const sbUpper int = 8
+const sbOLetter int = 9
+const sbNumeric int = 10
+const sbATerm int = 11
+const sbSContinue int = 12
+const sbSTerm int = 13
+const sbClose int = 14
+
+// The Indic_Conjunct_Break values the runtime's tables give, numbered
+// as they are.
+const incbNone int = 0
+const incbLinker int = 1
+const incbConsonant int = 2
+const incbExtend int = 3
+
+// noProperty is what a rule reads where there is no rune, past an end
+// of the text; none, where a sentence's state has no terminator. And
+// noOffset is where there is no rune to point at, past an end of the
+// text or before a sentence's first look ahead.
+const noProperty int = -1
+const noOffset int = -1
+
+// The states of an emoji sequence the grapheme rules follow: none, after
+// an Extended_Pictographic rune and its Extend runes, and after its ZWJ.
+const noEmoji int = 0
+const afterPictograph int = 1
+const afterEmojiZWJ int = 2
 
 // A Kind is one of the three kinds of boundary annex 29 defines.
 enum Kind impl Copy, Eq {
@@ -58,9 +137,9 @@ func Sentences(s ref string) []ref string {
 
 // Next returns the byte offset of the first boundary of kind k after
 // the boundary at, for walking s with no slice allocated, at going from
-// 0 until there is none. It returns None when no segment starts at at:
-// at the end of s, past it or below 0. at must be a boundary of kind k,
-// 0 or an offset Next returned.
+// 0 until there is none. It returns None when no segment starts at
+// the offset at: at the end of s, past it or below 0. at must be a
+// boundary of kind k, 0 or an offset Next returned.
 //
 //	at := 0
 //	for {
@@ -69,7 +148,7 @@ func Sentences(s ref string) []ref string {
 //		at = end
 //	}
 func Next(k Kind, s ref string, at int) int? {
-	if at < 0 || at >= len(s) {
+	if at < 0 || at >= s.Len() {
 		return None
 	}
 
@@ -78,15 +157,15 @@ func Next(k Kind, s ref string, at int) int? {
 
 // Count returns how many segments of kind k s holds, with no slice
 // allocated: Count(Grapheme, s) is the number of characters a reader
-// sees, where len(s) counts bytes.
+// sees, where s.Len() counts bytes.
 //
 //	segment.Count(segment.Grapheme, "é") // 1
 func Count(k Kind, s ref string) int {
 	n := 0
 	at := 0
-	for at < len(s) {
+	for at < s.Len() {
 		at = nextBoundary(s, at, k)
-		n += 1
+		n++
 	}
 
 	return n
@@ -105,11 +184,11 @@ func IsWord(piece ref string) bool {
 	return false
 }
 
-// split cuts s into the segments of kind k, measured by the runtime.
+// split cuts s into the segments of kind k.
 func split(s ref string, k Kind) []ref string {
 	out := []ref string{}
 	at := 0
-	for at < len(s) {
+	for at < s.Len() {
 		end := nextBoundary(s, at, k)
 		out.Push(s[at:end])
 		at = end
@@ -119,20 +198,333 @@ func split(s ref string, k Kind) []ref string {
 }
 
 // nextBoundary returns the first boundary of kind k after the boundary
-// at, an offset within s.
+// at, an offset within s. A segment starts afresh at each boundary,
+// since no rule reaches back past one.
 func nextBoundary(s ref string, at int, k Kind) int {
-	return at + next(s, at, kindCode(k))
-}
-
-// kindCode returns the number the runtime knows the kind k by.
-func kindCode(k Kind) int {
 	return match k {
-		Grapheme => 0,
-		Word => 1,
-		Sentence => 2,
+		Grapheme => graphemeEnd(s, at),
+		Word => wordEnd(s, at),
+		Sentence => sentenceEnd(s, at),
 	}
 }
 
-// next returns the length in bytes of the segment of the kind that
-// starts at the boundary at. The runtime provides it.
-func next(s ref string, at int, kind int) int
+// graphemeEnd returns where the grapheme cluster that starts at the
+// offset at ends, by rules GB3 to GB999. prev is the property of the
+// rune before the candidate boundary, and the state the rules after GB9
+// need: how many regional indicators end the cluster, whether it ends
+// in an emoji sequence, Extended_Pictographic Extend* then ZWJ, and
+// whether it ends in a conjunct linker, InCB=Linker then InCB=Extend*,
+// which GB9c joins to the consonant after it.
+func graphemeEnd(s ref string, at int) int {
+	r, width := runeAt(s, at)
+	prev := graphemeBreak(r)
+	ri := if prev == gcbRI { 1 } else { 0 }
+	emoji := if isExtendedPictographic(r) { afterPictograph } else { noEmoji }
+	linked := indicConjunctBreak(r) == incbLinker
+	k := at + width
+	for k < s.Len() {
+		r, width = runeAt(s, k)
+		p := graphemeBreak(r)
+		incb := indicConjunctBreak(r)
+		join := match {
+			prev == gcbCR && p == gcbLF => true, // GB3
+			prev == gcbControl || prev == gcbCR || prev == gcbLF => false, // GB4
+			p == gcbControl || p == gcbCR || p == gcbLF => false, // GB5
+			prev == gcbL && (p == gcbL || p == gcbV || p == gcbLV || p == gcbLVT) => true, // GB6
+			(prev == gcbLV || prev == gcbV) && (p == gcbV || p == gcbT) => true, // GB7
+			(prev == gcbLVT || prev == gcbT) && p == gcbT => true, // GB8
+			p == gcbExtend || p == gcbZWJ || p == gcbSpacingMark || prev == gcbPrepend => true, // GB9, GB9a, GB9b
+			incb == incbConsonant && linked => true, // GB9c
+			prev == gcbZWJ && emoji == afterEmojiZWJ && isExtendedPictographic(r) => true, // GB11
+			prev == gcbRI && p == gcbRI && ri%2 == 1 => true, // GB12, GB13
+			_ => false, // GB999
+		}
+
+		if !join {
+			return k
+		}
+
+		ri = if p == gcbRI { ri + 1 } else { 0 }
+		emoji = match {
+			isExtendedPictographic(r) => afterPictograph,
+			emoji == afterPictograph && p == gcbExtend => afterPictograph,
+			emoji == afterPictograph && p == gcbZWJ => afterEmojiZWJ,
+			_ => noEmoji,
+		}
+
+		linked = incb == incbLinker || (linked && incb == incbExtend)
+		prev = p
+		k += width
+	}
+
+	return s.Len()
+}
+
+// wordEnd returns where the word segment that starts at the offset at
+// ends, by rules WB3 to WB999. The rules from WB4 on see a rune with
+// the Extend, Format and ZWJ runes after it folded into it, which
+// before and after skip.
+func wordEnd(s ref string, at int) int {
+	_, width := runeAt(s, at)
+	prevAt := at // the rune just before the candidate boundary at k
+	k := at + width
+	for k < s.Len() {
+		a := wordBreakAt(s, prevAt)
+		r, kWidth := runeAt(s, k)
+		b := wordBreak(r)
+		join := match {
+			a == wbCR && b == wbLF => true, // WB3
+			a == wbNewline || a == wbCR || a == wbLF => false, // WB3a
+			b == wbNewline || b == wbCR || b == wbLF => false, // WB3b
+			a == wbZWJ && isExtendedPictographic(r) => true, // WB3c
+			a == wbWSegSpace && b == wbWSegSpace => true, // WB3d
+			ignoredWord(b) => true, // WB4
+			_ => wordJoins(s, at, k, b),
+		}
+
+		if !join {
+			return k
+		}
+
+		prevAt = k
+		k += kWidth
+	}
+
+	return s.Len()
+}
+
+// wordJoins reports whether the rules from WB5 on join the rune at k,
+// of the property b, to the runes before it in the word segment that
+// starts at the offset at: the rules see the runes WB4 folds in as the
+// rune before them.
+func wordJoins(s ref string, at int, k int, b int) bool {
+	pi := wordBefore(s, at, k)
+	prev := wordBreakAt(s, pi)
+	ppi := if pi > at { wordBefore(s, at, pi) } else { noOffset }
+	pprev := if ppi >= 0 { wordBreakAt(s, ppi) } else { noProperty }
+	ni := wordAfter(s, k)
+	next := if ni >= 0 { wordBreakAt(s, ni) } else { noProperty }
+	ri := 0 // the regional indicators the rules see before k, WB15 and WB16
+	i := pi
+	for i >= 0 && wordBreakAt(s, i) == wbRI {
+		ri++
+		if i == at {
+			break
+		}
+
+		i = wordBefore(s, at, i)
+	}
+
+	return match {
+		aLetter(prev) && aLetter(b) => true, // WB5
+		aLetter(prev) && (b == wbMidLetter || midNumLetQ(b)) && aLetter(next) => true, // WB6
+		aLetter(pprev) && (prev == wbMidLetter || midNumLetQ(prev)) && aLetter(b) => true, // WB7
+		prev == wbHebrewLetter && b == wbSingleQuote => true, // WB7a
+		prev == wbHebrewLetter && b == wbDoubleQuote && next == wbHebrewLetter => true, // WB7b
+		pprev == wbHebrewLetter && prev == wbDoubleQuote && b == wbHebrewLetter => true, // WB7c
+		prev == wbNumeric && b == wbNumeric => true, // WB8
+		aLetter(prev) && b == wbNumeric => true, // WB9
+		prev == wbNumeric && aLetter(b) => true, // WB10
+		pprev == wbNumeric && (prev == wbMidNum || midNumLetQ(prev)) && b == wbNumeric => true, // WB11
+		prev == wbNumeric && (b == wbMidNum || midNumLetQ(b)) && next == wbNumeric => true, // WB12
+		prev == wbKatakana && b == wbKatakana => true, // WB13
+		(aLetter(prev) || prev == wbNumeric || prev == wbKatakana || prev == wbExtendNumLet) && b == wbExtendNumLet => true, // WB13a
+		prev == wbExtendNumLet && (aLetter(b) || b == wbNumeric || b == wbKatakana) => true, // WB13b
+		prev == wbRI && b == wbRI && ri%2 == 1 => true, // WB15, WB16
+		_ => false, // WB999
+	}
+}
+
+// wordBefore returns where the rune the word rules see before the rune
+// at k starts, the runes WB4 folds passed over, no further back than the
+// segment's start, start.
+func wordBefore(s ref string, start int, k int) int {
+	i := runeBefore(s, start, k)
+	for i > start && ignoredWord(wordBreakAt(s, i)) {
+		i = runeBefore(s, start, i)
+	}
+
+	return i
+}
+
+// wordAfter returns where the rune the word rules see after the rune at
+// k starts, the runes WB4 folds passed over, or noOffset at the end.
+func wordAfter(s ref string, k int) int {
+	_, width := runeAt(s, k)
+	i := k + width
+	for i < s.Len() && ignoredWord(wordBreakAt(s, i)) {
+		_, width = runeAt(s, i)
+		i += width
+	}
+
+	return if i < s.Len() { i } else { noOffset }
+}
+
+func ignoredWord(p int) bool {
+	return p == wbExtend || p == wbFormat || p == wbZWJ
+}
+
+func aLetter(p int) bool {
+	return p == wbALetter || p == wbHebrewLetter
+}
+
+func midNumLetQ(p int) bool {
+	return p == wbMidNumLet || p == wbSingleQuote
+}
+
+// sentenceEnd returns where the sentence that starts at the offset at
+// ends, by rules SB3 to SB998. It carries forward what the rules after
+// SB5 ask of the runes before a candidate boundary, the runes SB5 folds
+// left out: the last one and the one before it, and whether they end in
+// SATerm Close* Sp*, with the terminator and whether a space came after
+// it. Each rune is read a bounded number of times, so a sentence takes
+// time in proportion to its length.
+func sentenceEnd(s ref string, at int) int {
+	r, width := runeAt(s, at)
+	last := sentenceBreak(r)
+	pre := noProperty
+	term := if saTerm(last) { last } else { noProperty }
+	sp := false
+	stop := noOffset // where lowerAhead found its answer, and the answer
+	lower := false
+	prevAt := at
+	k := at + width
+	for k < s.Len() {
+		a := sentenceBreakAt(s, prevAt)
+		rk, kWidth := runeAt(s, k)
+		b := sentenceBreak(rk)
+		join := match {
+			a == sbCR && b == sbLF => true, // SB3
+			paraSep(a) => false, // SB4
+			foldedSentence(b) => true, // SB5
+			last == sbATerm && b == sbNumeric => true, // SB6
+			last == sbATerm && b == sbUpper && (pre == sbUpper || pre == sbLower) => true, // SB7
+			term == sbATerm && lowerAhead(s, k, mut stop, mut lower) => true, // SB8
+			term >= 0 && (b == sbSContinue || saTerm(b)) => true, // SB8a
+			term >= 0 && !sp && (b == sbClose || b == sbSp || paraSep(b)) => true, // SB9
+			term >= 0 && (b == sbSp || paraSep(b)) => true, // SB10
+			_ => term < 0, // SB11 breaks after a sentence's end; SB998 joins anything else
+		}
+
+		if !join {
+			return k
+		}
+
+		prevAt = k
+		k += kWidth
+		if foldedSentence(b) {
+			continue // SB5: the rune before keeps standing for both
+		}
+
+		match {
+			saTerm(b) => {
+				term = b
+				sp = false
+			},
+			term >= 0 && b == sbClose && !sp => {
+				// a closing mark after the terminator
+			},
+			term >= 0 && b == sbSp => sp = true,
+			_ => {
+				term = noProperty
+				sp = false
+			},
+		}
+
+		pre = last
+		last = b
+	}
+
+	return s.Len()
+}
+
+// lowerAhead reports whether, from the rune at k on, the first rune the
+// rules see that is an OLetter, Upper, Lower, ParaSep or SATerm is a
+// Lower: the right side of SB8. The first such rune found is kept in
+// stop, with whether it is a Lower in lower, and reused while k has not
+// passed it, so that the scans of one sentence read each rune once.
+func lowerAhead(s ref string, k int, stop mut int, lower mut bool) bool {
+	if *stop >= k {
+		return *lower
+	}
+
+	j := k
+	for j < s.Len() {
+		r, width := runeAt(s, j)
+		p := sentenceBreak(r)
+		if p == sbOLetter || p == sbUpper || p == sbLower || paraSep(p) || saTerm(p) {
+			*stop = j
+			*lower = p == sbLower
+			return *lower
+		}
+
+		j += width
+	}
+
+	*stop = s.Len() // none to the end: the answer holds for every k after
+	*lower = false
+	return false
+}
+
+func foldedSentence(p int) bool {
+	return p == sbExtend || p == sbFormat
+}
+
+func paraSep(p int) bool {
+	return p == sbSep || p == sbCR || p == sbLF
+}
+
+func saTerm(p int) bool {
+	return p == sbSTerm || p == sbATerm
+}
+
+// runeAt returns the rune that starts at k in s and its width, an ASCII
+// byte read as it is.
+func runeAt(s ref string, k int) (rune, int) {
+	if c := s[k]; c < byte(utf8.RuneSelf) {
+		return (rune(c), 1)
+	}
+
+	return utf8.DecodeRuneInString(s[k:])
+}
+
+// runeBefore returns where the rune before the one at k starts, no
+// further back than start, as reading s forward from start finds it.
+func runeBefore(s ref string, start int, k int) int {
+	if c := s[k-1]; c < byte(utf8.RuneSelf) {
+		return k - 1
+	}
+
+	_, width := utf8.DecodeLastRuneInString(s[start:k])
+	return k - width
+}
+
+func wordBreakAt(s ref string, k int) int {
+	r, _ := runeAt(s, k)
+	return wordBreak(r)
+}
+
+func sentenceBreakAt(s ref string, k int) int {
+	r, _ := runeAt(s, k)
+	return sentenceBreak(r)
+}
+
+// graphemeBreak is the Grapheme_Cluster_Break property of r. The runtime
+// provides it, one lookup in its tables.
+func graphemeBreak(r rune) int
+
+// indicConjunctBreak is the Indic_Conjunct_Break property of r. The
+// runtime provides it, one lookup in its tables.
+func indicConjunctBreak(r rune) int
+
+// isExtendedPictographic reports whether r is Extended_Pictographic. The
+// runtime provides it, one lookup in its tables.
+func isExtendedPictographic(r rune) bool
+
+// wordBreak is the Word_Break property of r. The runtime provides it,
+// one lookup in its tables.
+func wordBreak(r rune) int
+
+// sentenceBreak is the Sentence_Break property of r. The runtime
+// provides it, one lookup in its tables.
+func sentenceBreak(r rune) int

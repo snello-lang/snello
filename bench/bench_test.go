@@ -27,10 +27,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/types"
@@ -51,12 +50,12 @@ const runs = 10
 // their last line, which varies from run to run and is not compared.
 var timed = map[string]bool{"tasks": true, "memory": true, "variadic": true, "json": true, "iterators": true}
 
-// TestBenchmarks builds every program here through both Snello backends
-// and in Go, checks that they print the same, and when SNELLO_BENCH is
-// set times them all, runs times each after a discarded first, with
-// the peak memory of each binary and the timings a timed program
-// reports, printing the table the design document records: the
-// median, the least and the most of each.
+// TestBenchmarks builds every program here in Snello and in Go, checks
+// that they print the same, and when SNELLO_BENCH is set times them
+// all, runs times each after a discarded first, with the peak memory of
+// each binary and the timings a timed program reports, printing the
+// table the design document records: the median, the least and the most
+// of each.
 func TestBenchmarks(t *testing.T) {
 	timing := os.Getenv("SNELLO_BENCH") != ""
 	dir := t.TempDir()
@@ -68,9 +67,8 @@ func TestBenchmarks(t *testing.T) {
 	var rows []string
 	for _, name := range programs {
 		bins := map[string]string{
-			"snello (llvm)": buildSnello(t, dir, name, "llvm"),
-			"snello (c)":    buildSnello(t, dir, name, "c"),
-			"go":            buildGo(t, dir, name),
+			"snello": buildSnello(t, dir, name),
+			"go":     buildGo(t, dir, name),
 		}
 
 		outputs := make(map[string]string)
@@ -133,23 +131,21 @@ func TestNoCollector(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, backend := range []string{"llvm", "c"} {
-		peaks := make(map[int]int64)
-		for _, n := range []int{1, 2000, 10000} {
-			variant := strings.Replace(string(src), "const rounds = 2000", "const rounds = "+strconv.Itoa(n), 1)
-			bin := buildSnelloSource(t, t.TempDir(), "memory", []byte(variant), backend)
-			peaks[n] = run(t, m, bin).peak
-		}
-
-		live := peaks[1]
-		for _, n := range []int{2000, 10000} {
-			if peaks[n] > live+live/10 {
-				t.Errorf("%s: %d rounds peaked at %s, the live tree alone at %s: freed memory is not reused", backend, n, megabytes(peaks[n]), megabytes(live))
-			}
-		}
-
-		t.Logf("%s: peak %s with one round, %s with 2000, %s with 10000", backend, megabytes(live), megabytes(peaks[2000]), megabytes(peaks[10000]))
+	peaks := make(map[int]int64)
+	for _, n := range []int{1, 2000, 10000} {
+		variant := strings.Replace(string(src), "const rounds = 2000", "const rounds = "+strconv.Itoa(n), 1)
+		bin := buildSnelloSource(t, t.TempDir(), "memory", []byte(variant))
+		peaks[n] = run(t, m, bin).peak
 	}
+
+	live := peaks[1]
+	for _, n := range []int{2000, 10000} {
+		if peaks[n] > live+live/10 {
+			t.Errorf("%d rounds peaked at %s, the live tree alone at %s: freed memory is not reused", n, megabytes(peaks[n]), megabytes(live))
+		}
+	}
+
+	t.Logf("peak %s with one round, %s with 2000, %s with 10000", megabytes(live), megabytes(peaks[2000]), megabytes(peaks[10000]))
 }
 
 // A measurement is one run of a binary: how long it took, its peak
@@ -304,20 +300,19 @@ func megabytes(n int64) string {
 	return strconv.FormatInt(n>>20, 10) + " MB"
 }
 
-// buildSnello builds name.snello through the backend into dir.
-func buildSnello(t *testing.T, dir, name, backend string) string {
+// buildSnello builds name.snello into dir.
+func buildSnello(t *testing.T, dir, name string) string {
 	t.Helper()
 	src, err := os.ReadFile(name + ".snello")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return buildSnelloSource(t, dir, name, src, backend)
+	return buildSnelloSource(t, dir, name, src)
 }
 
-// buildSnelloSource builds src, as the program name, through the backend
-// into dir.
-func buildSnelloSource(t *testing.T, dir, name string, src []byte, backend string) string {
+// buildSnelloSource builds src, as the program name, into dir.
+func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
 	t.Helper()
 	f, file, err := parser.ParseFile(name+".snello", src)
 	if err != nil {
@@ -335,31 +330,19 @@ func buildSnelloSource(t *testing.T, dir, name string, src []byte, backend strin
 		libs = append(libs, lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std})
 	}
 
-	out := filepath.Join(dir, backend)
+	out := filepath.Join(dir, "snello")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	var bin string
-	var log []byte
-	if backend == "llvm" {
-		module, emitErr := llvm.Emit(llvm.Config{}, file, f, info, libs...)
-		if emitErr != nil {
-			t.Fatal(emitErr)
-		}
-
-		bin, log, err = llvm.Build(out, name, module, platform.Host(), false)
-	} else {
-		csrc, emitErr := c.Emit(file, f, info, libs...)
-		if emitErr != nil {
-			t.Fatal(emitErr)
-		}
-
-		bin, log, err = c.Build(out, name, csrc, platform.Host(), false)
+	module, err := llvm.Emit(llvm.Config{}, file, f, info, libs...)
+	if err != nil {
+		t.Fatal(err)
 	}
 
+	bin, log, err := llvm.Build(out, name, module, platform.Host(), false)
 	if err != nil {
-		t.Fatalf("%s through %s: %v\n%s", name, backend, err, log)
+		t.Fatalf("%s: %v\n%s", name, err, log)
 	}
 
 	return bin

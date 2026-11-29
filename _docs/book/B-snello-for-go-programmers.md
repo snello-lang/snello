@@ -241,7 +241,7 @@ Unchanged: import paths and package names, `import m "math"` to rename, exported
 | In Go | In Snello |
 |---|---|
 | `float64` throughout `math` | `f64` throughout `math` |
-| Each package is compiled once and linked; a call into another package is inlined when the callee is small | The library is compiled with the program, as one module, so the optimizer sees every library function's body and decides inlining over the whole program |
+| Each package is compiled once and linked; a call into another package is inlined when the callee is small | The library's code a program reaches is compiled as a module of its own beside the program's, once for each text and kept in a cache, and the link optimizes the two together, so the optimizer sees every library function's body and decides inlining over the whole program |
 | `GOROOT` holds the library's source | The library's source is embedded in the compiler: no directory and no variable say where it is |
 | A function with no body is implemented outside Go, in assembly or through `go:linkname` | A function with no body is defined in C: the runtime's or the compiler's in the library, and a package's own `.c` files in a package that binds C; the main package may declare none (chapter 15) |
 | `os.ReadFile` returns bytes and an error | `os.ReadFile` returns `Result<[]byte, io.Error>`, and `os.ReadToString` a string (chapter 8) |
@@ -262,6 +262,12 @@ Unchanged: import paths and package names, `import m "math"` to rename, exported
 | `errors.New("message")` for a one-off error | An enum variant, or a struct listing `Error`: the message is derived from the value |
 | Wrapping by hand at every `return err`, `return fmt.Errorf("read: %w", err)` or an error type of the program's | `?` wraps the error in the one variant of the function's error enum that holds its type |
 | A type with a `String() string` method prints as it, a `fmt.Stringer` | A type prints as its `String` when it lists `impl fmt.Stringer`; traits are named, not matched by method |
+| `filepath.Abs`, `filepath.EvalSymlinks`, `filepath.WalkDir`, `filepath.Glob` | `os.Abs`, `os.EvalSymlinks`, `os.WalkDir`, `os.Glob`: what asks the system is `os`'s, and `filepath` asks it nothing |
+| `filepath.WalkDir`'s `fn(path, d, err) error`, `SkipDir` and `SkipAll` as errors | `fn(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk`: `Continue`, `SkipDir`, `SkipAll` or `Stop(err)` |
+| `signal.Stop(c)` leaves `c` open and blocking | `signal.Stop(ref c)`: the channel reads `None` once empty, its senders gone |
+| `os.Chtimes(name, atime, mtime)`, a zero `Time` leaving a time as it is | `os.Chtimes(ref path, atime time.Time?, mtime time.Time?)`: `None` leaves it, no zero value stands for none |
+| `os.Getuid()` is -1 on Windows | `os.Getuid()` and `os.Getgid()` are `int?`, `None` on Windows |
+| `fmt.Formatter`, `Format(f fmt.State, verb rune)`, with `f.Width()` and `f.Flag('-')`, and the type padding by hand | `fmt.Formatter`, `Format(f mut fmt.State, verb rune)`, with `Width()` and `Precision()` as `int?`, `Minus()` and `Zero()`, and `Pad` and `PadNumber` applying them; `%+v` is an error's chain, so no `+` reaches a `Format` |
 | `go vet` warns of a verb that does not fit its argument, `%!d(string=x)` at run time | The format is checked when the program is compiled, and a misfit is an error; `fmt` has `%v`, `%d`, `%x`, `%X`, `%o`, `%b`, `%c`, `%s`, `%q`, `%f`, `%e`, `%g` and `%t`, and no `%T`, `%p`, `%U`, `%E` or `%G`; of the flags it takes the minus, the zero on a number, and the plus on `%v` of an error |
 | `%x` on a float, a hexadecimal float; `%b` on a float | Refused: `%x`, `%X`, `%o` and `%b` take an integer, and `%x` and `%X` the bytes of a string or a `[]u8` |
 | `%05s` pads a string with zeros | Refused: the `0` flag goes with a number |
@@ -370,9 +376,9 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 |---|---|
 | `dlv debug` | `snello debug`, which starts lldb on macOS or gdb on Linux with Snello's formatters and `tasks` loaded, and cdb on Windows with the values shown by the PDB's visualizers and `!tasks` loaded, which cdb for arm64 cannot run |
 | `go version` prints `go version go1.27.4 darwin/arm64`, and `go1.28-devel_…` with the commit and its date for a build from a Git checkout of the development tree; `go help` and `go help build` | `snello version` prints `snello 0.1.0 (8477985) stable darwin/arm64`, the commit when the build recorded one, and `devel` in the channel's place for a build from source; `snello help` and `snello help build`, read from the table the command line is parsed with |
-| `go build -gcflags=all="-N -l"` for a build a debugger can follow | `snello build -debug`: your code unoptimized, and the standard library optimized through the LLVM backend and unoptimized through the C backend |
+| `go build -gcflags=all="-N -l"` for a build a debugger can follow | `snello build -debug`: your code unoptimized, and the standard library optimized |
 | `goroutines` and `goroutine N bt` in Delve, `info goroutines` in gdb | `tasks`, every task with its state and a waiting task's stack |
-| `b main.sum` | `breakpoint set -n sum` in lldb, `break sum` in gdb, or a breakpoint at the line, `main.snello:19`; with the C backend, the function's symbol, `sn__sum` |
+| `b main.sum` | `breakpoint set -n sum` in lldb, `break sum` in gdb, or a breakpoint at the line, `main.snello:19` |
 | the DWARF in every binary, which `-ldflags=-w` strips | the debugging information in a debug build alone, in the binary on Linux, in `prog.dSYM` on macOS and in `prog.pdb` on Windows; a release build keeps symbols for a profiler and no lines |
 | `pprof` | the system's profilers, `perf` and Instruments, on a release build, which keeps its frame pointers |
 

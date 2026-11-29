@@ -527,7 +527,13 @@ func TestFailedOnce(t *testing.T) {
 
 	parsed := map[string]int{}
 	root := writeTree(t, files)
-	_, _, err := LoadProgramFrom(Load{Names: []string{filepath.Join(root, "main.snello")}, Parsed: func(file *token.File, _ *ast.File) { parsed[file.Name()]++ }}, &types.Info{})
+	count := func(file *token.File, _ *ast.File) {
+		if strings.HasPrefix(file.Name(), root) { // the program's own files; the library's, fmt loaded into every program among them, are not the chain's
+			parsed[file.Name()]++
+		}
+	}
+
+	_, _, err := LoadProgramFrom(Load{Names: []string{filepath.Join(root, "main.snello")}, Parsed: count}, &types.Info{})
 	if err == nil || !strings.Contains(err.Error(), "package p0 does not compile") {
 		t.Errorf("the chain: %v, want p0's error", err)
 	}
@@ -596,7 +602,7 @@ func TestRecovered(t *testing.T) {
 
 // TestRecoveredNoPanic checks, as a load that asks checks a file that
 // does not parse, every example's file and every feature program the
-// backends are tested on, each cut in the two ways a file being
+// backend is tested on, each cut in the two ways a file being
 // typed is: ended part way, and with a stretch taken out, at places
 // spread over the file, a completion's place at the cut; the check
 // reports the parse's errors and never panics, whatever the parser left.
@@ -607,7 +613,7 @@ func TestRecoveredNoPanic(t *testing.T) {
 		t.Fatalf("no examples: %v", err)
 	}
 
-	features, err := filepath.Glob(filepath.Join("..", "emit", "internal", "backendtest", "testdata", "*.snello"))
+	features, err := filepath.Glob(filepath.Join("..", "internal", "backendtest", "testdata", "*.snello"))
 	if err != nil || len(features) == 0 {
 		t.Fatalf("no feature programs: %v", err)
 	}

@@ -2605,8 +2605,8 @@ SN_HELD_STATIC static void keeper_wake(void) {
 // back whole.
 //
 // A point is safe when the program counter lies in the code section
-// (snello.h, SN_OPEN_CODE): the program's own code, which both backends
-// write there, and nothing else. No other code is interrupted, so that
+// (snello.h, SN_OPEN_CODE): the program's own code, which the backend
+// writes there, and nothing else. No other code is interrupted, so that
 // a task resumed on another thread holds nothing of the one it left:
 // not the C library, where a task interrupted inside malloc would keep
 // its lock on a thread that runs other tasks, and which a program may
@@ -4237,7 +4237,7 @@ SN_HELD_STATIC static void lazy_abandon(void *p) {
 
 // sn_lazy_make is never inlined, so that the analysis of a linked
 // program finds its call of the initializer by its name and takes the
-// initializers the backends write for its targets.
+// initializers the backend writes for its targets.
 SN_HELD void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name) {
     task *self = sn_self();
     sn_mutex_lock(&lazy_mu);

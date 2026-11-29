@@ -18,8 +18,8 @@ import (
 // as any generic function: an arm that matched a type is checked with
 // the parameter read as that type, a shape's names, E in []E, are type
 // parameters of the arm's own, and a part's type is one of the loop's
-// own. The backends keep, for each type the function is compiled for,
-// the one arm the type matches, and write each loop out once per part.
+// own. The backend keeps, for each type the function is compiled for,
+// the one arm the type matches, and writes each loop out once per part.
 
 // typeMatch checks a match on a type parameter. An arm listing several
 // types is first made one arm for each, with a copy of its body, so
@@ -364,7 +364,7 @@ func (c *Checker) refineInArm(t Type) Type {
 // of another type than the instance's; a shape takes a type of its
 // form, binding its names; a kind takes any struct or enum; and an arm
 // with neither takes any type. The checker asks it for each type a reflecting function is
-// used with, and the backends ask it again when they compile the
+// used with, and the backend asks it again when it compiles the
 // function for that type, so the two agree.
 func ChooseArm(arms []TypeArm, t Type) (int, map[*TypeParam]Type) {
 	for i, a := range arms {
@@ -662,7 +662,7 @@ func (c *Checker) partExpr(e *ast.PartExpr) operand {
 // v.f, whose field a backend names in each copy of the loop it writes,
 // f's field in that copy; the selector keeps the type the checker gave
 // v.[f], f.type, and the part it stands for is recorded for the
-// backends. Every place a backend writes a field then writes this one.
+// backend. Every place the backend writes a field then writes this one.
 func (c *Checker) selectParts(body *ast.BlockStmt) {
 	ast.Rewrite(body, func(x ast.Expr) ast.Expr {
 		pe, ok := x.(*ast.PartExpr)
@@ -690,7 +690,7 @@ func (c *Checker) selectParts(body *ast.BlockStmt) {
 // value of a type an arm matched as a struct built from its fields: the
 // loop is the literal's one element, its value is checked once, against
 // the field's type, and is taken by the literal, as a field's value is.
-// It is a loop for the move and borrow passes, since the backends write
+// It is a loop for the move and borrow passes, since the backend writes
 // the value once per field.
 func (c *Checker) partsLit(e *ast.CompositeLit, tp *TypeParam) operand {
 	elt, ok := e.Elts[0].(*ast.PartsElt)

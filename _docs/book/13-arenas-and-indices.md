@@ -1,6 +1,6 @@
 # 13. Arenas and indices
 
-The tree is cut from `examples/tree/tree-arena.snello`, the rest from `compiler/emit/internal/backendtest/testdata/arena.snello`, which runs stale indices too.
+The tree is cut from `examples/tree/tree-arena.snello`, the rest from `compiler/internal/backendtest/testdata/arena.snello`, which runs stale indices too.
 
 Chapter 7 built a list and a tree from owned pointers, and chapter 6 said what a borrow cannot do: live in a struct. Between them they leave one shape of data out. A node that points back at its parent, a graph whose nodes point at each other, a cache that is both a map and a list: each needs a link that does not own what it names, and Snello has no such pointer. This chapter is the answer, and it is the answer Go programmers already know from any code that cares about speed: put every node in one container and link them by position.
 

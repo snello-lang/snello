@@ -105,7 +105,7 @@ func folded(v Constant) (Constant, bool) { return v, true }
 // only its fields have one. Nothing is folded after the check reported
 // an error, which would be reported again; and a value that cannot be
 // folded is always reported, here if nowhere else, so that no constant
-// reaches the backends without one.
+// reaches the backend without one.
 func (c *Checker) constValue(x ast.Expr, t Type, what string) (operand, Constant) {
 	if bad := c.notConstantValue(x); bad != nil {
 		c.errorf(bad.Pos(), exprText(bad)+" is not constant")
@@ -382,8 +382,8 @@ func (c *Checker) constOf(x ast.Expr, obj Object) (Constant, bool) {
 }
 
 // literalValue reads a literal: an integer or a character exactly, a
-// float as the double its text rounds to, which is what the backends
-// write, infinite when it is too large for one, which represent
+// float as the double its text rounds to, which is what the backend
+// writes, infinite when it is too large for one, which represent
 // refuses, and a string.
 func literalValue(lit *ast.BasicLit) (Constant, bool) {
 	switch lit.Kind {
@@ -741,7 +741,7 @@ func isFloat32(t Type) bool {
 }
 
 // recordValue records the value of a constant expression, which the
-// backends write in its place.
+// backend writes in its place.
 func (c *Checker) recordValue(x ast.Expr, v Constant) { c.info.Values[x] = v }
 
 // collectConsts notes every top-level constant of the package's files,

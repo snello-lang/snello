@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// What the runtime's files share and the program's C does not see: the
+// What the runtime's files share and a package's C does not see: the
 // helpers snello.c defines for the others, and the types and the lock of
 // the queues a task waits on, which chan.c and sync.c both use. The
 // names begin with sn_, as snello.h's do, since a function here is
@@ -249,23 +249,20 @@ sn_string sn_format_int(uint64_t u, bool neg);
 // multiplies and divides by powers of two exactly: decimal.c's.
 // sn_decimal_assign sets one to an integer, sn_decimal_shift
 // multiplies it by 2^k, or divides it for a negative k,
-// sn_decimal_round cuts it to nd digits, rounded to nearest with a tie
-// to the even digit, and sn_decimal_rounds_up says which way that cut
-// goes.
+// and sn_decimal_round cuts it to nd digits, rounded to nearest with a
+// tie to the even digit.
 enum { SN_DECIMAL_DIGITS = 800 };
 
 typedef struct {
     uint8_t d[SN_DECIMAL_DIGITS]; // the digits, the most significant first
     int nd;                       // how many
     int64_t dp;                   // the point's place among them
-    bool neg;
     bool trunc; // digits that were not zero lie past d
 } sn_decimal;
 
 void sn_decimal_assign(sn_decimal *a, uint64_t v);
 void sn_decimal_shift(sn_decimal *a, int k);
 void sn_decimal_round(sn_decimal *a, int64_t nd);
-bool sn_decimal_rounds_up(const sn_decimal *a, int64_t nd);
 
 // sn_write_fd writes every byte of p to fd and returns how many it
 // wrote, all of len or fewer with errno saying why.
@@ -411,6 +408,7 @@ void sn_net_pipe_op_free(void *op);
 #endif
 int64_t sn_net_waiting(void);
 int sn_net_poll(sn_task **woke, int *taken);
+int64_t sn_os_readExecutable(sn_string *out); // os.c, os_windows.c: the path of the program's file, for os.Executable's one read
 void sn_net_kept(int64_t taken);
 void sn_handoff_wait(sn_handoff *h);
 
@@ -774,10 +772,14 @@ bool sn_uc_numeric(int32_t r, int64_t *num, int32_t *den);
 int32_t sn_rune_title(int32_t r);
 int32_t sn_rune_fold(int32_t r);
 int sn_uc_special(int kind, int32_t r, int32_t out[3]);
+int sn_uc_special_entry(int kind, int32_t r, int64_t *entry);
+int32_t sn_uc_special_rune(int kind, int64_t entry, int64_t i);
 bool sn_uc_cased(int32_t r);
 bool sn_uc_case_ignorable(int32_t r);
 int sn_uc_ccc(int32_t r);
 int sn_uc_decomp(int32_t r, bool compat, const int32_t **out);
+int sn_uc_mapping(int32_t r, bool compat, int64_t *at);
+int32_t sn_uc_mapped(int64_t at);
 int32_t sn_uc_compose(int32_t a, int32_t b);
 int sn_uc_gcb(int32_t r);
 int sn_uc_wb(int32_t r);

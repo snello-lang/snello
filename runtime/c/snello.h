@@ -2,9 +2,9 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// The Snello runtime: the representations and operations the C
-// emitter relies on. Every emitted program includes this header and is
-// linked with the runtime's files. Names begin with sn_ so that no Snello
+// The Snello runtime: the representations and operations a compiled
+// program relies on. A package's C includes this header, and every
+// program is linked with the runtime's files. Names begin with sn_ so that no Snello
 // identifier can collide with them.
 
 #ifndef SNELLO_H
@@ -37,17 +37,11 @@ typedef struct {
     char sn_pad;
 } sn_unit;
 
-#define SN_UNIT ((sn_unit){ 0 })
-
-// A function the program never calls is not an error, as it is not in
-// Snello; every emitted function carries this.
-#define SN_UNUSED __attribute__((unused))
-
 // SN_OPEN_CODE opens the functions after it in a file to preemption:
 // they go in a text section of their own, sn_code, and the scheduler,
 // which takes a task off its worker by interrupting its thread,
 // interrupts it only at an address inside that section (sched.c). The
-// program's own code is there, since both backends put it there, and
+// program's own code is there, since the backend puts it there, and
 // nothing else: the C library's, whether a program links it in or
 // loads it, a package's C side, and the runtime's own are never
 // interrupted. A compiler with no way to name a file's text section
@@ -147,8 +141,6 @@ typedef struct sn_lazy {
     struct sn_task *maker;
 } sn_lazy;
 
-static inline SN_NODEBUG bool sn_lazy_ready(sn_lazy *o) { return __atomic_load_n(&o->state, __ATOMIC_ACQUIRE) == 2; }
-
 void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name);
 _Noreturn void sn_exit(int code);
 _Noreturn void sn_bounds(int64_t i, int64_t len);
@@ -178,15 +170,15 @@ typedef struct {
     int64_t slots;    // slots of the index, a power of two, eight or more
 } sn_map;
 
-// The functions of math/bits, which the C backend calls in place of the
-// library's: each is the compiler's builtin, which is the processor's
-// instruction, and every one is defined for zero, which the builtins
-// that count zeros are not. A width under 64 is counted in a 64-bit
-// word with a one set just past the value's bits, so that zero gives
-// the width with no test. A rotation turns by the count modulo the
-// width, a negative count to the right. A compiler with no builtin to
-// reverse bits swaps the neighbours, the pairs and the nibbles and
-// then the bytes.
+// The functions of math/bits, which math.c defines the library's by:
+// each is the compiler's builtin, which is the processor's instruction,
+// and every one is defined for zero, which the builtins that count
+// zeros are not. A width under 64 is counted in a 64-bit word with a
+// one set just past the value's bits, so that zero gives the width
+// with no test. A rotation turns by the count modulo the width, a
+// negative count to the right. A compiler with no builtin to reverse
+// bits swaps the neighbours, the pairs and the nibbles and then the
+// bytes.
 #define SN_ALWAYS_INLINE static inline __attribute__((always_inline))
 
 SN_ALWAYS_INLINE int64_t sn_bits_LeadingZeros64(uint64_t x) { return x == 0 ? 64 : __builtin_clzll(x); }
@@ -318,14 +310,6 @@ uint64_t sn_math__bits_ReverseBytes64(uint64_t x);
 // read after it moved, which leaves a null, panics the same way; and a
 // task that ends is kept unfreed for a while, so that a wake that
 // reaches it stops the program. A release build does none of this.
-// The character classes of a byte, ASCII only, as a byte is one.
-static inline SN_NODEBUG bool sn_is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
-static inline SN_NODEBUG bool sn_is_space(uint8_t c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-static inline SN_NODEBUG bool sn_is_upper(uint8_t c) { return c >= 'A' && c <= 'Z'; }
-static inline SN_NODEBUG bool sn_is_lower(uint8_t c) { return c >= 'a' && c <= 'z'; }
-static inline SN_NODEBUG bool sn_is_letter(uint8_t c) { return sn_is_upper(c) || sn_is_lower(c); }
 
 #ifdef SN_DEBUG
 #define SN_POISON(place) memset(&(place), 0xDD, sizeof(place))
@@ -432,27 +416,8 @@ int sn_utf8_encode(int32_t r, uint8_t *out);
 // tables unicode.c holds.
 _Noreturn void sn_slice_bounds(int64_t lo, int64_t hi, int64_t n);
 void sn_strings_appendString(sn_slice_u8 *buf, sn_string s);
-void sn_strings_reserve(sn_slice_u8 *buf, int64_t n);
-int64_t sn_strings_copyString(sn_slice_u8 *dst, sn_string s);
 sn_string sn_strings_repeat(sn_string s, int64_t n);
 void sn_string_append(sn_string *s, const sn_string *x);
-sn_string sn_strings_ownString(sn_slice_u8 b);
-void sn_strings_mapBytes(sn_slice_u8 *b, sn_slice_u8 table);
-int64_t sn_strings_skipTo(sn_string s, int64_t from, sn_slice_u8 firsts, sn_slice_u8 starts);
-sn_string sn_encoding__json_textOf(sn_slice_u8 b);
-void sn_encoding__json_slide(sn_slice_u8 *buf, int64_t lo, int64_t hi);
-void sn_encoding__json_grow(sn_slice_u8 *buf, int64_t n);
-int64_t sn_encoding__json_scanString(sn_string s, int64_t at, bool high);
-int64_t sn_bufio_copyBytes(sn_slice_u8 *dst, sn_slice_u8 src);
-int64_t sn_bufio_copyString(sn_slice_u8 *dst, sn_string s);
-int64_t sn_bufio_indexByte(sn_slice_u8 p, uint8_t c);
-void sn_bufio_appendBytes(sn_slice_u8 *b, sn_slice_u8 p);
-void sn_bufio_slide(sn_slice_u8 *b, int64_t lo, int64_t hi);
-int64_t sn_bytes_copyBytes(sn_slice_u8 *dst, sn_slice_u8 src);
-int64_t sn_bytes_indexByte(sn_slice_u8 p, uint8_t c);
-void sn_bytes_slide(sn_slice_u8 *buf, int64_t lo, int64_t hi);
-void sn_bytes_appendString(sn_slice_u8 *buf, sn_string s);
-void sn_bytes_reserve(sn_slice_u8 *buf, int64_t n);
 
 int32_t sn_rune_upper(int32_t r);
 int32_t sn_rune_lower(int32_t r);
@@ -469,9 +434,9 @@ bool sn_rune_is_lower(int32_t r);
 
 // The functions the unicode packages and strings declare without a
 // body: the classes, mappings, categories and scripts of unicode and
-// the decoding of unicode/utf8, in rune.c; full case mapping and
-// folding on strings, in string.c; normalization, in norm.c; and text
-// segmentation, in segment.c.
+// the decoding of unicode/utf8 and the lookups of unicode/norm and
+// unicode/segment, in rune.c; and the case mapping and folding lookups
+// of strings, in string.c.
 bool sn_unicode_IsLetter(int32_t r);
 bool sn_unicode_IsDigit(int32_t r);
 bool sn_unicode_IsSpace(int32_t r);
@@ -509,14 +474,22 @@ bool sn_unicode__utf8_full(sn_slice_u8 p);
 bool sn_unicode__utf8_fullString(sn_string s);
 int64_t sn_unicode__utf8_decodeLast(sn_slice_u8 p, int32_t *r);
 int64_t sn_unicode__utf8_decodeLastString(sn_string s, int32_t *r);
-sn_string sn_strings_toTitle(sn_string s);
-sn_string sn_strings_toValidUTF8(sn_string s, sn_string rep);
 sn_string sn_string_from_rune(int32_t r);
 sn_string sn_string_from_runes(sn_slice rs);
-bool sn_strings_equalIgnoreCase(sn_string s, sn_string t);
-sn_string sn_unicode__norm_normalize(sn_string s, int64_t form);
-bool sn_unicode__norm_isNormal(sn_string s, int64_t form);
-int64_t sn_unicode__segment_next(sn_string s, int64_t at, int64_t kind);
+int64_t sn_unicode__norm_combiningClass(int32_t r);
+int32_t sn_unicode__norm_composition(int32_t a, int32_t b);
+int64_t sn_unicode__norm_mapping(int32_t r, bool compat, int64_t *at);
+int32_t sn_unicode__norm_mapped(int64_t at);
+int64_t sn_unicode__norm_quickCheck(int32_t r);
+int64_t sn_unicode__segment_graphemeBreak(int32_t r);
+int64_t sn_unicode__segment_indicConjunctBreak(int32_t r);
+bool sn_unicode__segment_isExtendedPictographic(int32_t r);
+int64_t sn_unicode__segment_wordBreak(int32_t r);
+int64_t sn_unicode__segment_sentenceBreak(int32_t r);
+int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry);
+int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i);
+bool sn_strings_isCased(int32_t r);
+bool sn_strings_isCaseIgnorable(int32_t r);
 
 void sn_slice_free(sn_slice *s);
 
@@ -549,18 +522,6 @@ void *sn_alloc_elems(int64_t n, size_t size);
 void *sn_alloc_slots(int64_t n, size_t size);
 void sn_free_slots(void *p);
 static inline SN_NODEBUG int64_t *sn_slot_word(void *p, int64_t i) { return (int64_t *)p - SN_SLOT_WORDS + i; }
-// SN_PUSH_FAST and SN_POP_FAST say when the C backend's Push and Pop
-// write in place, without the runtime: a push with room, and a pop of a
-// slice that owns its elements and has one; a sub-slice's capacity,
-// SN_VIEW, is below every length. A debug build always calls the
-// runtime, for its checks.
-#ifdef SN_DEBUG
-#define SN_PUSH_FAST(s) 0
-#define SN_POP_FAST(s)  0
-#else
-#define SN_PUSH_FAST(s) ((s).len < (s).cap)
-#define SN_POP_FAST(s)  ((s).len > 0 && (s).cap >= 0)
-#endif
 void sn_slice_push(sn_slice *s, const void *v, size_t size);
 bool sn_slice_pop(sn_slice *s, void *out, size_t size);
 void sn_slice_insert(sn_slice *s, int64_t i, const void *v, size_t size);
@@ -659,9 +620,6 @@ sn_string sn_hex(sn_string s, bool upper, bool owned);
 sn_string sn_hex_bytes(sn_slice b, bool upper);
 sn_string sn_pad_zero(sn_string s, int64_t width, bool owned);
 sn_string sn_bool_to_string(bool v);
-sn_string sn_quote(sn_string s);
-sn_string sn_quote_owned(sn_string s);
-sn_string sn_quote_rune(int64_t r);
 sn_string sn_pad(sn_string s, int64_t width, bool left, bool owned);
 sn_string sn_int_digits(sn_string s, int64_t prec);
 sn_string sn_truncate(sn_string s, int64_t prec, bool owned);
@@ -670,20 +628,8 @@ double sn_f64_max(double a, double b);
 bool sn_isprint(int32_t r); // a letter, mark, number, punctuation or symbol, or the ASCII space: printable as
                             // unicode.IsPrint defines it
 
-// A string and a []byte have one layout, so a conversion copies the
-// bytes into a new owned value of the other kind.
-static inline SN_NODEBUG sn_string sn_bytes_to_string(sn_slice_u8 b) {
-    return sn_string_clone((sn_string){ b.ptr, b.len, 0 });
-}
+sn_string sn_bytes_into_string(sn_slice_u8 b); // the owned bytes as the string they are, the buffer moved, not copied; a block of no bytes freed
 
-static inline SN_NODEBUG sn_slice_u8 sn_string_to_bytes(sn_string s) {
-    sn_string c = sn_string_clone(s);
-    if (c.cap == 0) {
-        return (sn_slice_u8){ 0 }; // no bytes: an empty slice, not a view of static data
-    }
-
-    return (sn_slice_u8){ (uint8_t *)c.ptr, c.len, c.cap };
-}
 
 // The searches, splits and trims a []byte has are the string's, run on
 // the bytes as a string view: sn_bytes_as_string views a byte slice,
@@ -738,29 +684,16 @@ double sn_math_Sinh(double x);
 double sn_math_Cosh(double x);
 double sn_math_Tanh(double x);
 double sn_math_Hypot(double p, double q);
-double sn_math_Inf(int64_t sign);
-double sn_math_NaN(void);
-bool sn_math_IsNaN(double x);
-bool sn_math_IsInf(double x, int64_t sign);
-bool sn_math_Signbit(double x);
 double sn_math_Copysign(double x, double sign);
-double sn_math_Ldexp(double frac, int64_t exp);
+double sn_math_ldexp(double frac, int64_t exp);
 double sn_math_Remainder(double x, double y);
 double sn_math_FMA(double x, double y, double z);
 double sn_math_Expm1(double x);
 double sn_math_Log1p(double x);
 double sn_math_Exp2(double x);
-double sn_math_Asinh(double x);
 double sn_math_Acosh(double x);
-double sn_math_Atanh(double x);
-double sn_math_Gamma(double x);
-double sn_math_Erf(double x);
-double sn_math_Erfc(double x);
 double sn_math_Nextafter(double x, double y);
-double sn_math_Pow10(int64_t n);
 double sn_math_frexp(double x, int64_t *exp);
-double sn_math_modf(double x, double *frac);
-double sn_math_lgamma(double x, int64_t *sign);
 uint64_t sn_math_Float64bits(double x);
 double sn_math_Float64frombits(uint64_t b);
 uint32_t sn_math_Float32bits(float x);
@@ -774,7 +707,6 @@ extern sn_slice sn_os_Args; // the command line, as a slice of sn_string
 int64_t sn_os_open(sn_string path, int64_t *fd);
 int64_t sn_os_create(sn_string path, int64_t *fd);
 int64_t sn_os_readToString(sn_string path, sn_string *out, int64_t *inRead);
-int64_t sn_os_mkdirTemp(sn_string dir, sn_string pattern, sn_string *out, sn_string *op);
 int64_t sn_os_removeAll(sn_string path, sn_string *failed, sn_string *op);
 int64_t sn_os_remove(sn_string path);
 int64_t sn_os_Cores(void);
@@ -810,6 +742,20 @@ int64_t sn_os_seek(int64_t fd, int64_t whence, int64_t off, uint64_t *at);
 int64_t sn_os_readFile(sn_string path, sn_slice_u8 *out, int64_t *inRead);
 int64_t sn_os_stat(sn_string path, bool follow, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec,
                    uint64_t *dev, uint64_t *ino);
+int64_t sn_os_fstat(int64_t fd, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec, uint64_t *dev,
+                    uint64_t *ino);
+int64_t sn_os_chmod(sn_string path, uint32_t mode);
+int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange, int64_t msec,
+                      int64_t mnsec);
+int64_t sn_os_truncate(sn_string path, int64_t size);
+int64_t sn_os_ftruncate(int64_t fd, int64_t size);
+int64_t sn_os_link(sn_string from, sn_string to);
+int64_t sn_os_symlink(sn_string target, sn_string link);
+int64_t sn_os_readlink(sn_string path, sn_string *out);
+int64_t sn_os_executable(sn_string *out);
+int64_t sn_os_Getppid(void);
+int64_t sn_os_getuid(void); // Unix alone
+int64_t sn_os_getgid(void); // Unix alone
 int64_t sn_os_mkdir(sn_string path, uint32_t perm);
 int64_t sn_os_rename(sn_string from, sn_string to);
 int64_t sn_os_chdir(sn_string path);
@@ -823,17 +769,11 @@ int64_t sn_os_setenv(sn_string key, sn_string value);
 void sn_os_Unsetenv(sn_string key);
 sn_string sn_os_TempDir(void);
 void sn_os_environ(void *out); // a []string that holds nothing
-void sn_os_env_free(void);     // the copy of the environment, released at the end of a debug build
-void sn_io_reserve(sn_slice_u8 *buf, int64_t n);
-int64_t sn_strconv_parseFloat(sn_string s, double *out);
-int64_t sn_strconv_parseFloat32(sn_string s, float *out);
-sn_string sn_strconv_unquote(sn_string s, bool *ok);
-sn_string sn_strconv_formatBits(uint64_t u, int64_t base, bool neg);
+void sn_os_env_free(void);     // the copies kept for the program's life, the environment and its own path, released at the end of a debug build
+uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high);
 sn_string sn_strconv_formatFixed(double v, int64_t prec);
-void sn_strconv_appendBits(sn_slice_u8 *b, uint64_t u, int64_t base, bool neg);
 void sn_strconv_appendFloat(sn_slice_u8 *b, double v, bool single);
 void sn_strconv_appendFixed(sn_slice_u8 *b, double v, int64_t prec);
-void sn_strconv_appendString(sn_slice_u8 *b, sn_string s);
 int64_t sn_time_now(void);
 void sn_time_Sleep(int64_t d);
 
@@ -849,9 +789,6 @@ typedef struct {
 
 sn_time sn_time_read(void);
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono); // package time's clock
-sn_string sn_time_format(sn_string layout, int64_t sec, int64_t nsec);
-int64_t sn_time_parse(sn_string layout, sn_string value, int64_t *year, int64_t *month, int64_t *day, int64_t *clock,
-                      int64_t *nsec, int64_t *offset, int64_t *weekday, int64_t *at, int64_t *li);
 int64_t sn_time_mono(void);    // the monotonic clock, in nanoseconds, never 0
 void sn_outside(int64_t n);    // wakes promised by a thread that is not a worker; see sched.c
 int64_t sn_sync_newLock(void); // a sync lock's handle is its address; see the lock section of snello.c
@@ -924,15 +861,15 @@ typedef struct {
 #define SN_UNBOUNDED UINT32_MAX
 
 // A panic's trace. The compiler writes a program's table of lines,
-// sn_trace, from the line tables the compilers behind the backends
+// sn_trace, from the line tables the compilers behind the backend
 // wrote: for each text section of the object the program was linked
 // from, an anchor, whose address the compiler writes into the binary
 // once it is linked, and the rows of the section in order of their
 // offset from it, each the chain of frames at that offset, the
 // innermost first, a function the optimizer wrote into its caller
 // above the caller at the line of the call; a row of no frame covers
-// code that is no Snello function's, the runtime's own. Both backends
-// write the table of names, sn_trace_names, each function's symbol
+// code that is no Snello function's, the runtime's own. The backend
+// writes the table of names, sn_trace_names, each function's symbol
 // and the name the program gives it, in order of symbol. At a panic
 // the runtime walks the panicking task's frame pointers, finds each
 // return address's row and prints a line a frame, allocating nothing.
@@ -1052,6 +989,9 @@ void sn_time_startTimer(sn_chan *ch, int64_t d, int64_t every);
 // sending end and offers it each signal of mask, the bit of each
 // Signal's value, as it comes.
 void sn_os__signal_notify(sn_chan *ch, int64_t mask);
+void sn_os__signal_ignore(int64_t mask);
+void sn_os__signal_reset(int64_t mask);
+void sn_os__signal_stop(sn_chan *ch);
 
 // Package exec's runtime calls, process.c's: a child started, waited
 // for, signalled, let go and freed, and its pipes read, written and

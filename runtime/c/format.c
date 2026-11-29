@@ -73,20 +73,6 @@ static sn_string in_base(uint64_t u, int64_t base, bool neg, bool upper) {
     return SN_OWNED(q, (int64_t)n);
 }
 
-// sn_strconv_appendBits writes u in a base from 2 to 36, after a minus
-// sign when neg says so, after the bytes of b: the digits made in a
-// buffer on the stack and copied once, nothing allocated but the room
-// b may need.
-void sn_strconv_appendBits(sn_slice_u8 *b, uint64_t u, int64_t base, bool neg) {
-    char buf[65];
-    char *end = buf + sizeof buf, *p = digits_of(u, base, neg, false, end);
-    sn_strings_appendString(b, SN_STR((const uint8_t *)p, end - p));
-}
-
-// sn_strconv_appendString appends the bytes of s to b, as the builder's
-// WriteString does.
-void sn_strconv_appendString(sn_slice_u8 *b, sn_string s) { sn_strings_appendString(b, s); }
-
 // sn_int_base and sn_uint_base print an integer as %x, %X, %o and %b
 // do, in base 16, 8 or 2: a negative number as a minus sign and its
 // magnitude, -ff.
@@ -95,11 +81,6 @@ sn_string sn_int_base(int64_t v, int64_t base, bool upper) {
 }
 
 sn_string sn_uint_base(uint64_t v, int64_t base, bool upper) { return in_base(v, base, false, upper); }
-
-// sn_strconv_formatBits is strconv's FormatInt and FormatUint, which
-// have checked the base: u in it, in small letters, negated when neg
-// says so.
-sn_string sn_strconv_formatBits(uint64_t u, int64_t base, bool neg) { return in_base(u, base, neg, false); }
 
 // sn_char prints r as %c does: the character it is, and U+FFFD for a
 // value that is no character, past U+10FFFF or a surrogate.
@@ -1202,4 +1183,19 @@ sn_string sn_pad_zero(sn_string s, int64_t width, bool owned) {
     }
 
     return SN_OWNED(p, width);
+}
+
+// strconv's reading of a float, in Snello, reads the same table of the
+// powers of ten through this.
+// sn_strconv_pow10Words is entry i of the table, 10^(i-348)'s mantissa
+// in 128 bits: the low word, with the high one written in high; an i
+// outside the table gives 0 and writes 0.
+uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high) {
+    if (i < 0 || i >= 696) {
+        *high = 0;
+        return 0;
+    }
+
+    *high = sn_pow10[i][1];
+    return sn_pow10[i][0];
 }

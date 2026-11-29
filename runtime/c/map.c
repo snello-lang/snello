@@ -8,9 +8,9 @@
 // Every call this file makes through a pointer is of a map type's key
 // hash, key equality or element drop, from a function named sn_map_ or
 // one of the static ones the analysis of a linked program names: that
-// analysis takes the functions the backends write for map types for
+// analysis takes the functions the backend writes for map types for
 // the targets of those calls, and a call through any other pointer here
-// would be counted wrong (compiler/emit/stack).
+// would be counted wrong (compiler/stack).
 
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
@@ -406,7 +406,7 @@ void sn_map_free(sn_map *m, const sn_map_type *t) {
 }
 
 // sn_map_clone copies the bytes of the live entries in order into a map
-// of their own, indexed from their hashes: the backends clone what the
+// of their own, indexed from their hashes: the backend clones what the
 // keys and values own.
 void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out) {
     sn_check_map(m);

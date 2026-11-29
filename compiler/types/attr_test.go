@@ -102,7 +102,7 @@ func TestAttrQuiet(t *testing.T) {
 	}
 }
 
-// TestAttrRecorded checks what the checker records for the backends: a
+// TestAttrRecorded checks what the checker records for the backend: a
 // field's, a variant's and a type's attributes by the position of the
 // name, each with its type and value expression, and nil for a struct
 // written by its name; a declaration without any records nothing.

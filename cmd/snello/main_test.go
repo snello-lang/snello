@@ -19,13 +19,13 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
-	"github.com/snello-lang/snello/compiler/emit/stack"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/stack"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/compiler/version"
@@ -47,7 +47,7 @@ func TestProgramName(t *testing.T) {
 		want string
 	}{
 		{"hello.snello", false, "hello"},
-		{"compiler/emit/internal/backendtest/testdata/fib.snello", false, "fib"},
+		{"compiler/internal/backendtest/testdata/fib.snello", false, "fib"},
 		{"examples/packaged", true, "packaged"},
 		{"examples/packaged/", true, "packaged"},
 		{"x.snello", true, "x"},
@@ -122,7 +122,7 @@ func TestEmitExamples(t *testing.T) {
 			continue // pending: the examples suite names it
 		}
 
-		if _, _, ok := emitSource(path, "llvm", platform.Host(), false, os.Stderr); !ok {
+		if _, _, ok := emitSource(path, platform.Host(), false, os.Stderr); !ok {
 			t.Errorf("%s: the driver refused it", path)
 		}
 	}
@@ -287,7 +287,7 @@ func TestCommandsWarn(t *testing.T) {
 		}
 
 		ok := !compiles
-		if got := stderrOf(t, func() { _, _, ok = emitSource(path, "llvm", platform.Host(), false, os.Stderr) }); !strings.HasPrefix(got, want) || ok != compiles {
+		if got := stderrOf(t, func() { _, _, ok = emitSource(path, platform.Host(), false, os.Stderr) }); !strings.HasPrefix(got, want) || ok != compiles {
 			t.Errorf("emit %s gave %v and said %q, want it to begin %q", program, ok, got, want)
 		}
 	}
@@ -363,10 +363,9 @@ func stderrOf(t *testing.T, run func()) string {
 }
 
 // TestBuildWithoutCompiler builds, runs and tests with no compiler on
-// the path, through both backends, and builds for a debugger with clang
-// there and the C compiler a debug build needs missing: each says what
-// to install, as doctor does, in place of the system's error, with no
-// backend's name before it.
+// the path, and builds for a debugger with clang there and the C
+// compiler a debug build needs missing: each says what to install, as
+// doctor does, in place of the system's error.
 func TestBuildWithoutCompiler(t *testing.T) {
 	root := writePrograms(t, map[string]string{
 		"a/main.snello":      "package main\n\nfunc main() {}\n",
@@ -377,16 +376,14 @@ func TestBuildWithoutCompiler(t *testing.T) {
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", "")
 	t.Chdir(t.TempDir())
-	for backend, compiler := range map[string]string{"llvm": toolchain.Clang(), "c": toolchain.CC()} {
-		line := compiler + " not found: " + toolchain.InstallFix(toolchain.EnvOf(compiler))
-		for _, command := range []string{buildCommand, runCommand, testCommand} {
-			code := -1
-			said := stderrOf(t, func() {
-				code = run([]string{command, "-backend", backend, filepath.Join(root, "a")}, os.Stdout, os.Stderr)
-			})
-			if code != exitFailure || !strings.HasPrefix(said, line) {
-				t.Errorf("%s -backend %s exited %d and said %q, want %q", command, backend, code, said, line)
-			}
+	line := toolchain.Clang() + " not found: " + toolchain.InstallFix(toolchain.EnvOf(toolchain.Clang()))
+	for _, command := range []string{buildCommand, runCommand, testCommand} {
+		code := -1
+		said := stderrOf(t, func() {
+			code = run([]string{command, filepath.Join(root, "a")}, os.Stdout, os.Stderr)
+		})
+		if code != exitFailure || !strings.HasPrefix(said, line) {
+			t.Errorf("%s exited %d and said %q, want %q", command, code, said, line)
 		}
 	}
 
@@ -442,7 +439,7 @@ func TestCheckTarget(t *testing.T) {
 }
 
 // TestCrossBuild builds two examples for every target but the host
-// that this machine has the tools for, through both backends: bound,
+// that this machine has the tools for: bound,
 // whose packages bind C and choose files by platform, and pipeline,
 // whose tasks the stacks' analysis bounds, which it must for every
 // target whose C library's stacks are measured, read by the objdump
@@ -468,33 +465,26 @@ func TestCrossBuild(t *testing.T) {
 			continue
 		}
 
-		for _, backend := range []string{lower.LLVMBackend, lower.CBackend} {
-			cc := c.Compiler()
-			if backend == lower.LLVMBackend {
-				cc = llvm.Compiler()
-			}
+		if err := native.CheckTarget(llvm.Compiler(), target); err != nil {
+			t.Logf("%s: not built here: %v", target, err)
+			continue
+		}
 
-			if err := c.CheckTarget(cc, target); err != nil {
-				t.Logf("%s through %s: not built here: %v", target, backend, err)
-				continue
-			}
-
-			for _, name := range []string{"bound", "pipeline"} {
-				crossBuild(t, filepath.Join(examples, name), name, target, backend)
-			}
+		for _, name := range []string{"bound", "pipeline"} {
+			crossBuild(t, filepath.Join(examples, name), name, target)
 		}
 	}
 }
 
-// crossBuild builds the example in dir, named name, for target through
-// backend, checks its format and, for one that spawns, its tasks'
-// bounds, and runs it where this machine can, against its output.
-func crossBuild(t *testing.T, dir, name string, target platform.Target, backend string) {
+// crossBuild builds the example in dir, named name, for target, checks
+// its format and, for one that spawns, its tasks' bounds, and runs it
+// where this machine can, against its output.
+func crossBuild(t *testing.T, dir, name string, target platform.Target) {
 	t.Helper()
-	what := name + " for " + target.String() + " through " + backend
+	what := name + " for " + target.String()
 	bin := target.Executable(name)
 	var code int
-	msgs := stderrOf(t, func() { code = build(dir, backend, target, false, "") })
+	msgs := stderrOf(t, func() { code = build(dir, target, false, "") })
 	if code != exitSuccess {
 		t.Errorf("%s: the build failed:\n%s", what, msgs)
 		return

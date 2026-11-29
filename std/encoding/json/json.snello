@@ -35,7 +35,7 @@
 // not JSON, and arrays and objects nested more than 128 deep.
 package json
 
-import ("io"; "iter"; "math"; "strconv"; "strings"; "unicode/utf16"; "unicode/utf8")
+import ("io"; "iter"; "math"; "math/bits"; "strconv"; "strings"; "unicode/utf16"; "unicode/utf8")
 
 // hex are the digits of a \u escape, by their value.
 const hex = "0123456789abcdef"
@@ -82,6 +82,20 @@ const scannedKeys = 16
 // controlEnd is where the control characters end, U+0000 to U+001F,
 // which RFC 8259 has a string escape and never hold as they are.
 const controlEnd byte = 0x20
+
+// The words scanString tests eight bytes of a string with at once: a
+// byte of each value in every byte of a word, lowBytes the ones a
+// subtraction borrows from and highBytes the top bit of each byte,
+// where a byte found is marked; scannedWord is a word's bytes and
+// bitsPerByte a byte's bits, what a byte's place in a word is shifted
+// by and a found bit's index is divided by for its byte's.
+const lowBytes u64 = 0x0101010101010101
+const highBytes u64 = 0x8080808080808080
+const quotationMarks u64 = lowBytes * u64(quotationMark)
+const escapes u64 = lowBytes * u64(escape)
+const controlEnds u64 = lowBytes * u64(controlEnd)
+const scannedWord int = 8
+const bitsPerByte u64 = 8
 
 // The white space RFC 8259 allows around the parts of JSON text, of
 // which MarshalIndent and Indent add two: a line break before each
@@ -1017,7 +1031,7 @@ func (e mut Encoder<W>) Encode<T>(v ref T) Result<(), Error> {
 	}
 
 	e.layout.Reset()
-	layOut(textOf(e.w.out.Bytes()), ref e.prefix, ref e.indent, mut e.layout)
+	layOut(e.w.out.Bytes().Text(), ref e.prefix, ref e.indent, mut e.layout)
 	e.layout.WriteByte(newline)
 	return writeAll(mut e.writer, e.layout.Bytes(), mut e.err)
 }
@@ -3318,7 +3332,7 @@ func (d mut Decoder<R>) fill() Result<bool, Error> {
 
 	d.checkLimit(d.end - d.start)?
 	if d.start > 0 {
-		slide(mut d.buf, d.start, d.end)
+		d.buf.CopyWithin(d.start, d.end)
 		d.base += d.start
 		d.end -= d.start
 		d.start = 0
@@ -3330,7 +3344,9 @@ func (d mut Decoder<R>) fill() Result<bool, Error> {
 			room = d.limit - d.end + streamBlock // no bigger than the limit and one block
 		}
 
-		grow(mut d.buf, room)
+		bigger := make([]byte, len(d.buf)+room) // zeros past the bytes kept, which the reads fill
+		bigger.Copy(d.buf)
+		d.buf = bigger
 	}
 
 	match d.reader.Read(mut d.buf[d.end:]) {
@@ -3371,7 +3387,7 @@ func (d mut Decoder<R>) valueEnd() Result<int, Error> {
 					continue
 				}
 
-				i += scanString(textOf(d.buf[i:d.end]), 0, false)
+				i += scanString(d.buf[i:d.end].Text(), 0, false)
 				if i >= d.end {
 					break
 				}
@@ -3477,7 +3493,7 @@ func (d mut Decoder<R>) readInPlace<T>() Result<T?, Error> {
 		return Ok(None)
 	}
 
-	if (v, n) := readPrefix<T>(textOf(d.buf[d.start:d.end])).Ok() {
+	if (v, n) := readPrefix<T>(d.buf[d.start:d.end].Text()).Ok() {
 		after := d.start + n
 		if closesItself(d.buf[d.start]) || after < d.end && endsScalar(d.buf[after]) {
 			d.checkLimit(n)?
@@ -3531,7 +3547,7 @@ func closesItself(c byte) bool {
 // from the start of the input.
 func (d mut Decoder<R>) read<T>(end int) Result<T, Error> {
 	at := d.base + d.start
-	result := Unmarshal<T>(textOf(d.buf[d.start:end]))
+	result := Unmarshal<T>(d.buf[d.start:end].Text())
 	d.start = end
 	match result {
 		Ok(v) => return Ok(v),
@@ -3650,21 +3666,48 @@ func (d ref Decoder<R>) errorHere(msg string) Error {
 	return Error{at: d.base + d.start, msg: msg}
 }
 
-// textOf lends the bytes of b as a string, with no copy.
-func textOf(b ref []byte) ref string
+// scanString returns the offset of the first byte of s at or after at,
+// which reads from 0 when negative, that a JSON string cannot hold as it
+// is, a quote, a backslash or a control character, and, when high says
+// so, a byte of utf8.RuneSelf or more, which the writer checks as UTF-8;
+// or len(s) when there is none. Eight bytes are tested at a time, as one
+// word, the first byte its lowest: the bytes equal to a quote or a
+// backslash are those the exclusive or with a word of them makes zero,
+// and a zero byte or one below controlEnd is found by the borrow its
+// subtraction leaves in the byte's top bit, which only a borrow from a
+// byte before it, itself found, can set falsely, so the lowest top bit
+// set is the first byte found. The bytes left after the last whole word
+// are tested one at a time.
+func scanString(s ref string, at int, high bool) int {
+	i := max(at, 0)
+	if i >= len(s) {
+		return len(s)
+	}
 
-// slide moves the bytes b[lo:hi] to the start of b, by memmove. The
-// runtime provides it.
-func slide(b mut []byte, lo int, hi int)
+	rest := s[i:].Bytes() // what is left; the loop's test holds each read of a word within it, so the compiler drops their checks
+	for len(rest) >= scannedWord {
+		w := u64(rest[0]) | u64(rest[1])<<bitsPerByte | u64(rest[2])<<(2*bitsPerByte) | u64(rest[3])<<(3*bitsPerByte) | u64(rest[4])<<(4*bitsPerByte) | u64(rest[5])<<(5*bitsPerByte) | u64(rest[6])<<(6*bitsPerByte) | u64(rest[7])<<(7*bitsPerByte)
+		q := w ^ quotationMarks
+		e := w ^ escapes
+		found := ((q - lowBytes) & ^q) | ((e - lowBytes) & ^e) | ((w - controlEnds) & ^w)
+		found &= highBytes
+		if high {
+			found |= w & highBytes
+		}
 
-// grow lengthens b by n zero bytes, in place when its capacity allows
-// and else in one allocation of exactly the new length. The runtime
-// provides it.
-func grow(b mut []byte, n int)
+		if found != 0 {
+			return i + bits.TrailingZeros64(found)/int(bitsPerByte)
+		}
 
-// scanString returns the offset of the first byte of s at or after at
-// that a JSON string cannot hold as it is, a quote, a backslash or a
-// control character, and, when high says so, a byte of 0x80 or more;
-// or len(s) when there is none. The runtime provides it, eight bytes
-// at a time.
-func scanString(s ref string, at int, high bool) int
+		i += scannedWord
+		rest = rest[scannedWord:len(rest)]
+	}
+
+	for k, c := range rest { // the last bytes, each read where the range has it
+		if c == quotationMark || c == escape || c < controlEnd || (high && c >= byte(utf8.RuneSelf)) {
+			return i + k
+		}
+	}
+
+	return len(s)
+}

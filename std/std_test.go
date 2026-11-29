@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"math/big"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -24,9 +27,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/testrun"
@@ -34,50 +37,6 @@ import (
 	"github.com/snello-lang/snello/internal/testproc"
 	"github.com/snello-lang/snello/std"
 )
-
-// TestPackages runs the standard library's own tests, written in
-// Snello in each package's _test.snello files, through the runner
-// snello test uses, under the library's privileges, through both
-// backends; every package with a test file must pass.
-func TestPackages(t *testing.T) {
-	var paths []string
-	fs.WalkDir(std.Sources, ".", func(name string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(name, "_test.snello") && !slices.Contains(paths, path.Dir(name)) {
-			paths = append(paths, path.Dir(name)) // once, however many test files the package has
-		}
-
-		return nil
-	})
-
-	sort.Strings(paths)
-	if len(paths) == 0 {
-		t.Fatal("no standard package has a test file")
-	}
-
-	for _, p := range paths {
-		for _, backend := range []string{"llvm", "c"} {
-			t.Run(p+"/"+backend, func(t *testing.T) {
-				plan, err := testrun.PlanStd(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				bin, err := plan.Build(backend, t.TempDir(), false)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				var out bytes.Buffer
-				cmd := testproc.Command(bin, "-v")
-				cmd.Dir = p // the package's directory, so that testdata/ is beside it, as snello test std/NAME runs it
-				cmd.Stdout, cmd.Stderr = &out, &out
-				if err := cmd.Run(); err != nil || !strings.Contains(out.String(), "\nok  \t"+p+"\t") {
-					t.Errorf("%s: %v\n%s", p, err, out.String())
-				}
-			})
-		}
-	}
-}
 
 // answerer is a Snello program that reads a question a line, the
 // letter of a function of the library and its input's bytes in
@@ -384,6 +343,338 @@ func main() {
 }
 `
 
+// askLimit is how long the answerer has to answer one question: a
+// question no input of the fuzz tests takes a second over, so that a
+// function of the library that never returns is a failure with the
+// input that made it hang, not a fuzzer that stops.
+const askLimit = 20 * time.Second
+
+// normProbe answers each line of its input, a mode and code points in
+// hexadecimal, through unicode/norm: norm, the string in the four forms;
+// self, each code point given that is not in one of the forms, with the
+// form's number; agree, the forms in which IsNormalString disagrees with
+// normalizing and comparing, for the whole string; agreeEach, the same
+// for each code point alone; marks, the length of NFC of a letter and
+// the given count of two marks of different classes, alternating.
+const normProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/norm")
+
+// show writes the runes of s as code points in hexadecimal, a space
+// between two.
+func show(s ref string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+
+		b.WriteString(fmt.Sprintf("%04X", r))
+	}
+
+	return b.String()
+}
+
+func main() {
+	forms := []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD}
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	sc.Buffer(1 << 20)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) == 0 {
+			continue
+		}
+
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		s := string(rs)
+		mode := words[0]
+		match {
+			mode == "norm" => {
+				var b strings.Builder
+				for f, form := range ref forms {
+					if f > 0 {
+						b.WriteString(";")
+					}
+
+					b.WriteString(show(ref norm.String(*form, ref s)))
+				}
+
+				fmt.Println(b.String())
+			},
+			mode == "self" => {
+				for _, r := range rs {
+					one := string([]rune{r})
+					for f, form := range ref forms {
+						if !norm.IsNormalString(*form, ref one) {
+							fmt.Printf("%04X %d\n", r, f)
+						}
+					}
+				}
+			},
+			mode == "agree" => {
+				var b strings.Builder
+				for f, form := range ref forms {
+					if norm.IsNormalString(*form, ref s) != (norm.String(*form, ref s) == s) {
+						b.WriteString(fmt.Sprintf("%d ", f))
+					}
+				}
+
+				fmt.Println(b.String())
+			},
+			mode == "agreeEach" => {
+				for _, r := range rs {
+					one := string([]rune{r})
+					for f, form := range ref forms {
+						if norm.IsNormalString(*form, ref one) != (norm.String(*form, ref one) == one) {
+							fmt.Printf("%04X %d\n", r, f)
+						}
+					}
+				}
+			},
+			mode == "marks" => {
+				marks := []rune{'a'}
+				for i := 0; i < int(rs[0]); i++ {
+					marks.Push(if i%2 == 0 { rune(0x0316) } else { rune(0x0301) })
+				}
+
+				fmt.Println(norm.String(norm.NFC, ref string(marks)).Len())
+			},
+			_ => {},
+		}
+	}
+}
+`
+
+// foldProbe answers each line of its input, fold, a count k and code
+// points in hexadecimal, with 1 when strings.EqualIgnoreCase holds the
+// first k runes equal to the rest, and 0 when it does not.
+const foldProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) < 2 {
+			continue
+		}
+
+		k := int(strconv.ParseUint(words[1], 16) ?? 0)
+		a := []rune{}
+		b := []rune{}
+		for i := 2; i < len(words); i++ {
+			r := rune(strconv.ParseUint(words[i], 16) ?? 0)
+			if i-2 < k {
+				a.Push(r)
+			} else {
+				b.Push(r)
+			}
+		}
+
+		fmt.Println(if strings.EqualIgnoreCase(ref string(a), ref string(b)) { 1 } else { 0 })
+	}
+}
+`
+
+// titleProbe answers each line of its input, title and code points in
+// hexadecimal, with strings.ToTitle of the string they make, as code
+// points.
+const titleProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		var b strings.Builder
+		for i, r := range strings.ToTitle(ref string(rs)) {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+
+			b.WriteString(fmt.Sprintf("%04X", r))
+		}
+
+		fmt.Println(b.String())
+	}
+}
+`
+
+// segmentProbe answers each line of its input, grapheme, word or
+// sentence and code points in hexadecimal, with the byte offsets of the
+// boundaries of that kind in the string they make, 0 first; and spaces
+// or closes with how many sentences "x." and 200,000 spaces, or closing
+// marks, make.
+const segmentProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/segment")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	sc.Buffer(1 << 20)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		if len(words) == 0 {
+			continue
+		}
+
+		mode := words[0]
+		if mode == "spaces" || mode == "closes" {
+			fill := if mode == "spaces" { " " } else { ")" }
+			text := "x." + (strings.Repeat(fill, 200000) ?? "")
+			fmt.Println(segment.Count(segment.Sentence, ref text))
+			continue
+		}
+
+		kind := match {
+			mode == "grapheme" => segment.Grapheme,
+			mode == "word" => segment.Word,
+			_ => segment.Sentence,
+		}
+
+		rs := []rune{}
+		for i := 1; i < len(words); i++ {
+			rs.Push(rune(strconv.ParseUint(words[i], 16) ?? 0))
+		}
+
+		s := string(rs)
+		var b strings.Builder
+		b.WriteString("0")
+		at := 0
+		for {
+			end := segment.Next(kind, ref s, at) ?? break
+			b.WriteString(" ")
+			b.WriteString(strconv.Itoa(end))
+			at = end
+		}
+
+		fmt.Println(b.String())
+	}
+}
+`
+
+// intProbe answers each line of its input, an integer in hexadecimal and
+// a base, with the number in that base as FormatUint writes it, as
+// FormatInt writes its negation, and as AppendInt and AppendUint write
+// both after a prefix, for TestFormatInt.
+const intProbe = `package main
+
+import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		u := strconv.ParseUint(words[0], 16) ?? 0
+		base := strconv.Atoi(words[1]) ?? 10
+		b := []byte("p")
+		strconv.AppendUint(mut b, u, base)
+		strconv.AppendInt(mut b, 0-int(u), base)
+		var out strings.Builder
+		out.WriteString(strconv.FormatUint(u, base) ?? "")
+		out.WriteString(" ")
+		out.WriteString(strconv.FormatInt(0-int(u), base) ?? "")
+		out.WriteString(" ")
+		out.WriteString(string(b))
+		fmt.Println(out.String())
+	}
+}
+`
+
+// floatProbe answers each line of its input with what ParseFloat and
+// ParseFloat32 make of it: 0 and the bits in hexadecimal, or 1 for a
+// text that is no number and 2 for one past the largest float, and no
+// bits.
+const floatProbe = `package main
+
+import ("bufio"; "fmt"; "math"; "os"; "strconv")
+
+func code(e ref strconv.Error) int {
+	return if e.Kind() == strconv.Range { 2 } else { 1 }
+}
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	sc.Buffer(1 << 20)
+	for sc.Scan() {
+		s := string(sc.Bytes())
+		wide, wideBits := match strconv.ParseFloat(ref s) {
+			Ok(v) => (0, math.Float64bits(v)),
+			Err(e) => (code(ref e), u64(0)),
+		}
+		narrow, narrowBits := match strconv.ParseFloat32(ref s) {
+			Ok(v) => (0, math.Float32bits(v)),
+			Err(e) => (code(ref e), u32(0)),
+		}
+		fmt.Printf("%d %016x %d %08x\n", wide, wideBits, narrow, narrowBits)
+	}
+}
+`
+
+// TestPackages runs the standard library's own tests, written in
+// Snello in each package's _test.snello files, through the runner
+// snello test uses, under the library's privileges; every package with
+// a test file must pass.
+func TestPackages(t *testing.T) {
+	var paths []string
+	fs.WalkDir(std.Sources, ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(name, "_test.snello") && !slices.Contains(paths, path.Dir(name)) {
+			paths = append(paths, path.Dir(name)) // once, however many test files the package has
+		}
+
+		return nil
+	})
+
+	sort.Strings(paths)
+	if len(paths) == 0 {
+		t.Fatal("no standard package has a test file")
+	}
+
+	for _, p := range paths {
+		t.Run(p, func(t *testing.T) {
+			plan, err := testrun.PlanStd(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			bin, err := plan.Build(t.TempDir(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			cmd := testproc.Command(bin, "-v")
+			cmd.Dir = p // the package's directory, so that testdata/ is beside it, as snello test std/NAME runs it
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Run(); err != nil || !strings.Contains(out.String(), "\nok  \t"+p+"\t") {
+				t.Errorf("%s: %v\n%s", p, err, out.String())
+			}
+		})
+	}
+}
+
 // The answerer, built and started once for the process and asked one
 // question at a time.
 var asked struct {
@@ -409,7 +700,7 @@ func ask(t *testing.T, letter byte, input string) string {
 			}
 
 			asked.dir = dir
-			buildAnswerer(t, dir)
+			buildProgram(t, dir, "answerer", answerer, true)
 		}
 
 		cmd := testproc.Command(filepath.Join(asked.dir, "answerer"))
@@ -466,17 +757,12 @@ func ask(t *testing.T, letter byte, input string) string {
 	return strings.TrimSuffix(r.answer, "\n")
 }
 
-// askLimit is how long the answerer has to answer one question: a
-// question no input of the fuzz tests takes a second over, so that a
-// function of the library that never returns is a failure with the
-// input that made it hang, not a fuzzer that stops.
-const askLimit = 20 * time.Second
-
-// buildAnswerer compiles the answerer into dir as a debug build through
-// the C backend.
-func buildAnswerer(t *testing.T, dir string) {
+// buildProgram compiles the program src into dir as name, a debug
+// build, with the runtime's checks, when debug says so, and returns the
+// binary's path.
+func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 	t.Helper()
-	f, file, err := parser.ParseFile("answerer.snello", []byte(answerer))
+	f, file, err := parser.ParseFile(name+".snello", []byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,14 +779,17 @@ func buildAnswerer(t *testing.T, dir string) {
 		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
 	}
 
-	src, err := c.Emit(file, f, info, libs...)
+	module, err := llvm.Emit(llvm.Config{Debug: debug}, file, f, info, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, out, err := c.Build(dir, "answerer", src, platform.Host(), true, lower.Bindings(info, libs)...); err != nil {
+	bin, out, err := llvm.Build(dir, name, module, platform.Host(), debug, lower.Bindings(info, libs)...)
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+
+	return bin
 }
 
 // reasonOf is the answerer's word for an error of Go's strconv.
@@ -1009,6 +1298,64 @@ func FuzzUnquote(f *testing.F) {
 	})
 }
 
+// TestUnquoteCorpus holds Unquote to Go's strconv.Unquote on literals of
+// the three kinds, well formed and not, made from pieces that meet
+// every rule of the syntax and changed a byte at a time, the one text
+// they differ on being the empty character literal, which Go takes for
+// the empty string. The fuzz test above explores from its seeds; this
+// corpus is the same on every run.
+func TestUnquoteCorpus(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 11))
+	pieces := []string{
+		"a", "b", "\\", "\"", "'", "`", "\n", "\r", "\t", "x", "u", "U", "0", "1", "7", "8", "f", "F", "g", "\x80", "\xff", "é", "日", "\U0001F600", "\xed\xa0\x80",
+		`\n`, `\x41`, `\u00e9`, `\U0001F600`, `\377`, `\400`, `\ud800`, `\U00110000`, `\'`, `\"`, " ", "\x00", "\x7f",
+	}
+	texts := []string{"", `"`, `""`, "''", "``", "`", "'", `"a`, `a"`, `"a"b"`, "`a`b`", "'ab'", "'\xff'", "\"\xff\"", `'\''`, `'"'`, `"'"`}
+	for range 4000 {
+		s := ""
+		for range r.IntN(8) {
+			s += pieces[r.IntN(len(pieces))]
+		}
+
+		switch r.IntN(6) {
+		case 0:
+			s = strconv.Quote(s)
+		case 1:
+			s = "\"" + s + "\""
+		case 2:
+			s = "'" + s + "'"
+		case 3:
+			s = "`" + s + "`"
+		case 4:
+			s = strconv.QuoteRune(rune(r.IntN(0x11000)))
+		}
+
+		texts = append(texts, s)
+		if b := []byte(s); len(b) > 0 && r.IntN(3) == 0 {
+			b[r.IntN(len(b))] = byte(r.IntN(256))
+			texts = append(texts, string(b))
+		}
+	}
+
+	bad := 0
+	for _, s := range texts {
+		if !short(s) {
+			continue
+		}
+
+		want := "syntax"
+		if text, err := strconv.Unquote(s); err == nil && s != "''" {
+			want = "ok " + hex.EncodeToString([]byte(text))
+		}
+
+		if got := ask(t, 'q', s); got != want {
+			if bad++; bad <= 10 {
+				t.Errorf("Unquote of %q: got %s, want %s", s, got, want)
+			}
+		}
+	}
+}
+
 func TestMain(m *testing.M) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		os.Stderr.WriteString("skipping std tests: no C compiler on the PATH\n")
@@ -1026,4 +1373,704 @@ func TestMain(m *testing.M) {
 	}
 
 	os.Exit(code)
+}
+
+// ucd holds the files of Unicode's data the conformance tests read.
+var ucd = filepath.Join("..", "runtime", "testdata", "ucd", "18.0.0")
+
+// normAnswers builds normProbe and returns its answers to input, a line
+// each.
+func normAnswers(t *testing.T, input string) []string {
+	t.Helper()
+	return answers(t, buildProgram(t, t.TempDir(), "norm", normProbe, false), input)
+}
+
+// answers runs the binary bin on input and returns what it printed, a
+// line each.
+func answers(t *testing.T, bin, input string) []string {
+	t.Helper()
+	cmd := testproc.Command(bin)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the probe: %v", err)
+	}
+
+	text := strings.TrimSuffix(string(out), "\n")
+	if text == "" {
+		return nil
+	}
+
+	return strings.Split(text, "\n")
+}
+
+// codes reads a sequence of hexadecimal code points.
+func codes(t *testing.T, s string) []rune {
+	t.Helper()
+	var out []rune
+	for f := range strings.FieldsSeq(s) {
+		n, err := strconv.ParseUint(f, 16, 32)
+		if err != nil {
+			t.Fatalf("bad code point %q", f)
+		}
+
+		out = append(out, rune(n))
+	}
+
+	return out
+}
+
+// hexText writes runes as the probe reads and writes them.
+func hexText(rs []rune) string {
+	parts := make([]string, len(rs))
+	for i, r := range rs {
+		parts[i] = fmt.Sprintf("%04X", r)
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// TestNormalization checks the four forms against every line of
+// NormalizationTest.txt, with the columns its header prescribes: for
+// c1 to c5, NFC gives c2 of the first three and c4 of the last two,
+// NFD c3 and c5, NFKC c4 and NFKD c5; and checks that every code point
+// the file's Part 1 does not list is in every form already.
+func TestNormalization(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var input strings.Builder
+	var cases [][5][]rune
+	listed := map[rune]bool{}
+	part := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "@Part") {
+			part = strings.Fields(line)[0]
+			continue
+		}
+
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Split(line, ";")
+		if len(f) < 6 {
+			continue
+		}
+
+		var c [5][]rune
+		for i := range c {
+			c[i] = codes(t, f[i])
+		}
+
+		if part == "@Part1" {
+			listed[c[0][0]] = true
+		}
+
+		cases = append(cases, c)
+		for i := range c {
+			fmt.Fprintf(&input, "norm %s\n", hexText(c[i]))
+		}
+	}
+
+	var rest []rune
+	for r := rune(0); r <= 0x10FFFF; r++ {
+		if !listed[r] && (r < 0xD800 || r > 0xDFFF) {
+			rest = append(rest, r)
+		}
+	}
+
+	for i := 0; i < len(rest); i += 200 {
+		fmt.Fprintf(&input, "self %s\n", hexText(rest[i:min(i+200, len(rest))]))
+	}
+
+	got := normAnswers(t, input.String())
+	if len(got) < 5*len(cases) {
+		t.Fatalf("the probe answered %d lines for %d cases", len(got), 5*len(cases))
+	}
+
+	forms := []string{"NFC", "NFD", "NFKC", "NFKD"}
+	failures := 0
+	for k, c := range cases {
+		for col := 0; col < 5; col++ {
+			want := [4][]rune{c[1], c[2], c[3], c[4]} // NFC, NFD, NFKC, NFKD of c1, c2, c3
+			if col >= 3 {
+				want = [4][]rune{c[3], c[4], c[3], c[4]}
+			}
+
+			parts := strings.Split(got[5*k+col], ";")
+			for f := range forms {
+				if parts[f] != hexText(want[f]) {
+					failures++
+					if failures <= 10 {
+						t.Errorf("%s(%s), column %d: got %s, want %s", forms[f], hexText(c[col]), col+1, parts[f], hexText(want[f]))
+					}
+				}
+			}
+		}
+	}
+
+	forms4 := []string{"NFC", "NFD", "NFKC", "NFKD"}
+	for _, line := range got[5*len(cases):] {
+		failures++
+		if failures <= 20 {
+			code, form, _ := strings.Cut(line, " ")
+			f, _ := strconv.Atoi(form)
+			t.Errorf("U+%s, which Part 1 does not list, is not in %s", code, forms4[min(max(f, 0), 3)])
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
+}
+
+// TestQuickCheck checks that IsNormalString, which answers from the
+// quick-check values and goes on to normalize only for their maybe,
+// agrees with normalizing and comparing: for every code point alone and
+// for every string of NormalizationTest.txt, in all four forms.
+func TestQuickCheck(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(ucd, "NormalizationTest.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var input strings.Builder
+	cases := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Split(line, ";")
+		if len(f) < 6 {
+			continue
+		}
+
+		for i := 0; i < 5; i++ {
+			fmt.Fprintf(&input, "agree %s\n", hexText(codes(t, f[i])))
+			cases++
+		}
+	}
+
+	var all []rune
+	for r := rune(0); r <= 0x10FFFF; r++ {
+		if r < 0xD800 || r > 0xDFFF {
+			all = append(all, r)
+		}
+	}
+
+	for i := 0; i < len(all); i += 200 {
+		fmt.Fprintf(&input, "agreeEach %s\n", hexText(all[i:min(i+200, len(all))]))
+	}
+
+	got := normAnswers(t, input.String())
+	failures := 0
+	for i, line := range got {
+		if i < cases && strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		failures++
+		if failures <= 10 {
+			t.Errorf("the quick check disagrees with normalizing: line %d: %q", i+1, line)
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d disagreements", failures)
+	}
+}
+
+// TestNormalizationLinear normalizes a letter and 200,000 marks of two
+// classes, alternating, which a naive canonical order sorts in time in
+// the square of the run, under a bound the counting sort meets with
+// room to spare.
+func TestNormalizationLinear(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "norm", normProbe, false)
+	start := time.Now()
+	got := answers(t, bin, "marks 30D40\n") // 200,000
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("200,000 marks took %v; a linear algorithm takes milliseconds", took)
+	}
+
+	if len(got) != 1 {
+		t.Errorf("the probe answered %q, want one length", got)
+	}
+}
+
+// TestEqualIgnoreCase checks EqualIgnoreCase against CaseFolding.txt's
+// full folding, statuses C and F: every rune with an entry equal to its
+// folding, and every rune with an upper case in UnicodeData.txt equal to
+// it exactly when the two fold alike; and three cases besides: A and b
+// are not equal, ss and ß are by the full folding, and ß is not s.
+func TestEqualIgnoreCase(t *testing.T) {
+	read := func(file string) [][]string {
+		data, err := os.ReadFile(filepath.Join(ucd, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var lines [][]string
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			f := strings.Split(line, ";")
+			if len(f) < 3 {
+				continue
+			}
+
+			for i := range f {
+				f[i] = strings.TrimSpace(f[i])
+			}
+
+			lines = append(lines, f)
+		}
+
+		return lines
+	}
+
+	full := map[rune][]rune{}
+	for _, f := range read("CaseFolding.txt") {
+		if f[1] == "C" || f[1] == "F" {
+			full[codes(t, f[0])[0]] = codes(t, f[2])
+		}
+	}
+
+	foldOf := func(r rune) string { // the full folding, C and F: a rune with no entry folds to itself
+		if m, ok := full[r]; ok {
+			return hexText(m)
+		}
+
+		return hexText([]rune{r})
+	}
+
+	var folds [][2][]rune
+	var equal []bool
+	for r, m := range full {
+		folds = append(folds, [2][]rune{{r}, m})
+		equal = append(equal, true)
+	}
+
+	for _, f := range read("UnicodeData.txt") {
+		if len(f) > 12 && f[12] != "" && f[2] != "Cs" { // a rune and its upper case are equal when their foldings are, not always: dotless i folds to itself
+			r, upper := codes(t, f[0])[0], codes(t, f[12])[0]
+			if upper != r {
+				folds = append(folds, [2][]rune{{r}, {upper}})
+				equal = append(equal, foldOf(r) == foldOf(upper))
+			}
+		}
+	}
+
+	var input strings.Builder
+	for _, f := range folds {
+		fmt.Fprintf(&input, "fold %X %s %s\n", len(f[0]), hexText(f[0]), hexText(f[1]))
+	}
+
+	input.WriteString("fold 1 0041 0062\nfold 2 0073 0073 00DF\nfold 1 00DF 0073\n")
+	got := answers(t, buildProgram(t, t.TempDir(), "fold", foldProbe, false), input.String())
+	if len(got) != len(folds)+3 {
+		t.Fatalf("the probe answered %d lines, want %d", len(got), len(folds)+3)
+	}
+
+	failures := 0
+	for i, f := range folds {
+		if want := map[bool]string{false: "0", true: "1"}[equal[i]]; got[i] != want {
+			failures++
+			if failures <= 10 {
+				t.Errorf("EqualIgnoreCase(%s, %s): got %s, want %s", hexText(f[0]), hexText(f[1]), got[i], want)
+			}
+		}
+	}
+
+	if tail := got[len(folds):]; strings.Join(tail, " ") != "0 1 0" {
+		t.Errorf("EqualIgnoreCase of A and b, ss and ß, ß and s: got %v, want 0 1 0", tail)
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
+}
+
+// TestTitleCase checks ToTitle of every code point UnicodeData.txt lists,
+// but a surrogate, alone: a word of one rune, so its title case
+// mapping, the one of SpecialCasing.txt that holds in every language,
+// else the simple one, the title field, or the upper case one when that
+// is empty; and for a rune that starts no word, its lower case, which
+// is itself or its title case for every one of them the file lists.
+func TestTitleCase(t *testing.T) {
+	read := func(file string) [][]string {
+		data, err := os.ReadFile(filepath.Join(ucd, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var lines [][]string
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			f := strings.Split(line, ";")
+			if len(f) < 3 {
+				continue
+			}
+
+			for i := range f {
+				f[i] = strings.TrimSpace(f[i])
+			}
+
+			lines = append(lines, f)
+		}
+
+		return lines
+	}
+
+	special := map[rune][]rune{}
+	for _, f := range read("SpecialCasing.txt") {
+		if len(f) >= 5 && f[4] == "" {
+			special[codes(t, f[0])[0]] = codes(t, f[2])
+		}
+	}
+
+	var runes []rune
+	var wants []string
+	var input strings.Builder
+	for _, f := range read("UnicodeData.txt") {
+		if len(f) < 15 || f[2] == "Cs" || strings.HasSuffix(f[1], "First>") || strings.HasSuffix(f[1], "Last>") {
+			continue
+		}
+
+		r := codes(t, f[0])[0]
+		want := []rune{r}
+		if f[14] != "" {
+			want = codes(t, f[14])
+		} else if f[12] != "" {
+			want = codes(t, f[12]) // a title mapping left empty is the upper case one
+		}
+
+		if m, ok := special[r]; ok {
+			want = m
+		}
+
+		runes = append(runes, r)
+		wants = append(wants, hexText(want))
+		fmt.Fprintf(&input, "title %04X\n", r)
+	}
+
+	got := answers(t, buildProgram(t, t.TempDir(), "title", titleProbe, false), input.String())
+	if len(got) != len(runes) {
+		t.Fatalf("the probe answered %d lines for %d runes", len(got), len(runes))
+	}
+
+	failures := 0
+	for i, r := range runes {
+		if got[i] != wants[i] {
+			failures++
+			if failures <= 10 {
+				t.Errorf("ToTitle of %04X: got %s, want %s", r, got[i], wants[i])
+			}
+		}
+	}
+
+	if failures > 0 {
+		t.Fatalf("%d failures", failures)
+	}
+}
+
+// TestSegmentation checks the boundaries of grapheme clusters, words and
+// sentences against every line of GraphemeBreakTest.txt,
+// WordBreakTest.txt and SentenceBreakTest.txt: code points with ÷ where
+// a boundary is and × where none is.
+func TestSegmentation(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "segment", segmentProbe, false)
+	for _, tt := range []struct{ kind, file string }{
+		{"grapheme", "GraphemeBreakTest.txt"},
+		{"word", "WordBreakTest.txt"},
+		{"sentence", "SentenceBreakTest.txt"},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(ucd, tt.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var input strings.Builder
+			var wants, texts []string
+			for _, line := range strings.Split(string(data), "\n") {
+				line, _, _ = strings.Cut(line, "#")
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+
+				var rs []rune
+				offsets := []string{}
+				size := 0
+				for f := range strings.FieldsSeq(line) {
+					switch f {
+					case "÷":
+						offsets = append(offsets, strconv.Itoa(size))
+					case "×":
+					default:
+						r := codes(t, f)[0]
+						rs = append(rs, r)
+						size += len(string(r))
+					}
+				}
+
+				wants = append(wants, strings.Join(offsets, " "))
+				texts = append(texts, line)
+				fmt.Fprintf(&input, "%s %s\n", tt.kind, hexText(rs))
+			}
+
+			got := answers(t, bin, input.String())
+			if len(got) != len(wants) {
+				t.Fatalf("the probe answered %d lines for %d cases", len(got), len(wants))
+			}
+
+			failures := 0
+			for i := range wants {
+				if got[i] != wants[i] {
+					failures++
+					if failures <= 10 {
+						t.Errorf("%s: got boundaries %s, want %s", strings.TrimSpace(texts[i]), got[i], wants[i])
+					}
+				}
+			}
+
+			if failures > 0 {
+				t.Fatalf("%d of %d cases fail", failures, len(wants))
+			}
+		})
+	}
+}
+
+// TestSegmentationLinear runs sentence boundaries, whose naive form takes
+// time in the square of the input, over 200,000 spaces and over 200,000
+// closing marks, where the square would take minutes, under a bound a
+// linear algorithm meets with room to spare.
+func TestSegmentationLinear(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "segment", segmentProbe, false)
+	for _, mode := range []string{"spaces", "closes"} {
+		start := time.Now()
+		got := answers(t, bin, mode+"\n")
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: 200,000 runes took %v; a linear algorithm takes milliseconds", mode, took)
+		}
+
+		if len(got) != 1 {
+			t.Errorf("%s: the probe answered %q, want one count", mode, got)
+		}
+	}
+}
+
+// TestSegmentProperties holds unicode/segment's numbers for the break
+// properties to the runtime's: each constant, gcbX, wbX, sbX and incbX,
+// the value of SN_GCB_X, SN_WB_X, SN_SB_X and SN_INCB_X in internal.h,
+// whose enums number them in order, an underscore in a name dropped.
+func TestSegmentProperties(t *testing.T) {
+	header, err := os.ReadFile(filepath.Join("..", "runtime", "c", "internal.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src, err := os.ReadFile(filepath.Join("unicode", "segment", "segment.snello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]int{}
+	for _, block := range regexp.MustCompile(`enum \{([^}]*)\}`).FindAllStringSubmatch(string(header), -1) {
+		for i, name := range regexp.MustCompile(`SN_(GCB|WB|SB|INCB)_(\w+)`).FindAllStringSubmatch(block[1], -1) {
+			want[strings.ToLower(name[1])+strings.ReplaceAll(name[2], "_", "")] = i
+		}
+	}
+
+	consts := regexp.MustCompile(`(?m)^const ((?:gcb|wb|sb|incb)[A-Z]\w*) int = (\d+)$`).FindAllStringSubmatch(string(src), -1)
+	if len(consts) != len(want) {
+		t.Errorf("segment declares %d property constants, the runtime's header %d", len(consts), len(want))
+	}
+
+	for _, c := range consts {
+		n, _ := strconv.Atoi(c[2])
+		if v, ok := want[c[1]]; !ok || v != n {
+			t.Errorf("%s is %d in segment, %d (known %v) in the runtime's header", c[1], n, v, ok)
+		}
+	}
+}
+
+// TestParseFloat holds strconv's float readers to Go's strconv on the
+// texts of floatTexts, through floatProbe: the same texts are numbers,
+// the same are past the largest float, and every other reads as the
+// same bits, as a double and as a float.
+func TestParseFloat(t *testing.T) {
+	code := func(err error) int {
+		switch {
+		case err == nil:
+			return 0
+		case err.(*strconv.NumError).Err == strconv.ErrRange:
+			return 2
+		}
+
+		return 1
+	}
+
+	texts := floatTexts()
+	got := answers(t, buildProgram(t, t.TempDir(), "float", floatProbe, false), strings.Join(texts, "\n")+"\n")
+	if len(got) != len(texts) {
+		t.Fatalf("the probe answered %d of %d texts", len(got), len(texts))
+	}
+
+	bad := 0
+	for i, s := range texts {
+		d, errD := strconv.ParseFloat(s, 64)
+		f, errF := strconv.ParseFloat(s, 32)
+		bd, bf := math.Float64bits(d), math.Float32bits(float32(f))
+		switch { // a NaN is the one strconv makes, and a text that does not read gives no bits
+		case errD != nil:
+			bd = 0
+		case d != d:
+			bd = 0x7ff8000000000001
+		}
+
+		switch {
+		case errF != nil:
+			bf = 0
+		case f != f:
+			bf = 0x7fc00000
+		}
+
+		if want := fmt.Sprintf("%d %016x %d %08x", code(errD), bd, code(errF), bf); got[i] != want {
+			if bad++; bad <= 10 {
+				t.Errorf("%.120q: got %s, want %s", s, got[i], want)
+			}
+		}
+	}
+}
+
+// floatTexts writes texts for the float readers: the numbers of Go's
+// own tests, then for doubles and floats of every magnitude, the
+// subnormals among them, the text in the shortest form, with an
+// exponent and digits to spare, in hexadecimal and as a fraction; the
+// point halfway to the next one written out in full, which a reader
+// must round to the even side, with a digit added, taken away and
+// changed after it, which it must not, the digit added standing past
+// the eight hundredth too, further than the exact reading keeps
+// digits; and texts changed a byte at a time, most of them no number.
+func floatTexts() []string {
+	r := rand.New(rand.NewPCG(1, 2))
+	texts := []string{
+		"", "0", "-0", "+1", "1.5", "-2e3", "1e400", "-1e400", "1e-400", ".5", "5.", ".", "e1", "1e", "1e+", "1_000.5", "1__0", "_1", "1_", "0x1p-2", "0X1.8p1", "0x1", "0x_1p0", "0x1p", "0x.p1",
+		"inf", "+Infinity", "-INF", "infinit", "infinityx", "nan", "NaN", "+nan", "-nan", "nan(1)", " 1", "1 ", "1.5x", "0b1", "1e1_0", "1e_10", "1e99999999999999999999", "1e-99999999999999999999",
+		"0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001e100", "100000000000000000000000000000000000000000000000000000000000000000000000000000e-70",
+		"0x1.fffffffffffff7fffp1023", "0x1.fffffffffffff8p1023", "0x0.0000000000001p-1022", "0x1p-1075", "0x1.00000000000008p0", "0x1.000001p0", "0x1.0000010000000000000001p0", "0x8p-1078",
+		"4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1.7976931348623158e308", "1.7976931348623159e308", "3.4028235e38", "3.4028236e38", "1.401298464324817e-45", "7e-46",
+	}
+
+	for i := 0; i < 12000; i++ {
+		var v float64
+		switch r.IntN(4) {
+		case 0:
+			v = math.Float64frombits(r.Uint64())
+		case 1:
+			v = math.Float64frombits(r.Uint64() & (1<<52 - 1)) // a subnormal
+		case 2:
+			v = float64(math.Float32frombits(r.Uint32()))
+		default:
+			v = math.Ldexp(float64(r.Int64N(1<<53)), r.IntN(200)-100)
+		}
+
+		if v != v || math.IsInf(v, 0) {
+			continue
+		}
+
+		texts = append(texts,
+			strconv.FormatFloat(v, 'g', -1, 64), strconv.FormatFloat(v, 'e', r.IntN(40), 64), strconv.FormatFloat(v, 'x', -1, 64), strconv.FormatFloat(v, 'x', r.IntN(20), 64),
+			strconv.FormatFloat(float64(float32(v)), 'g', -1, 32))
+		if a := math.Abs(v); a > 1e-30 && a < 1e30 {
+			texts = append(texts, strconv.FormatFloat(v, 'f', r.IntN(40), 64))
+		}
+
+		for _, narrow := range []bool{false, true} {
+			above := math.Nextafter(v, math.Inf(1))
+			if narrow {
+				f := float32(v)
+				v, above = float64(f), float64(math.Nextafter32(f, float32(math.Inf(1))))
+			}
+
+			if math.IsInf(v, 0) || math.IsInf(above, 0) {
+				continue
+			}
+
+			half := new(big.Float).SetPrec(2200).SetFloat64(v)
+			half.Add(half, new(big.Float).SetPrec(2200).SetFloat64(above))
+			half.Quo(half, big.NewFloat(2))
+			digits, exp, _ := strings.Cut(half.Text('e', 800), "e")
+			digits = strings.TrimRight(digits, "0")
+			texts = append(texts, digits+"e"+exp, digits+"1e"+exp, digits+strings.Repeat("0", r.IntN(30))+"1e"+exp)
+			if i%16 == 0 {
+				texts = append(texts, digits+strings.Repeat("0", 830-len(digits))+"1e"+exp)
+			}
+			if len(digits) > 3 {
+				texts = append(texts, digits[:len(digits)-1]+"e"+exp, digits[:2+r.IntN(len(digits)-2)]+"e"+exp)
+			}
+		}
+	}
+
+	const alphabet = "0123456789.eEpPxX_+-infINFnaNtyY bo"
+	for i, n := 0, len(texts); i < n; i += 5 {
+		b := []byte(texts[i])
+		if len(b) == 0 || len(b) > 60 {
+			continue
+		}
+
+		for range 3 {
+			c := append([]byte(nil), b...)
+			switch r.IntN(3) {
+			case 0:
+				c[r.IntN(len(c))] = alphabet[r.IntN(len(alphabet))]
+			case 1:
+				j := r.IntN(len(c) + 1)
+				c = append(c[:j], append([]byte{alphabet[r.IntN(len(alphabet))]}, c[j:]...)...)
+			default:
+				j := r.IntN(len(c))
+				c = append(c[:j], c[j+1:]...)
+			}
+
+			texts = append(texts, string(c))
+		}
+	}
+
+	return texts
+}
+
+// TestFormatInt holds strconv's writing of integers to Go's strconv in
+// every base from 2 to 36, through intProbe: the largest u64, the
+// smallest int, every power of the base and one below it, and numbers of
+// every length, positive and negated, written alone and after a prefix.
+func TestFormatInt(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	var lines, want []string
+	for base := 2; base <= 36; base++ {
+		us := []uint64{0, 1, 9, 10, 99, 100, 1<<63 - 1, 1 << 63, 1<<64 - 1}
+		for p := uint64(1); p < 1<<63/uint64(base); p *= uint64(base) {
+			us = append(us, p, p-1, p*uint64(base)-1)
+		}
+
+		for range 40 {
+			us = append(us, r.Uint64()>>r.IntN(64))
+		}
+
+		for _, u := range us {
+			lines = append(lines, strconv.FormatUint(u, 16)+" "+strconv.Itoa(base))
+			neg := strconv.FormatInt(-int64(u), base)
+			want = append(want, strconv.FormatUint(u, base)+" "+neg+" p"+strconv.FormatUint(u, base)+neg)
+		}
+	}
+
+	got := answers(t, buildProgram(t, t.TempDir(), "ints", intProbe, false), strings.Join(lines, "\n")+"\n")
+	if len(got) != len(want) {
+		t.Fatalf("the probe answered %d of %d numbers", len(got), len(want))
+	}
+
+	bad := 0
+	for i := range want {
+		if got[i] != want[i] {
+			if bad++; bad <= 10 {
+				t.Errorf("%s: got %q, want %q", lines[i], got[i], want[i])
+			}
+		}
+	}
 }

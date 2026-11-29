@@ -23,6 +23,9 @@ package strings
 import (
 	"io"
 	"math"
+	"math/bits"
+	"unicode"
+	"unicode/segment"
 	"unicode/utf8"
 )
 
@@ -44,6 +47,47 @@ const text int = 2
 // byteValues is how many values a byte has, the size of the Replacer's
 // tables indexed by a byte.
 const byteValues int = 256
+
+// The words skipTo tests eight bytes of a string with at once, for up to
+// wordPatterns first bytes: a byte of each value in every byte of a
+// word, lowBytes the ones a subtraction borrows from and highBytes the
+// top bit of each byte, where a byte found is marked; wordBytes is a
+// word's bytes and bitsPerByte a byte's bits, what a byte's place in a
+// word is shifted by and a found bit's index is divided by for its
+// byte's.
+const lowBytes u64 = 0x0101010101010101
+const highBytes u64 = 0x8080808080808080
+const wordPatterns int = 4
+const wordBytes int = 8
+const bitsPerByte u64 = 8
+
+// foldMost is the most runes one rune's full case folding has, and
+// endOfFolding what a folding gives past the end of its string, no rune.
+const foldMost int = 3
+const endOfFolding rune = -1
+
+// The kinds of full case mapping the runtime's tables hold, numbered as
+// they are: lower case, title case and the folding.
+const lowerMapping int = 1
+const titleMapping int = 2
+const foldMapping int = 3
+
+// The capital sigma and the final form it lowers to at the end of a
+// word, and the general category of a private-use rune, which starts a
+// word's title case as a letter does.
+const capitalSigma rune = 0x03A3
+const finalSigma rune = 0x03C2
+const privateUse = "Co"
+
+// A folding reads a string through its full case folding: at is where
+// the next rune of the string starts, and the runes of the last one's
+// folding not yet taken are runes from head up to count.
+struct folding {
+	at    int
+	head  int
+	count int
+	runes [foldMost]rune
+}
 
 // A Builder accumulates text piece by piece and gives it back as one
 // string, cheaper than joining with + at every step, which copies the
@@ -136,7 +180,7 @@ func (b mut Builder) Write(p ref []byte) Result<int, io.Error> {
 // WriteString appends the bytes of s, which it only reads, to the
 // builder, in one copy that grows the buffer at most once.
 func (b mut Builder) WriteString(s ref string) {
-	appendString(mut b.buf, s)
+	b.buf.Extend(s.Bytes())
 }
 
 // WriteByte appends the one byte c to the builder, as it is: a byte of
@@ -187,8 +231,8 @@ func (b mut Builder) Reset() {
 //
 //	b.Grow(len(name) + 2) // then two writes that allocate nothing
 func (b mut Builder) Grow(n int) {
-	if n > 0 {
-		reserve(mut b.buf, n)
+	if n > 0 && n <= math.MaxInt-len(b.buf) {
+		b.buf.Grow(n)
 	}
 }
 
@@ -210,7 +254,7 @@ func (r mut Reader) Read(buf mut []byte) Result<int, io.Error> {
 		return Ok(0)
 	}
 
-	n := copyString(mut buf, r.s[r.at:])
+	n := buf.Copy(r.s[r.at:].Bytes())
 	r.at += n
 	return Ok(n)
 }
@@ -329,7 +373,7 @@ func (r ref Reader) ReadAt(buf mut []byte, off u64) Result<int, io.Error> {
 		return Ok(0)
 	}
 
-	return Ok(copyString(mut buf, r.s[int(off):]))
+	return Ok(buf.Copy(r.s[int(off):].Bytes()))
 }
 
 // Len returns the number of bytes of the string not read yet: none
@@ -420,13 +464,13 @@ func Join(parts ref []string, sep ref string) string {
 	buf := make([]byte, 0, size) // the whole result, allocated once and given to the string
 	for i, p := range parts {
 		if i > 0 {
-			appendString(mut buf, sep)
+			buf.Extend(sep.Bytes())
 		}
 
-		appendString(mut buf, p)
+		buf.Extend(p.Bytes())
 	}
 
-	return ownString(buf)
+	return string(take(mut buf))
 }
 
 // Fields splits s around runs of white space, the runes
@@ -564,13 +608,15 @@ func FieldsFunc(s ref string, f func(rune) bool) []ref string {
 	out := []ref string{}
 	start := -1
 	for i, r := range s {
-		if f(r) {
-			if start >= 0 {
-				out.Push(s[start:i])
-				start = -1
-			}
-		} else if start < 0 {
-			start = i
+		match {
+			f(r) => {
+				if start >= 0 {
+					out.Push(s[start:i])
+					start = -1
+				}
+			},
+			start < 0 => start = i,
+			_ => {},
 		}
 	}
 
@@ -802,7 +848,7 @@ func (r ref Replacer) lookup(s ref string, i int) (int, int) {
 func (r ref Replacer) replaceBytes(s ref string) string {
 	b := []byte(s)
 	mapBytes(mut b, ref r.bytes)
-	return ownString(b)
+	return string(take(mut b))
 }
 
 // replaceByteText writes s into a builder, skipping to each mapped
@@ -887,45 +933,255 @@ func (r ref Replacer) replaceEvery(s ref string) string {
 	return b.String()
 }
 
-// appendString appends the bytes of s to b in one copy, growing b
-// once. The runtime provides it.
-func appendString(b mut []byte, s ref string)
-
 // repeat writes s n times into one allocation, by doubling: s once,
 // then what is written so far again, until the length is reached. The
 // runtime provides it.
 func repeat(s ref string, n int) string
 
-// toTitle returns s in title case, by word boundaries and the full case
-// mappings. The runtime provides it.
-func toTitle(s ref string) string
+// toTitle returns s in title case as Unicode's toTitlecase defines it,
+// its start adjusted as startsWord says: in each word, by the word
+// boundaries of annex 29, the first rune that starts it to its full
+// title case mapping and every other rune to lower case. The runes are
+// read first, since the final sigma looks on both sides.
+func toTitle(s ref string) string {
+	rs := make([]rune, 0, s.Len())
+	titles := make([]bool, 0, s.Len())
+	at := 0
+	for {
+		end := segment.Next(segment.Word, s, at) ?? break
+		first := true
+		for _, r := range s[at:end] {
+			title := first && startsWord(r)
+			first = first && !title
+			rs.Push(r)
+			titles.Push(title)
+		}
 
-// equalIgnoreCase compares s and t by their full case folding. The
-// runtime provides it.
-func equalIgnoreCase(s ref string, t ref string) bool
+		at = end
+	}
+
+	out := make([]rune, 0, len(rs))
+	for k := 0; k < len(rs); k++ {
+		mapRune(mut out, ref rs, k, if titles[k] { titleMapping } else { lowerMapping })
+	}
+
+	return string(out)
+}
+
+// mapRune adds to out what rs[k] maps to by the full case mapping of
+// kind, lowerMapping or titleMapping: the mapping of SpecialCasing.txt
+// that holds in every language, else the simple one; lowered, a capital
+// sigma at the end of a word is the final form.
+func mapRune(out mut []rune, rs ref []rune, k int, kind int) {
+	r := rs[k]
+	if kind == lowerMapping && r == capitalSigma && finalSigmaAt(rs, k) {
+		out.Push(finalSigma)
+		return
+	}
+
+	entry := 0
+	n := caseCount(kind, r, mut entry)
+	if n == 0 {
+		out.Push(if kind == titleMapping { unicode.ToTitle(r) } else { unicode.ToLower(r) })
+		return
+	}
+
+	for i := 0; i < n; i++ {
+		out.Push(caseRune(kind, entry, i))
+	}
+}
+
+// finalSigmaAt reports whether the capital sigma at k of rs ends a word,
+// by the rule Final_Sigma: a cased rune before it, through
+// case-ignorable runes, and none after.
+func finalSigmaAt(rs ref []rune, k int) bool {
+	j := k - 1
+	for j >= 0 && isCaseIgnorable(rs[j]) {
+		j--
+	}
+
+	l := k + 1
+	for l < len(rs) && isCaseIgnorable(rs[l]) {
+		l++
+	}
+
+	return j >= 0 && isCased(rs[j]) && !(l < len(rs) && isCased(rs[l]))
+}
+
+// startsWord reports whether r is where a word's title case begins: a
+// cased rune, or a letter, number, symbol or private-use rune, so that
+// a quote before a word is passed over and a digit that starts one, as
+// in "3rd", is its start.
+func startsWord(r rune) bool {
+	return isCased(r) || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsSymbol(r) || unicode.Category(r) == privateUse
+}
+
+// equalIgnoreCase reports whether s and t are equal under full case
+// folding, statuses C and F of CaseFolding.txt: Unicode's default
+// caseless match. Each string is read a rune at a time, through the
+// runes of its folding, and the two are compared as they come.
+func equalIgnoreCase(s ref string, t ref string) bool {
+	var a folding
+	var b folding
+	for {
+		x := a.next(s)
+		y := b.next(t)
+		if x != y {
+			return false
+		}
+
+		if x == endOfFolding {
+			return true
+		}
+	}
+}
+
+// next returns the next rune of the full case folding of s, read from
+// where f stands, or endOfFolding at the end of s.
+func (f mut folding) next(s ref string) rune {
+	if f.head == f.count {
+		if f.at >= s.Len() {
+			return endOfFolding
+		}
+
+		if c := s[f.at]; c < byte(utf8.RuneSelf) { // no ASCII rune has a full folding, and its simple one is its lower case
+			f.at++
+			return rune(if c >= 'A' && c <= 'Z' { c + ('a' - 'A') } else { c })
+		}
+
+		r, width := utf8.DecodeRuneInString(s[f.at:])
+		f.at += width
+		entry := 0
+		f.count = caseCount(foldMapping, r, mut entry)
+		f.head = 0
+		if f.count == 0 {
+			f.runes[0] = unicode.CaseFold(r)
+			f.count = 1
+		} else {
+			for k := 0; k < f.count && k < foldMost; k++ {
+				f.runes[k] = caseRune(foldMapping, entry, k)
+			}
+		}
+	}
+
+	r := f.runes[f.head]
+	f.head++
+	return r
+}
+
+// caseCount is how many runes the full case mapping of kind gives r, 0
+// when it is the simple mapping alone, and writes in entry where they
+// are, for caseRune. The runtime provides it, one lookup in its tables.
+func caseCount(kind int, r rune, entry mut int) int
+
+// caseRune is the rune at i of the mapping of kind at entry, or -1 for
+// one outside it. The runtime provides it, one read of its tables.
+func caseRune(kind int, entry int, i int) rune
+
+// isCased reports whether r is cased, Unicode's Cased property. The
+// runtime provides it, one lookup in its tables.
+func isCased(r rune) bool
+
+// isCaseIgnorable reports whether r is case-ignorable, Unicode's
+// Case_Ignorable property. The runtime provides it, one lookup in its
+// tables.
+func isCaseIgnorable(r rune) bool
 
 // toValidUTF8 returns s with each run of bytes that are not UTF-8
-// replaced by rep. The runtime provides it.
-func toValidUTF8(s ref string, rep ref string) string
+// replaced by rep, once a run: each run of valid bytes is copied whole,
+// into one buffer of the length of s, which grows only when rep is
+// longer than a run it stands for.
+func toValidUTF8(s ref string, rep ref string) string {
+	out := make([]byte, 0, s.Len())
+	start := 0 // where the valid bytes not yet copied begin
+	bad := false
+	i := 0
+	for i < s.Len() {
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && width == 1 {
+			out.Extend(s[start:i].Bytes())
+			if !bad {
+				out.Extend(rep.Bytes())
+			}
 
-// reserve makes room in b for n more bytes, growing it once as a Push
-// grows. The runtime provides it.
-func reserve(b mut []byte, n int)
+			bad = true
+			start = i + 1
+		} else {
+			bad = false
+		}
 
-// copyString copies the bytes of src that fit to the start of dst and
-// returns how many. The runtime provides it, by memcpy.
-func copyString(dst mut []byte, src ref string) int
+		i += width
+	}
 
-// ownString makes b, which it takes, the string's bytes, with no copy.
-// The runtime provides it.
-func ownString(b []byte) string
+	out.Extend(s[start:].Bytes())
+	return string(take(mut out))
+}
 
-// mapBytes replaces each byte of b by the byte of table, of 256, at its
-// value. The runtime provides it.
-func mapBytes(b mut []byte, table ref []byte)
+// mapBytes replaces each byte of b by the byte of table at its value,
+// a table of byteValues: the Replacer's pass when every pair is a byte
+// for a byte. A shorter table changes nothing.
+func mapBytes(b mut []byte, table ref []byte) {
+	if len(table) < byteValues {
+		return
+	}
 
-// skipTo returns the offset of the first byte of s at or after from
-// that is one of firsts, or len(s); starts is the table of 256 with a
-// value other than zero at each of them. The runtime provides it, a
-// word at a time for up to four bytes.
-func skipTo(s ref string, from int, firsts ref []byte, starts ref []byte) int
+	for i := 0; i < len(b); i++ {
+		b[i] = table[b[i]]
+	}
+}
+
+// skipTo returns the offset of the first byte of s at or after from,
+// which reads from 0 when negative, that is one of firsts, or len(s):
+// the Replacer's run between two places where an old string may start.
+// Up to wordPatterns of them are found eight bytes at a time, each byte
+// of a word compared with every one at once, the bytes equal to one
+// being those the exclusive or with a word of it makes zero, which the
+// borrow of their subtraction marks in their top bit; a mark above a
+// true one may be false, so the lowest is the byte found. More, and the
+// bytes after the last whole word, are looked up one at a time in
+// starts, a table of byteValues with a value other than zero at each.
+func skipTo(s ref string, from int, firsts ref []byte, starts ref []byte) int {
+	i := max(from, 0)
+	if len(firsts) == 0 || len(starts) < byteValues || i > s.Len() {
+		return s.Len()
+	}
+
+	if len(firsts) <= wordPatterns {
+		p0 := lowBytes * u64(firsts[0]) // the first byte for each pattern firsts has none of
+		p1 := p0
+		p2 := p0
+		p3 := p0
+		for k, f := range firsts {
+			match k {
+				1 => p1 = lowBytes * u64(f),
+				2 => p2 = lowBytes * u64(f),
+				3 => p3 = lowBytes * u64(f),
+				_ => {},
+			}
+		}
+
+		rest := s[i:].Bytes() // each word read from the start of what is left, its length tested first, so no read needs a check of its own
+		for len(rest) >= wordBytes {
+			w := u64(rest[0]) | u64(rest[1])<<bitsPerByte | u64(rest[2])<<(2*bitsPerByte) | u64(rest[3])<<(3*bitsPerByte) | u64(rest[4])<<(4*bitsPerByte) | u64(rest[5])<<(5*bitsPerByte) | u64(rest[6])<<(6*bitsPerByte) | u64(rest[7])<<(7*bitsPerByte)
+			marks := zeroBytes(w^p0) | zeroBytes(w^p1) | zeroBytes(w^p2) | zeroBytes(w^p3)
+			if marks != 0 {
+				return i + bits.TrailingZeros64(marks)/int(bitsPerByte)
+			}
+
+			i += wordBytes
+			rest = rest[wordBytes:]
+		}
+	}
+
+	for i < s.Len() && starts[s[i]] == 0 {
+		i++
+	}
+
+	return i
+}
+
+// zeroBytes marks the top bit of each byte of z that is zero, and may
+// mark one above a byte marked: only the lowest mark is sure.
+func zeroBytes(z u64) u64 {
+	return (z - lowBytes) & ^z & highBytes
+}

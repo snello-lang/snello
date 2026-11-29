@@ -1,0 +1,739 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+import ("math"; "math/bits")
+
+// The layouts of the two float types: the bits of the mantissa and of
+// the exponent, and the exponent's bias.
+const f64MantBits int = 52
+const f64ExpBits int = 11
+const f64Bias int = -1023
+const f32MantBits int = 23
+const f32ExpBits int = 8
+const f32Bias int = -127
+
+// The most digits of a number its integer holds: nineteen decimal ones,
+// 10^19 fitting in 64 bits, or sixteen hexadecimal ones; and the largest
+// exponent read, past which every exponent of a float is as good.
+const mostDecimalDigits int = 19
+const mostHexDigits int = 16
+const hexDigitBits int = 4
+const exponentMost int = 10000
+
+// The bytes of a float's text besides its digits, its sign and its
+// base's prefix: the point, and the exponent of a decimal number and of
+// a hexadecimal one.
+const decimalPoint byte = '.'
+const decimalExponent byte = 'e'
+const binaryExponent byte = 'p'
+
+// The exact fast path: the powers of ten a double holds exactly, up to
+// 10^22, the zeros a double's integer may take in besides, and the
+// largest integer it then holds exactly, 10^15; and the same for a
+// float, 10^10, and 10^7.
+const exactPower64 int = 22
+const exactShift64 int = 15
+const exactLimit64 f64 = 1e15
+const exactPower32 int = 10
+const exactShift32 int = 7
+const exactLimit32 f32 = 1e7
+
+// The exponents of ten past which a number is zero or infinite at once,
+// for a double and for a float, read from its digits, and for the exact
+// reading from all of them.
+const tooSmall64 int = -345
+const tooLarge64 int = 310
+const tooSmall32 int = -70
+const tooLarge32 int = 40
+const exactTooSmall int = -330
+const exactTooLarge int = 310
+
+// The table of the powers of ten floats are printed with: where 10^0 is
+// in it, and the powers from 10^0 to 10^55 it holds exactly, every other
+// one being one more than its entry. floor(x * log2(10)) is
+// (x * log2Of10) >> log2Of10Shift.
+const pow10Zero int = 348
+const pow10Exact int = 55
+const log2Of10 int = 108853
+const log2Of10Shift int = 15
+
+// scaleShift is what the scaling's shift adds to the two exponents: one
+// for the table's power of ten, whose top bit is the 128th of its 128,
+// and two for the bits an unrounded number keeps below the value.
+const scaleShift int = 3
+
+// The bits of a double's and a float's encoding: the exponent's field
+// all ones, an infinity's or a NaN's, and the quiet NaN a text reads as,
+// and the bias of the exponent of the integer a mantissa is scaled to.
+const f64ExpField u64 = 0x7FF
+const f32ExpField u32 = 0xFF
+const quietNaN u64 = 0x7FF8000000000001
+const signBit64 u64 = 63
+const signBit32 u32 = 31
+const scaledBias64 int = 1075
+const scaledBias32 int = 150
+const subnormalLeast64 int = 1074
+const subnormalLeast32 int = 149
+const wordBits int = 64
+
+// The exact reading's steps: the power of two at least each power of
+// ten up to 10^8 is, and the step past them.
+const exactStepMost int = 27
+
+// exactSteps is the power of two at least each power of ten from 10^0
+// to 10^8 is.
+var exactSteps = []int{1, 3, 6, 9, 13, 16, 19, 23, 26}
+
+// A floatLayout is a float type's: the bits of its mantissa and of its
+// exponent, and the exponent's bias.
+struct floatLayout {
+	mantBits int
+	expBits  int
+	bias     int
+}
+
+// A reading is a number as read: its digits as an integer, of at most
+// nineteen decimal or sixteen hexadecimal ones, mant, and the power of
+// ten, or of two for a hexadecimal number, exp, that scales it; trunc
+// says digits that were not zero did not fit.
+struct reading {
+	mant  u64
+	exp   int
+	neg   bool
+	trunc bool
+	hex   bool
+}
+
+// A scaler is the constants of scaling by 2^e * 10^p: the power of ten's
+// 128 bits rounded up, as hi * 2^64 - lo, and the shift that takes the
+// product to its place.
+struct scaler {
+	hi u64
+	lo u64
+	s  int
+}
+
+// parseFloat reads s into out and returns parsed, or badSyntax when s
+// is not a number and badRange when it is past the largest double; one
+// too small to hold rounds to zero, as a literal does. It reads a float
+// literal's grammar with a sign and the words for infinity and NaN, by
+// these steps: the digits into an integer of at most nineteen and a
+// power of ten; a number both of whose parts a double holds exactly, by
+// one multiplication or division; any other by unrounded scaling, one
+// 128-bit multiplication by the power of ten from the table, whose
+// result keeps whether anything was cut off, so that it rounds as the
+// exact value does; and a number of more digits than the integer
+// holds, when the digits left out could change the rounding, by the
+// exact decimal. Nothing is allocated.
+func parseFloat(s ref string, out mut f64) int {
+	if special(s, out) {
+		return parsed
+	}
+
+	var x reading
+	if !readFloat(s, mut x) {
+		return badSyntax
+	}
+
+	over := false
+	f := 0.0
+	match {
+		x.hex => f = math.Float64frombits(hexBits(floatLayout{f64MantBits, f64ExpBits, f64Bias}, x.mant, x.exp, x.neg, x.trunc, mut over)),
+		x.mant == 0 || x.exp < tooSmall64 => f = math.Float64frombits(signOf64(x.neg)),
+		x.exp > tooLarge64 => over = true,
+		x.trunc || !exact64(x.mant, x.exp, x.neg, mut f) => {
+			sign := signOf64(x.neg)
+			f = scaled64(x.mant, x.exp, sign, mut over)
+			if x.trunc { // the digits left out matter only when one more in the last place reads as another double
+				above := false
+				if f != scaled64(x.mant+1, x.exp, sign, mut above) {
+					over = false
+					f = math.Float64frombits(exactBits(s, floatLayout{f64MantBits, f64ExpBits, f64Bias}, mut over))
+				}
+			}
+		},
+		_ => {}, // exact64 wrote the number
+	}
+
+	if over {
+		return badRange
+	}
+
+	*out = f
+	return parsed
+}
+
+// parseFloat32 reads s into out as parseFloat does, the f32 nearest the
+// number: the text rounded once, where reading a double and converting
+// it rounds twice.
+func parseFloat32(s ref string, out mut f32) int {
+	wide := 0.0
+	if special(s, mut wide) {
+		*out = f32(wide)
+		return parsed
+	}
+
+	var x reading
+	if !readFloat(s, mut x) {
+		return badSyntax
+	}
+
+	over := false
+	f := f32(0)
+	match {
+		x.hex => f = math.Float32frombits(u32(hexBits(floatLayout{f32MantBits, f32ExpBits, f32Bias}, x.mant, x.exp, x.neg, x.trunc, mut over))),
+		x.mant == 0 || x.exp < tooSmall32 => f = math.Float32frombits(signOf32(x.neg)),
+		x.exp > tooLarge32 => over = true,
+		x.trunc || !exact32(x.mant, x.exp, x.neg, mut f) => {
+			sign := signOf32(x.neg)
+			f = scaled32(x.mant, x.exp, sign, mut over)
+			if x.trunc { // the digits left out matter only when one more in the last place reads as another float
+				above := false
+				if f != scaled32(x.mant+1, x.exp, sign, mut above) {
+					over = false
+					f = math.Float32frombits(u32(exactBits(s, floatLayout{f32MantBits, f32ExpBits, f32Bias}, mut over)))
+				}
+			}
+		},
+		_ => {}, // exact32 wrote the number
+	}
+
+	if over {
+		return badRange
+	}
+
+	*out = f
+	return parsed
+}
+
+// special reads an infinity or a NaN: inf or infinity in any case, with
+// a sign or none, and nan in any case without one. It reports whether s
+// is one, and writes it.
+func special(s ref string, out mut f64) bool {
+	i := if s.Len() > 0 && (s[0] == plusSign || s[0] == minusSign) { 1 } else { 0 }
+	if foldedIs(s[i:], "inf") || foldedIs(s[i:], "infinity") {
+		*out = math.Float64frombits(signOf64(i == 1 && s[0] == minusSign) | f64ExpField<<u64(f64MantBits))
+		return true
+	}
+
+	if foldedIs(s, "nan") {
+		*out = math.Float64frombits(quietNaN)
+		return true
+	}
+
+	return false
+}
+
+// foldedIs reports whether s is word, in any case; word is lower case.
+func foldedIs(s ref string, word ref string) bool {
+	if s.Len() != word.Len() {
+		return false
+	}
+
+	for i := 0; i < s.Len(); i++ {
+		if s[i]|lowerCaseBit != word[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// readFloat reads s, the whole of it, into x: a sign or none, decimal
+// digits with a point or not and an exponent or not, or 0x and
+// hexadecimal digits with the p exponent a literal asks of them. It
+// reports whether s is that.
+func readFloat(s ref string, x mut reading) bool {
+	if s.Len() == 0 {
+		return false
+	}
+
+	i := 0
+	match {
+		s[0] == plusSign => i++,
+		s[0] == minusSign => {
+			i++
+			x.neg = true
+		},
+		_ => {},
+	}
+
+	base := u64(10)
+	most := mostDecimalDigits
+	expChar := decimalExponent
+	if i+2 < s.Len() && s[i] == '0' && s[i+1]|lowerCaseBit == hexPrefix {
+		base = 16
+		most = mostHexDigits
+		i += 2
+		expChar = binaryExponent
+		x.hex = true
+	}
+
+	underscores := false
+	sawDot := false
+	sawDigits := false
+	nd := 0   // the digits read past the leading zeros
+	dp := 0   // where the point stands among them
+	kept := 0 // the digits in mant
+	for i < s.Len() {
+		c := s[i]
+		match {
+			c == digitSeparator => underscores = true,
+			c == decimalPoint => {
+				if sawDot {
+					break
+				}
+
+				sawDot = true
+				dp = nd
+			},
+			c >= '0' && c <= '9' => {
+				sawDigits = true
+				if c == '0' && nd == 0 { // a leading zero
+					dp--
+					i++
+					continue
+				}
+
+				nd++
+				match {
+					kept < most => {
+						x.mant = x.mant*base + u64(c-'0')
+						kept++
+					},
+					c != '0' => x.trunc = true,
+					_ => {},
+				}
+			},
+			base == 16 && c|lowerCaseBit >= 'a' && c|lowerCaseBit <= 'f' => {
+				sawDigits = true
+				nd++
+				if kept < most {
+					x.mant = x.mant*base + u64(hexValue(c))
+					kept++
+				} else {
+					x.trunc = true
+				}
+			},
+			_ => break,
+		}
+
+		i++
+	}
+
+	if !sawDigits {
+		return false
+	}
+
+	if !sawDot {
+		dp = nd
+	}
+
+	if base == 16 {
+		dp *= hexDigitBits
+		kept *= hexDigitBits
+	}
+
+	match {
+		i < s.Len() && s[i]|lowerCaseBit == expChar => {
+			i++
+			if i >= s.Len() {
+				return false
+			}
+
+			esign := 1
+			match {
+				s[i] == plusSign => i++,
+				s[i] == minusSign => {
+					i++
+					esign = -1
+				},
+				_ => {},
+			}
+
+			if i >= s.Len() || s[i] < '0' || s[i] > '9' {
+				return false
+			}
+
+			e := 0 // an exponent past any float's is as good as any other past it
+			for i < s.Len() && ((s[i] >= '0' && s[i] <= '9') || s[i] == digitSeparator) {
+				match {
+					s[i] == digitSeparator => underscores = true,
+					e < exponentMost => e = e*10 + int(s[i]-'0'),
+					_ => {},
+				}
+
+				i++
+			}
+
+			dp += e * esign
+		},
+		base == 16 => return false, // a hexadecimal float has its exponent
+		_ => {},
+	}
+
+	if x.mant != 0 {
+		x.exp = dp - kept
+	}
+
+	return i == s.Len() && (!underscores || hasWellPlacedUnderscores(s))
+}
+
+// exact64 gives mant * 10^exp in out when a double computes it exactly,
+// or correctly rounded by one operation: the integer itself, the
+// integer times a power of ten a double holds, or divided by one.
+func exact64(mant u64, exp int, neg bool, out mut f64) bool {
+	if mant>>u64(f64MantBits) != 0 {
+		return false
+	}
+
+	f := f64(mant)
+	if neg {
+		f = -f
+	}
+
+	if exp == 0 {
+		*out = f
+		return true
+	}
+
+	// The powers of ten a double holds exactly: a local array of
+	// constants is emitted as one constant of the module, where a
+	// package variable would be set up on first use and checked at each
+	// read.
+	exactPowers64 := [exactPower64 + 1]f64{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22}
+	if exp > 0 && exp <= exactShift64+exactPower64 {
+		if exp > exactPower64 { // zeros moved into the integer
+			f *= exactPowers64[exp-exactPower64]
+			exp = exactPower64
+		}
+
+		if f > exactLimit64 || f < -exactLimit64 {
+			return false
+		}
+
+		*out = f * exactPowers64[exp]
+		return true
+	}
+
+	if exp < 0 && exp >= -exactPower64 {
+		*out = f / exactPowers64[-exp]
+		return true
+	}
+
+	return false
+}
+
+// exact32 is exact64 for a float.
+func exact32(mant u64, exp int, neg bool, out mut f32) bool {
+	if mant>>u64(f32MantBits) != 0 {
+		return false
+	}
+
+	f := f32(mant)
+	if neg {
+		f = -f
+	}
+
+	if exp == 0 {
+		*out = f
+		return true
+	}
+
+	// The powers of ten a float holds exactly, a constant of the module
+	// as exactPowers64 is.
+	exactPowers32 := [exactPower32 + 1]f32{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10}
+	if exp > 0 && exp <= exactShift32+exactPower32 {
+		if exp > exactPower32 {
+			f *= exactPowers32[exp-exactPower32]
+			exp = exactPower32
+		}
+
+		if f > exactLimit32 || f < -exactLimit32 {
+			return false
+		}
+
+		*out = f * exactPowers32[exp]
+		return true
+	}
+
+	if exp < 0 && exp >= -exactPower32 {
+		*out = f / exactPowers32[-exp]
+		return true
+	}
+
+	return false
+}
+
+// scaled64 rounds d * 10^p, d not zero, to the nearest double, with sign
+// as its sign bit; over is set when that is an infinity.
+func scaled64(d u64, p int, sign u64, over mut bool) f64 {
+	b := bits.Len64(d)
+	lp := log2Pow10(p)
+	e := f64MantBits + 1 - b - lp
+	if e > subnormalLeast64 { // a subnormal has fewer bits
+		e = subnormalLeast64
+	}
+
+	var c scaler
+	prescale(mut c, e-(wordBits-b), p, lp)
+	if c.s >= wordBits {
+		return math.Float64frombits(sign)
+	}
+
+	u := uscale(d<<u64(wordBits-b), ref c)
+	shift := if u >= unmin(u64(1)<<u64(f64MantBits+1)) { 1 } else { 0 } // one bit too many
+	u = u>>u64(shift) | (u & 1)
+	e -= shift
+	m := sign | rounded(u)
+	e = -e
+	if m&(u64(1)<<u64(f64MantBits)) == 0 {
+		return math.Float64frombits(m) // a subnormal, or zero
+	}
+
+	if e >= int(f64ExpField)-scaledBias64 {
+		*over = true
+		return math.Float64frombits(sign | f64ExpField<<u64(f64MantBits))
+	}
+
+	return math.Float64frombits((m & ^(u64(1) << u64(f64MantBits))) | u64(scaledBias64+e)<<u64(f64MantBits))
+}
+
+// scaled32 is scaled64 for a float.
+func scaled32(d u64, p int, sign u32, over mut bool) f32 {
+	b := bits.Len64(d)
+	lp := log2Pow10(p)
+	e := f32MantBits + 1 - b - lp
+	if e > subnormalLeast32 {
+		e = subnormalLeast32
+	}
+
+	var c scaler
+	prescale(mut c, e-(wordBits-b), p, lp)
+	if c.s >= wordBits {
+		return math.Float32frombits(sign)
+	}
+
+	u := uscale(d<<u64(wordBits-b), ref c)
+	shift := if u >= unmin(u64(1)<<u64(f32MantBits+1)) { 1 } else { 0 }
+	u = u>>u64(shift) | (u & 1)
+	e -= shift
+	m := sign | u32(rounded(u))
+	e = -e
+	if m&(u32(1)<<u32(f32MantBits)) == 0 {
+		return math.Float32frombits(m)
+	}
+
+	if e >= int(f32ExpField)-scaledBias32 {
+		*over = true
+		return math.Float32frombits(sign | f32ExpField<<u32(f32MantBits))
+	}
+
+	return math.Float32frombits((m & ^(u32(1) << u32(f32MantBits))) | u32(scaledBias32+e)<<u32(f32MantBits))
+}
+
+// prescale fills c for e and p, lp being log2Pow10(p). The table holds
+// each power's 128 bits rounded down, the low word first; a power from
+// 10^0 to 10^55 is exact in them, and any other is one more.
+func prescale(c mut scaler, e int, p int, lp int) {
+	hi := u64(0)
+	lo := pow10Words(p+pow10Zero, mut hi)
+	if p < 0 || p > pow10Exact {
+		lo++
+		if lo == 0 {
+			hi++
+		}
+	}
+
+	if lo != 0 {
+		hi++
+		lo = 0 - lo
+	}
+
+	c.hi = hi
+	c.lo = lo
+	c.s = -(e + lp + scaleShift)
+}
+
+// uscale gives x * 2^e * 10^p, unrounded, for the scaler c of e and p;
+// x has its top bit set, and c.s is below 64. An unrounded number is a
+// value times four with its last bit set when anything below it was cut
+// off: enough to round the value any way, as if from the exact one.
+func uscale(x u64, c ref scaler) u64 {
+	hi, mid := bits.Mul64(x, c.hi)
+	s := u64(c.s & (wordBits - 1))
+	if hi>>s<<s != hi {
+		return hi>>s | 1
+	}
+
+	mid2, _ := bits.Mul64(x, c.lo)
+	if mid < mid2 {
+		hi--
+	}
+
+	return hi>>s | (if mid-mid2 > 1 { u64(1) } else { 0 })
+}
+
+// rounded rounds the unrounded u to nearest, a tie to even.
+func rounded(u u64) u64 {
+	return (u + 1 + ((u >> 2) & 1)) >> 2
+}
+
+// unmin is the least unrounded number that rounds to x.
+func unmin(x u64) u64 {
+	return (x << 2) - 2
+}
+
+// log2Pow10 is floor(x * log2(10)).
+func log2Pow10(x int) int {
+	return (x * log2Of10) >> log2Of10Shift
+}
+
+// hexBits rounds the hexadecimal float mant * 2^exp to the bits of the
+// type t lays out, a tie to even; trunc says bits that were not zero are
+// missing from mant, and over is set when the result is an infinity.
+func hexBits(t floatLayout, mant u64, exp int, neg bool, trunc bool, over mut bool) u64 {
+	mantBits := u64(t.mantBits)
+	maxExp := (1 << t.expBits) + t.bias - 2
+	minExp := t.bias + 1
+	exp += t.mantBits // mant is now a fraction of 2^mantBits
+
+	// A leading one, the mantissa's bits after it, and two more to round
+	// by, the last standing for every bit below it.
+	for mant != 0 && mant>>(mantBits+2) == 0 {
+		mant <<= 1
+		exp--
+	}
+
+	if trunc {
+		mant |= 1
+	}
+
+	for mant>>(1+mantBits+2) != 0 {
+		mant = mant>>1 | (mant & 1)
+		exp++
+	}
+
+	for mant > 1 && exp < minExp-2 { // too small: a subnormal, if anything
+		mant = mant>>1 | (mant & 1)
+		exp++
+	}
+
+	round := mant & 3
+	mant >>= 2
+	round |= mant & 1 // a tie goes up when the mantissa is odd
+	exp += 2
+	if round == 3 {
+		mant++
+		if mant == u64(1)<<(1+mantBits) {
+			mant >>= 1
+			exp++
+		}
+	}
+
+	if mant>>mantBits == 0 { // a subnormal, or zero
+		exp = t.bias
+	}
+
+	if exp > maxExp {
+		mant = u64(1) << mantBits
+		exp = maxExp + 1
+		*over = true
+	}
+
+	encoded := mant & ((u64(1) << mantBits) - 1)
+	encoded |= u64((exp-t.bias)&((1 << t.expBits)-1)) << mantBits
+	if neg {
+		encoded |= u64(1) << mantBits << u64(t.expBits)
+	}
+
+	return encoded
+}
+
+// exactBits reads s, a decimal number readFloat accepted, to the bits of
+// the type t lays out, rounded from every digit of it; over is set when
+// the result is an infinity. The number as decimal digits is multiplied
+// or divided by powers of two until it lies in [0.5, 1), which gives the
+// exponent, then scaled to the mantissa's bits and rounded.
+func exactBits(s ref string, t floatLayout, over mut bool) u64 {
+	var d decimal
+	d.read(s)
+	mant := u64(0)
+	exp := t.bias
+	past := false
+	match {
+		d.nd == 0 || d.dp < exactTooSmall => {
+			// zero
+		},
+		d.dp > exactTooLarge => past = true,
+		_ => {
+			exp = 0
+			for d.dp > 0 { // down to below one
+				n := if d.dp >= len(exactSteps) { exactStepMost } else { exactSteps[d.dp] }
+				d.shift(-n)
+				exp += n
+			}
+
+			for d.dp < 0 || (d.dp == 0 && d.d[0] < '5') { // up to a half
+				n := if -d.dp >= len(exactSteps) { exactStepMost } else { exactSteps[-d.dp] }
+				d.shift(n)
+				exp -= n
+			}
+
+			exp-- // the digits lie in [0.5, 1), a float's mantissa in [1, 2)
+			if exp < t.bias+1 { // below the least exponent: a subnormal
+				n := t.bias + 1 - exp
+				d.shift(-n)
+				exp += n
+			}
+
+			if exp-t.bias >= (1 << t.expBits)-1 {
+				past = true
+			} else {
+				d.shift(1 + t.mantBits)
+				mant = d.roundedInteger()
+				if mant == u64(2)<<u64(t.mantBits) { // rounding added a bit
+					mant >>= 1
+					exp++
+					past = exp-t.bias >= (1 << t.expBits)-1
+				}
+
+				if !past && mant&(u64(1)<<u64(t.mantBits)) == 0 {
+					exp = t.bias // a subnormal
+				}
+			}
+		},
+	}
+
+	if past {
+		mant = 0
+		exp = (1 << t.expBits) - 1 + t.bias
+		*over = true
+	}
+
+	encoded := mant & ((u64(1) << u64(t.mantBits)) - 1)
+	encoded |= u64((exp-t.bias)&((1 << t.expBits)-1)) << u64(t.mantBits)
+	if d.neg {
+		encoded |= u64(1) << u64(t.mantBits) << u64(t.expBits)
+	}
+
+	return encoded
+}
+
+// signOf64 and signOf32 are the sign bit of a double and of a float, set
+// when neg says so.
+func signOf64(neg bool) u64 {
+	return if neg { u64(1) << signBit64 } else { 0 }
+}
+
+func signOf32(neg bool) u32 {
+	return if neg { u32(1) << signBit32 } else { 0 }
+}
+
+// pow10Words is 10^(i-pow10Zero)'s mantissa in 128 bits, the entry i of
+// the table floats are printed with: the low word, with the high one
+// written in high. The runtime provides it, one read of its table.
+func pow10Words(i int, high mut u64) u64

@@ -26,10 +26,10 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
@@ -437,9 +437,16 @@ func (p *Plan) label() string {
 	return strings.TrimSuffix(p.Path, importer.TestSuffix)
 }
 
-// Emit loads the plan's program and emits it through the backend, for
-// a debugger when debug says so.
-func (p *Plan) Emit(backend string, debug bool) ([]byte, []lower.Binding, error) {
+// Emit loads the plan's program and emits its module, for a debugger
+// when debug says so.
+func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
+	out, _, bindings, err := p.emit(debug, false)
+	return out, bindings, err
+}
+
+// emit is Emit, with the program written as the program's module and the
+// library's when split, as a build compiles it.
+func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) {
 	dir := p.Dir
 	if dir == "" {
 		dir = "."
@@ -454,7 +461,7 @@ func (p *Plan) Emit(backend string, debug bool) ([]byte, []lower.Binding, error)
 		for _, name := range load.Names[:len(load.Names)-1] {
 			src, err := os.ReadFile(name)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 
 			load.Srcs = append(load.Srcs, src)
@@ -468,7 +475,7 @@ func (p *Plan) Emit(backend string, debug bool) ([]byte, []lower.Binding, error)
 
 	imp, prog, err := importer.LoadProgramFrom(load, info)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	pkg := prog.Pkg
@@ -482,13 +489,13 @@ func (p *Plan) Emit(backend string, debug bool) ([]byte, []lower.Binding, error)
 		}
 
 		if pkg == nil {
-			return nil, nil, errors.New("package " + p.Path + " was not loaded")
+			return nil, nil, nil, errors.New("package " + p.Path + " was not loaded")
 		}
 	}
 
 	for _, name := range p.Names { // every test the plan found is in the package: a method or a value under the name would have failed the generated main's build
 		if _, ok := pkg.Scope().Lookup(name).(*types.Func); !ok {
-			return nil, nil, errors.New(name + " is not a function of the package")
+			return nil, nil, nil, errors.New(name + " is not a function of the package")
 		}
 	}
 
@@ -498,40 +505,30 @@ func (p *Plan) Emit(backend string, debug bool) ([]byte, []lower.Binding, error)
 	}
 
 	bindings := lower.Bindings(info, libs)
-	var out []byte
-	if backend == lower.LLVMBackend {
-		out, err = llvm.EmitFiles(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
-	} else {
-		out, err = c.EmitFiles(prog.Files, prog.Syntax, info, libs...) // the C backend's checks are a flag of the C compiler, which Build gives
+	if split {
+		out, library, err := llvm.EmitSplit(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
+		return out, library, bindings, err
 	}
 
-	return out, bindings, err
+	out, err := llvm.EmitFiles(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
+	return out, nil, bindings, err
 }
 
-// Build emits and compiles the plan's program into outDir through the
-// backend, a release build or one for a debugger, and returns the
-// binary.
-func (p *Plan) Build(backend, outDir string, debug bool) (string, error) {
-	src, bindings, err := p.Emit(backend, debug)
+// Build emits and compiles the plan's program into outDir, a release
+// build or one for a debugger, and returns the binary.
+func (p *Plan) Build(outDir string, debug bool) (string, error) {
+	src, library, bindings, err := p.emit(debug, true)
 	if err != nil {
 		return "", err
 	}
 
-	name := "snello-test"
-	var bin string
-	var log []byte
-	if backend == lower.LLVMBackend {
-		bin, log, err = llvm.Build(outDir, name, src, platform.Host(), debug, bindings...)
-	} else {
-		bin, log, err = c.Build(outDir, name, src, platform.Host(), debug, bindings...)
-	}
-
+	bin, log, err := llvm.BuildSplit(outDir, "snello-test", src, library, platform.Host(), debug, bindings...)
 	if missing := (*toolchain.MissingError)(nil); errors.As(err, &missing) {
-		return "", missing // what to do, which needs no backend's name before it
+		return "", missing // what to do, said as the doctor says it
 	}
 
 	if err != nil {
-		return "", errors.New(backend + ": " + err.Error() + "\n" + string(log))
+		return "", errors.New(err.Error() + "\n" + string(log))
 	}
 
 	return bin, nil
@@ -555,11 +552,10 @@ type Work interface {
 // ends the program with the test binary (internal/testproc).
 type Command func(name string, args ...string) *exec.Cmd
 
-// Run builds the tests of the package in dir through the backend, in
-// work, and runs the program with args through command, its output
-// passed through, and returns the program's exit code: 0 when every
-// test passed.
-func Run(dir, backend string, args []string, stdout, stderr io.Writer, work Work, command Command) (int, error) {
+// Run builds the tests of the package in dir, in work, and runs the
+// program with args through command, its output passed through, and
+// returns the program's exit code: 0 when every test passed.
+func Run(dir string, args []string, stdout, stderr io.Writer, work Work, command Command) (int, error) {
 	if w := importer.ModuleWarning(dir); w != "" {
 		fmt.Fprintln(stderr, w) // before anything else, so that a build that fails still says it
 	}
@@ -569,20 +565,20 @@ func Run(dir, backend string, args []string, stdout, stderr io.Writer, work Work
 		return 1, err
 	}
 
-	return p.run(dir, backend, args, stdout, stderr, work, command)
+	return p.run(dir, args, stdout, stderr, work, command)
 }
 
-// run builds the plan's program through the backend in work, or in a
+// run builds the plan's program in work, or in a
 // directory of its own, and runs it in dir with args through command,
 // its output passed through, and returns its exit code.
-func (p *Plan) run(dir, backend string, args []string, stdout, stderr io.Writer, work Work, command Command) (int, error) {
+func (p *Plan) run(dir string, args []string, stdout, stderr io.Writer, work Work, command Command) (int, error) {
 	tmp, done, err := workDir(work)
 	if err != nil {
 		return 1, err
 	}
 
 	defer done()
-	bin, err := p.Build(backend, tmp, false)
+	bin, err := p.Build(tmp, false)
 	if err != nil {
 		return 1, err
 	}
@@ -624,12 +620,11 @@ func (p *Plan) run(dir, backend string, args []string, stdout, stderr io.Writer,
 	return 0, nil
 }
 
-// BuildTest builds the tests of the package in dir through the backend
-// into a program at out, which runs them when it is run in dir with the
-// flags snello test passes it; debug builds it for a debugger, with
-// the information a debugger reads beside it, as snello build -debug
-// writes a program's.
-func BuildTest(dir, backend, out string, debug bool, stderr io.Writer, work Work) error {
+// BuildTest builds the tests of the package in dir into a program at
+// out, which runs them when it is run in dir with the flags snello test
+// passes it; debug builds it for a debugger, with the information a
+// debugger reads beside it, as snello build -debug writes a program's.
+func BuildTest(dir, out string, debug bool, stderr io.Writer, work Work) error {
 	if w := importer.ModuleWarning(dir); w != "" {
 		fmt.Fprintln(stderr, w)
 	}
@@ -645,7 +640,7 @@ func BuildTest(dir, backend, out string, debug bool, stderr io.Writer, work Work
 	}
 
 	defer done()
-	bin, err := p.Build(backend, tmp, debug)
+	bin, err := p.Build(tmp, debug)
 	if err != nil {
 		return err
 	}
@@ -657,7 +652,7 @@ func BuildTest(dir, backend, out string, debug bool, stderr io.Writer, work Work
 
 	if err == nil && debug {
 		var log []byte
-		if log, err = c.Bundle(bin, out, platform.Host()); err != nil { // before the build's directory, which holds what the bundle is gathered from, goes
+		if log, err = native.Bundle(bin, out, platform.Host()); err != nil { // before the build's directory, which holds what the bundle is gathered from, goes
 			err = errors.New(err.Error() + "\n" + string(log))
 		}
 	}

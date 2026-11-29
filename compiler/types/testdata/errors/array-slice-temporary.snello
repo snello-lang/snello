@@ -1,0 +1,25 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an array is sliced only where a place holds it, a variable, a
+// field, an element or what a borrow points at; a call's result or a
+// literal ends with the statement, and a view of its elements would
+// outlive them. Fix: hold the array in a variable first, and slice the
+// variable.
+
+package p
+
+import "fmt"
+
+func four() [4]int {
+    return [4]int{1, 2, 3, 4}
+}
+
+func main() {
+    fmt.Println(four()[1:])               // ERROR "cannot slice an array that no variable holds"
+}
+
+func literal() {
+    fmt.Println([3]int{1, 2, 3}[1:])      // ERROR "cannot slice an array that no variable holds"
+}

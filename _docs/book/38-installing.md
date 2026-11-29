@@ -73,7 +73,7 @@ go build -o bin/snello ./cmd/snello
 
 ## What a build needs beside the binary
 
-`snello` compiles a program to LLVM IR, or to C, and the system's clang builds the executable from it with Snello's runtime, so a build needs clang, version 15 or later, and a linker that takes clang's link-time optimization, which a release build links with; the C backend and a debug build compile with a C compiler, `cc`, which is clang on Windows; and `git`, only to fetch a module a `require` line names by version.
+`snello` compiles a program to LLVM IR, and the system's clang builds the executable from it with Snello's runtime, so a build needs clang, version 15 or later, and a linker that takes clang's link-time optimization, which a release build links with; a debug build compiles the runtime and links with a C compiler, `cc`, which is clang on Windows; and `git`, only to fetch a module a `require` line names by version.
 
 | System | What installs it |
 |---|---|

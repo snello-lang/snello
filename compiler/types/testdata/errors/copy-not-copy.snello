@@ -1,0 +1,16 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: Copy and CopyWithin copy the elements as their bytes, so the
+// element type must be Copy: a copy of an owning value's bytes would
+// leave two owners of what it owns, each dropping it. Fix: Extend, which
+// clones each element, or Clone the elements one by one.
+
+package p
+
+func f() int {
+	xs := []string{"a".Clone()}
+	ys := []string{"b".Clone()}
+	return xs.Copy(ref ys) // ERROR "Copy needs the elements to be Copy: string is not"
+}

@@ -4,8 +4,8 @@
 # run tests the tree its merge puts on main, and a run on the push to
 # main would test it twice.
 #
-# The suite builds and runs Snello programs through both backends, and
-# the runtime under them has code per processor and per system: the
+# The suite builds and runs Snello programs, and the runtime under
+# them has code per processor and per system: the
 # context switch is assembly for x86-64 and for arm64, the poller is
 # epoll on Linux and kqueue on Darwin, and a call into the runtime
 # follows each processor's C convention. Each runner covers one pair
@@ -213,8 +213,8 @@ jobs:
         if: runner.os != 'Linux'
         run: go test ./... -timeout 25m
         env:
-          CC: clang # the C backend's compiler, named as every build tool reads it
-          CLANG: clang # the LLVM backend's
+          CC: clang # the C compiler, which compiles the runtime for a debug build and links, named as every build tool reads it
+          CLANG: clang # the compiler of the module and of a release build's runtime
       - name: Snello tests and checks through the Makefile, natively
         if: runner.os != 'Linux'
         run: make test NATIVE=1 && make check NATIVE=1

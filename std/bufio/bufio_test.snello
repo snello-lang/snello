@@ -514,6 +514,37 @@ func (b mut Breaking) Write(buf ref []byte) Result<int, io.Error> {
 	return Ok(len(buf))
 }
 
+// A Partial writer takes at most step bytes a call, keeping them, and
+// fails every write once it holds limit or more.
+struct Partial impl io.Writer {
+	held  []byte
+	step  int
+	limit int
+}
+
+// Write takes up to step bytes of buf while the writer holds less than
+// its limit, and fails after.
+func (p mut Partial) Write(buf ref []byte) Result<int, io.Error> {
+	if len(p.held) >= p.limit {
+		return Err(io.NewError("write".Clone(), "partial".Clone(), "full".Clone(), io.Other))
+	}
+
+	n := min(p.step, len(buf))
+	p.held.Extend(buf[0:n])
+	return Ok(n)
+}
+
+// A Flush that fails after writes that took part of the buffer leaves
+// the bytes written with the writer and keeps the rest buffered.
+func TestFlushAfterPartialWrites() {
+	var sink = Partial{held: []byte{}, step: 3, limit: 5}
+	w := bufio.NewWriterSize(mut sink, 16)
+	expect.Equal(ref expect.IsOk(w.WriteString("abcdefgh")), ref 8)
+	expect.IsErr(w.Flush()) // three bytes, three more, then the writer is full
+	expect.Equal(ref w.Buffered(), ref 2)
+	expect.True(w.Get().held.Equal(ref []byte("abcdef")))
+}
+
 // ReadSlice lends a line from the buffer and refuses one longer than
 // it; Discard moves past bytes; Buffered, Size and Reset say and clear
 // what the buffer holds.

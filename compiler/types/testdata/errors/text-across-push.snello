@@ -1,0 +1,17 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: Text lends a slice's bytes as a string, with no copy, so the
+// slice is borrowed while the string is used: a Push that moved the
+// bytes would leave the string reading freed memory. Fix: use the text
+// before changing the slice, or keep a copy, string(buf).
+
+package p
+
+func f() int {
+	buf := []byte{1}
+	s := buf.Text()
+	buf.Push(2) // ERROR "cannot borrow buf as mut: buf is borrowed as ref by s"
+	return s.Len()
+}

@@ -1,6 +1,6 @@
 # 7. Owned pointers and recursive data
 
-`compiler/emit/internal/backendtest/testdata/boxes.snello`, `examples/linked-list/linked-list.snello`, `bst.snello` and `parser.snello` exercise this chapter.
+`compiler/internal/backendtest/testdata/boxes.snello`, `examples/linked-list/linked-list.snello`, `bst.snello` and `parser.snello` exercise this chapter.
 
 A value of type `*T` is an owned pointer: it holds a `T` on the heap and is the one owner of it. `&expr` makes one, moving the value out of the expression into a fresh heap cell:
 

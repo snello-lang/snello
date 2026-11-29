@@ -18,10 +18,13 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | No part leaves a value whose type implements `Drop`, whose `Drop` reads it when the value goes: no move, return or pattern binding by value takes a field or a variant's part out | move-out-of-drop |
 | 4. Any number of `ref`, or exactly one `mut` | mut-while-ref, two-mut, two-slots |
 | 4. The owner is frozen while borrowed, assigned alone or as one of several values | assign-while-borrowed, move-while-borrowed |
+| An array is sliced only where a place holds it | array-slice-temporary |
+| A constant bound of a slice of an array is within its length | array-slice-bounds |
 | A value holding a `mut` borrow carries it wherever it moves, so what it borrows is frozen until the move | holder-moved |
 | 5. A borrow passes on narrower or equal | ref-as-mut (a type mismatch), assign-through-ref, mut-through-ref-receiver |
 | `mut` lends something that can change: not a constant, a literal or a byte of a string | mut-of-constant |
 | A slice method that compares, orders or copies the elements asks it of their type | element-not-eq |
+| Copy and CopyWithin copy elements as their bytes, so the element type is Copy; Copy's source is lent apart from the slice; Text's string borrows the slice while it is used | copy-not-copy, copy-into-itself, text-across-push |
 | A number written down is one its type holds | literal-overflows |
 | A constant is computed by the compiler: from literals, constants, operators and conversions between number types, in its type's arithmetic, with no overflow, division by zero or fraction lost, and from no constant that leads back to it | const-not-constant, const-overflows, const-cycle |
 | A package variable's inferred type is known once its declaration is checked, in the order of the files | global-before-type |
@@ -78,7 +81,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | `match` is exhaustive | missing-arm |
 | `?` propagates to the same kind | wrong-question-kind |
 
-The checker handles every program here: nil-used, missing-arm, wrong-question-kind, ref-as-mut, mut-of-constant, element-not-eq, literal-overflows, pieces-outlive-string, pieces-stored, defer-holds-view, closure-writes-viewed, the eight move programs, the seven borrow programs of rules 4 and 5, the ten of rule 6 along a function's paths, and the eight escape programs of rules 2, 3 and 6; `handledErrors` in `compiler/types/check_test.go` lists them, and a program not on the list must produce no error. A message about a live borrow ends with both ends of the conflict: `by r at 16:5, used at 18:17`.
+The checker handles every program here: nil-used, missing-arm, wrong-question-kind, ref-as-mut, mut-of-constant, element-not-eq, copy-not-copy, copy-into-itself, text-across-push, literal-overflows, pieces-outlive-string, pieces-stored, defer-holds-view, closure-writes-viewed, the eight move programs, the seven borrow programs of rules 4 and 5, the ten of rule 6 along a function's paths, and the eight escape programs of rules 2, 3 and 6; `handledErrors` in `compiler/types/check_test.go` lists them, and a program not on the list must produce no error. A message about a live borrow ends with both ends of the conflict: `by r at 16:5, used at 18:17`.
 
 ## Message conventions
 

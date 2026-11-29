@@ -70,12 +70,12 @@ func TestNewStrings(t *testing.T) {
 		}
 	}
 
-	if p.Func("appendString") != nil {
-		t.Error("appendString shown without -u")
+	if p.Func("position") != nil {
+		t.Error("position shown without -u")
 	}
 
-	if load(t, "strings", true).Func("appendString") == nil {
-		t.Error("appendString not shown with -u")
+	if load(t, "strings", true).Func("position") == nil {
+		t.Error("position not shown with -u")
 	}
 }
 

@@ -7,8 +7,8 @@
 // %o, %b, %c, %s, %q, %f, %e, %g and %t, a width, a precision, the
 // minus flag, the zero flag on a number and the plus flag on %v of an
 // error, which prints its chain. The checker checks a format against
-// its arguments with it, as go vet's printf check does, and both
-// backends lower a format with it, so the three read one grammar.
+// its arguments with it, as go vet's printf check does, and the
+// backend lowers a format with it, so the two read one grammar.
 
 package types
 

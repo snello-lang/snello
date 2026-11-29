@@ -15,10 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snello-lang/snello/compiler/emit/c"
-	"github.com/snello-lang/snello/compiler/emit/llvm"
-	"github.com/snello-lang/snello/compiler/emit/lower"
 	"github.com/snello-lang/snello/compiler/importer"
+	"github.com/snello-lang/snello/compiler/llvm"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
@@ -105,7 +104,7 @@ func TestFailf() {
 }
 `
 
-// The output of the shapes tests with -v, through either backend: the
+// The output of the shapes tests with -v: the
 // failing subtest fails its test, the skip and the logged line are
 // shown, and the verdict is FAIL.
 const shapesOut = `=== RUN   TestArea
@@ -317,7 +316,7 @@ func BenchmarkRound() {
 
 // TestAllocsAcrossTasks holds the allocator's counts to the blocks a
 // benchmark's tasks are given, every one: 80,000 nodes and the 17
-// blocks of the channels, through both backends; a spawn allocates
+// blocks of the channels; a spawn allocates
 // nothing, since its arguments go in the task's record. Each thread counts what it gives out, and a task that has
 // moved to another thread must count in that thread's counts; one that
 // went on counting in the counts of the thread it left would write
@@ -330,23 +329,20 @@ func TestAllocsAcrossTasks(t *testing.T) {
 		"tasks/tasks.snello":      tasksSrc,
 		"tasks/tasks_test.snello": tasksTest,
 	})
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(filepath.Join(root, "tasks"), backend, []string{"-run", "Nothing", "-bench", "Round"}, &out, &out, nil, testproc.Command)
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", backend, err, out.String())
-		}
+	var out bytes.Buffer
+	code, err := Run(filepath.Join(root, "tasks"), []string{"-run", "Nothing", "-bench", "Round"}, &out, &out, nil, testproc.Command)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
 
-		if code != 0 || !strings.Contains(out.String(), " 80017 allocs/op") {
-			t.Errorf("%s: exited %d, want 80017 allocs/op:\n%s", backend, code, out.String())
-		}
+	if code != 0 || !strings.Contains(out.String(), " 80017 allocs/op") {
+		t.Errorf("exited %d, want 80017 allocs/op:\n%s", code, out.String())
 	}
 }
 
 // TestMore runs the second fixture: the option, result, containment,
 // text and golden assertions, parallel tests whose lines are held,
-// a benchmark, and the flags, through the default backend, with the
-// forms of the failures pinned.
+// a benchmark, and the flags, with the forms of the failures pinned.
 func TestMore(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"snello.mod":            "snello 0.1.0\n",
@@ -357,7 +353,7 @@ func TestMore(t *testing.T) {
 	dir := filepath.Join(root, "more")
 	run := func(args ...string) (string, int) {
 		var out bytes.Buffer
-		code, err := Run(dir, "llvm", args, &out, &out, nil, testproc.Command)
+		code, err := Run(dir, args, &out, &out, nil, testproc.Command)
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out.String())
 		}
@@ -461,19 +457,17 @@ func TestMore(t *testing.T) {
 }
 
 // TestStdDir runs a standard package's tests from the checkout, as
-// snello test std/NAME does, through both backends, and refuses a
+// snello test std/NAME does, and refuses a
 // directory that is not a standard package's: the plan reads the
 // library from the checkout, so the sources as edited are what run.
 // Which directories are standard packages is importer.StdPackage's,
 // tested there.
 func TestStdDir(t *testing.T) {
 	dir := filepath.Join("..", "..", "std", "strings")
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(dir, backend, nil, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || !strings.Contains(out.String(), "ok  \tstrings\t") {
-			t.Errorf("%s: exited %d, %v\n%s", backend, code, err, out.String())
-		}
+	var out bytes.Buffer
+	code, err := Run(dir, nil, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || !strings.Contains(out.String(), "ok  \tstrings\t") {
+		t.Errorf("exited %d, %v\n%s", code, err, out.String())
 	}
 
 	nested := filepath.Join("..", "..", "std", "unicode", "utf8") // a package two levels down, unicode/utf8, tested as package utf8_test
@@ -481,8 +475,8 @@ func TestStdDir(t *testing.T) {
 		t.Errorf("%s: planned as %+v, %v", nested, p, err)
 	}
 
-	var out bytes.Buffer
-	if code, err := Run(nested, "c", nil, &out, &out, nil, testproc.Command); err != nil || code != 0 || !strings.Contains(out.String(), "ok  \tunicode/utf8\t") {
+	out.Reset()
+	if code, err := Run(nested, nil, &out, &out, nil, testproc.Command); err != nil || code != 0 || !strings.Contains(out.String(), "ok  \tunicode/utf8\t") {
 		t.Errorf("%s: exited %d, %v\n%s", nested, code, err, out.String())
 	}
 
@@ -539,8 +533,8 @@ func TestStdDirPlatform(t *testing.T) {
 	}
 }
 
-// TestRun runs the tests of a library package and of a main package
-// through both backends, as snello test does, and checks what they
+// TestRun runs the tests of a library package and of a main package,
+// as snello test does, and checks what they
 // print and how they exit; then the refusals: a test with the wrong
 // signature, a library under no module, and a directory with no test
 // file.
@@ -570,29 +564,27 @@ func TestRun(t *testing.T) {
 		"../loose/l.snello":         "package loose\n",
 		"../loose/l_test.snello":    "package loose\n\nfunc TestL() {}\n",
 	})
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(filepath.Join(root, "shapes"), backend, []string{"-v"}, &out, &out, nil, testproc.Command)
-		if err != nil {
-			t.Fatalf("%s: shapes: %v", backend, err)
-		}
+	var out bytes.Buffer
+	code, err := Run(filepath.Join(root, "shapes"), []string{"-v"}, &out, &out, nil, testproc.Command)
+	if err != nil {
+		t.Fatalf("shapes: %v", err)
+	}
 
-		got := timeless(out.String())
-		if code != 1 || !strings.HasPrefix(got, shapesOut) || !strings.HasPrefix(got[len(shapesOut):], "FAIL\tshapes\t") {
-			t.Errorf("%s: shapes exited %d and printed\n%s\nwant exit 1 and\n%s", backend, code, got, shapesOut)
-		}
+	got := timeless(out.String())
+	if code != 1 || !strings.HasPrefix(got, shapesOut) || !strings.HasPrefix(got[len(shapesOut):], "FAIL\tshapes\t") {
+		t.Errorf("shapes exited %d and printed\n%s\nwant exit 1 and\n%s", code, got, shapesOut)
+	}
 
-		out.Reset()
-		code, err = Run(filepath.Join(root, "app"), backend, nil, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tapp\t") {
-			t.Errorf("%s: app exited %d, %v, printed %q", backend, code, err, out.String())
-		}
+	out.Reset()
+	code, err = Run(filepath.Join(root, "app"), nil, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tapp\t") {
+		t.Errorf("app exited %d, %v, printed %q", code, err, out.String())
+	}
 
-		out.Reset()
-		code, err = Run(filepath.Join(root, "app"), backend, []string{"-v", "-run", "Nothing"}, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || strings.Contains(out.String(), "=== RUN") {
-			t.Errorf("%s: app -run Nothing exited %d, %v, printed %q", backend, code, err, out.String())
-		}
+	out.Reset()
+	code, err = Run(filepath.Join(root, "app"), []string{"-v", "-run", "Nothing"}, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || strings.Contains(out.String(), "=== RUN") {
+		t.Errorf("app -run Nothing exited %d, %v, printed %q", code, err, out.String())
 	}
 
 	// The program built beside its tests carries nothing of them: no
@@ -613,41 +605,29 @@ func TestRun(t *testing.T) {
 		libs = append(libs, lower.Library{Path: lib.Path, File: lib.File, Syntax: lib.Syntax, Std: lib.Std})
 	}
 
-	for _, backend := range []string{"llvm", "c"} {
-		var src []byte
-		if backend == "llvm" {
-			src, err = llvm.EmitFiles(llvm.Config{}, prog.Files, prog.Syntax, info, libs...)
-		} else {
-			src, err = c.EmitFiles(prog.Files, prog.Syntax, info, libs...)
-		}
+	src, err := llvm.EmitFiles(llvm.Config{}, prog.Files, prog.Syntax, info, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if bytes.Contains(src, []byte("sn_testing_")) || bytes.Contains(src, []byte("sn_expect_")) || bytes.Contains(src, []byte("TestGreet")) {
-			t.Errorf("%s: the program built beside its tests carries a symbol of them", backend)
-		}
+	if bytes.Contains(src, []byte("sn_testing_")) || bytes.Contains(src, []byte("sn_expect_")) || bytes.Contains(src, []byte("TestGreet")) {
+		t.Errorf("the program built beside its tests carries a symbol of them")
 	}
 
 	// The example the book cuts its tests from.
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(filepath.Join("..", "..", "examples", "packaged", "shapes"), backend, nil, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tshapes\t") {
-			t.Errorf("%s: the packaged example's tests exited %d, %v, printed %q", backend, code, err, out.String())
-		}
+	out.Reset()
+	code, err = Run(filepath.Join("..", "..", "examples", "packaged", "shapes"), nil, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \tshapes\t") {
+		t.Errorf("the packaged example's tests exited %d, %v, printed %q", code, err, out.String())
 	}
 
 	// An external test package, ext_test, imports ext as its users do:
 	// the form for a package the harness itself depends on, and for
 	// testing a package through its exported names alone.
-	for _, backend := range []string{"llvm", "c"} {
-		var out bytes.Buffer
-		code, err := Run(filepath.Join(root, "ext"), backend, nil, &out, &out, nil, testproc.Command)
-		if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \text\t") {
-			t.Errorf("%s: the external test package exited %d, %v, printed %q", backend, code, err, out.String())
-		}
+	out.Reset()
+	code, err = Run(filepath.Join(root, "ext"), nil, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || !strings.HasPrefix(out.String(), "ok  \text\t") {
+		t.Errorf("the external test package exited %d, %v, printed %q", code, err, out.String())
 	}
 
 	for _, c := range []struct{ dir, want string }{
@@ -659,8 +639,8 @@ func TestRun(t *testing.T) {
 		{"extmain", "the tests of a main package are inside it, package main, since main cannot be imported; main_test cannot be"},
 		{"../loose", "no snello.mod above the package; snello test needs the module to name it"},
 	} {
-		var out bytes.Buffer
-		_, err := Run(filepath.Join(root, c.dir), "llvm", nil, &out, &out, nil, testproc.Command)
+		out.Reset()
+		_, err := Run(filepath.Join(root, c.dir), nil, &out, &out, nil, testproc.Command)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", c.dir, err, c.want)
 		}
@@ -714,7 +694,7 @@ func TestRunVersion(t *testing.T) {
 		"app/main_test.snello": "package main\n\nimport \"expect\"\n\nfunc TestA() { expect.True(true) }\n",
 	})
 	var stdout, stderr bytes.Buffer
-	code, err := Run(filepath.Join(bare, "app"), "c", nil, &stdout, &stderr, nil, testproc.Command)
+	code, err := Run(filepath.Join(bare, "app"), nil, &stdout, &stderr, nil, testproc.Command)
 	want := "warning: " + filepath.Join(bare, importer.ModFile) + " has no snello line"
 	if err != nil || code != 0 || !strings.HasPrefix(stderr.String(), want) || !strings.HasPrefix(stdout.String(), "ok  \tapp\t") {
 		t.Errorf("a module with no line: exit %d, %v, stdout %q, stderr %q", code, err, stdout.String(), stderr.String())
@@ -728,7 +708,7 @@ func TestRunVersion(t *testing.T) {
 	t.Chdir(writeTree(t, map[string]string{"snello.mod": "exclude x\n"}))
 	stdout.Reset()
 	stderr.Reset()
-	code, err = Run(sort, "c", nil, &stdout, &stderr, nil, testproc.Command)
+	code, err = Run(sort, nil, &stdout, &stderr, nil, testproc.Command)
 	if err != nil || code != 0 || stderr.Len() != 0 || !strings.HasPrefix(stdout.String(), "ok  \tsort\t") {
 		t.Errorf("a standard package from inside another module: exit %d, %v, stdout %q, stderr %q", code, err, stdout.String(), stderr.String())
 	}
@@ -796,7 +776,7 @@ func TestPlanDirFrom(t *testing.T) {
 }
 
 // TestBuildTest builds a package's tests into a program at the path
-// given, through both backends, which runs the tests -run picks when it
+// given, which runs the tests -run picks when it
 // is run in the package's directory, as snello test runs it.
 func TestBuildTest(t *testing.T) {
 	root := writeTree(t, map[string]string{
@@ -806,25 +786,23 @@ func TestBuildTest(t *testing.T) {
 	})
 
 	dir := filepath.Join(root, "p")
-	for _, backend := range []string{"llvm", "c"} {
-		out := filepath.Join(t.TempDir(), "p.test")
-		if platform.Host().OS == platform.Windows {
-			out += ".exe" // a program Windows runs ends with .exe
-		}
-
-		if err := BuildTest(dir, backend, out, false, io.Discard, nil); err != nil {
-			t.Fatalf("%s: %v", backend, err)
-		}
-
-		cmd := testproc.Command(out, "-v", "-run", Only("TestAreaBig"))
-		cmd.Dir = dir
-		printed, err := cmd.Output()
-		if err != nil || !strings.Contains(string(printed), "--- PASS: TestAreaBig") || strings.Contains(string(printed), "TestArea ") {
-			t.Errorf("%s: the program printed %q, %v", backend, printed, err)
-		}
+	out := filepath.Join(t.TempDir(), "p.test")
+	if platform.Host().OS == platform.Windows {
+		out += ".exe" // a program Windows runs ends with .exe
 	}
 
-	if err := BuildTest(filepath.Join(root, "none"), "llvm", filepath.Join(t.TempDir(), "x"), false, io.Discard, nil); err == nil {
+	if err := BuildTest(dir, out, false, io.Discard, nil); err != nil {
+		t.Fatalf("%v", err)
+	}
+
+	cmd := testproc.Command(out, "-v", "-run", Only("TestAreaBig"))
+	cmd.Dir = dir
+	printed, err := cmd.Output()
+	if err != nil || !strings.Contains(string(printed), "--- PASS: TestAreaBig") || strings.Contains(string(printed), "TestArea ") {
+		t.Errorf("the program printed %q, %v", printed, err)
+	}
+
+	if err := BuildTest(filepath.Join(root, "none"), filepath.Join(t.TempDir(), "x"), false, io.Discard, nil); err == nil {
 		t.Error("a directory with no tests built a program")
 	}
 }

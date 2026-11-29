@@ -780,6 +780,33 @@ func (xs ref []T) Last() ref T?
 // or less empties it.
 func (xs mut []T) Truncate(n int)
 
+// Copy copies as many elements of src as the slice holds to its start,
+// as their bytes, and returns how many: the fewer of the two lengths. It
+// never grows the slice and never fails. The element type must be Copy,
+// so that a copy of the bytes is a copy of the value and no owner is
+// duplicated; src is lent, and the borrow checker keeps it apart from
+// the slice, so the two never overlap.
+//
+//	n := buf.Copy(line.Bytes())
+func (xs mut []T) Copy(src ref []T) int
+
+// CopyWithin moves the elements from index lo up to hi to the start of
+// the slice, the two ranges possibly overlapping, as a buffer keeps
+// what it has not handed out yet; the length is kept. A range xs[lo:hi]
+// could not take panics as that expression does. The element type must
+// be Copy.
+//
+//	buf.CopyWithin(start, end)
+func (xs mut []T) CopyWithin(lo, hi int)
+
+// Grow makes room for n more elements beyond the length, in at most one
+// allocation, and keeps the length; an n of zero or less does nothing.
+// A sub-slice, which lends the elements of its slice, cannot grow and
+// panics, as Push on one does.
+//
+//	out.Grow(len(s))
+func (xs mut []T) Grow(n int)
+
 // Equal reports whether the two byte slices, b and o, both lent, hold
 // the same bytes.
 func (b ref []byte) Equal(o ref []byte) bool
@@ -892,6 +919,13 @@ func (b ref []byte) CutPrefix(p ref []byte) (ref []byte)?
 // CutSuffix lends the bytes of b before p, lent, at its end, or returns
 // None when b does not end with p.
 func (b ref []byte) CutSuffix(p ref []byte) (ref []byte)?
+
+// Text lends the bytes as a string, with nothing copied: the reverse of
+// a string's Bytes. The borrow is the slice's, so the bytes cannot be
+// changed or freed while the string is in use.
+//
+//	n := strconv.Atoi(buf[0:end].Text())?
+func (b ref []byte) Text() ref string
 
 // Get lends the value under k, or None when the key is absent. The
 // borrow lives as long as the map's, and the lookup costs constant

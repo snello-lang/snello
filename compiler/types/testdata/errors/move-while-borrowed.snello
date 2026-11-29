@@ -16,3 +16,10 @@ func main() {
     keep(s)                               // ERROR "cannot move s: s is borrowed"
     fmt.Println(r)
 }
+
+func arrayViewed() {
+    var a [2]string
+    v := ref a[0:]
+    b := a                                // ERROR "cannot move a: a is borrowed by v"
+    fmt.Println(v, b)
+}

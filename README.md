@@ -102,7 +102,7 @@ The [VS Code extension](https://github.com/snello-lang/vscode-extension) starts 
 
 ### Builds
 
-- **Native binaries through LLVM or C.** Two backends over one runtime, held to the same tests; the LLVM backend is the default.
+- **Native binaries through LLVM.** The compiler writes LLVM IR and clang builds it with the C runtime, which a release build optimizes together with the program.
 - **Six platforms.** Linux, macOS and Windows on x86-64 and arm64, each built for from another with `-target` and the target's system files ([chapter 34](_docs/book/34-platforms.md)).
 - **Small, safe stacks.** Each task's stack is sized from the linked binary, so a task takes the memory it can use and no more, and running past it ends the program instead of corrupting memory.
 - **Panics that say where.** A panic prints its message and the task's stack, each frame's file and line, in every build, a stripped binary's included.
