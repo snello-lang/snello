@@ -1,6 +1,6 @@
 # Fast builds: whole-program optimization at the speed of a cached build
 
-Status: step 1 built; steps 2 and 3 proposed. This note is the design the work is done from.
+Status: steps 1 and 2 built; step 3 proposed. This note is the design the work is done from.
 
 ## Why
 
@@ -46,18 +46,24 @@ The step's other savings, on macOS: the stack analysis runs its three disassembl
 
 As built, on the machine above, median of ten, against full LTO, a build after an edit: macOS 185 ms where it was 293; Linux, in the development image on four cores of the same machine, 143 ms with GNU's linker and 125 ms with `lld`, where full LTO took 229 ms to build hello world; Go's build after an edit, 150 ms on the Mac. The cost: macOS binaries of programs that print numbers are larger, 92 KB where full LTO's were 55 KB, Linux's about a tenth; `json`'s encode is 4% slower than under full LTO, on both systems, and every other row of the benchmarks is level or faster.
 
-### 2. The library's modules, compiled once
+### 2. The library's code, compiled once
 
-Each package of the standard library is compiled once for each compiler, target and kind of build into a module of its own, kept in Snello's cache beside the runtime and keyed as the runtime is, by everything it depends on: the compiler, which embeds the library's source, the target, the kind of build and the C compiler. A program's module then holds the program alone, and calls into the library as it calls into the runtime; the link imports what it inlines, as it does from the runtime.
+A program's module holds the library's code it reaches beside its own, so every build after an edit compiles the library's code again: a program that calls `strconv`'s `ParseFloat` and `Itoa` spent 85 ms in its module's compile where one without them spent 26. Go and Rust build after an edit in 129 and 108 ms on the machine above because their libraries are compiled already: a build compiles the program's code alone.
 
-What makes a package's module the same whatever program it is linked into:
+The emitter writes two modules for a program in place of one: **the library's**, every function of a standard package that is not generic and that the program reaches, the package variables, and the instances and helpers that code needs; and **the program's**, all the rest, its own code with the instances its types make, the declarations of the library's functions it calls, and the trace's table of names, for both. Each is written by an emitter of its own over the one checked program, with counters of its own, so that what the library's module holds depends on what the program reaches of the library and on nothing the program's own code says. The library's module is compiled under the hash of its text, the compiler and the flags, and the object is kept in Snello's cache: an edit that does not change what the program reaches of the library finds it there, and ThinLTO's own caches, the linker's or the build's, find its optimized object there too.
 
-- **Every function of the package that is not generic is in its module**, not only those a program reaches; the link drops what nothing calls.
-- **The library's functions are external and hidden**, so that the program's module can call them, the link internalizes them for the optimizer, and no symbol is exported from the binary.
-- **What more than one module may write is `linkonce_odr`**: an instance of a generic function or type, a drop, a clone, an equality, a trait's table, a constant string. The program's module writes the instances of the library's generics it uses, and a package's module writes those its own code uses; the linker keeps one of each, which are the same by construction, since both are written by one compiler from one source.
-- **Nothing the emitter writes for a package depends on the program**: the step's first commit lists every state the emitter keeps across a module and holds each to the package, with a test that compiles a package alone and inside two programs and compares its functions.
+The key is the module's own text, not a promise that the library's code is the same for every program: what the emitter writes for library code does depend on the program in places, the size of a function value's box on the program's largest closure first of all, and a key of the text compiles the module again whenever that changes, which stays correct by construction.
 
-A debug build keeps the library's modules as native objects with their debugging information, compiled once the same way, so that `snello run` and `snello test` gain as `snello build` does.
+What the two modules agree on:
+
+- **A library function either module calls** is defined in the library's module with external, hidden linkage, so that the program's module can call it, the link internalizes it for the optimizer, and the binary exports nothing; the program's module declares it. Library code calls no function of the program's by name, only through a trait's table or a function value, which the program's module builds.
+- **What both modules may write is `linkonce_odr`**, hidden: an instance of a generic function, a drop, a clone, a print, a comparison, a trait's table. The linker keeps one, and the two are the same, written by one compiler from one program.
+- **A library package's variables** are defined in the library's module and declared in the program's; the program's own stay in the program's.
+- **The names of the trace** are one table, in the program's module, which names the library's functions too.
+
+A debug build writes the same two modules and keeps the library's native object, its debugging information in it, so that `snello run` and `snello test` gain as `snello build` does. The gate is the same as step 1's: every test, the examples and the benchmark rows as fast as before, and the build after an edit measured against Go's.
+
+As built, the library's objects are kept in `library/` in Snello's cache. A constant is each module's own, written local in both, since a constant's name in the library's space may be a name the runtime's C defines, `net.cancelled` and the runtime's `sn_net_cancelled`; `TestLibraryNamesDistinct` holds every function and variable a standard package may export to no name the runtime defines, and `TestEmitSplitStable` holds the library's module to the same text for two programs that reach the same library code. The program's `main`, which drops the library's variables at exit, asks for the instances of their drops itself. On the machine above, median of ten, a build after an edit of a program that calls `strconv`'s `ParseFloat` and `Itoa` takes 199 ms, where it took 258 with step 1 alone; one that only prints, 183 ms, from 188.
 
 ### 3. What every build still does twice
 

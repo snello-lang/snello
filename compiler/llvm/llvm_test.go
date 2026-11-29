@@ -6,6 +6,7 @@ package llvm
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
+	snruntime "github.com/snello-lang/snello/runtime"
 )
 
 // TestHello builds the smallest program through the LLVM backend, in
@@ -313,6 +315,125 @@ func TestPrograms(t *testing.T) {
 	}
 }
 
+// splitPrograms are two programs that reach the same library code and
+// differ in their own: a constant and a function of their own.
+var splitPrograms = [2]string{
+	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc main() {\n\tfmt.Println(strconv.Itoa(42), strings.ToUpper(\"a\"))\n}\n",
+	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\tfmt.Println(strconv.Itoa(twice(21)+7), strings.ToUpper(\"b\"))\n}\n",
+}
+
+// The library's module is the same text for two programs that reach the
+// same library code, whatever their own code says, which is what lets a
+// build keep its object under the text's hash; the program's modules
+// differ, and the program's declares the library's functions it calls.
+func TestEmitSplitStable(t *testing.T) {
+	var libs, progs [2][]byte
+	for i, src := range splitPrograms {
+		prog, lib, err := emitSplit(t, "split", src, Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		progs[i], libs[i] = prog, lib
+	}
+
+	if !bytes.Equal(libs[0], libs[1]) {
+		t.Errorf("the library's module differs between two programs that reach the same library code")
+	}
+
+	if bytes.Equal(progs[0], progs[1]) {
+		t.Errorf("the program's modules of two programs are the same")
+	}
+
+	if !bytes.Contains(progs[0], []byte("declare hidden %sn_string @sn_strconv_Itoa(")) || !bytes.Contains(libs[0], []byte("define hidden %sn_string @sn_strconv_Itoa(")) {
+		t.Errorf("the library's module does not define Itoa for the program's to declare")
+	}
+
+	if bytes.Contains(libs[0], []byte("@sn_main")) {
+		t.Errorf("the library's module names the program's main")
+	}
+}
+
+// No name the library's module may define for the program's to call, a
+// function with a body, a method of a type that is not generic or a
+// variable of a standard package, is a name the runtime's C defines:
+// the two are one name space once the library's are not local.
+func TestLibraryNamesDistinct(t *testing.T) {
+	defined := map[string]bool{}
+	for name, data := range snruntime.Files() {
+		if !strings.HasSuffix(name, ".c") {
+			continue
+		}
+
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '/' || line[0] == '#' || line[0] == '}' {
+				continue
+			}
+
+			if i := strings.Index(line, "sn_"); i >= 0 {
+				j := i
+				for j < len(line) && (line[j] == '_' || line[j] >= 'a' && line[j] <= 'z' || line[j] >= 'A' && line[j] <= 'Z' || line[j] >= '0' && line[j] <= '9') {
+					j++
+				}
+
+				defined[line[i:j]] = true
+			}
+		}
+	}
+
+	info := &types.Info{}
+	imp := importer.NewImporter(info)
+	for _, path := range importer.Paths() {
+		if path == "builtin" {
+			continue
+		}
+
+		if _, err := imp.Import(path); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+
+	var clashes []string
+	for _, p := range imp.Packages() {
+		for _, d := range p.Syntax.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				fn, _ := info.Defs[d.Name].(*types.Func)
+				if fn == nil || d.Body == nil {
+					continue // a native, the runtime's by design
+				}
+
+				name := lower.FuncName(fn)
+				if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+					name = lower.MethodName(recv.Type(), d.Name.Name)
+				}
+
+				if defined[name] {
+					clashes = append(clashes, name)
+				}
+			case *ast.VarDecl:
+				if d.Const {
+					continue // each module's own
+				}
+
+				for i, n := range d.Names {
+					if obj := info.Defs[n]; obj != nil && i < len(d.Values) {
+						for _, name := range []string{lower.ObjName(obj), lower.ObjName(obj) + "_get", lower.ObjName(obj) + "_lazy"} {
+							if defined[name] {
+								clashes = append(clashes, name)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(clashes) > 0 {
+		t.Errorf("names of the library's the runtime's C defines too: %v", clashes)
+	}
+}
+
 // TestUnsupported checks that a construct the backend does not lower
 // is an error that names it, never silent wrong code.
 func TestUnsupported(t *testing.T) {
@@ -502,6 +623,24 @@ func emit(t *testing.T, name, src string, cfg Config) ([]byte, error) {
 	return Emit(cfg, file, f, info, libraries(imp)...)
 }
 
+// emitSplit is emit for a build: the program's module and the library's,
+// as EmitSplit writes them.
+func emitSplit(t *testing.T, name, src string, cfg Config) ([]byte, []byte, error) {
+	t.Helper()
+	f, file, err := parser.ParseFile(name+".snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info := &types.Info{}
+	imp := importer.NewImporter(info)
+	if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
+		t.Fatal(err)
+	}
+
+	return EmitSplit(cfg, []*token.File{file}, []*ast.File{f}, info, libraries(imp)...)
+}
+
 // libraries returns the packages an importer loaded, as Emit takes
 // them.
 func libraries(imp *importer.Importer) []lower.Library {
@@ -526,12 +665,12 @@ func run(t *testing.T, name, src string, debug bool, fixtures ...string) (string
 // printed its first line.
 func runInterrupted(t *testing.T, name, src string, debug bool, interrupts int, fixtures ...string) (string, string, int) {
 	t.Helper()
-	module, err := emit(t, name, src, Config{Debug: debug})
+	module, library, err := emitSplit(t, name, src, Config{Debug: debug})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return execute(t, name, module, debug, fixtures, interrupts)
+	return execute(t, name, module, library, debug, fixtures, interrupts)
 }
 
 // runDir builds the program in dir, a main package of one or several
@@ -544,18 +683,19 @@ func runDir(t *testing.T, dir string, debug bool) (string, string, int) {
 		t.Fatal(err)
 	}
 
-	module, err := EmitFiles(Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
+	module, library, err := EmitSplit(Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return execute(t, filepath.Base(dir), module, debug, nil, 0, lower.Bindings(info, libs)...)
+	return execute(t, filepath.Base(dir), module, library, debug, nil, 0, lower.Bindings(info, libs)...)
 }
 
-// execute compiles the module as the program name, in a directory of
+// execute compiles the module as the program name, with the library's
+// module beside it, nil for a program written as one, in a directory of
 // its own with the fixtures beside it and the C side of the packages
 // that bind C, and runs it there; fixtures may be nil.
-func execute(t *testing.T, name string, module []byte, debug bool, fixtures []string, interrupts int, bindings ...lower.Binding) (string, string, int) {
+func execute(t *testing.T, name string, module, library []byte, debug bool, fixtures []string, interrupts int, bindings ...lower.Binding) (string, string, int) {
 	t.Helper()
 	dir := t.TempDir()
 	for _, fixture := range fixtures {
@@ -576,9 +716,9 @@ func execute(t *testing.T, name string, module []byte, debug bool, fixtures []st
 		}
 	}
 
-	bin, out, err := Build(dir, name, module, platform.Host(), debug, bindings...)
+	bin, out, err := BuildSplit(dir, name, module, library, platform.Host(), debug, bindings...)
 	if err != nil {
-		t.Fatalf("%v\n%s\n--- emitted IR ---\n%s", err, out, module)
+		t.Fatalf("%v\n%s\n--- emitted IR ---\n%s\n--- the library's ---\n%s", err, out, module, library)
 	}
 
 	backendtest.Bounded(t, name, bin)

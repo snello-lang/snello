@@ -55,6 +55,21 @@ const (
 	entry         = "main"
 	generatedLine = 1
 
+	// localLinkage is a function's, a variable's or a constant's in a
+	// module of the whole program, and in a split one where the other
+	// module never names it; exportLinkage is a library function's or
+	// variable's in the library's module, which the program's module
+	// names: hidden, so that the link internalizes it and the binary
+	// exports nothing; sharedLinkage is what either module may write, a
+	// generic instance, a helper or a trait's table, which the linker
+	// keeps one of, the two the same by construction. libraryFile is the
+	// source file name of the library's module, the same for every
+	// program, since the module's text is its cache's key.
+	localLinkage  = "internal "
+	exportLinkage = "hidden "
+	sharedLinkage = "linkonce_odr hidden "
+	libraryFile   = "snello library"
+
 	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
 	// a byte copy and the store of a constant table are written with, and
 	// memmoveName and memmoveDecl the one whose ranges may overlap, which
@@ -148,12 +163,38 @@ type Emitter struct {
 	lazy                   map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
 	lazies                 []owned                         // the lazy variables owning something, dropped when main returns if they were made
 	making                 *types.Var                      // the lazy variable whose initializer is being written, which names the cell itself
+	part                   modulePart                      // which of the program's code the module holds
+	linkage                string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
+	exports                map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
 	done                   map[string]bool                 // the instances asked for, by name
 	work                   []instance                      // the instances still to write
 	registers              []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
 	slots                  []string                        // the slot names, %s1 at 1, the same way
 	spare                  []*function                     // the records of functions written, kept for the next ones with their buffers and tables
 	errors                 []string
+}
+
+// A modulePart is which of the program's code a module holds: all of
+// it; the library's, every function of a standard package that is not
+// generic, its variables, and what that code needs; or the program's,
+// the rest, with the declarations of the library's it names.
+type modulePart int
+
+const (
+	wholeProgram modulePart = iota
+	libraryPart
+	programPart
+)
+
+// A libraryModule is what the library's emitter hands the program's: the
+// declarations of what it defines, the functions it names in the trace,
+// and its closures and tasks counted, so that the program's own are
+// numbered after them and no name is in both modules.
+type libraryModule struct {
+	exports  map[string]string
+	traced   []lower.TraceName
+	closures int
+	tasks    int
 }
 
 // A function being written: its instructions; the allocas of its
@@ -237,7 +278,7 @@ func EmitFiles(cfg Config, files []*token.File, fs []*ast.File, info *types.Info
 
 	words := minBoxWords
 	for pass := 0; ; pass++ {
-		out, need, err := emitPass(cfg, target, words, files, fs, info, libraries)
+		out, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, wholeProgram, nil)
 		if err != nil || need == 0 {
 			return out, err
 		}
@@ -250,10 +291,50 @@ func EmitFiles(cfg Config, files []*token.File, fs []*ast.File, info *types.Info
 	}
 }
 
-// emitPass writes the module once with boxes of at least words words, and
-// returns it with the larger size a closure needed, or zero when every
-// closure fit.
-func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.File, info *types.Info, libraries []lower.Library) ([]byte, int, error) {
+// EmitSplit is EmitFiles for a build: the program written as two
+// modules, the program's own code and the library's code it reaches, so
+// that a build compiles the library's module once and keeps it under
+// the hash of its text.
+func EmitSplit(cfg Config, files []*token.File, fs []*ast.File, info *types.Info, libraries ...lower.Library) (program, library []byte, err error) {
+	target, err := targetABI(cfg.Arch, cfg.OS)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := lower.CheckPrefixes(libraries); err != nil {
+		return nil, nil, err
+	}
+
+	words := minBoxWords
+	for pass := 0; ; pass++ {
+		lib, libNeed, made, err := emitPass(cfg, target, words, files, fs, info, libraries, libraryPart, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		prog, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, programPart, made)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		need = max(need, libNeed)
+		if need == 0 {
+			return prog, lib, nil
+		}
+
+		if pass == maxPasses {
+			return nil, nil, &Error{[]string{files[0].Name() + ": the LLVM backend does not support a closure whose copies need a box of " + strconv.Itoa(need) + " words yet"}}
+		}
+
+		words = need
+	}
+}
+
+// emitPass writes the module of part once with boxes of at least words
+// words, and returns it with the larger size a closure needed, or zero
+// when every closure fit; the library's module comes back with what the
+// program's needs of it, lib, which the program's is given.
+func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.File, info *types.Info, libraries []lower.Library, part modulePart, lib *libraryModule) ([]byte, int, *libraryModule, error) {
 	quoteString, quoteRune := lower.QuoteFuncs(info, libraries)
 	e := &Emitter{
 		quoteString: quoteString,
@@ -280,7 +361,15 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		lazy:        make(map[*types.Var]bool),
 		localConst:  make(map[*types.Const]string),
 		boxWords:    words,
+		part:        part,
+		linkage:     localLinkage,
+		exports:     make(map[string]string),
 	}
+	if lib != nil { // the program's module, numbered after the library's, its trace naming the library's functions too
+		e.closures, e.tasks = lib.closures, lib.tasks
+		e.traced = append(e.traced, lib.traced...)
+	}
+
 	if cfg.Debug { // what a debug build alone describes and marks (debug.go)
 		e.dir, _ = os.Getwd() // the compile directory, as a C compiler records its own, none when it cannot be read: a release build records none, so that the linker writes no map of the objects into its binary
 		e.dtypes, e.cnodes = make(map[string]int), make(map[string]int)
@@ -301,7 +390,12 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		kind = debugUnit
 	}
 
-	e.unit = e.metaNode("distinct !DICompileUnit(language: DW_LANG_C99, file: !" + strconv.Itoa(e.dfile(files[0], files[0].Name())) + ", producer: \"snello\", " + kind + ")")
+	unitFile, unitName := files[0], files[0].Name()
+	if part == libraryPart { // the same unit for every program, whose files the module's text then does not name
+		unitFile, unitName = nil, libraryFile
+	}
+
+	e.unit = e.metaNode("distinct !DICompileUnit(language: DW_LANG_C99, file: !" + strconv.Itoa(e.dfile(unitFile, unitName)) + ", producer: \"snello\", " + kind + ")")
 	for _, obj := range info.Uses {
 		e.used[obj] = true
 	}
@@ -314,6 +408,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 
 	for i, u := range units {
 		e.file = u.File
+		owns := e.owns(u)
 		for _, d := range u.Syntax.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
@@ -330,13 +425,19 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 					}
 				}
 			case *ast.VarDecl:
-				e.varDecl(d, i < len(libraries))
+				if owns || part == programPart && u.Std { // the program's module names the library's variables, which the library's defines
+					e.varDecl(d, i < len(libraries), owns)
+				}
 			}
 		}
 	}
 
 	reached := lower.Reached(info, libraries, fs) // the functions the program can call, the rest left unwritten
 	for _, u := range units {
+		if !e.owns(u) {
+			continue
+		}
+
 		e.file = u.File
 		for _, d := range u.Syntax.Decls {
 			if d, ok := d.(*ast.FuncDecl); ok {
@@ -350,13 +451,21 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 
 	e.file = files[0]
 	e.instances()
-	e.mainFunc()
+	if part != libraryPart {
+		e.mainFunc()
+		e.instances() // what main's drops of the library's variables asked for, which the library's code wrote in a module of its own
+	}
+
 	if len(e.errors) > 0 {
-		return nil, 0, &Error{e.errors}
+		return nil, 0, nil, &Error{e.errors}
 	}
 
 	if e.boxNeed > e.boxWords {
-		return nil, e.boxNeed, nil
+		return nil, e.boxNeed, nil, nil
+	}
+
+	if lib != nil { // a declaration of each function and variable of the library's the module names
+		e.declareNamed(lib.exports)
 	}
 
 	sources := make([]string, len(files))
@@ -364,13 +473,21 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		sources[i] = f.Name()
 	}
 
+	source := files[0].Name()
+	if part == libraryPart {
+		sources, source = []string{libraryFile}, libraryFile
+	}
+
 	var out bytes.Buffer
 	put(&out, "; Emitted by the Snello compiler from ", strings.Join(sources, ", "), ". Do not edit.\n")
-	put(&out, "source_filename = ", strconv.Quote(files[0].Name()), "\n")
+	put(&out, "source_filename = ", strconv.Quote(source), "\n")
 	put(&out, "target triple = ", strconv.Quote(triple(cfg.Arch, cfg.OS)), "\n\n")
 	put(&out, "%sn_string = type { ptr, i64, i64 }\n%sn_slice = type { ptr, i64, i64 }\n%sn_map = type { ptr, ptr, ptr, ptr, i64, i64, i64, i64 }\n%sn_trait = type { ptr, ptr }\n%sn_map_type = type { i64, i64, ptr, ptr, ptr, ptr }\n%sn_case = type { ptr, ptr, i8, i8 }\n")
 	var traced bytes.Buffer
-	e.traceNames(&traced) // before the constants are written: the names are constants of the module
+	if part != libraryPart {
+		e.traceNames(&traced) // before the constants are written: the names are constants of the module
+	}
+
 	out.Write(e.types.Bytes())
 	out.WriteString("\n")
 	out.Write(e.consts.Bytes())
@@ -386,13 +503,86 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	}
 
 	out.WriteString("\n")
-	e.stackBounds(&out)
+	switch {
+	case part != libraryPart:
+		e.stackBounds(&out)
+	case e.tasks > 0: // the library's spawns read their bounds from the table the program's module defines
+		put(&out, "@", lower.StackBounds, " = external global i32\n\n")
+	}
+
 	out.Write(e.globalDefs.Bytes())
 	out.Write(e.helpers.Bytes())
 	out.Write(e.funcs.Bytes())
 	e.lineTables(&out)
 	out.WriteString(emptyGroup) // every function's attributes, which Targeted fills with the target's (target.go): last, as it looks for it
-	return quoteNames(out.Bytes()), 0, nil
+	var made *libraryModule
+	if part == libraryPart {
+		made = &libraryModule{exports: e.exports, traced: e.traced, closures: e.closures, tasks: e.tasks}
+	}
+
+	return quoteNames(out.Bytes()), 0, made, nil
+}
+
+// dataLinkage returns the linkage of the module's variable or constant
+// name, of the type typed, its qualifier first, and in the library's
+// module notes its declaration for the program's to name: hidden there,
+// internal anywhere else.
+func (e *Emitter) dataLinkage(name, typed string) string {
+	if e.part != libraryPart {
+		return localLinkage
+	}
+
+	e.exports[name] = "@" + name + " = external hidden " + typed
+	return exportLinkage
+}
+
+// owns reports whether the module holds the code of the unit u: every
+// unit for the whole program, the standard library's for the library's
+// module, and the rest for the program's.
+func (e *Emitter) owns(u lower.Library) bool {
+	switch e.part {
+	case libraryPart:
+		return u.Std
+	case programPart:
+		return !u.Std
+	}
+
+	return true
+}
+
+// declareNamed declares each function and variable of exports, the
+// library's, that the module's text names and does not define, so that
+// the program's module calls into the library's as into the runtime.
+func (e *Emitter) declareNamed(exports map[string]string) {
+	for _, text := range []*bytes.Buffer{&e.consts, &e.globalDefs, &e.helpers, &e.funcs} {
+		b := text.Bytes()
+		for i := 0; i < len(b); i++ {
+			if b[i] != '@' {
+				continue
+			}
+
+			j := i + 1
+			for j < len(b) && nameByte(b[j]) {
+				j++
+			}
+
+			if decl, ok := exports[string(b[i+1:j])]; ok {
+				e.declare(string(b[i+1:j]), decl)
+			}
+
+			i = j - 1
+		}
+	}
+}
+
+// helperLinkage is the linkage of a function or constant the backend
+// writes of its own, which either module of a split program may write.
+func (e *Emitter) helperLinkage() string {
+	if e.part == wholeProgram {
+		return localLinkage
+	}
+
+	return sharedLinkage
 }
 
 // quoteNames quotes each name of the module, a global's after @ or a
@@ -571,8 +761,11 @@ func (e *Emitter) declare(name, decl string) {
 // defined in it under the variable's name; a program's variable
 // without a value starts at zero. A variable that may come to own
 // something, by assignment, is dropped when main returns, so that a
-// debug build reports what the program itself leaked.
-func (e *Emitter) varDecl(d *ast.VarDecl, library bool) {
+// debug build reports what the program itself leaked. A variable the
+// module does not define, define false, the library's in the program's
+// module, is noted as a global and for main's drops alone, and the
+// library's module declares it.
+func (e *Emitter) varDecl(d *ast.VarDecl, library, define bool) {
 	for i, name := range d.Names {
 		if d.Const && name.Name == "_" {
 			continue // its value was checked, and nothing reads it
@@ -598,7 +791,15 @@ func (e *Emitter) varDecl(d *ast.VarDecl, library bool) {
 					return
 				}
 
-				e.lazyVar(obj.(*types.Var), name, d.Values[i], t)
+				if define {
+					e.lazyVar(obj.(*types.Var), name, d.Values[i], t)
+				} else {
+					e.lazy[obj.(*types.Var)] = true
+					if needsDrop(obj.Type()) {
+						e.lazies = append(e.lazies, owned{slot: "@" + lower.ObjName(obj), typ: obj.Type()})
+					}
+				}
+
 				continue
 			}
 		}
@@ -610,7 +811,12 @@ func (e *Emitter) varDecl(d *ast.VarDecl, library bool) {
 			e.statics = append(e.statics, owned{slot: "@" + lower.ObjName(obj), typ: obj.Type()})
 		}
 
-		put(&e.globalDefs, "@", lower.ObjName(obj), " = internal ", qualifier, t, " ", value, "\n")
+		switch {
+		case d.Const: // a constant is each module's own, local to it, so that no name of the library's meets the runtime's
+			put(&e.globalDefs, "@", lower.ObjName(obj), " = ", localLinkage, qualifier, t, " ", value, "\n")
+		case define:
+			put(&e.globalDefs, "@", lower.ObjName(obj), " = ", e.dataLinkage(lower.ObjName(obj), qualifier+t), qualifier, t, " ", value, "\n")
+		}
 	}
 }
 
@@ -631,11 +837,17 @@ func (e *Emitter) lazyVar(v *types.Var, name *ast.Ident, value ast.Expr, t strin
 	e.writeFunction(lower.LazyInit(lower.ObjName(v)), name.Name+".init", types.NewSignature(nil, nil, nil), body, name.Pos())
 	e.making = nil
 	e.declare("sn_lazy_make", "declare void @sn_lazy_make(ptr, ptr, ptr)")
-	put(&e.globalDefs, g, " = internal global ", t, " zeroinitializer\n", g, "_lazy = internal global { i32, ptr } zeroinitializer\n")
+	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer\n", g, "_lazy = ", e.dataLinkage(g[1:]+"_lazy", "global { i32, ptr }"), "global { i32, ptr } zeroinitializer\n")
 	sp := e.subprogramNode(g+"_get", "", nil, token.Position{Filename: generated}, "")
 	loc := e.metaNode("!DILocation(line: 0, column: 0, scope: !" + strconv.Itoa(sp) + ")")
 	at := ", !dbg !" + strconv.Itoa(loc)
-	put(&e.funcs, "define internal ptr ", g, "_get()", funcAttrs, e.section, " !dbg !", strconv.Itoa(sp), " {\nentry:\n  %state = load atomic i32, ptr ", g, "_lazy acquire, align 4", at, "\n  %unmade = icmp ne i32 %state, 2", at, "\n  br i1 %unmade, label %make, label %done", at, "\nmake:\n  call void @sn_lazy_make(ptr ", g, "_lazy, ptr @", lower.LazyInit(lower.ObjName(v)), ", ptr ", e.constBytes(name.Name), ")", at, "\n  br label %done", at, "\ndone:\n  ret ptr ", g, at, "\n}\n\n")
+	getter := localLinkage
+	if e.part == libraryPart {
+		getter = exportLinkage
+		e.exports[g[1:]+"_get"] = "declare hidden ptr " + g + "_get()"
+	}
+
+	put(&e.funcs, "define ", getter, "ptr ", g, "_get()", funcAttrs, e.section, " !dbg !", strconv.Itoa(sp), " {\nentry:\n  %state = load atomic i32, ptr ", g, "_lazy acquire, align 4", at, "\n  %unmade = icmp ne i32 %state, 2", at, "\n  br i1 %unmade, label %make, label %done", at, "\nmake:\n  call void @sn_lazy_make(ptr ", g, "_lazy, ptr @", lower.LazyInit(lower.ObjName(v)), ", ptr ", e.constBytes(name.Name), ")", at, "\n  br label %done", at, "\ndone:\n  ret ptr ", g, at, "\n}\n\n")
 	if needsDrop(v.Type()) {
 		e.lazies = append(e.lazies, owned{slot: g, typ: v.Type()})
 	}
@@ -728,7 +940,25 @@ func (e *Emitter) funcDecl(d *ast.FuncDecl) {
 		name = lower.MethodName(owner, d.Name.Name)
 	}
 
+	if e.part == libraryPart {
+		e.linkage = exportLinkage // the program's module may call it
+	}
+
 	e.writeFunction(name, lower.DisplayName(fn, lower.RecvType(sig), nil), sig, d.Body, d.Pos())
+}
+
+// paramTypes returns the types of a function's parameters as its
+// definition lists them, each a type and its name, for its declaration.
+func paramTypes(list []string) []string {
+	types := make([]string, len(list))
+	for i, p := range list {
+		types[i] = p
+		if j := strings.LastIndex(p, " %"); j >= 0 {
+			types[i] = p[:j]
+		}
+	}
+
+	return types
 }
 
 // writeFunction writes a function or method under the given name, and
@@ -888,6 +1118,8 @@ func (e *Emitter) traceNames(out *bytes.Buffer) {
 // each captured variable. A function is written whole into its own
 // text, so one can be written while another is being written.
 func (e *Emitter) writeBody(name, display string, sig *types.Signature, params []*types.Var, leading []string, prologue func() map[*types.Var]string, body *ast.BlockStmt, pos token.Pos) {
+	link := e.linkage
+	e.linkage = localLinkage // a closure the body writes is local to the module, whatever the function is
 	e.traced = append(e.traced, lower.TraceName{Symbol: name, Name: display})
 	if name == lower.MainName {
 		e.mainAt, e.mainFile = e.file.Position(pos), e.file // of this file, which the entry is written after
@@ -913,7 +1145,12 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 	}
 
 	e.function(sig, params, env, body)
-	put(&e.funcs, "define internal ", e.resultType(sig.Results(), pos), " @", name, "(", strings.Join(list, ", "), ")", e.ownAttrs(), funcAttrs, e.section, " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	result := e.resultType(sig.Results(), pos)
+	if link == exportLinkage {
+		e.exports[name] = "declare hidden " + result + " @" + name + "(" + strings.Join(paramTypes(list), ", ") + ")"
+	}
+
+	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", e.ownAttrs(), funcAttrs, e.section, " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.funcs, outer)
 	e.funcs.WriteString("}\n\n")
 	e.within, e.nclosure = outerWithin, outerClosures

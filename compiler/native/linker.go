@@ -276,12 +276,7 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 
 	cache := filepath.Join(root, ltoCacheDir)
 	entry := filepath.Join(cache, hex.EncodeToString(h.Sum(nil))[:thinKeyBytes]+".o")
-	if fi, err := os.Stat(entry); err == nil {
-		if time.Since(fi.ModTime()) > renewAfter {
-			now := time.Now()
-			os.Chtimes(entry, now, now) // a use renews it, at most once in a while
-		}
-
+	if UseEntry(entry) {
 		return entry, nil, nil
 	}
 
@@ -314,14 +309,32 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 		return out, o, err
 	}
 
-	trimThin(cache)
+	TrimEntries(cache)
 	return entry, o, nil
 }
 
-// trimThin removes the entries of the cache dir unused for trimAfter,
-// looking at most once every renewAfter, as the runtime's entries are
-// trimmed; trimThinMark keeps the time of the last look.
-func trimThin(dir string) {
+// UseEntry reports whether the cache's object entry is there, and
+// renews its time when it is, at most once every renewAfter, so that
+// TrimEntries keeps what builds use.
+func UseEntry(entry string) bool {
+	fi, err := os.Stat(entry)
+	if err != nil {
+		return false
+	}
+
+	if time.Since(fi.ModTime()) > renewAfter {
+		now := time.Now()
+		os.Chtimes(entry, now, now)
+	}
+
+	return true
+}
+
+// TrimEntries removes the entries of the cache directory dir, objects
+// under a key or being made, unused for trimAfter, looking at most once
+// every renewAfter, as the runtime's entries are trimmed; trimThinMark
+// keeps the time of the last look.
+func TrimEntries(dir string) {
 	mark := filepath.Join(dir, trimThinMark)
 	if fi, err := os.Stat(mark); err == nil && time.Since(fi.ModTime()) < renewAfter {
 		return

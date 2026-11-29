@@ -19,11 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
 )
@@ -54,21 +56,21 @@ func programs(t testing.TB) []string {
 
 // compile parses, checks and emits a program with the library packages
 // it imports, returning the module or the first error.
-func compile(path string) ([]byte, []lower.Binding, error) {
+func compile(path string) ([]byte, []byte, []lower.Binding, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	f, file, err := parser.ParseFile(path, src)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	info := &types.Info{}
 	imp := importer.NewImporter(info)
 	if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	pkgs := imp.Packages()
@@ -77,8 +79,8 @@ func compile(path string) ([]byte, []lower.Binding, error) {
 		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
 	}
 
-	out, err := llvm.Emit(llvm.Config{}, file, f, info, libs...)
-	return out, lower.Bindings(info, libs), err
+	out, library, err := llvm.EmitSplit(llvm.Config{}, []*token.File{file}, []*ast.File{f}, info, libs...)
+	return out, library, lower.Bindings(info, libs), err
 }
 
 // pendingExamples are the programs without an expected output yet, and
@@ -129,7 +131,7 @@ func TestExamples(t *testing.T) {
 		green++
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			src, bindings, err := compile(path)
+			src, library, bindings, err := compile(path)
 			if err != nil {
 				t.Fatalf("%s does not compile: %v", path, err)
 			}
@@ -138,7 +140,7 @@ func TestExamples(t *testing.T) {
 			for _, debug := range []bool{false, true} {
 				start = time.Now()
 				dir := t.TempDir()
-				bin, out, err := llvm.Build(dir, name, src, platform.Host(), debug, bindings...)
+				bin, out, err := llvm.BuildSplit(dir, name, src, library, platform.Host(), debug, bindings...)
 				if err != nil {
 					t.Fatalf("debug %v: %v\n%s", debug, err, out)
 				}
@@ -214,7 +216,7 @@ func BenchmarkExamples(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		for _, path := range paths {
-			if _, _, err := compile(path); err != nil {
+			if _, _, _, err := compile(path); err != nil {
 				b.Fatal(err)
 			}
 		}

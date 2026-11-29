@@ -241,7 +241,7 @@ Unchanged: import paths and package names, `import m "math"` to rename, exported
 | In Go | In Snello |
 |---|---|
 | `float64` throughout `math` | `f64` throughout `math` |
-| Each package is compiled once and linked; a call into another package is inlined when the callee is small | The library is compiled with the program, as one module, so the optimizer sees every library function's body and decides inlining over the whole program |
+| Each package is compiled once and linked; a call into another package is inlined when the callee is small | The library's code a program reaches is compiled as a module of its own beside the program's, once for each text and kept in a cache, and the link optimizes the two together, so the optimizer sees every library function's body and decides inlining over the whole program |
 | `GOROOT` holds the library's source | The library's source is embedded in the compiler: no directory and no variable say where it is |
 | A function with no body is implemented outside Go, in assembly or through `go:linkname` | A function with no body is defined in C: the runtime's or the compiler's in the library, and a package's own `.c` files in a package that binds C; the main package may declare none (chapter 15) |
 | `os.ReadFile` returns bytes and an error | `os.ReadFile` returns `Result<[]byte, io.Error>`, and `os.ReadToString` a string (chapter 8) |

@@ -6,7 +6,10 @@ package llvm
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +39,16 @@ import (
 // split it off into a function of its own, which a trace would show as
 // the function twice; and a call a function ends in stays a call and
 // not a jump, so that the function keeps its frame in the trace.
+// libraryModuleSuffix ends the name of the library's module beside the
+// program's in the build's directory; libraryCacheDir is where its
+// objects are kept in Snello's cache, and libraryCacheKey names their
+// keys, a change to what they hold or how they are made.
+const (
+	libraryModuleSuffix = ".lib.ll"
+	libraryCacheDir     = "library"
+	libraryCacheKey     = "snello library 1"
+)
+
 var (
 	Flags      = []string{"-O2"}
 	DebugFlags = []string{"-mllvm", "-enable-tail-merge=false", "-mllvm", "-simplifycfg-sink-common=false", "-mllvm", "-simplifycfg-hoist-common=false", "-mno-outline", "-mllvm", "-hot-cold-static-analysis=false", "-fno-optimize-sibling-calls"}
@@ -58,6 +71,16 @@ func Compiler() string {
 // emitted for the target t, which the runtime and the link are then
 // built for.
 func Build(dir, name string, module []byte, t platform.Target, debug bool, bindings ...lower.Binding) (bin string, output []byte, err error) {
+	return BuildSplit(dir, name, module, nil, t, debug, bindings...)
+}
+
+// BuildSplit is Build for a program EmitSplit wrote as two modules, the
+// program's, module, and the library's, library, which is compiled once
+// for each text, compiler and flags and its object kept in Snello's
+// cache, so that a build after an edit that reaches the same library
+// code compiles the program's module alone; a nil library is Build's
+// one module.
+func BuildSplit(dir, name string, module, library []byte, t platform.Target, debug bool, bindings ...lower.Binding) (bin string, output []byte, err error) {
 	if err := requireCompilers(debug); err != nil {
 		return "", nil, err
 	}
@@ -97,6 +120,7 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 		args = append(args, native.LTOFlag(Compiler(), t))
 	}
 
+	base := append([]string{}, args...) // what the library's module is compiled with, as the program's is
 	args = append(args, "-c", "-o", obj, filepath.Join(dir, name+".ll"))
 	cc := native.Compiler()
 	if !debug {
@@ -113,12 +137,21 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 
 	rtargs := native.BuildFlags(cc, t, debug)
 
-	var compiled []byte
-	var moduleErr error
+	var compiled, libCompiled []byte
+	var moduleErr, libErr error
+	var libObj string
 	done := make(chan struct{})
 	go func() { // the module beside the runtime's files
 		compiled, moduleErr = exec.Command(Compiler(), args...).CombinedOutput()
 		close(done)
+	}()
+
+	libDone := make(chan struct{})
+	go func() { // the library's module beside them, from the cache when it holds it
+		defer close(libDone)
+		if library != nil {
+			libObj, libCompiled, libErr = libraryObject(dir, name, library, base)
+		}
 	}()
 
 	rt, output, err := native.RuntimeObjects(dir, cc, rtargs)
@@ -135,9 +168,19 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 	}
 
 	<-done
-	output = append(compiled, output...)
+	<-libDone
+	output = append(append(compiled, libCompiled...), output...)
 	if moduleErr != nil {
 		return "", output, moduleErr
+	}
+
+	if libErr != nil {
+		return "", output, libErr
+	}
+
+	inputs := []string{obj}
+	if libObj != "" {
+		inputs = append(inputs, libObj)
 	}
 
 	if err != nil {
@@ -145,8 +188,79 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 	}
 
 	bin = filepath.Join(dir, t.Executable(name))
-	linked, err := native.Link(cc, t, debug, dir, bin, append(append([]string{obj}, rt...), objs...), bindings)
+	linked, err := native.Link(cc, t, debug, dir, bin, append(append(inputs, rt...), objs...), bindings)
 	return bin, append(output, linked...), err
+}
+
+// libraryObject returns the object of the library's module, compiled
+// with args as the program's module is: from Snello's cache, under the
+// hash of the module's text, the compiler and args, or compiled now
+// and kept there, written beside its entry and renamed into place, so
+// that a build sees it whole or not at all. With the cache off, or not
+// writable, the module is compiled into dir.
+func libraryObject(dir, name string, library []byte, args []string) (string, []byte, error) {
+	library, err := Targeted(library)
+	if err != nil {
+		return "", nil, err
+	}
+
+	src := filepath.Join(dir, name+libraryModuleSuffix)
+	if err := os.WriteFile(src, library, 0o644); err != nil {
+		return "", nil, err
+	}
+
+	compile := func(obj string) ([]byte, error) {
+		return exec.Command(Compiler(), append(append([]string{}, args...), "-c", "-o", obj, src)...).CombinedOutput()
+	}
+
+	own := src + ".o"
+	root, ok := native.CacheDir()
+	id, idErr := native.CompilerID(Compiler())
+	if !ok || idErr != nil {
+		out, err := compile(own)
+		return own, out, err
+	}
+
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\n%s\n%q\n%d\n", libraryCacheKey, id, args, len(library))
+	h.Write(library)
+	cache := filepath.Join(root, libraryCacheDir)
+	entry := filepath.Join(cache, hex.EncodeToString(h.Sum(nil))[:32]+".o")
+	if native.UseEntry(entry) {
+		return entry, nil, nil
+	}
+
+	if os.MkdirAll(cache, 0o755) != nil {
+		out, err := compile(own)
+		return own, out, err
+	}
+
+	f, err := os.CreateTemp(cache, "new-*.o")
+	if err != nil {
+		out, err := compile(own)
+		return own, out, err
+	}
+
+	tmp := f.Name()
+	f.Close()
+	out, err := compile(tmp)
+	if err != nil {
+		os.Remove(tmp)
+		return "", out, err
+	}
+
+	if os.Rename(tmp, entry) != nil {
+		os.Remove(tmp)
+		if _, err := os.Stat(entry); err == nil { // another build kept it first
+			return entry, out, nil
+		}
+
+		out, err := compile(own)
+		return own, out, err
+	}
+
+	native.TrimEntries(cache)
+	return entry, out, nil
 }
 
 // moduleTriple reads the target triple the module names, or nothing.

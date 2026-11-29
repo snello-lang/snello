@@ -326,7 +326,7 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 		return "", "", nil, false
 	}
 
-	src, bindings, ok := emitSource(path, target, debug, stderr)
+	src, library, bindings, ok := buildSource(path, target, debug, stderr)
 	if !ok {
 		return "", "", nil, false
 	}
@@ -337,7 +337,7 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 		return "", "", nil, false
 	}
 
-	bin, out, err := llvm.Build(work.path, programName(path, isDir), src, target, debug, bindings...)
+	bin, out, err := llvm.BuildSplit(work.path, programName(path, isDir), src, library, target, debug, bindings...)
 	if err != nil {
 		work.remove()
 		var missing *toolchain.MissingError
@@ -360,9 +360,23 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 // debug build's checks are emitted into the module, so the backend is
 // told. The errors and the module's warning go to stderr.
 func emitSource(path string, target platform.Target, debug bool, stderr io.Writer) ([]byte, []lower.Binding, bool) {
+	out, _, bindings, ok := loadAndEmit(path, target, debug, false, stderr)
+	return out, bindings, ok
+}
+
+// buildSource is emitSource for a build: the program written as two
+// modules, the program's and the library's, as llvm.EmitSplit writes
+// them, which the build compiles the library's of once.
+func buildSource(path string, target platform.Target, debug bool, stderr io.Writer) (program, library []byte, bindings []lower.Binding, ok bool) {
+	return loadAndEmit(path, target, debug, true, stderr)
+}
+
+// loadAndEmit loads the program at path and emits it as one module, or
+// as the program's and the library's when split.
+func loadAndEmit(path string, target platform.Target, debug, split bool, stderr io.Writer) ([]byte, []byte, []lower.Binding, bool) {
 	names, _, ok := programFiles(path, target, stderr)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
 	warnModule(stderr, names)
@@ -374,23 +388,28 @@ func emitSource(path string, target platform.Target, debug bool, stderr io.Write
 		}
 	}
 
-	var out []byte
+	var out, library []byte
 	var bindings []lower.Binding
 	if err == nil {
 		libs := libraries(imp)
 		bindings = lower.Bindings(info, libs)
-		out, err = llvm.EmitFiles(llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}, prog.Files, prog.Syntax, info, libs...)
-		if err == nil {
-			out, _ = llvm.Targeted(out) // as build compiles it, so that emit prints the same module; without clang, the module as emitted
+		cfg := llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}
+		if split {
+			out, library, err = llvm.EmitSplit(cfg, prog.Files, prog.Syntax, info, libs...)
+		} else {
+			out, err = llvm.EmitFiles(cfg, prog.Files, prog.Syntax, info, libs...)
+			if err == nil {
+				out, _ = llvm.Targeted(out) // as build compiles it, so that emit prints the same module; without clang, the module as emitted
+			}
 		}
 	}
 
 	if err != nil {
 		printErrors(stderr, err)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
-	return out, bindings, true
+	return out, library, bindings, true
 }
 
 // programFiles returns the source files of the program at path, as go

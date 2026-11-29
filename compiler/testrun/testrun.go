@@ -440,6 +440,13 @@ func (p *Plan) label() string {
 // Emit loads the plan's program and emits its module, for a debugger
 // when debug says so.
 func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
+	out, _, bindings, err := p.emit(debug, false)
+	return out, bindings, err
+}
+
+// emit is Emit, with the program written as the program's module and the
+// library's when split, as a build compiles it.
+func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) {
 	dir := p.Dir
 	if dir == "" {
 		dir = "."
@@ -454,7 +461,7 @@ func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
 		for _, name := range load.Names[:len(load.Names)-1] {
 			src, err := os.ReadFile(name)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 
 			load.Srcs = append(load.Srcs, src)
@@ -468,7 +475,7 @@ func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
 
 	imp, prog, err := importer.LoadProgramFrom(load, info)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	pkg := prog.Pkg
@@ -482,13 +489,13 @@ func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
 		}
 
 		if pkg == nil {
-			return nil, nil, errors.New("package " + p.Path + " was not loaded")
+			return nil, nil, nil, errors.New("package " + p.Path + " was not loaded")
 		}
 	}
 
 	for _, name := range p.Names { // every test the plan found is in the package: a method or a value under the name would have failed the generated main's build
 		if _, ok := pkg.Scope().Lookup(name).(*types.Func); !ok {
-			return nil, nil, errors.New(name + " is not a function of the package")
+			return nil, nil, nil, errors.New(name + " is not a function of the package")
 		}
 	}
 
@@ -498,19 +505,24 @@ func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
 	}
 
 	bindings := lower.Bindings(info, libs)
+	if split {
+		out, library, err := llvm.EmitSplit(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
+		return out, library, bindings, err
+	}
+
 	out, err := llvm.EmitFiles(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
-	return out, bindings, err
+	return out, nil, bindings, err
 }
 
 // Build emits and compiles the plan's program into outDir, a release
 // build or one for a debugger, and returns the binary.
 func (p *Plan) Build(outDir string, debug bool) (string, error) {
-	src, bindings, err := p.Emit(debug)
+	src, library, bindings, err := p.emit(debug, true)
 	if err != nil {
 		return "", err
 	}
 
-	bin, log, err := llvm.Build(outDir, "snello-test", src, platform.Host(), debug, bindings...)
+	bin, log, err := llvm.BuildSplit(outDir, "snello-test", src, library, platform.Host(), debug, bindings...)
 	if missing := (*toolchain.MissingError)(nil); errors.As(err, &missing) {
 		return "", missing // what to do, said as the doctor says it
 	}
