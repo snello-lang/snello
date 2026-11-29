@@ -881,7 +881,7 @@ func TestGlob() {
 	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*/*.snello"))), ref native(ref []string{dir.Join("src/lib/d.snello"), dir.Join("src/pkg/b.snello")}))
 	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/*"))), ref native(ref []string{dir.Join("src/a.snello"), dir.Join("src/lib"), dir.Join("src/pkg")}))
 	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/pkg/[bc].*"))), ref native(ref []string{dir.Join("src/pkg/b.snello"), dir.Join("src/pkg/c.txt")}))
-	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello"))), ref native(ref []string{dir.Join("src/a.snello")})) // no metacharacter: the name, when it exists
+	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello"))), ref []string{dir.Join("src/a.snello")}) // no metacharacter: the pattern as written, when the file exists
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("src/z.snello"))), 0)
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("nothing*"))), 0)
 	expect.Len(ref expect.IsOk(os.Glob(ref dir.Join("src/a.snello/*"))), 0) // a file is no directory to list
@@ -948,4 +948,3 @@ func native(paths ref []string) []string {
 
 	return out
 }
-
