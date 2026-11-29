@@ -324,50 +324,6 @@ sn_string sn_strings_toTitle(sn_string s) {
     return out;
 }
 
-// sn_strings_toValidUTF8 copies s with each run of bytes that are not
-// UTF-8 replaced by rep, once a run.
-sn_string sn_strings_toValidUTF8(sn_string s, sn_string rep) {
-    sn_check_string(s);
-    sn_check_string(rep);
-    int64_t size = 0;
-    uint8_t *p = NULL;
-    for (int pass = 0; pass < 2; pass++) {
-        int64_t at = 0;
-        bool bad = false;
-        for (int64_t i = 0; i < s.len;) {
-            int32_t r;
-            int w = sn_utf8_decode(s.ptr + i, s.len - i, &r);
-            if (r == 0xFFFD && w == 1) {
-                if (!bad) {
-                    if (pass == 1) {
-                        memcpy(p + at, rep.ptr, (size_t)rep.len);
-                    }
-
-                    at += rep.len;
-                }
-
-                bad = true;
-            } else {
-                if (pass == 1) {
-                    memcpy(p + at, s.ptr + i, (size_t)w);
-                }
-
-                at += w;
-                bad = false;
-            }
-
-            i += w;
-        }
-
-        if (pass == 0) {
-            size = at;
-            p = sn_alloc((size_t)(size > 0 ? size : 1));
-        }
-    }
-
-    return SN_OWNED(p, size);
-}
-
 // sn_string_from_rune and sn_string_from_runes build the string of one
 // rune or of a []rune, U+FFFD for a value that is not a code point: the
 // conversions string(r) and string(rs).
@@ -1434,66 +1390,6 @@ sn_string sn_strings_repeat(sn_string s, int64_t n) {
     }
 
     return SN_OWNED(p, total);
-}
-
-// sn_strings_mapBytes replaces each byte of b by the byte of table at
-// its value, a table of 256: the Replacer's pass when every pair is a
-// byte for a byte.
-void sn_strings_mapBytes(sn_slice_u8 *b, sn_slice_u8 table) {
-    sn_check_slice((sn_slice *)b);
-    sn_check_slice((sn_slice *)&table);
-    if (table.len < 256) {
-        return;
-    }
-
-    uint8_t *p = b->ptr;
-    for (int64_t i = 0; i < b->len; i++) {
-        p[i] = table.ptr[p[i]];
-    }
-}
-
-// sn_strings_skipTo returns the offset of the first byte of s at or
-// after from that is one of firsts, or the length of s: the Replacer's
-// run between two places where an old string may start. Up to four
-// bytes are found a word of eight at a time, each byte of the word
-// compared with every one of them at once; more are looked up in
-// starts, a table of 256 bytes with a value other than zero at each of
-// firsts.
-int64_t sn_strings_skipTo(sn_string s, int64_t from, sn_slice_u8 firsts, sn_slice_u8 starts) {
-    sn_check_string(s);
-    sn_check_slice((sn_slice *)&firsts);
-    sn_check_slice((sn_slice *)&starts);
-    int64_t i = from < 0 ? 0 : from;
-    if (firsts.len == 0 || starts.len < 256 || i > s.len) {
-        return s.len;
-    }
-
-    if (firsts.len <= 4) {
-        const uint64_t lo = 0x0101010101010101u, hi = 0x8080808080808080u;
-        uint64_t patterns[4];
-        for (int64_t k = 0; k < 4; k++) {
-            patterns[k] = lo * firsts.ptr[k < firsts.len ? k : 0];
-        }
-
-        for (; s.len - i >= 8; i += 8) {
-            uint64_t w;
-            memcpy(&w, s.ptr + i, 8);
-            uint64_t marks = 0;
-            for (int k = 0; k < 4; k++) {
-                uint64_t z = w ^ patterns[k];
-                marks |= (z - lo) & ~z & hi; // a mark above a true one may be false; the lowest is true
-            }
-
-            if (marks != 0) {
-                return i + __builtin_ctzll(marks) / 8;
-            }
-        }
-    }
-
-    for (; i < s.len && starts.ptr[s.ptr[i]] == 0; i++) {
-    }
-
-    return i;
 }
 
 // sn_strings_appendString appends the bytes of s to b in one copy,

@@ -23,6 +23,7 @@ package strings
 import (
 	"io"
 	"math"
+	"math/bits"
 	"unicode/utf8"
 )
 
@@ -44,6 +45,19 @@ const text int = 2
 // byteValues is how many values a byte has, the size of the Replacer's
 // tables indexed by a byte.
 const byteValues int = 256
+
+// The words skipTo tests eight bytes of a string with at once, for up to
+// wordPatterns first bytes: a byte of each value in every byte of a
+// word, lowBytes the ones a subtraction borrows from and highBytes the
+// top bit of each byte, where a byte found is marked; wordBytes is a
+// word's bytes and bitsPerByte a byte's bits, what a byte's place in a
+// word is shifted by and a found bit's index is divided by for its
+// byte's.
+const lowBytes u64 = 0x0101010101010101
+const highBytes u64 = 0x8080808080808080
+const wordPatterns int = 4
+const wordBytes int = 8
+const bitsPerByte u64 = 8
 
 // A Builder accumulates text piece by piece and gives it back as one
 // string, cheaper than joining with + at every step, which copies the
@@ -901,15 +915,100 @@ func toTitle(s ref string) string
 func equalIgnoreCase(s ref string, t ref string) bool
 
 // toValidUTF8 returns s with each run of bytes that are not UTF-8
-// replaced by rep. The runtime provides it.
-func toValidUTF8(s ref string, rep ref string) string
+// replaced by rep, once a run: each run of valid bytes is copied whole,
+// into one buffer of the length of s, which grows only when rep is
+// longer than a run it stands for.
+func toValidUTF8(s ref string, rep ref string) string {
+	out := make([]byte, 0, s.Len())
+	start := 0 // where the valid bytes not yet copied begin
+	bad := false
+	i := 0
+	for i < s.Len() {
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && width == 1 {
+			out.Extend(s[start:i].Bytes())
+			if !bad {
+				out.Extend(rep.Bytes())
+			}
 
-// mapBytes replaces each byte of b by the byte of table, of 256, at its
-// value. The runtime provides it.
-func mapBytes(b mut []byte, table ref []byte)
+			bad = true
+			start = i + 1
+		} else {
+			bad = false
+		}
 
-// skipTo returns the offset of the first byte of s at or after from
-// that is one of firsts, or len(s); starts is the table of 256 with a
-// value other than zero at each of them. The runtime provides it, a
-// word at a time for up to four bytes.
-func skipTo(s ref string, from int, firsts ref []byte, starts ref []byte) int
+		i += width
+	}
+
+	out.Extend(s[start:].Bytes())
+	return string(take(mut out))
+}
+
+// mapBytes replaces each byte of b by the byte of table at its value,
+// a table of byteValues: the Replacer's pass when every pair is a byte
+// for a byte. A shorter table changes nothing.
+func mapBytes(b mut []byte, table ref []byte) {
+	if len(table) < byteValues {
+		return
+	}
+
+	for i := 0; i < len(b); i++ {
+		b[i] = table[b[i]]
+	}
+}
+
+// skipTo returns the offset of the first byte of s at or after from,
+// which reads from 0 when negative, that is one of firsts, or len(s):
+// the Replacer's run between two places where an old string may start.
+// Up to wordPatterns of them are found eight bytes at a time, each byte
+// of a word compared with every one at once, the bytes equal to one
+// being those the exclusive or with a word of it makes zero, which the
+// borrow of their subtraction marks in their top bit; a mark above a
+// true one may be false, so the lowest is the byte found. More, and the
+// bytes after the last whole word, are looked up one at a time in
+// starts, a table of byteValues with a value other than zero at each.
+func skipTo(s ref string, from int, firsts ref []byte, starts ref []byte) int {
+	i := max(from, 0)
+	if len(firsts) == 0 || len(starts) < byteValues || i > s.Len() {
+		return s.Len()
+	}
+
+	if len(firsts) <= wordPatterns {
+		p0 := lowBytes * u64(firsts[0]) // the first byte for each pattern firsts has none of
+		p1 := p0
+		p2 := p0
+		p3 := p0
+		for k, f := range firsts {
+			match k {
+				1 => p1 = lowBytes * u64(f),
+				2 => p2 = lowBytes * u64(f),
+				3 => p3 = lowBytes * u64(f),
+				_ => {},
+			}
+		}
+
+		rest := s[i:].Bytes() // each word read from the start of what is left, its length tested first, so no read needs a check of its own
+		for len(rest) >= wordBytes {
+			w := u64(rest[0]) | u64(rest[1])<<bitsPerByte | u64(rest[2])<<(2*bitsPerByte) | u64(rest[3])<<(3*bitsPerByte) | u64(rest[4])<<(4*bitsPerByte) | u64(rest[5])<<(5*bitsPerByte) | u64(rest[6])<<(6*bitsPerByte) | u64(rest[7])<<(7*bitsPerByte)
+			marks := zeroBytes(w^p0) | zeroBytes(w^p1) | zeroBytes(w^p2) | zeroBytes(w^p3)
+			if marks != 0 {
+				return i + bits.TrailingZeros64(marks)/int(bitsPerByte)
+			}
+
+			i += wordBytes
+			rest = rest[wordBytes:]
+		}
+	}
+
+	for i < s.Len() && starts[s[i]] == 0 {
+		i++
+	}
+
+	return i
+}
+
+// zeroBytes marks the top bit of each byte of z that is zero, and may
+// mark one above a byte marked: only the lowest mark is sure.
+func zeroBytes(z u64) u64 {
+	return (z - lowBytes) & ^z & highBytes
+}

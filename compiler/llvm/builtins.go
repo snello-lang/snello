@@ -95,23 +95,62 @@ func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
 		lo = e.offset(x.Low)
 	}
 
-	hi := e.load("i64", e.gep("%sn_slice", p, 1)) // a string's length is at the same place
+	n := e.load("i64", e.gep("%sn_slice", p, 1)) // a string's length is at the same place
+	hi := n
 	if x.High != nil {
 		hi = e.offset(x.High)
 	}
 
-	if isString(t) {
+	st, isSlice := t.Underlying().(*types.Slice)
+	if !isString(t) && !isSlice {
+		e.unsupported(x.Pos(), "slicing a value of type "+t.String())
+		return unit
+	}
+
+	if e.cfg.Debug { // the runtime's checks of a value released
+		if isSlice {
+			out := e.slot("%sn_slice")
+			e.rt("sn_slice_sub", "void", value{"ptr", p}, lo, hi, value{"ptr", out}, e.sizeOf(st.Elem()))
+			return e.load("%sn_slice", out)
+		}
+
 		return e.rt("sn_substr", "%sn_string", e.load("%sn_string", p), lo, hi)
 	}
 
-	if st, ok := t.Underlying().(*types.Slice); ok {
-		out := e.slot("%sn_slice")
-		e.rt("sn_slice_sub", "void", value{"ptr", p}, lo, hi, value{"ptr", out}, e.sizeOf(st.Elem()))
-		return e.load("%sn_slice", out)
+	e.checkSlice(lo, hi, n, x.High != nil)
+	base := e.load("ptr", e.gep("%sn_slice", p, 0))
+	if isSlice { // a view: it owns nothing, and its capacity says so
+		start := e.elem(e.irType(st.Elem(), x.Pos()), base.s, lo.s)
+		view := e.insert(value{"%sn_slice", "undef"}, value{"ptr", start}, 0)
+		view = e.insert(view, e.op("sub i64 "+hi.s+", "+lo.s, "i64"), 1)
+		return e.insert(view, value{"i64", snView}, 2)
 	}
 
-	e.unsupported(x.Pos(), "slicing a value of type "+t.String())
-	return unit
+	start := e.elem("i8", base.s, lo.s)
+	text := e.insert(value{"%sn_string", "undef"}, value{"ptr", start}, 0)
+	text = e.insert(text, e.op("sub i64 "+hi.s+", "+lo.s, "i64"), 1)
+	return e.insert(text, value{"i64", "0"}, 2) // a capacity of 0: a view, owning nothing
+}
+
+// checkSlice writes the check of x[lo:hi] against the length n, as the
+// runtime's sn_slice_sub makes it: a lo past hi, or a hi past n, ends the
+// program, and so does a negative one, past any length as an unsigned
+// number. A hi not written is n itself, and is not tested against it.
+func (e *Emitter) checkSlice(lo, hi, n value, written bool) {
+	e.declare("sn_slice_bounds", "declare void @sn_slice_bounds(i64, i64, i64)")
+	bad := e.op("icmp ugt i64 "+lo.s+", "+hi.s, "i1")
+	if written {
+		past := e.op("icmp ugt i64 "+hi.s+", "+n.s, "i1")
+		bad = e.op("or i1 "+bad.s+", "+past.s, "i1")
+	}
+
+	ok, fail := e.block("slice"), e.block("slice.bad")
+	e.branch(bad.s, fail, ok)
+	e.label(fail)
+	e.inst("call void @sn_slice_bounds(i64 " + lo.s + ", i64 " + hi.s + ", i64 " + n.s + ")")
+	e.inst("unreachable")
+	e.fn.terminated = true
+	e.label(ok)
 }
 
 // stringToBytes writes []byte(s): a copy of the bytes the string

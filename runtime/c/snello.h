@@ -418,8 +418,6 @@ _Noreturn void sn_slice_bounds(int64_t lo, int64_t hi, int64_t n);
 void sn_strings_appendString(sn_slice_u8 *buf, sn_string s);
 sn_string sn_strings_repeat(sn_string s, int64_t n);
 void sn_string_append(sn_string *s, const sn_string *x);
-void sn_strings_mapBytes(sn_slice_u8 *b, sn_slice_u8 table);
-int64_t sn_strings_skipTo(sn_string s, int64_t from, sn_slice_u8 firsts, sn_slice_u8 starts);
 
 int32_t sn_rune_upper(int32_t r);
 int32_t sn_rune_lower(int32_t r);
@@ -477,7 +475,6 @@ bool sn_unicode__utf8_fullString(sn_string s);
 int64_t sn_unicode__utf8_decodeLast(sn_slice_u8 p, int32_t *r);
 int64_t sn_unicode__utf8_decodeLastString(sn_string s, int32_t *r);
 sn_string sn_strings_toTitle(sn_string s);
-sn_string sn_strings_toValidUTF8(sn_string s, sn_string rep);
 sn_string sn_string_from_rune(int32_t r);
 sn_string sn_string_from_runes(sn_slice rs);
 bool sn_strings_equalIgnoreCase(sn_string s, sn_string t);
