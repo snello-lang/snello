@@ -9,6 +9,40 @@ import (
 	"testing"
 )
 
+// subSlices takes a sub-string and a sub-slice, each with and without an
+// end; boundChanges slices a value that a bound replaces, through a mut
+// borrow, with one of a single element, before the slice is taken.
+const (
+	subSlices = `package main
+import "os"
+func main() {
+	s := os.Args[0].Clone()
+	xs := []int{1, 2, 3}
+	n := len(os.Args)
+	print(s[n:].Len(), s[0:n].Len(), len(xs[n:]), len(xs[0:n]))
+}
+`
+	boundChanges = `package main
+
+func cut(s mut string) int {
+	*s = "a".Clone()
+	return 4
+}
+
+func shrink(xs mut []int) int {
+	*xs = []int{7}
+	return 4
+}
+
+func main() {
+	s := "hello".Clone()
+	xs := []int{1, 2, 3, 4, 5}
+	FORM
+	print(len(xs), s.Len())
+}
+`
+)
+
 // builtinCall writes replace(mut place, v) through the place's address,
 // taken first: the new value is built, then the old one loaded out and
 // the new one stored in, so the place is never empty.
@@ -34,18 +68,6 @@ func main() { b := Box{name: "a".Clone()}; old := replace(mut b.name, "b".Clone(
 	}
 }
 
-// subSlices takes a sub-string and a sub-slice, each with and without an
-// end.
-const subSlices = `package main
-import "os"
-func main() {
-	s := os.Args[0].Clone()
-	xs := []int{1, 2, 3}
-	n := len(os.Args)
-	print(s[n:].Len(), s[0:n].Len(), len(xs[n:]), len(xs[0:n]))
-}
-`
-
 // TestSliceInline writes a slice expression in a release build in
 // place, tested against the length and ending in sn_slice_bounds, and a
 // debug build's through the runtime, which also checks the value was
@@ -63,5 +85,28 @@ func TestSliceInline(t *testing.T) {
 
 	if body := irFunction(t, string(debug), "sn_main"); !strings.Contains(body, "@sn_substr(") || !strings.Contains(body, "@sn_slice_sub(") {
 		t.Errorf("a debug build's slicing does not go through the runtime:\n%s", body)
+	}
+}
+
+// TestSliceBoundChanges holds a slice expression whose bound replaces
+// the value sliced to the value as it is once the bounds are known: the
+// length is read after them, so a bound past the new length panics in
+// both builds and no view reaches past the new block.
+func TestSliceBoundChanges(t *testing.T) {
+	for name, c := range map[string]struct{ form, says string }{
+		"string-both": {"t := s[0:cut(mut s)]; print(t)", "slice bounds out of range [:4] with length 1"},
+		"string-high": {"t := s[:cut(mut s)]; print(t)", "slice bounds out of range [:4] with length 1"},
+		"string-low":  {"t := s[cut(mut s):]; print(t)", "slice bounds out of range [4:1]"},
+		"slice-both":  {"ys := xs[0:shrink(mut xs)]; print(len(ys))", "slice bounds out of range [:4] with length 1"},
+		"slice-high":  {"ys := xs[:shrink(mut xs)]; print(len(ys))", "slice bounds out of range [:4] with length 1"},
+		"slice-low":   {"ys := xs[shrink(mut xs):]; print(len(ys))", "slice bounds out of range [4:1]"},
+	} {
+		src := strings.Replace(boundChanges, "FORM", c.form, 1)
+		for _, debug := range []bool{false, true} {
+			_, stderr, code := run(t, name, src, debug)
+			if code != 2 || !strings.Contains(stderr, c.says) {
+				t.Errorf("%s, debug %v: exit %d, stderr %q, want a panic saying %q", name, debug, code, stderr, c.says)
+			}
+		}
 	}
 }

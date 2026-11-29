@@ -87,7 +87,10 @@ func (e *Emitter) checkIndex(i, n value) value {
 	return i
 }
 
-// sliceExpr writes x[lo:hi], a view of part of a slice or string.
+// sliceExpr writes x[lo:hi], a view of part of a slice or string. The
+// length and the base are read after both bounds, since a bound may
+// call a function that changes x through a mut borrow: the check and the
+// view are of the value as it is when the bounds are known.
 func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
 	p, t := e.scrutinee(x.X)
 	lo := value{"i64", "0"}
@@ -95,10 +98,14 @@ func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
 		lo = e.offset(x.Low)
 	}
 
-	n := e.load("i64", e.gep("%sn_slice", p, 1)) // a string's length is at the same place
-	hi := n
+	var hi value
 	if x.High != nil {
 		hi = e.offset(x.High)
+	}
+
+	n := e.load("i64", e.gep("%sn_slice", p, 1)) // a string's length is at the same place
+	if x.High == nil {
+		hi = n
 	}
 
 	st, isSlice := t.Underlying().(*types.Slice)
