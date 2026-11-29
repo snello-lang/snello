@@ -1,0 +1,93 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Views of arrays: a ref view read and copied out once, a mut view
+// written through, views through a ref and a mut borrow of an array, a
+// view of an array a struct holds, views of every length, the empty one
+// at each end among them, bounds of typed constants, views of arrays
+// that calls return borrowed, ref and mut, and a number written into a
+// buffer on the stack back to front and copied out once, as strconv
+// writes one.
+
+package main
+
+import "fmt"
+
+type Cell int
+
+const firstCell Cell = 1
+const lastCells u8 = 3
+
+struct Frame {
+    cells [6]int
+}
+
+func head(rows ref [2][4]int) ref [4]int {
+    return ref rows[0]
+}
+
+func tailRow(rows mut [2][4]int) mut [4]int {
+    return mut rows[1]
+}
+
+func total(a ref [5]int) int {
+    sum := 0
+    for _, v := range a[1:4] {
+        sum += v
+    }
+
+    return sum
+}
+
+func zero(a mut [5]int, lo, hi int) {
+    part := mut a[lo:hi]
+    for i := 0; i < len(part); i++ {
+        part[i] = 0
+    }
+}
+
+func digits(out mut []byte, n int) {
+    var buf [20]byte
+    i := len(buf)
+    for n >= 10 {
+        i--
+        buf[i] = byte('0' + n%10)
+        n /= 10
+    }
+
+    i--
+    buf[i] = byte('0' + n)
+    out.Extend(ref buf[i:])
+}
+
+func main() {
+    a := [5]int{1, 2, 3, 4, 5}
+    v := ref a[1:4]
+    fmt.Println(len(v), v[0], v[2])
+    m := mut a[3:]
+    m[0] = 40
+    m[1] = 50
+    fmt.Println(a)
+    fmt.Println(total(ref a))
+    zero(mut a, 1, 3)
+    fmt.Println(a)
+    for lo := 0; lo <= len(a); lo++ {
+        fmt.Printf("%d %d ", len(a[lo:]), len(a[:lo]))
+    }
+
+    fmt.Println("")
+    f := Frame{cells: [6]int{6, 5, 4, 3, 2, 1}}
+    tail := ref f.cells[4:]
+    fmt.Println(tail[0], tail[1])
+    fmt.Println(f.cells[firstCell:lastCells])
+    rows := [2][4]int{[4]int{1, 2, 3, 4}, [4]int{5, 6, 7, 8}}
+    fmt.Println(head(ref rows)[1:])
+    w := mut tailRow(mut rows)[2:]
+    w[0] = 70
+    fmt.Println(rows)
+    out := []byte("n=")
+    digits(mut out, 9876543210)
+    digits(mut out, 0)
+    fmt.Println(string(out))
+}

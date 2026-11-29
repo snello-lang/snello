@@ -103,6 +103,19 @@ func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
 		hi = e.offset(x.High)
 	}
 
+	if at, ok := t.Underlying().(*types.Array); ok { // a view of the array's elements where it lies, checked against its constant length in every build
+		n := value{"i64", strconv.FormatInt(at.Len(), 10)}
+		if x.High == nil {
+			hi = n
+		}
+
+		e.checkSlice(lo, hi, n, x.High != nil)
+		start := e.elem(e.irType(at.Elem(), x.Pos()), p, lo.s)
+		view := e.insert(value{"%sn_slice", "undef"}, value{"ptr", start}, 0)
+		view = e.insert(view, e.op("sub i64 "+hi.s+", "+lo.s, "i64"), 1)
+		return e.insert(view, value{"i64", snView}, 2)
+	}
+
 	n := e.load("i64", e.gep("%sn_slice", p, 1)) // a string's length is at the same place
 	if x.High == nil {
 		hi = n

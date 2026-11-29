@@ -18,6 +18,8 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | No part leaves a value whose type implements `Drop`, whose `Drop` reads it when the value goes: no move, return or pattern binding by value takes a field or a variant's part out | move-out-of-drop |
 | 4. Any number of `ref`, or exactly one `mut` | mut-while-ref, two-mut, two-slots |
 | 4. The owner is frozen while borrowed, assigned alone or as one of several values | assign-while-borrowed, move-while-borrowed |
+| An array is sliced only where a place holds it | array-slice-temporary |
+| A constant bound of a slice of an array is within its length | array-slice-bounds |
 | A value holding a `mut` borrow carries it wherever it moves, so what it borrows is frozen until the move | holder-moved |
 | 5. A borrow passes on narrower or equal | ref-as-mut (a type mismatch), assign-through-ref, mut-through-ref-receiver |
 | `mut` lends something that can change: not a constant, a literal or a byte of a string | mut-of-constant |

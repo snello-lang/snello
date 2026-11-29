@@ -1,0 +1,29 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a constant bound of a slice of an array is within the array's
+// length, from 0 to it, since both are known when the program is
+// compiled; a bound computed as it runs is checked then, as a slice's
+// is. Fix: a bound the array has.
+
+package p
+
+import "fmt"
+
+const past = 9
+
+func main() {
+    var a [4]int
+    fmt.Println(a[1:7])                   // ERROR "index 7 out of bounds for [4]int"
+}
+
+func named() {
+    var a [4]int
+    fmt.Println(a[past:])                 // ERROR "index 9 out of bounds for [4]int"
+}
+
+func below() {
+    var a [4]int
+    fmt.Println(a[-1:2])                  // ERROR "index -1 out of bounds for [4]int"
+}

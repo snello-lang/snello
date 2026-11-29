@@ -693,22 +693,35 @@ func (c *Checker) mutableView(e ast.Expr) bool {
 
 // sliceExpr checks x[lo:hi], which lends the piece: a ref string or a
 // ref []T, never mut itself; mut x[lo:hi] lends it for changing when x
-// is owned or reached through a mut borrow (mutableView).
+// is owned or reached through a mut borrow (mutableView). An array is
+// sliced only where a place holds it, and a constant bound past its
+// length is refused here, which the run-time check would only find.
 func (c *Checker) sliceExpr(e *ast.SliceExpr) operand {
 	x := c.expr(e.X, nil)
 	if x.mode == invalid {
 		return invalidOperand
 	}
 
-	if e.Low != nil {
-		c.intIndex(e.Low)
-	}
-
-	if e.High != nil {
-		c.intIndex(e.High)
-	}
-
 	base, m := deref(x)
+	array, _ := base.Underlying().(*Array)
+	for _, bound := range []ast.Expr{e.Low, e.High} {
+		switch {
+		case bound == nil:
+		case array != nil && c.constantExpr(bound): // known when compiled, so held to the array's length now
+			op, v := c.constValue(bound, nil, "index")
+			switch {
+			case op.mode == invalid:
+			case !hasInfo(valueType(op), IsInteger):
+				c.errorf(bound.Pos(), "index must be an integer, not "+op.typ.String())
+			case v.Kind() == ConstInt && v.Int().IsInt64() && (v.Int().Int64() < 0 || v.Int().Int64() > array.Len()):
+				c.errorf(bound.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String())
+				return invalidOperand
+			}
+		default:
+			c.intIndex(bound)
+		}
+	}
+
 	if m == borrowed {
 		if c.readOnly == nil {
 			c.readOnly = make(map[*ast.SliceExpr]bool)
@@ -718,6 +731,13 @@ func (c *Checker) sliceExpr(e *ast.SliceExpr) operand {
 	}
 
 	switch t := base.Underlying().(type) {
+	case *Array:
+		if m != borrowed && m != mutBorrowed && !isPlaceChain(e.X) { // its elements end with the statement: a view of them would outlive them; a borrow points at a place
+			c.errorf(e.X.Pos(), "cannot slice an array that no variable holds")
+			return invalidOperand
+		}
+
+		return operand{value, NewRef(NewSlice(t.Elem()), false), nil, nil} // a view of the array's elements, which borrows the array as a view of a slice borrows the slice
 	case *Slice:
 		return operand{value, NewRef(base, false), nil, nil} // a view of the slice's own type, a declared one's methods with it, which passes for a read where a view of its underlying type is wanted; it never owns or grows the elements, so it is never mut
 	case *Basic:

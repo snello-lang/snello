@@ -323,3 +323,8 @@ func viewBesideRef(xs mut []int) int {
 func viewsOverlap(xs mut []int) int {
 	return two(mut xs[0:2], mut xs[1:]) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut"
 }
+
+func arrayView() ref []int {
+	var a [4]int
+	return a[1:] // ERROR "cannot return a borrow of local a"
+}

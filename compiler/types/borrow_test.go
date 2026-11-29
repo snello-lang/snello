@@ -189,6 +189,7 @@ func TestLending(t *testing.T) {
 		{"func f(xs ref []int) { grow(mut xs) }", []string{"cannot borrow xs as mut: xs is a ref borrow"}},
 		{"func f(xs ref []int) { sort(mut xs[0:1]) }", []string{"cannot borrow xs[0:1] as mut: it is a slice of xs, reached through a ref borrow"}},
 		{"func f(t ref Tree) { touch(mut t.nodes[1:]) }", []string{"cannot borrow t.nodes[1:] as mut: it is a slice of t.nodes, reached through a ref borrow"}},
+		{"func f(a ref [4]int) { sort(mut a[0:2]) }", []string{"cannot borrow a[0:2] as mut: it is a slice of a, reached through a ref borrow"}},
 		{"func f(xs ref []int) { ys := xs[0:1]; sort(mut ys) }", []string{"cannot borrow ys as mut: ys is a ref borrow"}},
 		{"func f(xs ref []int) { sort(mut (xs[0:1])) }", []string{"cannot borrow xs[0:1] as mut: it is a slice of xs, reached through a ref borrow"}},
 		{"func f(xs mut []int) { sort(mut xs[0:1]) }", nil},

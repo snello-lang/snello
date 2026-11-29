@@ -208,7 +208,23 @@ first := ranks.First() ?? return                   // (ref "apple", ref 1)
 
 ## Arrays
 
-An array, `[4]int`, is a value of a fixed length: zero-valued by `var`, written as a literal with its elements in order, `[3]int{1, 2}` leaving the rest zero, indexed to read and write with the same bounds check as a slice, and copied whole on assignment, so a struct of arrays is `Copy` when its elements are. `len` and `cap` are its length. An array prints as a slice does, `[0 5 10 0]`, is cloned element by element inside a type that lists `Clone`, and drops each element that needs it. It is not a slice: it is not sliced, pushed to or ranged over yet, and an array is not `Eq` or `Hash` by structure, so a struct holding one writes its own `Eq`. `compiler/internal/backendtest/testdata/arrays.snello` and `examples/matrix/matrix.snello`, whose `Mat4` holds a `[16]f64`, run them.
+An array, `[4]int`, is a value of a fixed length: zero-valued by `var`, written as a literal with its elements in order, `[3]int{1, 2}` leaving the rest zero, indexed to read and write with the same bounds check as a slice, and copied whole on assignment, so a struct of arrays is `Copy` when its elements are. `len` and `cap` are its length. An array prints as a slice does, `[0 5 10 0]`, is cloned element by element inside a type that lists `Clone`, and drops each element that needs it. It is not a slice: it is not pushed to or ranged over yet, and an array is not `Eq` or `Hash` by structure, so a struct holding one writes its own `Eq`. An array a variable, field or element holds is sliced as a slice is: `buf[i:]` is a `ref []T` view of part of it, and `mut buf[i:]` a `mut []T` one, which borrow the array for as long as they live, so the array is not moved or assigned meanwhile and a view of a local array never outlives its function. That is how a function writes into a buffer on its stack and copies the part it wrote once, as `strconv.AppendInt` writes its digits:
+
+```go
+var buf [65]byte
+i := len(buf)
+for n >= 10 {
+	i--
+	buf[i] = byte('0' + n%10)
+	n /= 10
+}
+
+i--
+buf[i] = byte('0' + n)
+out.Extend(ref buf[i:])
+```
+
+An array no variable holds, a call's result by value or a literal, is not sliced, since its elements end with the statement; one a call returns borrowed, `first(ref rows)[1:]`, lies in a variable and is. A view never grows: `Push`, `Grow` and `Extend` on it stop the program. `compiler/internal/backendtest/testdata/arrays.snello` and `examples/matrix/matrix.snello`, whose `Mat4` holds a `[16]f64`, run them.
 
 ## What the compiler reports
 
@@ -218,6 +234,8 @@ An array, `[4]int`, is a value of a fixed length: zero-valued by `var`, written 
 | `index must be an integer, not string` | A slice index is an integer of any integer type |
 | `values of type []int cannot be compared with ==` | Compare elements, or use `Contains`; the same for maps |
 | `index out of range [5] with length 3` | At run time: the program stops instead of reading past the end |
+| `cannot slice an array that no variable holds` | A call's result or a literal ends with the statement; hold the array in a variable first |
+| `index 70 out of bounds for [65]byte` | A constant bound of a slice of an array is past its length |
 
 ## What a value costs
 

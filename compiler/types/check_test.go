@@ -324,6 +324,10 @@ var handledErrors = map[string]bool{
 	"iter-item-ties-receiver.snello": true,
 	// A word-keeping method's result holds what its arguments hold.
 	"word-argument-held.snello": true,
+	// An array is sliced only where a place holds it, and a constant
+	// bound of the slice is held to its length.
+	"array-slice-temporary.snello": true,
+	"array-slice-bounds.snello":    true,
 }
 
 func TestNegativePrograms(t *testing.T) {

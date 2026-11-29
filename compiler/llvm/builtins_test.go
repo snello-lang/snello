@@ -110,3 +110,23 @@ func TestSliceBoundChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestArraySliceBounds holds a slice of an array, bounds computed as the
+// program runs, to its length in both builds: past it, below the low
+// bound or below zero, the program stops with a slice's own message and
+// reads nothing past the array.
+func TestArraySliceBounds(t *testing.T) {
+	for name, c := range map[string]struct{ form, says string }{
+		"array-past":    {"v := ref a[1:n+4]; print(len(v))", "slice bounds out of range [:5] with length 4"},
+		"array-crossed": {"v := ref a[n+2:n]; print(len(v))", "slice bounds out of range [3:1]"},
+		"array-low":     {"v := ref a[n-2:]; print(len(v))", "slice bounds out of range [-1:]"},
+	} {
+		src := "package main\nimport \"os\"\nfunc main() {\n\tvar a [4]int\n\tn := len(os.Args)\n\t" + c.form + "\n}\n"
+		for _, debug := range []bool{false, true} {
+			_, stderr, code := run(t, name, src, debug)
+			if code != 2 || !strings.Contains(stderr, c.says) {
+				t.Errorf("%s, debug %v: exit %d, stderr %q, want a panic saying %q", name, debug, code, stderr, c.says)
+			}
+		}
+	}
+}
