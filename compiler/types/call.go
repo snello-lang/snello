@@ -25,7 +25,12 @@ type spreadless int
 // call checks a conversion, a built-in, a variant constructor, or a
 // call of a function or method value.
 func (c *Checker) call(e *ast.CallExpr, expected Type) operand {
-	return c.callInner(e, expected)
+	x := c.callInner(e, expected)
+	if c.notePrint != nil && !c.printsNumber { // the check of the call recorded what PrintSite reads
+		PrintSite(c.info, e, c.notePrint)
+	}
+
+	return x
 }
 
 func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {

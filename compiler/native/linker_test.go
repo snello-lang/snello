@@ -100,19 +100,19 @@ func TestLTOCacheFlags(t *testing.T) {
 	}
 }
 
-// ltoObjects lists the optimizer's objects in the order of their names:
-// macOS's in their directory, the others beside the path given, the
-// path itself and the path with a module's number after it, and nothing
-// else in the build's directory.
+// ltoObjects lists the optimizer's objects, every file of the directory
+// a link made for them, in the order of their names, and says so when
+// the optimizer wrote none.
 func TestLTOObjects(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{keptObjects, keptObjects + "1", keptObjects + "10", keptObjects + "2", keptObjects + ".o", "linked.first", "trace.table.o"} {
+	names := []string{keptObjects + "1", keptObjects, keptObjects + "10", keptObjects + "2"}
+	for _, name := range names {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	got, err := ltoObjects(dir, platform.Target{OS: platform.Linux, Arch: platform.AMD64})
+	got, err := ltoObjects(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,23 +126,7 @@ func TestLTOObjects(t *testing.T) {
 		t.Errorf("ltoObjects = %q, want %q", got, want)
 	}
 
-	mac := t.TempDir()
-	if err := os.Mkdir(filepath.Join(mac, keptObjects), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, name := range []string{"1.arm64.thinlto.o", "0.arm64.thinlto.o"} {
-		if err := os.WriteFile(filepath.Join(mac, keptObjects, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	got, err = ltoObjects(mac, platform.Target{OS: platform.Darwin, Arch: platform.ARM64})
-	if err != nil || len(got) != 2 || filepath.Base(got[0]) != "0.arm64.thinlto.o" {
-		t.Errorf("ltoObjects on macOS = %q, %v", got, err)
-	}
-
-	if _, err := ltoObjects(t.TempDir(), platform.Target{OS: platform.Linux, Arch: platform.AMD64}); err == nil {
+	if _, err := ltoObjects(t.TempDir()); err == nil {
 		t.Error("ltoObjects of a directory the optimizer wrote nothing into gave no error")
 	}
 }
@@ -153,15 +137,6 @@ func TestWithoutLTO(t *testing.T) {
 	args := []string{"-O2", toolchain.ThinLTO, "-g", toolchain.FullLTO}
 	if got := withoutLTO(args); !slices.Equal(got, []string{"-O2", "-g"}) {
 		t.Errorf("withoutLTO(%q) = %q", args, got)
-	}
-}
-
-// isDigits holds a module's number: one digit or more, nothing else.
-func TestIsDigits(t *testing.T) {
-	for s, want := range map[string]bool{"0": true, "12": true, "": false, "1a": false, ".o": false} {
-		if got := isDigits(s); got != want {
-			t.Errorf("isDigits(%q) = %v, want %v", s, got, want)
-		}
 	}
 }
 

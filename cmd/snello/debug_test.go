@@ -50,6 +50,9 @@ const (
 // error, then the function and the place in the script.
 var scriptError = regexp.MustCompile(`\[at [^\]]* \(line \d+ col \d+\)\]`)
 
+// quotedName is a name in a script's list of names.
+var quotedName = regexp.MustCompile(`"([a-z_]+)"`)
+
 // debuggee is the program the debugger tests stop in, in a module with
 // a package of its own: a function with a loop, a closure that
 // captures, two loops with a variable of one name, the program's values
@@ -439,32 +442,69 @@ func TestTableFields(t *testing.T) {
 		}
 	}
 
-	quoted := regexp.MustCompile(`"([a-z_]+)"`)
 	for name, script := range map[string][]byte{scriptName: debuggerScript, jsName: windowsScript} {
-		text := string(script)
-		at := strings.Index(text, "TABLE_FIELDS = ")
-		if at < 0 {
-			t.Errorf("%s lists no TABLE_FIELDS", name)
-			continue
-		}
-
-		list := text[at:]
-		last := strings.IndexAny(list, ")]")
-		if last < 0 {
-			t.Errorf("%s's TABLE_FIELDS does not end", name)
-			continue
-		}
-
-		list = list[:last]
-		var got []string
-		for _, m := range quoted.FindAllStringSubmatch(list, -1) {
-			got = append(got, m[1])
-		}
-
-		if !slices.Equal(got, want) {
+		if got := scriptList(t, name, string(script), "TABLE_FIELDS"); !slices.Equal(got, want) {
 			t.Errorf("%s reads the table as %v, internal.h declares %v", name, got, want)
 		}
 	}
+}
+
+// TestTraceHeader holds both scripts to the trace's table: each reads
+// sn_trace_table's words after the reference by their order, so each
+// lists the fields snello.h declares, in its order.
+func TestTraceHeader(t *testing.T) {
+	header := string(snelloruntime.Files()["snello.h"])
+	end := strings.Index(header, "} sn_trace_table;")
+	start := strings.LastIndex(header[:max(end, 0)], "typedef struct {")
+	if start < 0 || end < 0 {
+		t.Fatal("snello.h declares no sn_trace_table")
+	}
+
+	var want []string
+	for _, line := range strings.Split(header[start:end], "\n")[1:] { // the scripts read the reference, then a word a field
+		line = strings.TrimSpace(line)
+		fields, ok := strings.CutPrefix(line, "int64_t ")
+		switch {
+		case line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "uintptr_t reference;"):
+			continue
+		case !ok:
+			t.Fatalf("sn_trace_table has a field the scripts cannot read: %s", line)
+		}
+
+		for _, f := range strings.Split(strings.TrimSuffix(fields, ";"), ",") {
+			want = append(want, strings.TrimSpace(f))
+		}
+	}
+
+	for name, script := range map[string][]byte{scriptName: debuggerScript, jsName: windowsScript} {
+		if got := scriptList(t, name, string(script), "TRACE_HEADER"); !slices.Equal(got, want) {
+			t.Errorf("%s reads the trace's table as %v, snello.h declares %v", name, got, want)
+		}
+	}
+}
+
+// scriptList is the names a script's list key holds, in its order.
+func scriptList(t *testing.T, name, text, key string) []string {
+	t.Helper()
+	at := strings.Index(text, key+" = ")
+	if at < 0 {
+		t.Errorf("%s lists no %s", name, key)
+		return nil
+	}
+
+	list := text[at:]
+	last := strings.IndexAny(list, ")]")
+	if last < 0 {
+		t.Errorf("%s's %s does not end", name, key)
+		return nil
+	}
+
+	var got []string
+	for _, m := range quotedName.FindAllStringSubmatch(list[:last], -1) {
+		got = append(got, m[1])
+	}
+
+	return got
 }
 
 // TestPlatformDebugger names the debugger of each system the compiler

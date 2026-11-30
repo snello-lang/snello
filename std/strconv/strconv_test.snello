@@ -30,6 +30,9 @@ func TestRangeIsANumbers() {
 
 	expect.True(expect.IsErr(strconv.ParseInt("1_00000000000000000000000_", 0)).Kind() == strconv.Syntax)
 	expect.True(expect.IsErr(strconv.ParseInt("1_00000000000000000000000", 0)).Kind() == strconv.Range)
+	expect.True(expect.IsErr(strconv.ParseInt("100000000000000000000_000", 0)).Kind() == strconv.Range) // an underscore past the overflow only
+	expect.True(expect.IsErr(strconv.ParseInt("100000000000000000000__000", 0)).Kind() == strconv.Syntax)
+	expect.True(expect.IsErr(strconv.ParseInt("1__00000000000000000000000", 0)).Kind() == strconv.Syntax) // an underscore before the overflow, out of place
 	expect.True(expect.IsErr(strconv.Atoi("99999999999999999999999")).Kind() == strconv.Range)
 	expect.Equal(ref expect.IsErr(strconv.Atoi("99999999999999999999999")).Func, "Atoi")
 }
@@ -174,7 +177,7 @@ func TestUnquote() {
 	expect.Equal(ref expect.IsOk(strconv.Unquote("\"\xff\"")), "\uFFFD") // a byte that starts no character
 	expect.Equal(ref expect.IsOk(strconv.Unquote("\"\\xFf\"")), "\xff")  // a hexadecimal digit in either case
 	expect.Equal(ref expect.IsOk(strconv.Unquote("\"\\U0001f642\"")), "🙂")
-	for _, s := range []string{"", "\"", "a", "\"a", "a\"", "''", "'ab'", "\"\\q\"", "\"a\nb\"", "\"\\'\"", "'\\\"'", "\"\\ud800\"", "\"\\400\"", "\"\\777\"", "\"\\x4\"", "\"\\U00110000\"", "\"a\"b\"", "`a`b`"} {
+	for _, s := range []string{"", "\"", "a", "\"a", "a\"", "''", "'ab'", "\"\\q\"", "\"a\nb\"", "\"\\'\"", "'\\\"'", "\"\\ud800\"", "\"\\400\"", "\"\\777\"", "\"\\x4\"", "\"\\xg0\"", "\"\\x0g\"", "\"\\U00110000\"", "\"a\"b\"", "`a`b`"} {
 		e := expect.IsErr(strconv.Unquote(ref s))
 		expect.True(e.Kind() == strconv.Syntax)
 		expect.Equal(ref e.Func, "Unquote")

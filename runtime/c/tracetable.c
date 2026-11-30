@@ -16,5 +16,3 @@
 __attribute__((weak)) const sn_trace_table sn_trace = { SN_TRACE_UNWRITTEN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 __attribute__((
     weak)) uint8_t sn_trace_parts[1] = { 0 }; // defined, not tentative, so that the program's replaces it whole
-__attribute__((weak)) const sn_trace_name sn_trace_names[1];
-__attribute__((weak)) const int64_t sn_trace_names_count = 0;

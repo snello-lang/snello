@@ -11,9 +11,9 @@
 # not asked of git, since the repository is mounted into the image
 # under another owner. Snello files have no formatter yet and follow
 # gofmt's layout by hand: tabs, one statement a line, the braces where
-# Go puts them. unicode.c and pow10.c are written by mkunicode.go and
-# mkpow10.go and keep their generators' layout.
+# Go puts them. unicode.c is written by mkunicode.go and keeps its
+# generator's layout.
 set -eu
 gofmt -w $(find . -name '*.go' -not -path './bin/*' -not -path './.git/*')
-clang-format -i $(find runtime examples \( -name '*.c' -o -name '*.h' \) -not -name unicode.c -not -name pow10.c)
+clang-format -i $(find runtime examples \( -name '*.c' -o -name '*.h' \) -not -name unicode.c)
 black --quiet $(find . -name '*.py' -not -path './bin/*' -not -path './.git/*')

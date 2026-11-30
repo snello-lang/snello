@@ -53,7 +53,9 @@ var stdPaths = sync.OnceValue(func() []string {
 // A Package is one source file of a library package as loaded: its
 // import path, the file and its syntax, and the package the checker
 // built from all of its files. A package of several files is several
-// entries, in the order of their names, each the backend's unit.
+// entries, in the order of their names, each the backend's unit. A
+// standard package a build registered and nothing has looked into yet
+// is one entry with no file (types.LazyPackage).
 type Package struct {
 	Path   string
 	File   *token.File
@@ -62,6 +64,7 @@ type Package struct {
 	CFiles []string // the .c and .h files of the package's directory, its C side; none for a standard package, whose C side is the runtime
 	Links  []string // the system libraries the package's module links, from its link lines
 	Std    bool     // a package of the standard library, whose files are the compiler's own
+	Uses   []string // the packages loaded while it was checked: those it imports, and those the checker loads for it, fmt for printing, strconv for a number printed, task for a spawn
 }
 
 // A compileError is why a package the program imports does not compile:
@@ -115,6 +118,15 @@ type Importer struct {
 	// on the disk when the library is read from StdDir.
 	Parsed func(file *token.File, syntax *ast.File)
 
+	// Exports, when set, keeps the standard packages' export data: a
+	// standard package it holds is read from it in place of its files,
+	// and one it does not is checked from its files and kept in it. A
+	// package read so has no syntax, an entry for each of its files with
+	// a nil Syntax. A build sets it; a check that reads the library's
+	// syntax does not, and the importer passes it over for one: a test of
+	// the package, StdDir, Comments, Parsed, At or Recovered.
+	Exports ExportCache
+
 	// At, when it names a file, is the place a completion asks about:
 	// the check that reaches it records the names visible there, as
 	// types.Config.At says.
@@ -132,10 +144,11 @@ type Importer struct {
 	own     types.Config   // a package of the program's own without them
 	info    *types.Info
 	loaded  map[string]*Package
-	failed  map[string]error // the packages that did not load, with why: loaded once, however many files import them
-	loading []loading        // the packages being loaded, outermost first, for naming a cycle
-	roots   map[string]*root // the modules reached so far, by directory
-	order   []*Package       // as the loads finished: a package after the ones it imports
+	failed  map[string]error    // the packages that did not load, with why: loaded once, however many files import them
+	loading []loading           // the packages being loaded, outermost first, for naming a cycle
+	uses    map[string][]string // the packages each package asked for while it was checked, by its path (Package.Uses)
+	roots   map[string]*root    // the modules reached so far, by directory
+	order   []*Package          // as the loads finished: a package after the ones it imports
 }
 
 // A loading is a package whose imports are being loaded: its path, and
@@ -163,7 +176,7 @@ type root struct {
 // NewImporter returns an importer that checks the packages it loads
 // into info.
 func NewImporter(info *types.Info) *Importer {
-	imp := &Importer{Target: platform.Host(), fset: token.NewFileSet(), info: info, loaded: make(map[string]*Package), failed: make(map[string]error), roots: make(map[string]*root)}
+	imp := &Importer{Target: platform.Host(), fset: token.NewFileSet(), info: info, loaded: make(map[string]*Package), failed: make(map[string]error), uses: make(map[string][]string), roots: make(map[string]*root)}
 	imp.std = types.Config{Importer: imp, Standard: true}
 	imp.own = types.Config{Importer: imp}
 	return imp
@@ -207,10 +220,15 @@ func (imp *Importer) ImportFrom(importPath, dir string) (*types.Package, error) 
 	}
 
 	if p := imp.loaded[importPath]; p != nil && p.Std { // loaded already: the library's, which answers first
+		imp.use(importPath)
 		return p.Pkg, nil
 	}
 
 	if imp.isStd(importPath) {
+		if imp.exportable(importPath) {
+			return imp.lazyStd(importPath), nil
+		}
+
 		return imp.loadOnce(importPath, true, func() (*types.Package, []*Package, error) {
 			want := isSource
 			if imp.Tests == importPath { // the package under test: its test files join it
@@ -341,6 +359,17 @@ func (imp *Importer) readFile(name string) ([]byte, error) {
 	return readSource(name, imp.Read)
 }
 
+// use notes that the package being checked, if any, asked for the
+// package at path (Package.Uses).
+func (imp *Importer) use(path string) {
+	if n := len(imp.loading); n > 0 {
+		by := imp.loading[n-1].path
+		if !slices.Contains(imp.uses[by], path) {
+			imp.uses[by] = append(imp.uses[by], path)
+		}
+	}
+}
+
 // loadOnce answers an import from the packages loaded, refuses a cycle
 // with the cycle written out, and otherwise loads the package named
 // path with load and records it once it compiled and passed the
@@ -350,6 +379,7 @@ func (imp *Importer) readFile(name string) ([]byte, error) {
 // package deep in a chain of failing packages would be loaded as many
 // times as the files above it multiply.
 func (imp *Importer) loadOnce(path string, std bool, load func() (*types.Package, []*Package, error)) (*types.Package, error) {
+	imp.use(path)
 	if p := imp.loaded[path]; p != nil {
 		return p.Pkg, nil
 	}
@@ -375,6 +405,10 @@ func (imp *Importer) loadOnce(path string, std bool, load func() (*types.Package
 	if err != nil {
 		imp.failed[path] = err
 		return nil, err
+	}
+
+	for _, e := range entries {
+		e.Uses = imp.uses[path]
 	}
 
 	imp.loaded[path] = entries[0]
@@ -613,7 +647,7 @@ func (imp *Importer) load(path string, names []string, srcs [][]byte, cfiles, li
 
 	entries := make([]*Package, len(syntax))
 	for i, f := range syntax {
-		entries[i] = &Package{path, files[i], f, pkg, cfiles, links, conf.Standard}
+		entries[i] = &Package{Path: path, File: files[i], Syntax: f, Pkg: pkg, CFiles: cfiles, Links: links, Std: conf.Standard}
 	}
 
 	return pkg, entries, nil

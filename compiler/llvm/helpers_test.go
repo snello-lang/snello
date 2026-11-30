@@ -8,12 +8,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/snello-lang/snello/compiler/types"
 )
 
 // textAt prints a trait value of Error through its table, a call
 // through a pointer loaded from the table, and the stringer of a
 // declared type prints its structure: a derived Error() over int
-// reaches sn_int_to_string and never calls itself.
+// reaches strconv's intText and never calls itself.
 func TestTraitValueText(t *testing.T) {
 	body := irFunction(t, emitError(t), "sn_main")
 	if !regexp.MustCompile(`call %sn_string %t[0-9]+\(ptr %t[0-9]+\)`).MatchString(body) {
@@ -23,7 +25,7 @@ func TestTraitValueText(t *testing.T) {
 
 func TestStringerOverBasic(t *testing.T) {
 	body := irFunction(t, emitError(t), "sn_str_Code")
-	if !strings.Contains(body, "@sn_int_to_string") || strings.Contains(body, "call %sn_string @sn_str_Code(") {
+	if !strings.Contains(body, "@sn_strconv_"+types.TextInt+"(") || strings.Contains(body, "call %sn_string @sn_str_Code(") {
 		t.Errorf("the derived message of Code does not print the number:\n%s", body)
 	}
 }
@@ -68,7 +70,7 @@ func TestFormatter(t *testing.T) {
 		}
 	}
 
-	if strings.Contains(main, "@sn_pad(") {
+	if strings.Contains(main, "@sn_fmt_"+types.TextPad+"(") || strings.Contains(main, "@sn_fmt_"+types.TextPadded+"(") {
 		t.Errorf("main pads what a Format wrote under its width:\n%s", main)
 	}
 

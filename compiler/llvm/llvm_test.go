@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -315,65 +316,443 @@ func TestPrograms(t *testing.T) {
 	}
 }
 
-// splitPrograms are two programs that reach the same library code and
+// twoPrograms are two programs that call the same library code and
 // differ in their own: a constant and a function of their own.
-var splitPrograms = [2]string{
+var twoPrograms = [2]string{
 	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc main() {\n\tfmt.Println(strconv.Itoa(42), strings.ToUpper(\"a\"))\n}\n",
 	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\tfmt.Println(strconv.Itoa(twice(21)+7), strings.ToUpper(\"b\"))\n}\n",
 }
 
-// The library's module is the same text for two programs that reach the
-// same library code, whatever their own code says, which is what lets a
-// build keep its object under the text's hash; the program's modules
-// differ, and the program's declares the library's functions it calls.
-func TestEmitSplitStable(t *testing.T) {
-	var libs, progs [2][]byte
-	for i, src := range splitPrograms {
-		prog, lib, err := emitSplit(t, "split", src, Config{})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		progs[i], libs[i] = prog, lib
-	}
-
-	if !bytes.Equal(libs[0], libs[1]) {
-		t.Errorf("the library's module differs between two programs that reach the same library code")
+// TestEmitProgram writes a build's modules: the program's modules of two
+// programs differ, and each declares the packages' functions it calls,
+// which the package's module defines; no package's module names the
+// program's main.
+func TestEmitProgram(t *testing.T) {
+	var progs [2][]byte
+	var packages []Package
+	for i, src := range twoPrograms {
+		progs[i], packages = emitBuild(t, "program", src, Config{})
 	}
 
 	if bytes.Equal(progs[0], progs[1]) {
 		t.Errorf("the program's modules of two programs are the same")
 	}
 
-	if !bytes.Contains(progs[0], []byte("declare hidden %sn_string @sn_strconv_Itoa(")) || !bytes.Contains(libs[0], []byte("define hidden %sn_string @sn_strconv_Itoa(")) {
-		t.Errorf("the library's module does not define Itoa for the program's to declare")
+	var strconv []byte
+	for _, p := range packages {
+		if p.Path == "strconv" {
+			strconv = p.Module
+		}
+
+		if bytes.Contains(p.Module, []byte("@sn_main")) {
+			t.Errorf("the module of %s names the program's main", p.Path)
+		}
 	}
 
-	if bytes.Contains(libs[0], []byte("@sn_main")) {
-		t.Errorf("the library's module names the program's main")
+	if !bytes.Contains(progs[0], []byte("declare hidden %sn_string @sn_strconv_Itoa(")) || !bytes.Contains(strconv, []byte("define hidden %sn_string @sn_strconv_Itoa(")) {
+		t.Errorf("strconv's module does not define Itoa for the program's to declare")
 	}
 }
 
-// TestSplitGroups links the two modules of a program split for Windows
-// with LLVM's linker: every definition both write, a drop, a map's
-// hash and its table, a trait's table, is in a COMDAT group of its own
-// name, of which the link keeps one, where Windows' linker refuses a
-// second definition outside a group as a duplicate. The modules are
-// compiled unoptimized, so that every definition reaches the link; the
-// runtime's functions, which the link is not given, are left
-// unresolved. A
-// module for macOS writes no group, which its objects cannot hold.
-func TestSplitGroups(t *testing.T) {
-	const src = "package main\nimport \"fmt\"\ntrait Named {\n\tfunc (s ref Self) Name() string\n}\nstruct Cell impl Named {\n\tname string\n}\nfunc (c ref Cell) Name() string { return c.name.Clone() }\nfunc main() {\n\tm := map[int]string{1: \"one\"}\n\tvar n Named = Cell{name: \"cell\"}\n\tfmt.Println(m[1], n.Name(), fmt.Sprint(len(m)))\n}\n"
-	for _, system := range []string{platform.Darwin, platform.Windows} {
-		program, library, err := emitSplit(t, "groups", src, Config{OS: system, Arch: platform.ARM64})
+// TestLinked links the standard packages a program's module names and
+// those their modules name in turn, and no other package the program
+// loads: a program that pads and prints a character calls fmt's code,
+// which calls unicode/utf8's, and loads io with fmt and calls none of
+// it; hello world, which prints a string, calls the runtime alone. Main
+// calls the exit function of each package linked and of none other.
+func TestLinked(t *testing.T) {
+	n := &Named{Owners: map[string]string{"a1": "a", "b1": "b", "c1": "c"}, Refs: map[string][]string{"a": {"b"}, "c": {"a"}}}
+	if got := n.Linked([]string{"a1", "a1", "unknown"}); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("a1 links %v, want [a b]", got)
+	}
+
+	link := func(src string) ([]byte, []string) {
+		prog := checkProgram(t, "linked", src)
+		exports := func(words int) (*Named, int, error) {
+			packages, err := EmitPackages(Config{}, words, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+			return NamedOf(packages), 0, err
+		}
+
+		module, linked, err := EmitProgram(Config{}, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		grouped := bytes.Contains(program, []byte(" comdat")) && bytes.Contains(library, []byte(" comdat"))
-		if grouped != (system == platform.Windows) {
-			t.Fatalf("%s: COMDAT groups in both modules %v, want them on Windows alone", system, grouped)
+		return module, linked
+	}
+
+	if _, linked := link("package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n"); len(linked) != 0 {
+		t.Errorf("hello world links %v, want none", linked)
+	}
+
+	module, linked := link("package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Printf(\"%5s|%c\\n\", \"x\", 233)\n}\n")
+	if !slices.Equal(linked, []string{"fmt", "unicode/utf8"}) {
+		t.Errorf("padding and a character link %v, want [fmt unicode/utf8]", linked)
+	}
+
+	exits := irFunction(t, string(module), lower.ExitsName)
+	for path, want := range map[string]bool{"fmt": true, "unicode/utf8": true, "io": false} {
+		if got := strings.Contains(exits, "@"+lower.ExitName(path)+"()"); got != want {
+			t.Errorf("@%s calls %s's exit function: %v, want %v:\n%s", lower.ExitsName, path, got, want, exits)
+		}
+	}
+}
+
+// TestLazyNamed reads a package's entry only when the program's module
+// names one of its symbols, or links a package that names it: hello
+// world, which prints a string through the runtime, reads none; a
+// program that pads and prints a character reads fmt's and
+// unicode/utf8's, and not io's, which fmt imports. And every symbol a
+// standard package exports is found its package by its prefix, the
+// longest, so that no symbol a module names goes undeclared.
+func TestLazyNamed(t *testing.T) {
+	for src, want := range map[string][]string{
+		"package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n":                nil,
+		"package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Printf(\"%5s|%c\\n\", \"x\", 233)\n}\n": {"fmt", "unicode/utf8"},
+	} {
+		prog := checkProgram(t, "lazy", src)
+		packages, err := EmitPackages(Config{}, minBoxWords, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		all := NamedOf(packages)
+		var paths, read []string
+		for _, p := range packages {
+			paths = append(paths, p.Path)
+		}
+
+		var named *Named
+		named = Lazy(paths, func(path string) bool { // the entry of path, as the cache gives it
+			read = append(read, path)
+			for name, owner := range all.Owners {
+				if owner == path {
+					named.Decls[name], named.Owners[name] = all.Decls[name], path
+				}
+			}
+
+			named.Refs[path] = all.Refs[path]
+			return true
+		})
+
+		exports := func(int) (*Named, int, error) { return named, 0, nil }
+		if _, _, err := EmitProgram(Config{}, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...); err != nil {
+			t.Fatal(err)
+		}
+
+		if slices.Sort(read); !slices.Equal(read, want) {
+			t.Errorf("%q read the entries of %v, want %v", src, read, want)
+		}
+	}
+}
+
+// TestPackageSymbolsByPrefix finds every symbol every standard package
+// exports its package by its prefix (Named.packageOf), so that a build
+// that reads a package's entry as a module names its symbols reads the
+// right one for each, and no symbol goes undeclared.
+func TestPackageSymbolsByPrefix(t *testing.T) {
+	paths := slices.DeleteFunc(importer.Paths(), func(path string) bool { return path == "builtin" }) // the predeclared names' documentation, never imported
+	info, libs, err := checkStd(Config{}, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := []*token.File{token.NewFile("all.snello", 0)}
+	packages, err := EmitPackages(Config{}, minBoxWords, files, nil, info, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byPrefix := Lazy(paths, nil)
+	n := 0
+	for _, p := range packages {
+		for name := range p.Exports {
+			n++
+			if found := byPrefix.packageOf([]byte(name)); found != p.Path {
+				t.Errorf("%s, of %s, is found by its prefix in %q", name, p.Path, found)
+			}
+		}
+	}
+
+	if n == 0 {
+		t.Fatal("no package exports a symbol")
+	}
+}
+
+// TestEmitProgramFromExports writes every program of the shared ones
+// and every example of one file twice, in both builds: its standard
+// packages checked from their files, and read from the export data a
+// load kept of them. The program's module, and the packages it links,
+// are the same bytes either way: the export data gives the emitter
+// what the files give it.
+func TestEmitProgramFromExports(t *testing.T) {
+	names, err := filepath.Glob(filepath.Join(backendtest.Shared, "*.snello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	examples, err := filepath.Glob(filepath.Join(backendtest.Examples, "*", "*.snello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range examples {
+		if others, _ := filepath.Glob(filepath.Join(filepath.Dir(name), "*.snello")); len(others) == 1 {
+			names = append(names, name)
+		}
+	}
+
+	cache := exportsInMemory{}
+	load := func(name string, cache importer.ExportCache) (*importer.Program, *types.Info, []lower.Library, error) {
+		info := &types.Info{}
+		imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: []string{name}, Standalone: true, Exports: cache}, info)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+
+		return prog, info, lower.Libraries(imp.Packages()), nil
+	}
+
+	for _, name := range names {
+		files, info, libs, err := load(name, nil)
+		if err != nil {
+			continue // a program the checker refuses, which the suite names
+		}
+
+		if _, _, _, err := load(name, cache); err != nil { // the load that keeps the export data
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		read, readInfo, readLibs, err := load(name, cache)
+		if err != nil {
+			t.Fatalf("%s, read from export data: %v", name, err)
+		}
+
+		for _, l := range readLibs {
+			if l.Std && l.Syntax != nil {
+				t.Errorf("%s: %s checked from its files on the load from export data", name, l.Path)
+			}
+		}
+
+		for _, debug := range []bool{false, true} {
+			cfg := Config{Debug: debug}
+			exports := func(words int) (*Named, int, error) {
+				packages, err := EmitPackages(cfg, words, files.Files, files.Syntax, info, libs...)
+				if err != nil {
+					return nil, 0, err
+				}
+
+				if len(packages) > 0 && packages[0].Words > words {
+					return nil, packages[0].Words, nil
+				}
+
+				return NamedOf(packages), 0, nil
+			}
+
+			want, wantLinked, err := EmitProgram(cfg, files.Files, files.Syntax, info, exports, libs...)
+			if err != nil {
+				continue // a program the backend refuses either way
+			}
+
+			got, gotLinked, err := EmitProgram(cfg, read.Files, read.Syntax, readInfo, exports, readLibs...)
+			if err != nil {
+				t.Errorf("%s debug=%v: from export data: %v", name, debug, err)
+				continue
+			}
+
+			if !slices.Equal(gotLinked, wantLinked) {
+				t.Errorf("%s debug=%v: links %v from export data, %v from files", name, debug, gotLinked, wantLinked)
+			}
+
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s debug=%v: the module from export data differs from the files' at line %d", name, debug, firstDifferentLine(got, want))
+			}
+		}
+	}
+}
+
+// firstDifferentLine returns the number of the first line a and b do not
+// share.
+func firstDifferentLine(a, b []byte) int {
+	la, lb := bytes.Split(a, []byte("\n")), bytes.Split(b, []byte("\n"))
+	for i := range min(len(la), len(lb)) {
+		if !bytes.Equal(la[i], lb[i]) {
+			return i + 1
+		}
+	}
+
+	return min(len(la), len(lb)) + 1
+}
+
+// exportsInMemory is an importer.ExportCache in memory, for the tests.
+type exportsInMemory map[string][]byte
+
+func (c exportsInMemory) Load(path string) ([]byte, bool) {
+	data, ok := c[path]
+	return data, ok
+}
+
+func (c exportsInMemory) Store(path string, data []byte) { c[path] = data }
+
+func (c exportsInMemory) Remove(path string) { delete(c, path) }
+
+// packagePrograms are two programs that share some standard packages
+// and differ in the rest: their own code, the packages they load beside
+// those, and what of the shared ones they call.
+var packagePrograms = [2]string{
+	"package main\nimport (\"fmt\"; \"strings\")\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"a\"), 42)\n}\n",
+	"package main\nimport (\"fmt\"; \"os\"; \"slices\"; \"strconv\"; \"strings\")\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\txs := []int{3, 1, 2}\n\tslices.Retain(mut xs, func(x ref int) bool { return x > 1 })\n\tfmt.Println(strconv.Itoa(twice(xs[0])), strings.Repeat(\"b\", 2), len(os.Args))\n}\n",
+}
+
+// TestEmitPackagesIndependent writes the standard packages two programs
+// load as a module each, each program built in a directory of its own:
+// a package both load is the same text for both, in a release build and
+// in a debug build, whatever else each program says or loads, so that
+// its object serves every program; and each module compiles alone,
+// declaring what it names of the packages it imports.
+func TestEmitPackagesIndependent(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		checkPackagesIndependent(t, Config{Debug: debug})
+	}
+}
+
+// checkPackagesIndependent is TestEmitPackagesIndependent for the build
+// cfg describes.
+func checkPackagesIndependent(t *testing.T, cfg Config) {
+	t.Helper()
+	var written [2]map[string][]byte
+	for i, src := range packagePrograms {
+		t.Chdir(t.TempDir())
+		f, file, err := parser.ParseFile("packages.snello", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		info := &types.Info{}
+		imp := importer.NewImporter(info)
+		if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
+			t.Fatal(err)
+		}
+
+		packages, err := EmitPackages(cfg, minBoxWords, []*token.File{file}, []*ast.File{f}, info, libraries(imp)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		written[i] = map[string][]byte{}
+		for _, p := range packages {
+			written[i][p.Path] = p.Module
+		}
+	}
+
+	shared := 0
+	for path, module := range written[0] {
+		other, ok := written[1][path]
+		if !ok {
+			continue
+		}
+
+		shared++
+		if !bytes.Equal(module, other) {
+			t.Errorf("debug %v: the module of %s differs between two programs", cfg.Debug, path)
+		}
+	}
+
+	if shared < 2 || len(written[1]) <= len(written[0]) {
+		t.Fatalf("the programs share %d packages, and the second loads %d against %d: the test needs some shared and some not", shared, len(written[1]), len(written[0]))
+	}
+
+	dir := t.TempDir()
+	for path, module := range written[1] {
+		ir := filepath.Join(dir, strings.ReplaceAll(path, "/", "_")+".ll")
+		if err := os.WriteFile(ir, module, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if out, err := exec.Command(Compiler(), "-Wno-override-module", "-O0", "-c", "-x", "ir", ir, "-o", ir+".o").CombinedOutput(); err != nil {
+			t.Errorf("debug %v: the module of %s does not compile alone: %v\n%s", cfg.Debug, path, err, out)
+		}
+	}
+}
+
+// TestUnusedVarsUnwritten writes a package variable a reached body uses,
+// and one only its value names, and leaves out one no reached code uses,
+// whether a constant table or one made on first use, with the function
+// its value calls.
+func TestUnusedVarsUnwritten(t *testing.T) {
+	out := emitSource(t, `package main
+func made() int { return 2 }
+func unmade() int { return 3 }
+var base = made()
+var used = [2]int{base, 1}
+var table = [3]u64{1, 2, 3}
+var lazyUnused = unmade()
+func main() {
+	print(used[0])
+}`)
+	for _, want := range []string{"@sn__used", "@sn__base", "@sn__made("} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the module lacks %s, which main reaches:\n%s", want, out)
+		}
+	}
+
+	for _, unwanted := range []string{"@sn__table", "@sn__lazyUnused", "@sn__unmade("} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("the module writes %s, which nothing reached uses", unwanted)
+		}
+	}
+}
+
+// TestStaticArrays writes a package variable of numbers as read-only
+// data: an array of constants, an array of arrays with an element left
+// to zero, a number and an array of booleans are constants of the
+// module, made by nothing before they are read, and an array with an
+// element a call makes is made on its first use; each reads back its
+// values in both builds.
+func TestStaticArrays(t *testing.T) {
+	const src = "package main\nimport \"fmt\"\nvar table = [4]u64{1, 2, 3, 0xffffffffffffffff}\nvar grid = [2][2]i32{[2]i32{1, -2}, [2]i32{3}}\nvar made = [2]int{two(), 1}\nvar scalar = 5\nvar flags = [2]bool{true, false}\nfunc two() int { return 2 }\nfunc main() {\n\tfmt.Println(table[len(grid)+1], grid[1][0], grid[0][1], grid[1][1], made[0], scalar, flags[0])\n}\n"
+	out := emitSource(t, src)
+	for _, want := range []string{
+		"@sn__table = internal constant [4 x i64] [i64 1, i64 2, i64 3, i64 -1]",
+		"@sn__grid = internal constant [2 x [2 x i32]] [[2 x i32] [i32 1, i32 -2], [2 x i32] [i32 3, i32 0]]",
+		"@sn__scalar = internal constant i64 5",
+		"@sn__flags = internal constant [2 x i1] [i1 true, i1 false]",
+		"@sn__made_lazy = ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the module lacks %q", want)
+		}
+	}
+
+	for _, name := range []string{"table", "grid", "scalar", "flags"} {
+		if strings.Contains(out, "@sn__"+name+"_lazy") {
+			t.Errorf("%s is made at its first use, not written as a constant", name)
+		}
+	}
+
+	runBuilds(t, "statics", src, "18446744073709551615 3 -2 0 2 5 true\n")
+}
+
+// TestBuildGroups links the modules of a build for Windows, the
+// program's and each package's, with LLVM's linker: every definition
+// more than one writes, a drop, a map's hash and its table, a trait's
+// table, is in a COMDAT group of its own name, of which the link keeps
+// one, where Windows' linker refuses a second definition outside a
+// group as a duplicate. The modules are compiled unoptimized, so that
+// every definition reaches the link; the runtime's functions, which
+// the link is not given, are left unresolved. A module for macOS
+// writes no group, which its objects cannot hold.
+func TestBuildGroups(t *testing.T) {
+	const src = "package main\nimport \"fmt\"\ntrait Named {\n\tfunc (s ref Self) Name() string\n}\nstruct Cell impl Named {\n\tname string\n}\nfunc (c ref Cell) Name() string { return c.name.Clone() }\nfunc main() {\n\tm := map[int]string{1: \"one\"}\n\tvar n Named = Cell{name: \"cell\"}\n\tfmt.Println(m[1], n.Name(), fmt.Sprint(len(m)))\n}\n"
+	for _, system := range []string{platform.Darwin, platform.Windows} {
+		program, packages := emitBuild(t, "groups", src, Config{OS: system, Arch: platform.ARM64})
+		grouped, fmtGrouped := bytes.Contains(program, []byte(" comdat")), false
+		for _, p := range packages {
+			fmtGrouped = fmtGrouped || p.Path == "fmt" && bytes.Contains(p.Module, []byte(" comdat"))
+		}
+
+		if grouped != (system == platform.Windows) || fmtGrouped != grouped {
+			t.Fatalf("%s: COMDAT groups in the program's module %v and fmt's %v, want them on Windows alone", system, grouped, fmtGrouped)
 		}
 	}
 
@@ -382,15 +761,16 @@ func TestSplitGroups(t *testing.T) {
 		t.Skip("no lld-link")
 	}
 
-	program, library, err := emitSplit(t, "groups", src, Config{OS: platform.Windows, Arch: platform.ARM64})
-	if err != nil {
-		t.Fatal(err)
+	program, packages := emitBuild(t, "groups", src, Config{OS: platform.Windows, Arch: platform.ARM64})
+	modules := map[string][]byte{"program": program}
+	for _, p := range packages {
+		modules[strings.ReplaceAll(p.Path, "/", ".")] = p.Module
 	}
 
 	dir := t.TempDir()
 	triple := platform.Target{OS: platform.Windows, Arch: platform.ARM64}.Triple()
 	var objects []string
-	for name, module := range map[string][]byte{"program": program, "library": library} {
+	for name, module := range modules {
 		ir, object := filepath.Join(dir, name+".ll"), filepath.Join(dir, name+".obj")
 		if err := os.WriteFile(ir, module, 0o644); err != nil {
 			t.Fatal(err)
@@ -405,7 +785,7 @@ func TestSplitGroups(t *testing.T) {
 
 	out, err := exec.Command(linker, append([]string{"/dll", "/noentry", "/nodefaultlib", "/force:unresolved", "/out:" + filepath.Join(dir, "groups.dll")}, objects...)...).CombinedOutput()
 	if err != nil || bytes.Contains(out, []byte("duplicate symbol")) {
-		t.Errorf("the two modules do not link as one: %v\n%s", err, out)
+		t.Errorf("the modules do not link as one: %v\n%s", err, out)
 	}
 }
 
@@ -678,9 +1058,9 @@ func emit(t *testing.T, name, src string, cfg Config) ([]byte, error) {
 	return Emit(cfg, file, f, info, libraries(imp)...)
 }
 
-// emitSplit is emit for a build: the program's module and the library's,
-// as EmitSplit writes them.
-func emitSplit(t *testing.T, name, src string, cfg Config) ([]byte, []byte, error) {
+// checkProgram parses and checks src, a program of one file, with the
+// standard library, as a build takes it.
+func checkProgram(t *testing.T, name, src string) Program {
 	t.Helper()
 	f, file, err := parser.ParseFile(name+".snello", []byte(src))
 	if err != nil {
@@ -693,18 +1073,41 @@ func emitSplit(t *testing.T, name, src string, cfg Config) ([]byte, []byte, erro
 		t.Fatal(err)
 	}
 
-	return EmitSplit(cfg, []*token.File{file}, []*ast.File{f}, info, libraries(imp)...)
+	return Program{Files: []*token.File{file}, Syntax: []*ast.File{f}, Info: info, Libraries: libraries(imp)}
+}
+
+// emitBuild writes src's modules as a build does: the program's, and
+// the module of each standard package it loads.
+func emitBuild(t *testing.T, name, src string, cfg Config) ([]byte, []Package) {
+	t.Helper()
+	prog := checkProgram(t, name, src)
+	var packages []Package
+	exports := func(words int) (*Named, int, error) {
+		var err error
+		packages, err = EmitPackages(cfg, words, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		if len(packages) > 0 && packages[0].Words > words {
+			return nil, packages[0].Words, nil
+		}
+
+		return NamedOf(packages), 0, nil
+	}
+
+	module, _, err := EmitProgram(cfg, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return module, packages
 }
 
 // libraries returns the packages an importer loaded, as Emit takes
 // them.
 func libraries(imp *importer.Importer) []lower.Library {
-	var libs []lower.Library
-	for _, p := range imp.Packages() {
-		libs = append(libs, lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std})
-	}
-
-	return libs
+	return lower.Libraries(imp.Packages())
 }
 
 // run builds src, a Snello program, through the backend and runs it,
@@ -720,12 +1123,8 @@ func run(t *testing.T, name, src string, debug bool, fixtures ...string) (string
 // printed its first line.
 func runInterrupted(t *testing.T, name, src string, debug bool, interrupts int, fixtures ...string) (string, string, int) {
 	t.Helper()
-	module, library, err := emitSplit(t, name, src, Config{Debug: debug})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return execute(t, name, module, library, debug, fixtures, interrupts)
+	prog := checkProgram(t, name, src)
+	return execute(t, name, prog, debug, fixtures, interrupts, lower.Bindings(prog.Info, prog.Libraries)...)
 }
 
 // runDir builds the program in dir, a main package of one or several
@@ -738,19 +1137,14 @@ func runDir(t *testing.T, dir string, debug bool) (string, string, int) {
 		t.Fatal(err)
 	}
 
-	module, library, err := EmitSplit(Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return execute(t, filepath.Base(dir), module, library, debug, nil, 0, lower.Bindings(info, libs)...)
+	program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libs}
+	return execute(t, filepath.Base(dir), program, debug, nil, 0, lower.Bindings(info, libs)...)
 }
 
-// execute compiles the module as the program name, with the library's
-// module beside it, nil for a program written as one, in a directory of
-// its own with the fixtures beside it and the C side of the packages
-// that bind C, and runs it there; fixtures may be nil.
-func execute(t *testing.T, name string, module, library []byte, debug bool, fixtures []string, interrupts int, bindings ...lower.Binding) (string, string, int) {
+// execute builds prog as the program name, as a build does, in a
+// directory of its own with the fixtures beside it and the C side of
+// the packages that bind C, and runs it there; fixtures may be nil.
+func execute(t *testing.T, name string, prog Program, debug bool, fixtures []string, interrupts int, bindings ...lower.Binding) (string, string, int) {
 	t.Helper()
 	dir := t.TempDir()
 	for _, fixture := range fixtures {
@@ -771,9 +1165,9 @@ func execute(t *testing.T, name string, module, library []byte, debug bool, fixt
 		}
 	}
 
-	bin, out, err := BuildSplit(dir, name, module, library, platform.Host(), debug, bindings...)
+	bin, out, err := BuildProgram(dir, name, prog, platform.Host(), debug, bindings...)
 	if err != nil {
-		t.Fatalf("%v\n%s\n--- emitted IR ---\n%s\n--- the library's ---\n%s", err, out, module, library)
+		t.Fatalf("%v\n%s", err, out)
 	}
 
 	backendtest.Bounded(t, name, bin)

@@ -479,6 +479,9 @@ type fileImporter struct {
 	conf   Config // the program's
 	std    Config // the library's, with what only the standard library may write
 	loaded map[string]*Package
+	fset   *token.FileSet           // the set every package's files are added to, or nil for a set of each package's own
+	info   *Info                    // the tables the packages are checked into, or nil for none
+	files  map[string][]*token.File // each package's files by its path, when set
 }
 
 func libraryConfig() *Config {
@@ -499,7 +502,11 @@ func (imp *fileImporter) Import(path string) (*Package, error) {
 		return nil, errors.New("package " + path + " is not in the standard library")
 	}
 
-	fset := token.NewFileSet()
+	fset := imp.fset
+	if fset == nil {
+		fset = token.NewFileSet()
+	}
+
 	var files []*token.File
 	var syntax []*ast.File
 	for _, e := range entries { // a package's sources for the host, as the compiler's importer chooses them
@@ -522,9 +529,13 @@ func (imp *fileImporter) Import(path string) (*Package, error) {
 		files, syntax = append(files, file), append(syntax, f)
 	}
 
-	pkg, err := imp.std.CheckFiles(path, files, syntax, nil)
+	pkg, err := imp.std.CheckFiles(path, files, syntax, imp.info)
 	if err != nil {
 		return nil, err
+	}
+
+	if imp.files != nil {
+		imp.files[path] = files
 	}
 
 	imp.loaded[path] = pkg

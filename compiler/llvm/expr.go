@@ -123,14 +123,9 @@ func (e *Emitter) ident(x *ast.Ident) value {
 			return value{"i1", obj.Name()}
 		}
 
-		sym, local := e.localConst[obj]
-		if !local {
-			sym = lower.ObjName(obj)
-		}
-
-		return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+sym)
+		return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+e.constName(obj))
 	case *types.Func:
-		if e.generics[obj] != nil {
+		if e.isGeneric(obj) {
 			e.unsupported(x.Pos(), "a generic function as a value")
 			return value{e.irType(e.typeOf(x), x.Pos()), "zeroinitializer"}
 		}
@@ -158,7 +153,11 @@ func (e *Emitter) varSlot(v *types.Var, pos token.Pos) string {
 		return s
 	}
 
-	if e.lazy[v] && e.making != v {
+	if !e.globals[v] && v.IsGlobal() && e.compiledApart(v.Pkg()) { // a package's, compiled apart, met first here
+		e.packageVar(v)
+	}
+
+	if e.lazy[v] && !slices.Contains(e.making, v) {
 		return e.op("call ptr @"+lower.ObjName(v)+"_get()", "ptr").s // made on first use; its own initializer names the cell
 	}
 
@@ -675,12 +674,7 @@ func (e *Emitter) constAddr(x ast.Expr) (string, bool) {
 		return e.constGlobal(value{"i1", c.Name()}), true
 	}
 
-	sym, local := e.localConst[c]
-	if !local {
-		sym = lower.ObjName(c)
-	}
-
-	return "@" + sym, true
+	return "@" + e.constName(c), true
 }
 
 // constGlobal returns the address of a private constant of the module
@@ -735,7 +729,7 @@ func (e *Emitter) addr(x ast.Expr, write bool) string {
 		}
 
 		if v, ok := e.info.Uses[x.Sel].(*types.Var); ok {
-			return "@" + lower.ObjName(v) // a library's variable
+			return e.varSlot(v, x.Pos()) // a package's variable, through its getter when it is made on first use
 		}
 	case *ast.IndexExpr:
 		return e.index(x, write)
@@ -1258,8 +1252,10 @@ func (e *Emitter) selector(x *ast.SelectorExpr) value {
 			return e.funcValue(obj.Type().(*types.Signature), lower.FuncName(obj), x.Pos())
 		case *types.Variant:
 			return e.variantValue(e.typeOf(x), obj, nil, x.Pos())
-		case *types.Var:
-			return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+lower.ObjName(obj))
+		case *types.Var: // through its getter when it is made on first use
+			return e.load(e.irType(e.typeOf(x), x.Pos()), e.varSlot(obj, x.Pos()))
+		case *types.Const:
+			return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+e.constName(obj))
 		}
 
 		return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+lower.ObjName(e.info.Uses[x.Sel]))

@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -515,5 +516,51 @@ func TestDefaultImports(t *testing.T) {
 		case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 		}
+	}
+}
+
+// TestMethodNames lists every method a trait declares and the traits it
+// refines declare, those written with Self and those with a body among
+// them, each once.
+func TestMethodNames(t *testing.T) {
+	const src = `package p
+
+trait Shape {
+	func (s ref Self) Area() int
+	func (s ref Self) Same(other ref Self) bool
+	func (s ref Self) Twice() int { return 2 * s.Area() }
+}
+
+trait Square: Shape {
+	func (s ref Self) Side() int
+}
+
+struct Tile impl Square, Eq { n int }
+
+func (t ref Tile) Area() int { return t.n * t.n }
+
+func (t ref Tile) Same(other ref Tile) bool { return t.n == other.n }
+
+func (t ref Tile) Side() int { return t.n }
+
+func (t ref Tile) Eq(other ref Tile) bool { return t.n == other.n }
+
+struct Plain { n int }
+`
+	f, file, err := parser.ParseFile("p.snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkg, err := libraryConfig().Check("", file, f, &Info{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	square := pkg.Scope().Lookup("Square").Type().(*Trait)
+	got := square.MethodNames()
+	slices.Sort(got)
+	if want := []string{"Area", "Same", "Side", "Twice"}; !slices.Equal(got, want) {
+		t.Errorf("Square's MethodNames = %v, want %v", got, want)
 	}
 }

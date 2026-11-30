@@ -6,6 +6,7 @@ package types
 
 import (
 	"errors"
+	pathpkg "path"
 	"path/filepath"
 	"strconv"
 
@@ -22,7 +23,9 @@ type Package struct {
 	path     string
 	std      bool
 	scope    *Scope
-	defaults []ast.Expr // the defaults its structs' fields declare, which each field names by index (Var.def)
+	defaults []ast.Expr    // the defaults its structs' fields declare, which each field names by index (Var.def)
+	inits    map[*Var]Init // how each package variable with a value gets it; one with none is absent
+	damaged  bool          // a read of its export data failed: the data is not trusted, and its scope gives nothing more
 }
 
 // An Importer loads the package an import path names: it parses and
@@ -59,6 +62,7 @@ type Config struct {
 	Importer Importer
 	Standard bool
 	At       token.Pos
+	Into     *Package // when set, the package the check fills in place of a new one: one importers hold already (LazyPackage)
 }
 
 // Info records what the checker learned about the syntax tree. Defs
@@ -131,6 +135,11 @@ type Checker struct {
 	// refuses says a refuse was checked, which the walk of reach.go
 	// reports where it is reached.
 	refuses bool
+	// printsNumber says a call checked prints through one of strconv's
+	// text functions (PrintSite), which notePrint, made for a package
+	// that loads strconv on use, notes as each call is checked.
+	printsNumber bool
+	notePrint    func(name string)
 	// sawParts says the body being checked reaches a field with v.[f],
 	// which selectParts makes a selector once the body is checked.
 	sawParts bool
@@ -269,7 +278,13 @@ func (conf *Config) CheckFiles(path string, files []*token.File, fs []*ast.File,
 	}
 
 	c := &Checker{conf: conf, files: files, file: files[0], info: info, typeScopes: make(map[*ast.FuncDecl]*Scope), badMethods: make(map[*ast.FuncDecl]bool)}
-	c.pkg = &Package{name: fs[0].Name.Name, path: path, std: conf.Standard, scope: NewScope(Universe)}
+	c.pkg = &Package{scope: NewScope(Universe)}
+	if conf.Into != nil { // its scope too, which the lookup that started the check reads once it ends, emptied of what a read that failed left
+		c.pkg = conf.Into
+		c.pkg.scope.elems, c.pkg.scope.lazy, c.pkg.defaults, c.pkg.inits = nil, nil, nil, nil
+	}
+
+	c.pkg.name, c.pkg.path, c.pkg.std = fs[0].Name.Name, path, conf.Standard
 	for i, f := range fs[1:] {
 		if f.Name.Name != c.pkg.name {
 			first, other := filepath.Base(files[0].Name()), filepath.Base(files[i+1].Name())
@@ -320,13 +335,39 @@ func (conf *Config) CheckFiles(path string, files []*token.File, fs []*ast.File,
 		info.Values = make(map[ast.Expr]Constant)
 	}
 
+	if conf.Importer != nil && !textBase[c.pkg.path] {
+		c.notePrint = func(name string) { c.printsNumber = c.printsNumber || TextPackage(name) == StrconvPath }
+	}
+
 	c.checkFiles(fs)
+	if c.notePrint != nil && len(c.errors) == 0 && (c.printsNumber || derivedPrintsNumbers(info, fs)) { // a number's text is strconv's, which a package that prints one has, as every program has fmt
+		if _, err := conf.Importer.Import(StrconvPath); err != nil && !errors.Is(err, ErrNoPackage) {
+			return nil, err
+		}
+	}
+
 	c.errors.Sort()
 	return c.pkg, c.errors.Err()
 }
 
+// LazyPackage returns the package at path, named after its last
+// element, as a standard package is, whose objects fill reads into it
+// (OpenExportInto, or a check with Config.Into) the first time its scope
+// is looked into: a package a program loads and never looks into costs
+// it nothing.
+func LazyPackage(path string, std bool, fill func(*Package)) *Package {
+	p := &Package{name: pathpkg.Base(path), path: path, std: std, scope: NewScope(Universe)}
+	p.scope.lazy = &lazyScope{fill: func() { fill(p) }}
+	return p
+}
+
 // Name returns the package name.
 func (p *Package) Name() string { return p.name }
+
+// Damaged reports whether a read of the package's export data, after
+// the data was opened, found it damaged: its declarations read so far
+// are not to be trusted, and the build that read them fails.
+func (p *Package) Damaged() bool { return p.damaged }
 
 // Path returns the import path of the package, or the empty string for
 // the program being compiled.

@@ -1,0 +1,129 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+import ("unicode"; "unicode/utf8")
+
+// The digits of a hexadecimal escape are smallDigits' first sixteen,
+// format.snello's; the quote marks and the backslash are
+// strconv.snello's, which Unquote reads.
+
+// escapeMost is the most bytes one byte of a string takes quoted, \xNN,
+// and runeQuotedMost the most a quoted rune takes, '\U0010ffff';
+// asciiDelete is the one ASCII byte above the space that does not print.
+const escapeMost = 4
+const runeQuotedMost = 12
+const asciiDelete byte = 0x7F
+
+// A character that does not print is escaped by its number in
+// hexadecimal: a byte, \xNN, in byteEscapeDigits, one of the first
+// plane, below planeEnd, \uNNNN, in planeEscapeDigits, and any other,
+// \UNNNNNNNN, in runeEscapeDigits; escapeDigitBits are the bits of a
+// digit, and hexDigitMask takes them.
+const byteEscapeDigits = 2
+const planeEscapeDigits = 4
+const runeEscapeDigits = 8
+const planeEnd rune = 0x10000
+const escapeDigitBits = 4
+const hexDigitMask = 0xF
+
+// quoteString writes s as %q and strconv.Quote write a string: in
+// double quotes, a quote and a backslash escaped, a character that
+// prints as itself, the seven short escapes, a control byte as \xNN,
+// any other character as \u or \U with its hexadecimal digits, and a
+// byte that starts no character as \xNN. The compiler calls it for
+// %q, and for a string inside a value printed as it would be written,
+// Some("x"); Quote is it.
+func quoteString(s ref string) string {
+	out := make([]byte, 0, s.Len()*escapeMost+2) // room for every byte escaped, and the quotes
+	out.Push(doubleQuote)
+	for i := 0; i < s.Len(); {
+		c := s[i]
+		if c >= ' ' && c < asciiDelete && c != doubleQuote && c != backslash { // a printable ASCII byte is itself: most of most strings
+			out.Push(c)
+			i++
+			continue
+		}
+
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && width == 1 { // a byte that starts no character, told from a written U+FFFD by its width
+			hexEscape(mut out, 'x', int(s[i]), byteEscapeDigits)
+		} else {
+			escapeRune(mut out, r, doubleQuote)
+		}
+
+		i += width
+	}
+
+	out.Push(doubleQuote)
+	return string(take(mut out)) // the bytes move into the string
+}
+
+// quoteRune writes r as %q writes a rune: in single quotes, escaped as
+// quoteString escapes a character; a value that is no rune, past the
+// last one or a surrogate, is written as U+FFFD. The compiler calls it
+// for %q of an integer.
+func quoteRune(r int) string {
+	c := rune(utf8.RuneError)
+	if r >= 0 && r <= int(utf8.MaxRune) && utf8.ValidRune(rune(r)) {
+		c = rune(r)
+	}
+
+	out := make([]byte, 0, runeQuotedMost)
+	out.Push(singleQuote)
+	escapeRune(mut out, c, singleQuote)
+	out.Push(singleQuote)
+	return string(take(mut out))
+}
+
+// escapeRune adds r to out as it is written between the quote marks
+// given: the quote and a backslash escaped, a printable character as
+// itself, the seven short escapes, a control byte as \xNN, and any
+// other character as \u or \U with its hexadecimal digits.
+func escapeRune(out mut []byte, r rune, quote byte) {
+	if r == rune(quote) || r == rune(backslash) {
+		out.Push(backslash)
+		out.Push(byte(r))
+		return
+	}
+
+	if unicode.IsPrint(r) {
+		utf8.AppendRune(mut out, r)
+		return
+	}
+
+	short := match r {
+		'\a' => 'a',
+		'\b' => 'b',
+		'\f' => 'f',
+		'\n' => 'n',
+		'\r' => 'r',
+		'\t' => 't',
+		'\v' => 'v',
+		_ => rune(0),
+	}
+
+	if short != 0 {
+		out.Push(backslash)
+		out.Push(byte(short))
+		return
+	}
+
+	match {
+		r < ' ' || r == rune(asciiDelete) => hexEscape(mut out, 'x', int(r), byteEscapeDigits),
+		r < planeEnd => hexEscape(mut out, 'u', int(r), planeEscapeDigits),
+		_ => hexEscape(mut out, 'U', int(r), runeEscapeDigits),
+	}
+}
+
+// hexEscape adds a backslash, the letter of the escape and v in digits
+// hexadecimal digits, the high ones first.
+func hexEscape(out mut []byte, letter byte, v int, digits int) {
+	out.Push(backslash)
+	out.Push(letter)
+	for shift := (digits - 1) * escapeDigitBits; shift >= 0; shift -= escapeDigitBits {
+		out.Push(smallDigits[(v>>shift)&hexDigitMask])
+	}
+}

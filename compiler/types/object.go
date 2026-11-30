@@ -90,6 +90,21 @@ type keptBy struct {
 type Const struct {
 	object
 	val Constant // the folded value; unknown for a struct constant, whose fields have theirs, and after an error
+	lit ast.Expr // a struct constant's literal, which a backend writes the constant from
+}
+
+// Literal returns the literal of a struct constant, which has no folded
+// value of its own, or nil for any other constant.
+func (k *Const) Literal() ast.Expr { return k.lit }
+
+// A funcDecl is a generic function's declaration: its syntax, or, read
+// from export data, the reader and the unit that hold it, until it is
+// read: a method a type inherited is written in full by the type's
+// package and has no package of its own to find its reader by.
+type funcDecl struct {
+	syntax *ast.FuncDecl
+	export *exportReader
+	unit   int
 }
 
 // A Func is a function or a method; its type is a *Signature. A method
@@ -98,12 +113,13 @@ type Const struct {
 type Func struct {
 	object
 	origin  *Func
-	derived bool          // written by the compiler from the type's fields, for a standard trait the type listed without the method
-	static  bool          // a function of a type, func Point.Parse(...): it takes no value of the type
-	word    bool          // the implementation keeps its trait's word (word.go): its result holds only what its receiver and parameters hold, never its receiver; in the padding beside the flags
-	trait   *Trait        // for a default method a type inherited: the trait, or instance of one, it came from
-	decl    *ast.FuncDecl // a generic function's declaration, whose body the questions a type answers walk (reach.go); it fits in the bytes the fields above leave free
-	symbol  string        // the name a backend writes for the function, kept once the lowering made it
+	derived bool      // written by the compiler from the type's fields, for a standard trait the type listed without the method
+	static  bool      // a function of a type, func Point.Parse(...): it takes no value of the type
+	word    bool      // the implementation keeps its trait's word (word.go): its result holds only what its receiver and parameters hold, never its receiver; in the padding beside the flags
+	bound   bool      // declared without a body: the runtime defines it, or the package's C side; in the padding beside the flags
+	trait   *Trait    // for a default method a type inherited: the trait, or instance of one, it came from
+	decl    *funcDecl // a generic function's declaration, whose body the questions a type answers walk (reach.go); nil for any other function
+	symbol  string    // the name a backend writes for the function, kept once the lowering made it
 }
 
 // FromTrait returns the trait a type inherited the default method from,
@@ -114,6 +130,34 @@ func (f *Func) FromTrait() *Trait { return f.trait }
 // Static reports whether fn is a function of a type, func Point.Parse,
 // which takes no value of it, rather than a method.
 func (f *Func) Static() bool { return f.static }
+
+// Bound reports whether fn is declared without a body: a standard
+// package's function the runtime defines, or one a package's C side
+// defines.
+func (f *Func) Bound() bool { return f.bound }
+
+// HasDecl reports whether Decl gives a declaration, reading none.
+func (f *Func) HasDecl() bool { return f.decl != nil }
+
+// Decl returns the declaration of a generic function, a method of a
+// generic type or a trait's default method, whose body a program's
+// instances are written from; nil for any other function. One read
+// from export data reads it the first time it is asked for, so that a
+// build reads the bodies it writes instances of and no other.
+func (f *Func) Decl() *ast.FuncDecl {
+	d := f.decl
+	if d == nil {
+		return nil
+	}
+
+	if d.export != nil {
+		r := d.export
+		d.export = nil
+		d.syntax, _ = r.body(d.unit).(*ast.FuncDecl)
+	}
+
+	return d.syntax
+}
 
 // Derived reports whether the method was derived from its type's
 // fields rather than declared: Eq, Cmp, Hash or Clone of a type that
@@ -253,8 +297,14 @@ func (f *Func) Symbol() string { return f.symbol }
 // SetSymbol keeps the name a backend writes for the function.
 func (f *Func) SetSymbol(s string) { f.symbol = s }
 
+// setDecl gives f the declaration d, checked from its file.
+func (f *Func) setDecl(d *ast.FuncDecl) { f.decl = &funcDecl{syntax: d} }
+
 // IsField reports whether the variable is a struct or variant field.
 func (v *Var) IsField() bool { return v.field }
+
+// IsGlobal reports whether the variable is a package variable.
+func (v *Var) IsGlobal() bool { return v.global }
 
 // Default returns the default a struct field declares, a constant
 // expression a literal that leaves the field out gives it, or nil.

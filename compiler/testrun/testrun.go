@@ -440,20 +440,26 @@ func (p *Plan) label() string {
 // Emit loads the plan's program and emits its module, for a debugger
 // when debug says so.
 func (p *Plan) Emit(debug bool) ([]byte, []lower.Binding, error) {
-	out, _, bindings, err := p.emit(debug, false)
+	prog, bindings, err := p.load(nil) // the whole module, the library's code with the program's, from the library's syntax
+	if err != nil {
+		return nil, nil, err
+	}
+
+	out, err := llvm.EmitFiles(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
 	return out, bindings, err
 }
 
-// emit is Emit, with the program written as the program's module and the
-// library's when split, as a build compiles it.
-func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) {
+// load loads and checks the plan's program as a build takes it, with
+// the C side of every package that binds C, the standard packages read
+// from exports, their export data, when it is set.
+func (p *Plan) load(exports importer.ExportCache) (llvm.Program, []lower.Binding, error) {
 	dir := p.Dir
 	if dir == "" {
 		dir = "."
 	}
 
 	info := &types.Info{}
-	load := importer.Load{Tests: p.Path, StdDir: p.StdDir, Standalone: p.Dir == ""} // a standard package's tests are in no module, wherever they are run from
+	load := importer.Load{Tests: p.Path, StdDir: p.StdDir, Standalone: p.Dir == "", Exports: exports} // a standard package's tests are in no module, wherever they are run from
 	if p.Main {
 		load.Names = append(append(append([]string{}, p.Files...), p.Tests...), filepath.Join(dir, Runner))
 		load.DropMain = true
@@ -461,7 +467,7 @@ func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) 
 		for _, name := range load.Names[:len(load.Names)-1] {
 			src, err := os.ReadFile(name)
 			if err != nil {
-				return nil, nil, nil, err
+				return llvm.Program{}, nil, err
 			}
 
 			load.Srcs = append(load.Srcs, src)
@@ -475,7 +481,7 @@ func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) 
 
 	imp, prog, err := importer.LoadProgramFrom(load, info)
 	if err != nil {
-		return nil, nil, nil, err
+		return llvm.Program{}, nil, err
 	}
 
 	pkg := prog.Pkg
@@ -489,40 +495,30 @@ func (p *Plan) emit(debug, split bool) ([]byte, []byte, []lower.Binding, error) 
 		}
 
 		if pkg == nil {
-			return nil, nil, nil, errors.New("package " + p.Path + " was not loaded")
+			return llvm.Program{}, nil, errors.New("package " + p.Path + " was not loaded")
 		}
 	}
 
 	for _, name := range p.Names { // every test the plan found is in the package: a method or a value under the name would have failed the generated main's build
 		if _, ok := pkg.Scope().Lookup(name).(*types.Func); !ok {
-			return nil, nil, nil, errors.New(name + " is not a function of the package")
+			return llvm.Program{}, nil, errors.New(name + " is not a function of the package")
 		}
 	}
 
-	var libs []lower.Library
-	for _, lib := range imp.Packages() {
-		libs = append(libs, lower.Library{Path: lib.Path, File: lib.File, Syntax: lib.Syntax, CFiles: lib.CFiles, Links: lib.Links, Std: lib.Std})
-	}
+	libs := lower.Libraries(imp.Packages())
 
-	bindings := lower.Bindings(info, libs)
-	if split {
-		out, library, err := llvm.EmitSplit(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
-		return out, library, bindings, err
-	}
-
-	out, err := llvm.EmitFiles(llvm.Config{Debug: debug}, prog.Files, prog.Syntax, info, libs...)
-	return out, nil, bindings, err
+	return llvm.Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libs, StdDir: p.StdDir}, lower.Bindings(info, libs), nil
 }
 
 // Build emits and compiles the plan's program into outDir, a release
 // build or one for a debugger, and returns the binary.
 func (p *Plan) Build(outDir string, debug bool) (string, error) {
-	src, library, bindings, err := p.emit(debug, true)
+	prog, bindings, err := p.load(llvm.StdExports(platform.Host()))
 	if err != nil {
 		return "", err
 	}
 
-	bin, log, err := llvm.BuildSplit(outDir, "snello-test", src, library, platform.Host(), debug, bindings...)
+	bin, log, err := llvm.BuildProgram(outDir, "snello-test", prog, platform.Host(), debug, bindings...)
 	if missing := (*toolchain.MissingError)(nil); errors.As(err, &missing) {
 		return "", missing // what to do, said as the doctor says it
 	}

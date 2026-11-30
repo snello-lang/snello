@@ -413,6 +413,7 @@ func (c *Checker) resolveFuncDecl(d *ast.FuncDecl, fn *Func) {
 	}
 
 	if d.Body == nil {
+		fn.bound = true
 		switch {
 		case c.pkg.std: // the runtime defines it
 		case c.pkg.path == "":

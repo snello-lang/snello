@@ -176,7 +176,7 @@ func (c *Checker) wordSource(v *Var, path string, lent, indexed bool, pos token.
 		return true
 	}
 
-	t := stripRef(v.typ)
+	t := pointee(v.typ)
 	names := strings.Split(path, ".")
 	for i, name := range names {
 		s, ok := t.Underlying().(*Struct)

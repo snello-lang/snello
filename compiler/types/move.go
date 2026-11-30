@@ -330,15 +330,15 @@ func (c *Checker) placeType(e ast.Expr) Type {
 	case *ast.ParenExpr:
 		return c.placeType(e.X)
 	case *ast.UnaryExpr:
-		return stripRef(c.placeType(e.X))
+		return pointee(c.placeType(e.X))
 	case *ast.SelectorExpr:
-		if st, ok := stripRef(c.placeType(e.X)).Underlying().(*Struct); ok {
+		if st, ok := pointee(c.placeType(e.X)).Underlying().(*Struct); ok {
 			if f := fieldNamed(st.fields, e.Sel.Name); f != nil {
 				return f.typ
 			}
 		}
 	case *ast.IndexExpr:
-		switch t := stripRef(c.placeType(e.X)).Underlying().(type) {
+		switch t := pointee(c.placeType(e.X)).Underlying().(type) {
 		case *Slice:
 			return t.elem
 		case *Map:
@@ -347,21 +347,6 @@ func (c *Checker) placeType(e ast.Expr) Type {
 	}
 
 	return Typ[Invalid]
-}
-
-// stripRef is the type behind the borrows and owned pointers in front
-// of t.
-func stripRef(t Type) Type {
-	for {
-		switch u := t.(type) {
-		case *Ref:
-			t = u.elem
-		case *Pointer:
-			t = u.elem
-		default:
-			return t
-		}
-	}
 }
 
 // exprText writes a place expression as the source would, for a

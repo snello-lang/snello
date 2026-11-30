@@ -6,6 +6,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -460,4 +461,55 @@ func checkMembers(t *testing.T) *Package {
 	}
 
 	return pkg
+}
+
+// TestImpls returns the traits a declaration lists after impl, in order,
+// and none for a type that lists none.
+func TestImpls(t *testing.T) {
+	const src = `package p
+
+trait Shape {
+	func (s ref Self) Area() int
+	func (s ref Self) Same(other ref Self) bool
+	func (s ref Self) Twice() int { return 2 * s.Area() }
+}
+
+trait Square: Shape {
+	func (s ref Self) Side() int
+}
+
+struct Tile impl Square, Eq { n int }
+
+func (t ref Tile) Area() int { return t.n * t.n }
+
+func (t ref Tile) Same(other ref Tile) bool { return t.n == other.n }
+
+func (t ref Tile) Side() int { return t.n }
+
+func (t ref Tile) Eq(other ref Tile) bool { return t.n == other.n }
+
+struct Plain { n int }
+`
+	f, file, err := parser.ParseFile("p.snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkg, err := libraryConfig().Check("", file, f, &Info{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, tr := range pkg.Scope().Lookup("Tile").Type().(*Named).Impls() {
+		names = append(names, tr.String())
+	}
+
+	if want := []string{"Square", "Eq"}; !slices.Equal(names, want) {
+		t.Errorf("Tile's Impls = %v, want %v", names, want)
+	}
+
+	if got := pkg.Scope().Lookup("Plain").Type().(*Named).Impls(); len(got) != 0 {
+		t.Errorf("Plain's Impls = %v, want none", got)
+	}
 }

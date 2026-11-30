@@ -1,0 +1,211 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+import "math/bits"
+
+// A float's digits are made by unrounded scaling, as its reading is
+// (Russ Cox, "Floating-Point Printing and Parsing Can Be Simple And
+// Fast", 2026): the number times a power of ten of the table, in one or
+// two 64-bit multiplies, kept with the bits that say how it rounds, and
+// rounded the way the form asks. The shortest form scales the bounds of
+// the interval of values that read back as the number, the fixed form
+// the number itself to the digits asked for.
+
+// f64MinExp and f32MinExp are the exponent of the last bit of the
+// smallest normal number, its mantissa shifted to fill a word; floor(x
+// * log10(2)) is (x * log10Of2) >> log10Of2Shift, and floor(x *
+// log10(2) - log10(4/3)), the footprint of a number at the bottom of
+// its binade, (x * skewedScale - skewedOffset) >> skewedShift; wordTop
+// is a word's top bit.
+const f64MinExp int = -1085
+const f32MinExp int = -189
+const log10Of2 int = 78913
+const log10Of2Shift int = 18
+const skewedScale int = 631305
+const skewedOffset int = 261663
+const skewedShift int = 21
+const wordTop int = 63
+
+// fixedMost is the most digits the fixed form makes, past which every
+// digit of the number is worked out; ten is the base the digits are cut
+// by.
+const fixedMost int = 18
+const ten u64 = 10
+
+// powersOfTen are 10^0 to 10^19, the u64's powers of ten.
+var powersOfTen = [fixedMost + 2]u64{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000}
+
+// shortest returns the fewest digits of m * 2^e that read back as it,
+// as an f32 when single says so, as d * 10^p: m fills a word, its top
+// bit set. The bounds of the interval of the numbers that round to it,
+// scaled by the power of ten that leaves one or two digits too many,
+// give the smallest and the largest such d; one digit fewer is taken
+// when a multiple of ten lies between them, and otherwise the number
+// itself rounded, when the bounds are not one d.
+func shortest(m u64, e int, single bool) (u64, int) {
+	mantBits, minExp := f64MantBits, f64MinExp
+	if single {
+		mantBits, minExp = f32MantBits, f32MinExp
+	}
+
+	z := wordTop - mantBits
+	p := 0
+	var lo, hi u64
+	match {
+		m == u64(1)<<u64(wordTop) && e > minExp => { // the bottom of a binade: the interval below is half as wide
+			p = -skewed(e + z)
+			lo, hi = m-u64(1)<<u64(z-2), m+u64(1)<<u64(z-1)
+		},
+		e >= minExp => {
+			p = -log10Pow2(e + z)
+			lo, hi = m-u64(1)<<u64(z-1), m+u64(1)<<u64(z-1)
+		},
+		_ => { // a subnormal number: its last bit is above the word's
+			z += minExp - e
+			p = -log10Pow2(e + z)
+			lo, hi = m-u64(1)<<u64(z-1), m+u64(1)<<u64(z-1)
+		},
+	}
+
+	odd := (m >> u64(z)) & 1 // a bound reads back as the number only when its mantissa is even
+	var c scaler
+	prescale(mut c, e, p, log2Pow10(p))
+	least := ceiling(uscale(lo, ref c) + odd)
+	most := floor(uscale(hi, ref c) - odd)
+	d := most / ten
+	if d*ten >= least {
+		return (d, -(p - 1))
+	}
+
+	d = least
+	if d < most {
+		d = rounded(uscale(m, ref c))
+	}
+
+	return (d, -p)
+}
+
+// fixedWidth returns the n digits of m * 2^e, rounded to nearest, a tie
+// to even, as d * 10^p, n at most fixedMost and m filling a word, its
+// top bit set; when fixedPoint says so, n is the most digits the number
+// can have before its point and prec after it, and the digits past the
+// prec-th after the point are cut too.
+func fixedWidth(m u64, e int, n int, prec int, fixedPoint bool) (u64, int) {
+	p := n - 1 - log10Pow2(e+wordTop)
+	var c scaler
+	prescale(mut c, e, p, log2Pow10(p))
+	u := uscale(m, ref c)
+	if u >= unmin(powersOfTen[n]) {
+		u = cutDigit(u)
+		p--
+	}
+
+	if fixedPoint {
+		for p > prec {
+			u = cutDigit(u)
+			p--
+		}
+	}
+
+	return (rounded(u), -p)
+}
+
+// setDigits writes the digits of d, not zero, into buf from its start
+// without the zeros that end them and returns how many it wrote, and
+// where the point goes among them, d * 10^p being the number. The zeros
+// are taken off d before it is written, since reading digits back right
+// after they are written stalls on the stores: 10^k divides d only when
+// 2^k does, so a d of eight trailing zero bits or more, as the shortest
+// form's seventeen digits often are, has eight zeros taken at a time,
+// then four and two, as Dragonbox takes them, and the few zeros left,
+// or a fixed form's, one at a time.
+func setDigits(buf mut [mostDigits]byte, d u64, p int) (int, int) {
+	nd := numDigits(d)
+	dp := nd + p
+	if bits.TrailingZeros64(d) >= 8 {
+		for d%eightDigits == 0 {
+			d /= eightDigits
+			nd -= 8
+		}
+
+		if d%fourDigits == 0 {
+			d /= fourDigits
+			nd -= 4
+		}
+
+		if d%twoDigits == 0 {
+			d /= twoDigits
+			nd -= 2
+		}
+	}
+
+	for d != 0 && d%ten == 0 {
+		d /= ten
+		nd--
+	}
+
+	i := nd
+	for d >= eightDigits {
+		chunk := u32(d % eightDigits)
+		d /= eightDigits
+		i -= 8
+		writeQuad(mut buf, i+4, chunk%u32(fourDigits))
+		writeQuad(mut buf, i, chunk/u32(fourDigits))
+	}
+
+	for d >= twoDigits {
+		low := int(d%twoDigits) * 2
+		d /= twoDigits
+		i -= 2
+		buf[i] = pairs[low]
+		buf[i+1] = pairs[low+1]
+	}
+
+	match {
+		d >= ten => {
+			i -= 2
+			buf[i] = pairs[int(d)*2]
+			buf[i+1] = pairs[int(d)*2+1]
+		},
+		_ => {
+			i--
+			buf[i] = zeroDigit + byte(d)
+		},
+	}
+
+	return (nd, dp)
+}
+
+// numDigits is how many digits d, not zero, has.
+func numDigits(d u64) int {
+	nd := log10Pow2(bits.Len64(d))
+	return nd + (if d >= powersOfTen[nd] { 1 } else { 0 })
+}
+
+// floor and ceiling round the unrounded u down and up; cutDigit divides
+// it by ten, keeping in its last bit whether anything was cut off.
+func floor(u u64) u64 {
+	return u >> 2
+}
+
+func ceiling(u u64) u64 {
+	return (u + 3) >> 2
+}
+
+func cutDigit(u u64) u64 {
+	return u/ten | u&1 | (if u%ten != 0 { u64(1) } else { 0 })
+}
+
+// log10Pow2 is floor(x * log10(2)).
+func log10Pow2(x int) int {
+	return (x * log10Of2) >> log10Of2Shift
+}
+
+// skewed is floor(x * log10(2) - log10(4/3)), the place of the first
+// digit of 3/4 * 2^x.
+func skewed(x int) int {
+	return (x*skewedScale - skewedOffset) >> skewedShift
+}

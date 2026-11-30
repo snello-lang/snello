@@ -21,9 +21,10 @@ import (
 )
 
 // patchSource is a program laid out as a Snello program is for Patch:
-// the table of bounds, the runtime's task_entry, which calls a task's
-// function through a pointer, and the functions of two spawns' tasks,
-// one with a bound and one recursive. It prints its table as it runs.
+// the runtime's task_entry, which calls a task's function through a
+// pointer, and the functions of two spawns' tasks, each with the
+// variable of its bound beside it, one with a bound and one recursive.
+// It prints its bounds as it runs.
 // windowsLineEnd and unixLineEnd are a line's end as Windows' C library
 // writes one to a stream in text mode and as every other system does.
 const (
@@ -31,15 +32,16 @@ const (
 	unixLineEnd    = "\n"
 	patchSource    = `#include <stdint.h>
 #include <stdio.h>
-volatile uint32_t sn_stack_bounds[2] = {4294967295u, 4294967295u};
+volatile uint32_t sn_task_a_bound = 4294967295u;
+volatile uint32_t sn_task_b_bound = 4294967295u;
 volatile int ended;
-__attribute__((noinline)) void sn_task_0_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
-__attribute__((noinline)) void sn_task_1_run(void *p) { volatile char b[16]; b[0] = 1; if (p != NULL) sn_task_1_run((char *)p - 1); ended = b[0]; }
+__attribute__((noinline)) void sn_task_a_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
+__attribute__((noinline)) void sn_task_b_run(void *p) { volatile char b[16]; b[0] = 1; if (p != NULL) sn_task_b_run((char *)p - 1); ended = b[0]; }
 __attribute__((noinline)) void task_entry(void (*run)(void *), void *p) { run(p); ended = 1; }
 int main(int argc, char **argv) {
 	(void)argv;
-	task_entry(argc > 5 ? sn_task_1_run : sn_task_0_run, NULL);
-	printf("%u %u\n", (unsigned)sn_stack_bounds[0], (unsigned)sn_stack_bounds[1]);
+	task_entry(argc > 5 ? sn_task_b_run : sn_task_a_run, NULL);
+	printf("%u %u\n", (unsigned)sn_task_a_bound, (unsigned)sn_task_b_bound);
 	return 0;
 }
 `
@@ -109,18 +111,19 @@ func TestPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(bounds) != 2 || !bounds[0].Known() || bounds[0].Bytes < 200 || bounds[1].Known() || !strings.Contains(bounds[1].Reason, "recursion") {
-		t.Fatalf("bounds %+v, want the first known and the second a recursion", bounds)
+	a, b := bounds["sn_task_a_run"], bounds["sn_task_b_run"]
+	if len(bounds) != 2 || !a.Known() || a.Bytes < 200 || b.Known() || !strings.Contains(b.Reason, "recursion") {
+		t.Fatalf("bounds %+v, want sn_task_a_run's known and sn_task_b_run's a recursion", bounds)
 	}
 
 	table, err := Table(bin)
-	if err != nil || len(table) != 2 || int64(table[0]) != bounds[0].Bytes || table[1] != lower.Unbounded {
-		t.Fatalf("table %v, %v, want %d and unbounded", table, err, bounds[0].Bytes)
+	if err != nil || len(table) != 2 || int64(table["sn_task_a_run"]) != a.Bytes || table["sn_task_b_run"] != lower.Unbounded {
+		t.Fatalf("table %v, %v, want %d and unbounded", table, err, a.Bytes)
 	}
 
 	out, err := testproc.Command(bin).CombinedOutput()                  // on macOS, a binary whose signature no longer matched would be killed
 	got := strings.ReplaceAll(string(out), windowsLineEnd, unixLineEnd) // Windows' C library writes a line's end as two bytes to a stream in text mode
-	if want := fmt.Sprintf("%d %d\n", table[0], table[1]); err != nil || got != want {
+	if want := fmt.Sprintf("%d %d\n", table["sn_task_a_run"], table["sn_task_b_run"]); err != nil || got != want {
 		t.Fatalf("the patched program: %v, %q, want %q", err, got, want)
 	}
 
@@ -131,7 +134,7 @@ func TestPatch(t *testing.T) {
 
 // TestPatchNoSpawn checks a program with no spawn is left as linked.
 func TestPatchNoSpawn(t *testing.T) {
-	bin := buildPatch(t, strings.NewReplacer("sn_task_0_run", "task_zero", "sn_task_1_run", "task_one").Replace(patchSource))
+	bin := buildPatch(t, strings.NewReplacer("sn_task_a_run", "task_a", "sn_task_b_run", "task_b").Replace(patchSource))
 	before, err := os.ReadFile(bin)
 	if err != nil {
 		t.Fatal(err)
@@ -160,21 +163,21 @@ func TestPatchErrors(t *testing.T) {
 		t.Error("Table of no binary: no error")
 	}
 
-	bin := buildPatch(t, strings.ReplaceAll(patchSource, "sn_stack_bounds", "other_table"))
-	if _, err := Table(bin); err == nil || !strings.Contains(err.Error(), "no table") {
-		t.Errorf("Table of a program with spawns and no table: %v", err)
+	bin := buildPatch(t, strings.ReplaceAll(patchSource, "sn_task_a_bound", "other_bound"))
+	if _, err := Table(bin); err == nil || !strings.Contains(err.Error(), "the bound of sn_task_a_run") {
+		t.Errorf("Table of a program with a spawn and no variable of its bound: %v", err)
 	}
 
-	bin = buildPatch(t, strings.NewReplacer("sn_stack_bounds", "other_table", "sn_task_0_run", "task_zero", "sn_task_1_run", "task_one").Replace(patchSource))
+	bin = buildPatch(t, strings.NewReplacer("sn_task_a_run", "task_a", "sn_task_b_run", "task_b").Replace(patchSource))
 	if table, err := Table(bin); err != nil || len(table) != 0 {
-		t.Errorf("Table of a program with no spawn and no table: %v, %v", table, err)
+		t.Errorf("Table of a program with no spawn: %v, %v", table, err)
 	}
 }
 
 func TestRuntimeOptions(t *testing.T) {
 	drop, chanDrop, hash, init := lower.ElemDropPrefix+"a", lower.ChanDropPrefix+"c", lower.KeyHashPrefix+"k", lower.LazyInitPrefix+"v"
-	caught := lower.SpawnBody(0) + " " + lower.CatchAdapter(types.Typ[types.Int])
-	img := image(arm64, fn(drop, 8), fn(chanDrop, 8), fn(lower.ChanDropPrefix+"b.isra.0", 8), fn(hash, 8), fn(init, 8), fn(mapPrefix+"find", 8), fn("other", 8), fn(lower.SpawnBody(0), 8), fn(lower.CatchAdapter(types.Typ[types.Int]), 8))
+	caught := lower.CatchAdapter(types.Typ[types.Int]) + " " + lower.SpawnBody("sn_main$spawn1") // by name
+	img := image(arm64, fn(drop, 8), fn(chanDrop, 8), fn(lower.ChanDropPrefix+"b.isra.0", 8), fn(hash, 8), fn(init, 8), fn(mapPrefix+"find", 8), fn("other", 8), fn(lower.SpawnBody("sn_main$spawn1"), 8), fn(lower.CatchAdapter(types.Typ[types.Int]), 8))
 	opts := img.runtimeOptions()
 	if got := strings.Join(opts.Targets[chanDropCaller], " "); got != chanDrop {
 		t.Errorf("the channel's drops %q, want the channels' one not a copy, and no map's", got)

@@ -5,31 +5,25 @@
 package lower
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/types"
 )
 
 // The names below are those the analysis of a linked program reads to
-// bound the stack of each task: the table it writes the bounds into,
-// the function each spawn's task runs, and the functions the runtime
-// calls through the pointers the program gives it, which the analysis
-// takes, by their names, for the targets of those calls.
+// bound the stack of each task: the function each spawn's task runs and
+// the variable beside it its bound is written into, and the functions
+// the runtime calls through the pointers the program gives it, which
+// the analysis takes, by their names, for the targets of those calls.
 
 const (
-	// StackBounds is the program's table of the stack each of its
-	// spawns can use, in bytes, one entry a spawn in the order the
-	// backend writes them, which the spawn passes to the runtime. The
-	// backend writes every entry Unbounded, and the analysis of the
-	// linked binary writes the bound of each task it can prove into the
-	// binary itself, since only the linked code says what a task calls.
-	StackBounds = "sn_stack_bounds"
-
-	// Unbounded is a spawn's entry in StackBounds when its task has no
-	// bound: the runtime gives it a large stack behind a guard page.
-	// It is not zero, so that the table is data the binary's file holds
-	// for the analysis to write over, not zeros the loader makes.
+	// Unbounded is the bound of a spawn's task, SpawnBound's, that has
+	// none: the runtime gives it a large stack behind a guard page. The
+	// backend writes every bound Unbounded, and the analysis of the
+	// linked binary writes over it the bound it proves, in bytes, since
+	// only the linked code says what a task calls. It is not zero, so
+	// that the bound is data the binary's file holds for the analysis to
+	// write over, not a zero the loader makes.
 	Unbounded = 0xFFFFFFFF
 
 	// ElemDropPrefix starts the name of the function a backend gives
@@ -54,10 +48,12 @@ const (
 	// variables calls.
 	LazyInitPrefix = "sn_lazyinit_"
 
-	// spawnPrefix and spawnSuffix bracket the index of a spawn in the
-	// name of the function its task runs, sn_task_0_run.
+	// spawnPrefix and spawnSuffix bracket the stem of a spawn in the
+	// name of the function its task runs, sn_task_sn_main$spawn1_run,
+	// and boundSuffix ends the name of the variable of its bound.
 	spawnPrefix = "sn_task_"
 	spawnSuffix = "_run"
+	boundSuffix = "_bound"
 
 	// CaughtPrefix starts the name of every function the runtime runs
 	// under a mark, through the pointer sn_catch is given, and no
@@ -94,25 +90,33 @@ func LazyInit(name string) string {
 }
 
 // SpawnTask returns the stem of the names a backend gives what it
-// writes for a program's spawn k, counted from zero in the order it
-// writes the spawns: the block of the task's values, a spawned closure
-// lifted to a function, and the entry.
-func SpawnTask(k int) string {
-	return spawnPrefix + strconv.Itoa(k)
+// writes for a spawn whose stem is stem, the symbol of the function the
+// spawn is written in and its count there, sn_main$spawn1, which no
+// other module's code can name: the block of the task's values, a
+// spawned closure lifted to a function, and the entry.
+func SpawnTask(stem string) string {
+	return spawnPrefix + stem
 }
 
-// SpawnEntry returns the name of the function the task of a program's
-// spawn k runs: the analysis finds the function of each entry of
-// StackBounds in the binary by it.
-func SpawnEntry(k int) string {
-	return SpawnTask(k) + spawnSuffix
+// SpawnEntry returns the name of the function the task of the spawn of
+// stem runs: the analysis finds the function of each bound by it.
+func SpawnEntry(stem string) string {
+	return SpawnTask(stem) + spawnSuffix
+}
+
+// SpawnBound returns the name of the variable holding the bound of the
+// stack of the spawn of stem's task, Unbounded until the analysis of the
+// linked program writes the bound it proves, which the spawn reads and
+// passes to the runtime.
+func SpawnBound(stem string) string {
+	return SpawnTask(stem) + boundSuffix
 }
 
 // SpawnBody returns the name of the function that makes the call of
-// the task of a program's spawn k under a mark, when the spawn gives a
+// the task of the spawn of stem under a mark, when the spawn gives a
 // handle: the one the task's entry hands sn_catch.
-func SpawnBody(k int) string {
-	return CaughtPrefix + strconv.Itoa(k)
+func SpawnBody(stem string) string {
+	return CaughtPrefix + stem
 }
 
 // CatchAdapter returns the name of the function through which
@@ -121,23 +125,19 @@ func CatchAdapter(sig types.Type) string {
 	return CaughtPrefix + "fn_" + Mangle(sig)
 }
 
-// SpawnIndex reads a spawn's index back from the name of its task's
-// function, and reports whether name is one.
-func SpawnIndex(name string) (int, bool) {
-	digits, ok := strings.CutPrefix(name, spawnPrefix)
+// BoundOf returns the name of the variable of the bound of the task
+// whose entry is name, SpawnBound's, and reports whether name is a
+// spawn's entry, SpawnEntry's, at all.
+func BoundOf(name string) (string, bool) {
+	stem, ok := strings.CutPrefix(name, spawnPrefix)
 	if !ok {
-		return 0, false
+		return "", false
 	}
 
-	digits, ok = strings.CutSuffix(digits, spawnSuffix)
-	if !ok {
-		return 0, false
+	stem, ok = strings.CutSuffix(stem, spawnSuffix)
+	if !ok || stem == "" {
+		return "", false
 	}
 
-	k, err := strconv.Atoi(digits)
-	if err != nil || k < 0 || strconv.Itoa(k) != digits { // the digits as SpawnEntry writes them, with no sign or leading zero
-		return 0, false
-	}
-
-	return k, true
+	return SpawnBound(stem), true
 }

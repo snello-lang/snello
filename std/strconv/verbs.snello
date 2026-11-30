@@ -1,0 +1,141 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package strconv
+
+// The text of a number the compiler writes for a format's verbs and for
+// a value it prints, which it calls by name: an integer in base ten or
+// another, the bytes of a string in hexadecimal, a float in its
+// shortest form, %e, %f and %g, the digits %.3d asks for and the zeros
+// the 0 flag pads with. A precision is held to what a format takes,
+// none below zero and mostPrecision at most, as the checker holds every
+// format, so that what each writes rests on no check but its own.
+
+// largeDigits are the digits of every base up to thirty-six, the
+// letters capitals; mostPrecision is the largest precision a format
+// takes; and space pads an infinity or NaN to a width.
+const largeDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const mostPrecision int = 1000000
+const space byte = ' '
+
+// intText is v in base ten, as %d and %v write it.
+func intText(v int) string {
+	return formatBits(u64(if v < 0 { 0 - v } else { v }), int(decimalBase), v < 0, smallDigits)
+}
+
+// uintText is v in base ten.
+func uintText(v u64) string {
+	return formatBits(v, int(decimalBase), false, smallDigits)
+}
+
+// intBaseText is v in base, 2, 8 or 16, as %b, %o, %x and %X write it, a
+// negative v as a minus sign and its magnitude, -ff, the digits past
+// nine capitals when upper says so.
+func intBaseText(v int, base int, upper bool) string {
+	return formatBits(u64(if v < 0 { 0 - v } else { v }), base, v < 0, if upper { largeDigits } else { smallDigits })
+}
+
+// uintBaseText is intBaseText for a u64.
+func uintBaseText(v u64, base int, upper bool) string {
+	return formatBits(v, base, false, if upper { largeDigits } else { smallDigits })
+}
+
+// hexText is the bytes of s as %x and %X write a string, two hexadecimal
+// digits a byte, capitals when upper says so.
+func hexText(s ref []byte, upper bool) string {
+	digits := if upper { largeDigits } else { smallDigits }
+	b := make([]byte, 0, byteEscapeDigits*len(s))
+	for i := 0; i < len(s); i++ {
+		b.Push(digits[int(s[i]>>byte(escapeDigitBits))])
+		b.Push(digits[int(s[i]&byte(hexDigitMask))])
+	}
+
+	return string(take(mut b))
+}
+
+// eText is f as %e writes it, with prec digits after the point, rounded
+// to them, and an exponent of two digits at least: 1.234568e+03.
+func eText(f f64, prec int) string {
+	prec = held(prec)
+	b := make([]byte, 0, prec+mostDigits)
+	appendEFormat(mut b, f, prec)
+	return string(take(mut b))
+}
+
+// gText is f as %g writes it with prec significant digits, as %.3g and
+// %.3v write a float.
+func gText(f f64, prec int) string {
+	b := make([]byte, 0, mostDigits)
+	appendGFormat(mut b, f, held(prec))
+	return string(take(mut b))
+}
+
+// fixedText is f as %f writes it, with prec digits after the point,
+// held to what a format takes.
+func fixedText(f f64, prec int) string {
+	return formatFixed(f, held(prec))
+}
+
+// intDigits is the decimal text s of an integer, at least prec digits
+// long, zeros after its sign making up the rest, as %.3d writes it; a
+// precision of zero writes zero as nothing.
+func intDigits(s string, prec int) string {
+	sign := if s.Len() > 0 && s[0] == minusSign { 1 } else { 0 }
+	digits := s.Len() - sign
+	if prec == 0 && digits == 1 && s[sign] == zeroDigit {
+		return ""
+	}
+
+	if digits >= prec {
+		return s
+	}
+
+	b := make([]byte, 0, sign+prec)
+	if sign == 1 {
+		b.Push(minusSign)
+	}
+
+	for i := digits; i < prec; i++ {
+		b.Push(zeroDigit)
+	}
+
+	b.Extend(s.Bytes()[sign:])
+	return string(take(mut b))
+}
+
+// padZero is the text s of a number widened to width with zeros after
+// its sign, as the 0 flag widens it: 00042, -0042, 0003.142. An infinity
+// or NaN has no digits for the zeros to precede and is widened with
+// spaces.
+func padZero(s string, width int) string {
+	if s.Len() >= width {
+		return s
+	}
+
+	if s == positiveInf || s == negativeInf || s == notANumber { // ASCII: a byte a character
+		b := make([]byte, 0, width)
+		for i := s.Len(); i < width; i++ {
+			b.Push(space)
+		}
+
+		b.Extend(s.Bytes())
+		return string(take(mut b))
+	}
+
+	sign := if s.Len() > 0 && (s[0] == minusSign || s[0] == plusSign) { 1 } else { 0 }
+	b := make([]byte, 0, width)
+	b.Extend(s.Bytes()[:sign])
+	for i := s.Len(); i < width; i++ {
+		b.Push(zeroDigit)
+	}
+
+	b.Extend(s.Bytes()[sign:])
+	return string(take(mut b))
+}
+
+// held is prec held to what a format takes: none below zero, and
+// mostPrecision at most.
+func held(prec int) int {
+	return min(max(prec, 0), mostPrecision)
+}

@@ -235,44 +235,36 @@ func peString(f *pe.File, rva uint32) (string, error) {
 	return name, nil
 }
 
-// peTable finds the table of bounds in a PE binary, whose symbols, like
-// a Mach-O binary's, carry no size: the table runs to the next
-// symbol of its section, or to the end of the section's bytes in the
-// file, past which the loader fills it with zeros.
-func peTable(f *pe.File) (table, error) {
-	var tab *pe.Symbol
-	spawns := 0
-	for i, s := range f.Symbols {
-		if k, ok := lower.SpawnIndex(s.Name); ok && s.SectionNumber > 0 {
-			spawns = max(spawns, k+1)
-		}
-
-		if s.Name == lower.StackBounds {
-			tab = f.Symbols[i]
-		}
-	}
-
-	if spawns == 0 {
-		return table{}, nil // the linker removes a table nothing reads
-	}
-
-	if tab == nil || tab.SectionNumber <= 0 || int(tab.SectionNumber) > len(f.Sections) {
-		return table{}, errors.New("no table of bounds")
-	}
-
-	sec := f.Sections[tab.SectionNumber-1]
-	end := sec.Size // the bytes the file holds
+// pePlaces finds the bounds in a PE binary, whose symbols' values are
+// offsets in their sections.
+func pePlaces(f *pe.File) (places, error) {
+	var entries []string
+	data := map[string]*pe.Symbol{}
 	for _, s := range f.Symbols {
-		if s.SectionNumber == tab.SectionNumber && s.Value > tab.Value {
-			end = min(end, s.Value)
+		if s.SectionNumber <= 0 {
+			continue
+		}
+
+		if _, ok := lower.BoundOf(s.Name); ok {
+			entries = append(entries, s.Name)
+		} else {
+			data[s.Name] = s
 		}
 	}
 
-	if tab.Value >= end {
-		return table{}, errors.New("the table of bounds has no bytes in the file")
-	}
+	return placesOf(entries, func(name string) (uint64, bool) {
+		s, ok := data[name]
+		if !ok || int(s.SectionNumber) > len(f.Sections) {
+			return 0, false
+		}
 
-	return table{offset: uint64(sec.Offset) + uint64(tab.Value), entries: int((end - tab.Value) / boundBytes), spawns: spawns}, nil
+		sec := f.Sections[s.SectionNumber-1]
+		if s.Value >= sec.Size { // past the bytes the file holds, which the loader fills with zeros
+			return 0, false
+		}
+
+		return uint64(sec.Offset) + uint64(s.Value), true
+	})
 }
 
 // isWindowsLibrary reports whether a library, its name in lower case,

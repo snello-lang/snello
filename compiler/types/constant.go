@@ -863,6 +863,9 @@ func (c *Checker) checkConst(k *Const) {
 		k.typ = Typ[Invalid]
 	default:
 		c.constInit(k, d.Values[p.index], declared)
+		if k.val.kind == ConstUnknown {
+			k.lit = d.Values[p.index]
+		}
 	}
 
 	c.constPath = c.constPath[:len(c.constPath)-1]

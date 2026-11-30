@@ -106,7 +106,7 @@ These are the variables `snello` reads. None is needed on a machine with clang i
 |---|---|---|
 | `CLANG` | The clang a build compiles the module with, and a release build's runtime and link | `clang` on the path |
 | `CC` | The C compiler a debug build compiles the runtime and links with | `cc` on the path; `clang` on Windows, which has no `cc` |
-| `SNELLO_CACHE` | The directory the compiled runtime and the link's optimized code are kept in, or `off` to keep none | the user's cache directory: `~/Library/Caches/snello` on macOS, `$XDG_CACHE_HOME/snello` or `~/.cache/snello` on Linux, `%LocalAppData%\snello` on Windows |
+| `SNELLO_CACHE` | The directory the compiled runtime, the standard packages, each compiled and checked once, and the link's optimized code are kept in, or `off` to keep none | the user's cache directory: `~/Library/Caches/snello` on macOS, `$XDG_CACHE_HOME/snello` or `~/.cache/snello` on Linux, `%LocalAppData%\snello` on Windows |
 | `SNELLO_MODCACHE` | The directory the modules required by version are fetched into (chapter 35) | `snello-modules` in the user's cache directory, apart from the runtime's cache |
 | `SNELLO_SYSROOT_<system>_<processor>` | A target's system files, a sysroot, for a build for it (chapter 2): `SNELLO_SYSROOT_linux_amd64`, `SNELLO_SYSROOT_linux_arm64`, `SNELLO_SYSROOT_windows_amd64` and `SNELLO_SYSROOT_windows_arm64`; read on any system where it is set | the files of the cross packages on Debian and Ubuntu for the other Linux, of Visual Studio's Build Tools on Windows for Windows; anywhere else a build for that target is refused, saying which variable to set |
 | `TMPDIR`; on Windows `TMP`, then `TEMP` | The directory builds work in | the system's temporary directory |

@@ -44,11 +44,15 @@ type frame struct {
 
 // An owned value the emitter will drop: the address of its slot, its
 // Snello type, and when it was registered among the function's values
-// and deferred calls, which a return releases last registered first.
+// and deferred calls, which a return releases last registered first;
+// for a lazy variable, made the global whose state says it was made,
+// another variable's for one an initializer it shares makes, its own
+// slot when empty.
 type owned struct {
 	slot string
 	typ  types.Type
 	seq  int
+	made string
 }
 
 // needsDrop reports whether a value of type t releases something when
@@ -378,7 +382,7 @@ func anyOwned(fields []*types.Var) bool {
 // trait's default.
 func (e *Emitter) dropMethod(t types.Type) string {
 	if n, ok := t.(*types.Named); ok {
-		if fn := n.Method("Drop"); fn != nil && e.generics[fn.Origin()] != nil {
+		if fn := n.Method("Drop"); fn != nil && e.isGeneric(fn.Origin()) {
 			name, _ := e.callInstance(nil, fn, n)
 			return name
 		}
@@ -482,7 +486,7 @@ func (e *Emitter) own(slot string, t types.Type) {
 
 	f := &e.fn.frames[len(e.fn.frames)-1]
 	e.seq++
-	f.vars = append(f.vars, owned{slot, t, e.seq})
+	f.vars = append(f.vars, owned{slot: slot, typ: t, seq: e.seq})
 	e.guard(slot, t)
 }
 
@@ -491,7 +495,7 @@ func (e *Emitter) own(slot string, t types.Type) {
 func (e *Emitter) hold(slot string, t types.Type) {
 	if needsDrop(t) {
 		e.seq++
-		e.fn.temps = append(e.fn.temps, owned{slot, t, e.seq})
+		e.fn.temps = append(e.fn.temps, owned{slot: slot, typ: t, seq: e.seq})
 		e.guard(slot, t)
 	}
 }

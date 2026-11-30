@@ -40,7 +40,7 @@ func (c *Checker) funcBodies(f *ast.File) {
 			c.word = nil
 			c.scope = outer
 			if d.Body != nil && (genericDecl(fn) || d.Of != nil && len(d.Of.Args) > 0) { // a function of a generic type is generic over the type's parameters
-				fn.decl = d
+				fn.setDecl(d)
 			}
 		}
 	}
@@ -161,6 +161,10 @@ func (c *Checker) initializersOf(d *ast.VarDecl, scope *Scope) {
 		if scope == c.pkg.scope { // every type is complete in this phase, declared or inferred
 			c.globalType(name, t)
 		}
+	}
+
+	if scope == c.pkg.scope {
+		c.noteInits(d)
 	}
 }
 

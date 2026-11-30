@@ -426,7 +426,7 @@ func main() { work(false) }`)
 
 	for _, want := range []string{
 		"store i1 true, ptr " + rec + ", align 1",
-		"call void @sn_guard(ptr " + rec + ", ptr @sn_defer_",
+		"call void @sn_guard(ptr " + rec + ", ptr @sn__work$defer1",
 		"call void @sn_unguard(ptr " + rec + ")",
 	} {
 		if !strings.Contains(body, want) {
@@ -434,7 +434,7 @@ func main() { work(false) }`)
 		}
 	}
 
-	if !strings.Contains(out, "define internal void @sn_defer_") {
+	if !strings.Contains(out, "define internal void @sn__work$defer1(") {
 		t.Error("no thunk written")
 	}
 }

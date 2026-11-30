@@ -544,21 +544,3 @@ func isBool(t Type) bool {
 	b, ok := t.Underlying().(*Basic)
 	return ok && b.kind == Bool
 }
-
-// nodeEnd is where a match arm's body ends, for a message: the closing
-// brace of a block, or where an expression begins; no position for an
-// arm the parser left without a body, in a file that does not parse.
-func nodeEnd(n ast.Node) token.Pos {
-	switch b := n.(type) {
-	case nil:
-		return token.NoPos
-	case *ast.BlockStmt:
-		if b == nil {
-			return token.NoPos
-		}
-
-		return b.Rbrace
-	}
-
-	return n.Pos()
-}

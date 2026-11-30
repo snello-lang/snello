@@ -394,7 +394,7 @@ func stepType(t Type, part string) Type {
 			return u.value
 		}
 	default:
-		if st, ok := stripRef(t).Underlying().(*Struct); ok {
+		if st, ok := pointee(t).Underlying().(*Struct); ok {
 			if f := fieldNamed(st.fields, part); f != nil {
 				return f.typ
 			}

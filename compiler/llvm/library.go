@@ -269,15 +269,17 @@ func (e *Emitter) sprintf(f ast.Expr, args []ast.Expr) value {
 		}
 
 		part := e.verb(p, args[0], parts[0])
-		own := lower.SelfFormatted(p, lower.ValueType(e.typeOf(args[0]))) // the type's Format was given the width and honoured it
+		own := types.SelfFormatted(p, lower.ValueType(e.typeOf(args[0]))) // the type's Format was given the width and honoured it
 		args, parts = args[1:], parts[1:]
-		width, owned := value{"i64", strconv.Itoa(p.Width)}, value{"i1", strconv.FormatBool(part.owned)}
+		width := value{"i64", strconv.Itoa(p.Width)}
 		switch {
 		case p.Width < 0 || own:
 		case p.ZeroPads():
-			part = text{e.rt("sn_pad_zero", "%sn_string", part.v, width, owned), true}
-		default:
-			part = text{e.rt("sn_pad", "%sn_string", part.v, width, value{"i1", strconv.FormatBool(p.Minus)}, owned), true}
+			part = text{e.textCall(types.TextPadZero, "%sn_string", f.Pos(), e.built(part), width), true}
+		case part.owned:
+			part = text{e.textCall(types.TextPad, "%sn_string", f.Pos(), part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true}
+		default: // a lent text, which the padding borrows, with no copy of its own first
+			part = text{e.textCall(types.TextPadded, "%sn_string", f.Pos(), part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true}
 		}
 
 		out = append(out, piece{text: part})
@@ -307,27 +309,27 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 			return s
 		}
 
-		return text{e.rt("sn_truncate", "%sn_string", s.v, prec, value{"i1", strconv.FormatBool(s.owned)}), s.owned}
+		return e.truncatedText(s, prec, a.Pos())
 	}
 
 	// The digits of an integer in a base, never a String method's text,
 	// as Go's %d prints the number, at least as many as the precision.
-	integer := func(digits value) text {
+	integer := func(digits text) text {
 		if p.Prec >= 0 {
-			digits = e.rt("sn_int_digits", "%sn_string", digits, prec)
+			digits = text{e.textCall(types.TextDigits, "%sn_string", a.Pos(), e.built(digits), prec), true}
 		}
 
-		return text{digits, true}
+		return digits
 	}
 
 	upper := value{"i1", strconv.FormatBool(p.Verb == 'X')}
 	inBase := func(base int) text {
-		to, signed := "sn_int_base", true
+		to, signed := types.TextIntBase, true
 		if isUnsigned(vt) {
-			to, signed = "sn_uint_base", false
+			to, signed = types.TextUintBase, false
 		}
 
-		return integer(e.rt(to, "%sn_string", e.widen(e.derefTo(v, t, vt), signed), value{"i64", strconv.Itoa(base)}, upper))
+		return integer(text{e.textCall(to, "%sn_string", a.Pos(), e.widen(e.derefTo(v, t, vt), signed), value{"i64", strconv.Itoa(base)}, upper), true})
 	}
 
 	places := max(p.Prec, 0)
@@ -336,48 +338,45 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 	}
 
 	switch {
-	case lower.SelfFormatted(p, vt): // the type's Format, given the verb, its width, precision and flags
+	case types.SelfFormatted(p, vt): // the type's Format, given the verb, its width, precision and flags
 		return text{e.formatted(e.addressOf(v, t), vt, p, a.Pos()), true}
 	case p.Verb == 'v' && p.Plus: // an error's chain
 		return text{e.op("call %sn_string @"+e.chainer(vt, a.Pos())+"(ptr "+e.addressOf(v, t)+")", "%sn_string"), true}
 	case p.Verb == 'f':
-		return text{e.rt("sn_f64_fixed", "%sn_string", float(), value{"i64", strconv.Itoa(places)}), true}
+		return text{e.textCall(types.TextFixed, "%sn_string", a.Pos(), float(), value{"i64", strconv.Itoa(places)}), true}
 	case p.Verb == 'e':
-		return text{e.rt("sn_f64_e", "%sn_string", float(), value{"i64", strconv.Itoa(places)}), true}
+		return text{e.textCall(types.TextE, "%sn_string", a.Pos(), float(), value{"i64", strconv.Itoa(places)}), true}
 	case (p.Verb == 'v' || p.Verb == 'g') && p.Prec >= 0 && isFloat(vt):
-		return text{e.rt("sn_f64_g", "%sn_string", float(), prec), true}
+		return text{e.textCall(types.TextG, "%sn_string", a.Pos(), float(), prec), true}
 	case (p.Verb == 'x' || p.Verb == 'X') && isInteger(vt) && !types.PrintsAsText(vt):
 		return inBase(16)
 	case (p.Verb == 'x' || p.Verb == 'X') && isByteSlice(vt) && !types.PrintsAsText(vt): // the bytes, lent
-		return text{e.rt("sn_hex_bytes", "%sn_string", e.derefTo(v, t, vt), upper), true}
+		return text{e.textCall(types.TextHex, "%sn_string", a.Pos(), e.derefTo(v, t, vt), upper), true}
 	case p.Verb == 'g': // the shortest text of the float itself, of its own width, never a String method's
-		f := e.derefTo(v, t, vt)
-		if f.typ == "float" {
-			return text{e.rt("sn_f32_to_string", "%sn_string", f), true}
-		}
-
-		return text{e.rt("sn_f64_to_string", "%sn_string", f), true}
+		single := value{"i1", strconv.FormatBool(e.derefTo(v, t, vt).typ == "float")}
+		return text{e.textCall(types.TextFloat, "%sn_string", a.Pos(), float(), single), true}
 	case p.Verb == 'x' || p.Verb == 'X': // the bytes of a string, or of what a type's String or Error returns, as Go's %x prints one
 		s := e.textOf(v, t, a.Pos())
-		return text{e.rt("sn_hex", "%sn_string", s.v, upper, value{"i1", strconv.FormatBool(s.owned)}), true}
+		hex := e.textCall(types.TextHex, "%sn_string", a.Pos(), e.load("%sn_slice", e.spill(s.v)), upper) // a string's words are a slice's of its bytes
+		if s.owned {
+			e.dropOf(e.spill(s.v), types.Typ[types.String], a.Pos())
+		}
+
+		return text{hex, true}
 	case p.Verb == 'o':
 		return inBase(8)
 	case p.Verb == 'b':
 		return inBase(2)
 	case p.Verb == 'c':
-		return text{e.rt("sn_char", "%sn_string", e.widen(e.derefTo(v, t, vt), !isUnsigned(vt))), true}
+		return text{e.textCall(types.TextChar, "%sn_string", a.Pos(), e.widen(e.derefTo(v, t, vt), !isUnsigned(vt))), true}
 	case p.Verb == 'q' && isInteger(vt):
 		return text{e.quotedRune(e.widen(e.derefTo(v, t, vt), !isUnsigned(vt)), a.Pos()), true}
 	case p.Verb == 'q':
 		s := truncated(e.textOf(v, t, a.Pos()))
 		return text{e.quotedString(s.v, s.owned, a.Pos()), true}
 	case p.Verb == 'd':
-		toString, signed := "sn_int_to_string", true
-		if isUnsigned(vt) {
-			toString, signed = "sn_uint_to_string", false
-		}
-
-		return integer(e.rt(toString, "%sn_string", e.widen(e.derefTo(v, t, vt), signed)))
+		signed := !isUnsigned(vt)
+		return integer(e.numberText(e.widen(e.derefTo(v, t, vt), signed), signed, a.Pos()))
 	}
 
 	return truncated(e.textOf(v, t, a.Pos()))

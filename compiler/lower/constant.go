@@ -16,18 +16,27 @@ import (
 
 // Folded returns x written as the literal of the value the checker
 // folded for it, a constant's value or a field of a struct constant, or
-// x itself when the checker folded none or x is such a literal already: a number, negated when it is
-// below zero or a negative zero, true or false, or a string. Each node
-// made has x's type, so the backend writes it as it writes a literal
-// the program gave, a value computed once.
+// x itself when the checker folded none or x is such a literal already
+// (Literal).
 func Folded(info *types.Info, x ast.Expr) ast.Expr {
 	v, ok := info.Values[x]
 	if !ok || written(x) {
 		return x // nothing folded, or a literal the checker read as it is: the value the backend writes from it
 	}
 
-	t := info.Types[x]
-	pos := x.Pos()
+	if out := Literal(info, v, info.Types[x], x.Pos()); out != nil {
+		return out
+	}
+
+	return x
+}
+
+// Literal returns the literal of the value v of type t at pos: a number,
+// negated when it is below zero or a negative zero, true or false, or a
+// string; nil for a value of no such kind. Each node made has the type
+// t, so the backend writes it as it writes a literal the program gave,
+// a value computed once.
+func Literal(info *types.Info, v types.Constant, t types.Type, pos token.Pos) ast.Expr {
 	var out ast.Expr
 	negative := false
 	switch v.Kind() {
@@ -46,7 +55,7 @@ func Folded(info *types.Info, x ast.Expr) ast.Expr {
 	case types.ConstString:
 		out = &ast.BasicLit{ValuePos: pos, Kind: token.STRING, Value: strconv.Quote(v.Str())}
 	default:
-		return x
+		return nil
 	}
 
 	info.Types[out] = t

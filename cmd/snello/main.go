@@ -73,6 +73,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) < 2 || os.Args[1] != lspCommand { // the language server runs for hours, at the collector's own pace
+		startHeap(startHeapGoal)
+	}
+
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -326,7 +330,7 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 		return "", "", nil, false
 	}
 
-	src, library, bindings, ok := buildSource(path, target, debug, stderr)
+	prog, bindings, ok := loadSource(path, target, llvm.StdExports(target), stderr)
 	if !ok {
 		return "", "", nil, false
 	}
@@ -337,11 +341,14 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 		return "", "", nil, false
 	}
 
-	bin, out, err := llvm.BuildSplit(work.path, programName(path, isDir), src, library, target, debug, bindings...)
+	bin, out, err := llvm.BuildProgram(work.path, programName(path, isDir), prog, target, debug, bindings...)
 	if err != nil {
 		work.remove()
 		var missing *toolchain.MissingError
-		if errors.As(err, &missing) {
+		var emitted *llvm.Error
+		if errors.As(err, &emitted) {
+			printErrors(stderr, err) // the program's, as a check reports them
+		} else if errors.As(err, &missing) {
 			fmt.Fprintln(stderr, missing) // what to do, said as the doctor says it
 		} else {
 			fmt.Fprintf(stderr, "%v\n%s", err, out)
@@ -360,56 +367,49 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 // debug build's checks are emitted into the module, so the backend is
 // told. The errors and the module's warning go to stderr.
 func emitSource(path string, target platform.Target, debug bool, stderr io.Writer) ([]byte, []lower.Binding, bool) {
-	out, _, bindings, ok := loadAndEmit(path, target, debug, false, stderr)
-	return out, bindings, ok
+	prog, bindings, ok := loadSource(path, target, nil, stderr) // the whole module, the library's code with the program's, from the library's syntax
+	if !ok {
+		return nil, nil, false
+	}
+
+	out, err := llvm.EmitFiles(llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+	if err != nil {
+		printErrors(stderr, err)
+		return nil, nil, false
+	}
+
+	out, _ = llvm.Targeted(out) // as build compiles it, so that emit prints the same module; without clang, the module as emitted
+	return out, bindings, true
 }
 
-// buildSource is emitSource for a build: the program written as two
-// modules, the program's and the library's, as llvm.EmitSplit writes
-// them, which the build compiles the library's of once.
-func buildSource(path string, target platform.Target, debug bool, stderr io.Writer) (program, library []byte, bindings []lower.Binding, ok bool) {
-	return loadAndEmit(path, target, debug, true, stderr)
-}
-
-// loadAndEmit loads the program at path and emits it as one module, or
-// as the program's and the library's when split.
-func loadAndEmit(path string, target platform.Target, debug, split bool, stderr io.Writer) ([]byte, []byte, []lower.Binding, bool) {
+// loadSource loads and checks the program at path, a file or a
+// directory, as a build takes it, with the C side of every package that
+// binds C. A package that is not a program is refused as CheckMain
+// says, since only check takes one. The standard packages are read from
+// exports, their export data, when it is set (importer.Load). The
+// errors and the module's warning go to stderr.
+func loadSource(path string, target platform.Target, exports importer.ExportCache, stderr io.Writer) (llvm.Program, []lower.Binding, bool) {
 	names, _, ok := programFiles(path, target, stderr)
 	if !ok {
-		return nil, nil, nil, false
+		return llvm.Program{}, nil, false
 	}
 
 	warnModule(stderr, names)
 	info := &types.Info{}
-	imp, prog, err := importer.LoadProgram(names, target, info)
+	imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: names, Target: target, Exports: exports}, info)
 	if err == nil {
 		if err = prog.CheckMain(); err != nil {
 			err = errors.New(path + ": " + err.Error())
 		}
 	}
 
-	var out, library []byte
-	var bindings []lower.Binding
-	if err == nil {
-		libs := libraries(imp)
-		bindings = lower.Bindings(info, libs)
-		cfg := llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}
-		if split {
-			out, library, err = llvm.EmitSplit(cfg, prog.Files, prog.Syntax, info, libs...)
-		} else {
-			out, err = llvm.EmitFiles(cfg, prog.Files, prog.Syntax, info, libs...)
-			if err == nil {
-				out, _ = llvm.Targeted(out) // as build compiles it, so that emit prints the same module; without clang, the module as emitted
-			}
-		}
-	}
-
 	if err != nil {
 		printErrors(stderr, err)
-		return nil, nil, nil, false
+		return llvm.Program{}, nil, false
 	}
 
-	return out, library, bindings, true
+	libs := libraries(imp)
+	return llvm.Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libs}, lower.Bindings(info, libs), true
 }
 
 // programFiles returns the source files of the program at path, as go
@@ -464,13 +464,7 @@ func programName(path string, dir bool) string {
 // libraries returns the packages the importer loaded, as the backend
 // takes them.
 func libraries(imp *importer.Importer) []lower.Library {
-	pkgs := imp.Packages()
-	libs := make([]lower.Library, len(pkgs))
-	for i, p := range pkgs {
-		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
-	}
-
-	return libs
+	return lower.Libraries(imp.Packages())
 }
 
 // printErrors writes each error of a list on its own line.

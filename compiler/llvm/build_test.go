@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -68,6 +70,66 @@ func TestRuntimeCache(t *testing.T) {
 	if len(entries) != 2 {
 		t.Errorf("the cache holds %d entries, want 2: one release, one debug", len(entries))
 	}
+}
+
+// TestTableReserved builds a program that panics three times in a cache
+// of its own and reads its trace each time: the first build, with no
+// table's size kept, links twice, the second with its table; the second
+// build reserves room for the table in its first link and writes the
+// table into that binary, with no second link; with a size kept too
+// small for the table, a build links again with it; and so does one with
+// a size kept far too large, a larger program's of the same name, which
+// would leave the binary that much room in zeros, after which the size
+// is the program's own again. Every trace names the frames' lines.
+func TestTableReserved(t *testing.T) {
+	if platform.Host().OS == platform.Windows {
+		t.Skip("a Windows build reads its table from a first image and always links again")
+	}
+
+	clang, log := backendtest.CountingCompiler(t, "clang")
+	t.Setenv("CLANG", clang)
+	cache := t.TempDir()
+	t.Setenv("SNELLO_CACHE", cache)
+	const src = "package main\nfunc inner(xs []int) int { return xs[len(xs)] }\nfunc main() {\n\tprint(inner([]int{1, 2}))\n}\n"
+	tableLinks := func() int {
+		data, _ := os.ReadFile(log)
+		if strings.Contains(string(data), "thinlto-index-only") {
+			t.Skip("the build runs ThinLTO's compiles itself, and links once whatever it reserves")
+		}
+
+		return strings.Count(string(data), "trace.table.o")
+	}
+
+	build := func(want int) {
+		t.Helper()
+		_, stderr, code := run(t, "reserved", src, false)
+		if code != 2 || !strings.Contains(stderr, "inner at reserved.snello:2") || !strings.Contains(stderr, "main at reserved.snello:4") {
+			t.Fatalf("exit %d, stderr %q, want a panic whose trace names both frames", code, stderr)
+		}
+
+		if got := tableLinks(); got != want {
+			t.Fatalf("%d links with the table so far, want %d", got, want)
+		}
+	}
+
+	build(1)
+	build(1)
+	kept, err := filepath.Glob(filepath.Join(cache, "table", "*"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the cache keeps %v for the table, want one size: %v", kept, err)
+	}
+
+	if err := os.WriteFile(kept[0], []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build(2)
+	if err := os.WriteFile(kept[0], []byte("1000000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build(3)
+	build(3)
 }
 
 // TestModuleTriple reads the triple a module names, and nothing from a
@@ -334,5 +396,127 @@ func main() {
 	want := `Err("unlinkat ` + filepath.Join(locked, "f") + `: permission denied")`
 	if err != nil || strings.TrimSpace(string(out)) != want {
 		t.Errorf("%v: %s, want %s", err, out, want)
+	}
+}
+
+// TestPackageSetLinked gives a link the objects of the packages it
+// links, in their order, and refuses a package it has no object of,
+// named by another's object and not loaded, where an empty path would
+// reach the linker.
+func TestPackageSetLinked(t *testing.T) {
+	set := &packageSet{objects: map[string]string{"fmt": "fmt.o", "io": "io.o", "unicode/utf8": "utf8.o"}, links: []string{"fmt", "unicode/utf8"}}
+	got, err := set.linked()
+	if err != nil || len(got) != 2 || got[0] != "fmt.o" || got[1] != "utf8.o" {
+		t.Errorf("linked() = %q, %v, want fmt.o and utf8.o", got, err)
+	}
+
+	set.links = append(set.links, "strconv")
+	if got, err := set.linked(); err == nil {
+		t.Errorf("linked() with no object of strconv = %q, want an error", got)
+	}
+}
+
+// TestPackageEntryRepaired reads an entry that lost a file as missing,
+// sets it aside, and puts the package's entry made again in its place,
+// whichever file it lost, so that no build links an object that is not
+// there and none keeps compiling a package whose entry stays broken.
+func TestPackageEntryRepaired(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "p.ll")
+	if err := os.WriteFile(src, []byte("define i32 @p_answer() {\n  ret i32 42\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, lost := range []string{packageObject, packageExports, packageRefs} {
+		cache := t.TempDir()
+		entry := filepath.Join(cache, "entry")
+		if err := os.Mkdir(entry, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, name := range []string{packageObject, packageExports, packageRefs} {
+			if name != lost {
+				if err := os.WriteFile(filepath.Join(entry, name), []byte("p_answer\tdeclare i32 @p_answer()\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		set := &packageSet{objects: map[string]string{}, named: NamedOf(nil)}
+		if set.cached(entry, "p") {
+			t.Fatalf("an entry without %s was read", lost)
+		}
+
+		p := pendingPackage{path: "p", src: src, obj: src + ".o", entry: entry, exports: []byte("p_answer\tdeclare i32 @p_answer()\n"), refs: nil}
+		obj, out, err := p.compile(Flags)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+
+		if obj != filepath.Join(entry, packageObject) || !entryWhole(entry) {
+			t.Errorf("without %s: the package's object is %s, and the entry whole: %v", lost, obj, entryWhole(entry))
+		}
+
+		if !set.cached(entry, "p") {
+			t.Errorf("without %s: the entry made again is not read", lost)
+		}
+	}
+}
+
+// TestExportCacheEntry checks the frame of a kept entry of export data:
+// what Store keeps Load gives back, and an entry one byte longer or
+// shorter than its size says, or empty, is read as missing; Remove takes
+// it away.
+func TestExportCacheEntry(t *testing.T) {
+	c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+	data := []byte("the export data of a package")
+	c.Store("fmt", data)
+	if got, ok := c.Load("fmt"); !ok || string(got) != string(data) {
+		t.Fatalf("Load gave %q, %v; want what Store kept", got, ok)
+	}
+
+	whole, err := os.ReadFile(c.entry("fmt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, damaged := range map[string][]byte{
+		"longer":  append(append([]byte(nil), whole...), 0),
+		"shorter": whole[:len(whole)-1],
+		"empty":   nil,
+	} {
+		c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+		if err := os.WriteFile(c.entry("fmt"), damaged, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, ok := c.Load("fmt"); ok {
+			t.Errorf("an entry %s than its size says was read", name)
+		}
+	}
+
+	c.Remove("fmt")
+	if _, ok := c.Load("fmt"); ok {
+		t.Error("a removed entry was read")
+	}
+}
+
+// TestBuildColdCache builds, with the cache empty, a program whose
+// standard packages' modules call each other's functions, as the first
+// build after an install writes every package's module: each package's
+// module is written after those of the packages it calls, whatever
+// order a program's imports name them in.
+func TestBuildColdCache(t *testing.T) {
+	t.Setenv("SNELLO_CACHE", t.TempDir())
+	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"snello\"), strconv.Itoa(42))\n}\n"
+	info := &types.Info{}
+	load := importer.Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(src)}, Standalone: true, Exports: StdExports(platform.Host())}
+	imp, prog, err := importer.LoadProgramFrom(load, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libraries(imp)}
+	if stdout, _, code := execute(t, "cold", program, false, nil, 0); stdout != "SNELLO 42\n" || code != 0 {
+		t.Errorf("printed %q and exited %d, want \"SNELLO 42\\n\" and 0", stdout, code)
 	}
 }

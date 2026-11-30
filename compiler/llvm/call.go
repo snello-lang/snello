@@ -334,7 +334,7 @@ func (e *Emitter) staticCallee(sel *ast.SelectorExpr, pos token.Pos) (string, *t
 
 	sig := e.sub(fn.Type()).(*types.Signature)
 	name := lower.MethodName(owner, fn.Name())
-	if e.generics[fn.Origin()] != nil {
+	if e.isGeneric(fn.Origin()) {
 		targs := append([]types.Type(nil), owner.TypeArgs()...)
 		if inst, ok := e.info.Instances[sel.Sel]; ok {
 			for _, t := range inst.TypeArgs {
@@ -432,7 +432,7 @@ func (e *Emitter) methodNameOf(id *ast.Ident, t *types.Named, name string, pos t
 		}
 	}
 
-	if e.generics[fn.Origin()] != nil {
+	if e.isGeneric(fn.Origin()) {
 		return e.callInstance(id, fn, sig.Recv().Type())
 	}
 
@@ -442,7 +442,7 @@ func (e *Emitter) methodNameOf(id *ast.Ident, t *types.Named, name string, pos t
 // funcCall writes the call x of the declared function fn, named by
 // id: its instance for a generic function, else the function itself.
 func (e *Emitter) funcCall(x *ast.CallExpr, id *ast.Ident, fn *types.Func) value {
-	if e.generics[fn] != nil {
+	if e.isGeneric(fn) {
 		name, sig := e.callInstance(id, fn, nil)
 		return e.callNamed(name, sig, nil, x.Args, x.Ellipsis.IsValid(), x.Pos())
 	}

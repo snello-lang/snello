@@ -136,7 +136,7 @@ func anyParam(ts []Type) bool {
 // known. A call met outside any generic body begins the chain there.
 func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]Type) {
 	origin := fn.Origin()
-	if origin.decl == nil {
+	if origin.Decl() == nil {
 		return
 	}
 
@@ -206,7 +206,7 @@ func receiverBinds(want, have Type) ([]*TypeParam, []Type) {
 // params given targs, once for each set, and of the generic functions it
 // calls in turn.
 func (w *reachWalk) instance(origin *Func, params []*TypeParam, targs []Type) {
-	decl := origin.decl
+	decl := origin.Decl()
 	if decl == nil {
 		return
 	}
@@ -766,7 +766,7 @@ func receiverNamed(fn *Func) *Named {
 		return nil
 	}
 
-	n, ok := stripRef(sig.recv.typ).(*Named)
+	n, ok := pointee(sig.recv.typ).(*Named)
 	if !ok || n.obj == nil {
 		return nil
 	}

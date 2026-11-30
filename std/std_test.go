@@ -572,6 +572,49 @@ func main() {
 }
 `
 
+// formatProbe answers each line of its input, a float's bits in
+// hexadecimal, a precision and a form, s the shortest text of an f64, h
+// that of an f32 and f the fixed form, with FormatFloat's text, then
+// AppendFloat's after a p, as they write the number.
+const formatProbe = `package main
+
+import ("bufio"; "fmt"; "math"; "os"; "strconv"; "strings")
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		words := line.Fields()
+		u := strconv.ParseUint(words[0], 16) ?? 0
+		prec := strconv.Atoi(words[1]) ?? 0
+		b := []byte("p")
+		var out strings.Builder
+		match {
+			words[2] == "h" => {
+				f := math.Float32frombits(u32(u))
+				strconv.AppendFloat32(mut b, f, -1)
+				out.WriteString(strconv.FormatFloat32(f, -1))
+			},
+			words[2] == "s" => {
+				f := math.Float64frombits(u64(u))
+				strconv.AppendFloat(mut b, f, -1)
+				out.WriteString(strconv.FormatFloat(f, -1))
+			},
+			_ => {
+				f := math.Float64frombits(u64(u))
+				strconv.AppendFloat(mut b, f, prec)
+				out.WriteString(strconv.FormatFloat(f, prec))
+			},
+		}
+
+		out.WriteString(" ")
+		out.WriteString(string(b))
+		fmt.Println(out.String())
+	}
+}
+`
+
 // intProbe answers each line of its input, an integer in hexadecimal and
 // a base, with the number in that base as FormatUint writes it, as
 // FormatInt writes its negation, and as AppendInt and AppendUint write
@@ -773,11 +816,7 @@ func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 		t.Fatal(err)
 	}
 
-	pkgs := imp.Packages()
-	libs := make([]lower.Library, len(pkgs))
-	for i, p := range pkgs {
-		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
-	}
+	libs := lower.Libraries(imp.Packages())
 
 	module, err := llvm.Emit(llvm.Config{Debug: debug}, file, f, info, libs...)
 	if err != nil {
@@ -2034,6 +2073,210 @@ func floatTexts() []string {
 	}
 
 	return texts
+}
+
+// The formats TestNumberVerbs prints each value with: an integer as
+// the signed and the unsigned type it is, a float, and a float past its
+// last digit, to precisions that ask for every digit and more.
+var (
+	intVerbs   = []string{"%d %x %X %o %b %08d %.5d %-6d|", "%d %x %X %o %b %020d %.25d", "%08x %012o %010b %08X|"}
+	uintVerbs  = []string{"%d %x %X %o %b %020d %.25d"}
+	floatVerbs = []string{"%e %.0e %.3e %.17e %.24e", "%g %.1g %.5g %.17g", "%f %.0f %.2f %.9f %.20f", "%012.3f %012.3e %v %10.4f %-10.2f|"}
+	edgeVerbs  = []string{"%.60f %.400f %.1073f", "%.1074f %.1075f %.1100f", "%.5000f", "%.60e %.400e %.1100e", "%.60g %.400g %.1100g"}
+)
+
+// TestNumberVerbs prints numbers through a program's fmt.Printf, which
+// the compiler lowers to strconv's Snello, as Go's fmt prints them: an
+// integer in every base and a width and precision, a float in every
+// layout to a precision and a width, the zero flag among them, the
+// infinities and NaN, the digits of a float to its last one that is not
+// zero and past it, a character, valid or not, and the bytes of a string
+// in hexadecimal; the program is built in both builds.
+func TestNumberVerbs(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	ints := []uint64{0, 1, 9, 10, 35, 36, 99, 100, 255, 1 << 31, 1<<63 - 1, 1 << 63, 1<<64 - 1}
+	for range 300 {
+		ints = append(ints, r.Uint64()>>r.IntN(64))
+	}
+
+	floats := []float64{0, math.Copysign(0, -1), 1, -1, 0.1, 2.5, 3.5, 9.9996, 0.5, 1.5, 1e21, 1e22, 1e-7, 1e100, 1e-310, 5e-324, math.MaxFloat64, 1.0 / 3, 0.999, 9.5e-10, math.Inf(1), math.Inf(-1), math.NaN()}
+	for range 300 {
+		floats = append(floats, math.Float64frombits(r.Uint64()), math.Ldexp(r.Float64(), r.IntN(120)-60))
+	}
+
+	edges := []float64{5e-324, 1.5, math.MaxFloat64, 1.0 / 3, 0.5, 2.5, 0.999, 9.5e-10, 0, math.Copysign(0, -1), math.Inf(-1), math.NaN()}
+	chars := []int64{0x41, 0xE9, 0x1F642, 0x10FFFF, 0x110000, 0xD800, 0xDFFF, 0xD7FF, 0xE000, -1, math.MinInt64, math.MaxInt64, 1<<32 + 0x41}
+	texts := []string{"", "hi", "h\u00e9llo", "\x00\xff"}
+	texts32 := []float32{0.1, 1e-45, math.MaxFloat32, 16777216, 3.4e-38}
+	var src, want strings.Builder
+	src.WriteString("package main\n\nimport (\"fmt\"; \"math\")\n\n")
+	table := func(name, typ string, n int, item func(i int) string) {
+		fmt.Fprintf(&src, "var %s = [%d]%s{", name, n, typ)
+		for i := range n {
+			if i > 0 {
+				src.WriteString(", ")
+			}
+
+			src.WriteString(item(i))
+		}
+
+		src.WriteString("}\n")
+	}
+
+	table("ints", "u64", len(ints), func(i int) string { return fmt.Sprintf("%#x", ints[i]) })
+	table("floats", "u64", len(floats), func(i int) string { return fmt.Sprintf("%#x", math.Float64bits(floats[i])) })
+	table("edges", "u64", len(edges), func(i int) string { return fmt.Sprintf("%#x", math.Float64bits(edges[i])) })
+	table("chars", "int", len(chars), func(i int) string { return strconv.FormatInt(chars[i], 10) })
+	src.WriteString("\nfunc main() {\n\tfor i := 0; i < len(ints); i++ {\n\t\tu := ints[i]\n\t\tn := int(u)\n")
+	for _, verb := range intVerbs {
+		fmt.Fprintf(&src, "\t\tfmt.Printf(%q, %s)\n", verb+"\n", strings.Repeat("n, ", strings.Count(verb, "%")-1)+"n")
+	}
+
+	for _, verb := range uintVerbs {
+		fmt.Fprintf(&src, "\t\tfmt.Printf(%q, %s)\n", verb+"\n", strings.Repeat("u, ", strings.Count(verb, "%")-1)+"u")
+	}
+
+	src.WriteString("\t}\n\n\tfor i := 0; i < len(floats); i++ {\n\t\tf := math.Float64frombits(floats[i])\n")
+	for _, verb := range floatVerbs {
+		fmt.Fprintf(&src, "\t\tfmt.Printf(%q, %s)\n", verb+"\n", strings.Repeat("f, ", strings.Count(verb, "%")-1)+"f")
+	}
+
+	src.WriteString("\t}\n\n\tfor i := 0; i < len(edges); i++ {\n\t\tf := math.Float64frombits(edges[i])\n")
+	for _, verb := range edgeVerbs {
+		fmt.Fprintf(&src, "\t\tfmt.Printf(%q, %s)\n", verb+"\n", strings.Repeat("f, ", strings.Count(verb, "%")-1)+"f")
+	}
+
+	src.WriteString("\t}\n\n\tfor i := 0; i < len(chars); i++ {\n\t\tfmt.Printf(\"%c|\\n\", chars[i])\n\t}\n\n")
+	for _, text := range texts {
+		fmt.Fprintf(&src, "\tfmt.Printf(\"%%x %%X %%x\\n\", %s, %s, []byte(%s))\n", strconv.Quote(text), strconv.Quote(text), strconv.Quote(text))
+	}
+
+	for _, f := range texts32 {
+		fmt.Fprintf(&src, "\tfmt.Println(math.Float32frombits(%#x))\n", math.Float32bits(f))
+	}
+
+	src.WriteString("}\n")
+	args := func(verb string, v any) []any {
+		out := make([]any, strings.Count(verb, "%"))
+		for i := range out {
+			out[i] = v
+		}
+
+		return out
+	}
+
+	for _, u := range ints {
+		for _, verb := range intVerbs {
+			fmt.Fprintf(&want, verb+"\n", args(verb, int64(u))...)
+		}
+
+		for _, verb := range uintVerbs {
+			fmt.Fprintf(&want, verb+"\n", args(verb, u)...)
+		}
+	}
+
+	for _, f := range floats {
+		for _, verb := range floatVerbs {
+			fmt.Fprintf(&want, verb+"\n", args(verb, f)...)
+		}
+	}
+
+	for _, f := range edges {
+		for _, verb := range edgeVerbs {
+			fmt.Fprintf(&want, verb+"\n", args(verb, f)...)
+		}
+	}
+
+	for _, c := range chars {
+		ch := rune(0xFFFD)
+		if c >= 0 && c <= 0x10FFFF && (c < 0xD800 || c > 0xDFFF) {
+			ch = rune(c)
+		}
+
+		fmt.Fprintf(&want, "%c|\n", ch)
+	}
+
+	for _, text := range texts {
+		unquoted, _ := strconv.Unquote(strconv.Quote(text))
+		fmt.Fprintf(&want, "%x %X %x\n", unquoted, unquoted, []byte(unquoted))
+	}
+
+	for _, f := range texts32 {
+		fmt.Fprintln(&want, f)
+	}
+
+	wanted := strings.Split(strings.TrimSuffix(want.String(), "\n"), "\n")
+	for _, debug := range []bool{false, true} {
+		got := answers(t, buildProgram(t, t.TempDir(), "verbs", src.String(), debug), "")
+		if len(got) != len(wanted) {
+			t.Fatalf("debug %v: the program printed %d lines, want %d", debug, len(got), len(wanted))
+		}
+
+		bad := 0
+		for i := range wanted {
+			if got[i] != wanted[i] {
+				if bad++; bad <= 10 {
+					t.Errorf("debug %v, line %d: got %.200q, want %.200q", debug, i, got[i], wanted[i])
+				}
+			}
+		}
+	}
+}
+
+// TestFormatFloat holds strconv's FormatFloat, FormatFloat32 and
+// AppendFloat to Go's strconv through formatProbe: the shortest text of
+// f64s and f32s of every magnitude, the bottom of a binade, the
+// subnormals, the infinities and NaN among them, and the fixed form to
+// a precision, past a float's last digit that is not zero and past a
+// million digits.
+func TestFormatFloat(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	floats := []float64{0, math.Copysign(0, -1), 1, -1, 0.1, 0.3, 2.5, 3.5, 9.9996, 1e21, 1e22, 1e23, 1e-7, 1e-5, 1e6, 123456, 1e100, 1e-310, 5e-324, math.MaxFloat64, math.SmallestNonzeroFloat64, 0x1p-1022, 0x1p52, 0x1p53 + 2, math.Inf(1), math.Inf(-1), math.NaN()}
+	for range 3000 {
+		floats = append(floats, math.Float64frombits(r.Uint64()), math.Ldexp(r.Float64(), r.IntN(120)-60), float64(r.Int64N(1<<53)))
+	}
+
+	f32s := []float32{0, 1, 0.1, 16777216, 1e-45, math.MaxFloat32, math.SmallestNonzeroFloat32, 0x1p-126, float32(math.Inf(1)), float32(math.NaN())}
+	for range 3000 {
+		f32s = append(f32s, math.Float32frombits(r.Uint32()), float32(math.Ldexp(r.Float64(), r.IntN(60)-30)))
+	}
+
+	var lines, want []string
+	ask := func(bits uint64, prec int, form, text string) {
+		lines = append(lines, strconv.FormatUint(bits, 16)+" "+strconv.Itoa(prec)+" "+form)
+		want = append(want, text+" p"+text)
+	}
+
+	for _, v := range floats {
+		ask(math.Float64bits(v), 0, "s", strconv.FormatFloat(v, 'g', -1, 64))
+		prec := r.IntN(25)
+		ask(math.Float64bits(v), prec, "f", strconv.FormatFloat(v, 'f', prec, 64))
+	}
+
+	for _, v := range f32s {
+		ask(uint64(math.Float32bits(v)), 0, "h", strconv.FormatFloat(float64(v), 'g', -1, 32))
+	}
+
+	for _, v := range []float64{5e-324, 1.5, math.MaxFloat64, 1.0 / 3, 0.5, 2.5, 0.999, 9.5e-10, math.Inf(-1), math.NaN(), 0, math.Copysign(0, -1)} { // past an f64's last digit
+		for _, prec := range []int{0, 1, 9, 16, 17, 18, 60, 400, 1073, 1074, 1075, 1100, 5000, 1000001} {
+			ask(math.Float64bits(v), prec, "f", strconv.FormatFloat(v, 'f', prec, 64))
+			ask(math.Float64bits(-v), prec, "f", strconv.FormatFloat(-v, 'f', prec, 64))
+		}
+	}
+
+	got := answers(t, buildProgram(t, t.TempDir(), "floats", formatProbe, false), strings.Join(lines, "\n")+"\n")
+	if len(got) != len(want) {
+		t.Fatalf("the probe answered %d of %d floats", len(got), len(want))
+	}
+
+	bad := 0
+	for i := range want {
+		if got[i] != want[i] {
+			if bad++; bad <= 10 {
+				t.Errorf("%s: got %.200q, want %.200q", lines[i], got[i], want[i])
+			}
+		}
+	}
 }
 
 // TestFormatInt holds strconv's writing of integers to Go's strconv in

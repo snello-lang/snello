@@ -4,7 +4,7 @@
 
 package fmt_test
 
-import ("expect"; "fmt"; "io"; "os"; "strconv"; "testing")
+import ("expect"; "fmt"; "io"; "os"; "strconv"; "strings"; "testing")
 
 // A Point prints as its own text, through Stringer.
 struct Point impl fmt.Stringer {
@@ -181,6 +181,21 @@ func TestExponent() {
 	expect.Equal(ref fmt.Sprintf("%e %.2e %.0e", 1234.5678, 0.0, 5.0), "1.234568e+03 0.00e+00 5e+00")
 	expect.Equal(ref fmt.Sprintf("%e %.3e %e", 1e-310, 9.9996, 1e100), "1.000000e-310 1.000e+01 1.000000e+100")
 	expect.Equal(ref fmt.Sprintf("%g %g %g %.3g", 0.1, f32(0.1), 1e21, 1234.5678), "0.1 0.1 1e+21 1.23e+03")
+}
+
+// A width past the run of spaces a text is widened from pads a lent
+// string and a number on either side all the same, a character of two
+// bytes counting as one, and a text as wide as the width or wider is
+// written as it is.
+func TestWideWidth() {
+	name := "hé"
+	fill68 := strings.Repeat(" ", 68) ?? ""
+	fill98 := strings.Repeat(" ", 98) ?? ""
+	fill65 := strings.Repeat(" ", 65) ?? ""
+	expect.Equal(ref fmt.Sprintf("%-70s|", name), "hé" + fill68 + "|")
+	expect.Equal(ref fmt.Sprintf("%70s|", name), fill68 + "hé|")
+	expect.Equal(ref fmt.Sprintf("%100d|%-66v|", 42, 7), fill98 + "42|7" + fill65 + "|")
+	expect.Equal(ref fmt.Sprintf("%2s|%1d", name, 42), "hé|42")
 }
 
 // A zero before the width pads a number with zeros after its sign, the

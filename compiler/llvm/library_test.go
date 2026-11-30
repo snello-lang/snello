@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/snello-lang/snello/compiler/types"
 )
 
 // verb writes %+v as a call of the chain function of the argument's
@@ -94,53 +96,49 @@ func main() {
 }
 `
 
-// A verb is a call of the runtime's function for it: an integer in a
-// base as its magnitude after a sign, widened by its own signedness;
-// the bytes of a string and of a []u8 in hexadecimal; a float with an
-// exponent, six digits unless the format gives a precision; and %g
-// without one as the shortest text of the float, of its own width,
-// never a String method's. %x of a type that prints as its String is
-// the bytes of what String returns. The zero flag pads with
-// sn_pad_zero, but not under the minus flag or on an integer with a
+// A verb is a call of strconv's or fmt's text function for it: an
+// integer in a base as its magnitude after a sign, widened by its own
+// signedness; the bytes of a string and of a []u8 in hexadecimal; a
+// float with an exponent, six digits unless the format gives a
+// precision; and %g without one as the shortest text of the float, of
+// its own width, never a String method's. %x of a type that prints as
+// its String is the bytes of what String returns. The zero flag pads
+// with padZero, but not under the minus flag or on an integer with a
 // precision, and Fprint writes its text with the writer's Write.
 func TestVerbs(t *testing.T) {
 	body := irFunction(t, emitSource(t, verbCalls), "sn_main")
-	host, err := targetABI("", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	flag := "i1" + host.small("i1") // the upper-case flag as the host's convention passes a bool
+	call := func(name string) string { return "call %sn_string @sn_" + types.TextPackage(name) + "_" + name + "(" }
 	for _, want := range []string{
-		"sext i8 %", "zext i8 %", ", i64 16, " + flag + " false)", ", i64 16, " + flag + " true)", ", i64 8, " + flag + " false)", ", i64 2, " + flag + " false)",
-		"@sn_hex_bytes(", "@sn_f32_to_string(", "@sn_sn_os_File_Write(",
+		"sext i8 %", "zext i8 %", ", i64 16, i1 false)", ", i64 16, i1 true)", ", i64 8, i1 false)", ", i64 2, i1 false)",
+		call(types.TextHex), "fpext float ", "@sn_sn_os_File_Write(",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("main lacks %s:\n%s", want, body)
 		}
 	}
 
-	for call, last := range map[string][]string{ // each call's precision or digits, its last argument
-		"@sn_f64_e(": {", i64 6)", ", i64 2)"}, "@sn_f64_g(": {", i64 3)"}, "@sn_f64_fixed(": {", i64 3)"}, "@sn_int_digits(": {", i64 4)", ", i64 3)"},
+	for name, last := range map[string][]string{ // each call's precision or digits, its last argument
+		types.TextE: {", i64 6)", ", i64 2)"}, types.TextG: {", i64 3)"}, types.TextFixed: {", i64 3)"}, types.TextDigits: {", i64 4)", ", i64 3)"},
+		types.TextFloat: {", i1 true)", ", i1 false)"}, // the f32 then the f64
 	} {
 		var got []string
 		for _, line := range strings.Split(body, "\n") {
 			line, _, _ = strings.Cut(line, ", !dbg") // the location after the call
-			if i := strings.LastIndex(line, ", i64 "); i >= 0 && strings.Contains(line, "call void "+call) {
+			if i := strings.LastIndex(line, ", i"); i >= 0 && strings.Contains(line, call(name)) {
 				got = append(got, line[i:])
 			}
 		}
 
 		if strings.Join(got, " ") != strings.Join(last, " ") {
-			t.Errorf("the calls of %s end in %q, want %q:\n%s", call, got, last, body)
+			t.Errorf("the calls of %s end in %q, want %q:\n%s", name, got, last, body)
 		}
 	}
 
 	for name, want := range map[string]int{
-		"@sn_int_base(": 3, "@sn_uint_base(": 2, "@sn_char(": 1, "@sn_int_digits(": 2, "@sn_hex(": 2, "@sn_f64_e(": 2, "@sn_f64_g(": 1,
-		"@sn_pad_zero(": 2, "@sn_pad(": 3, "@sn_f64_to_string(": 1,
+		types.TextIntBase: 3, types.TextUintBase: 2, types.TextChar: 1, types.TextDigits: 2, types.TextHex: 3, types.TextE: 2, types.TextG: 1,
+		types.TextPadZero: 2, types.TextPad: 3, types.TextFloat: 2,
 	} {
-		if n := strings.Count(body, "call void "+name); n != want {
+		if n := strings.Count(body, call(name)); n != want {
 			t.Errorf("main calls %s %d times, want %d:\n%s", name, n, want, body)
 		}
 	}

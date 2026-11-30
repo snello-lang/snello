@@ -105,6 +105,47 @@ struct decimal {
 	trunc bool
 }
 
+// assign sets a to the integer v: its digits written as setDigits
+// writes them, two at a time, without the zeros that end them.
+func (a mut decimal) assign(v u64) {
+	a.nd, a.dp, a.neg, a.trunc = 0, 0, false, false
+	if v == 0 {
+		return
+	}
+
+	var buf [mostDigits]byte
+	nd, dp := setDigits(mut buf, v, 0)
+	digits := mut a.d[:nd]
+	digits.Copy(ref buf[:nd])
+	a.nd, a.dp = nd, dp
+}
+
+// round cuts a to nd digits, rounded to nearest, a tie to the even
+// digit; a already that short, or an nd below zero, is left as it is.
+func (a mut decimal) round(nd int) {
+	if nd < 0 || nd >= a.nd {
+		return
+	}
+
+	if !a.roundsUp(nd) {
+		a.nd = nd
+		a.trim()
+		return
+	}
+
+	for i := nd - 1; i >= 0; i-- {
+		if a.d[i] < '9' { // the digits after it are dropped
+			a.d[i]++
+			a.nd = i + 1
+			return
+		}
+	}
+
+	a.d[0] = '1' // every digit was a nine
+	a.nd = 1
+	a.dp++
+}
+
 // shift multiplies a by 2^k, or divides it when k is negative.
 func (a mut decimal) shift(k int) {
 	if a.nd == 0 {

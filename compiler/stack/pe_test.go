@@ -55,13 +55,14 @@ int start(void) {
 // lays it out: the table of bounds, task_entry, and the functions of two
 // spawns' tasks, one with a bound and one recursive.
 const pePatchSource = `#include <stdint.h>
-volatile uint32_t sn_stack_bounds[2] = {4294967295u, 4294967295u};
+volatile uint32_t sn_task_a_bound = 4294967295u;
+volatile uint32_t sn_task_b_bound = 4294967295u;
 volatile int ended;
-__attribute__((noinline)) void sn_task_0_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
-__attribute__((noinline)) void sn_task_1_run(void *p) { volatile char b[16]; b[0] = 1; if (p != 0) sn_task_1_run((char *)p - 1); ended = b[0]; }
+__attribute__((noinline)) void sn_task_a_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
+__attribute__((noinline)) void sn_task_b_run(void *p) { volatile char b[16]; b[0] = 1; if (p != 0) sn_task_b_run((char *)p - 1); ended = b[0]; }
 __attribute__((noinline)) void task_entry(void (*run)(void *), void *p) { run(p); ended = 1; }
 int start(void) {
-    task_entry(ended > 5 ? sn_task_1_run : sn_task_0_run, 0);
+    task_entry(ended > 5 ? sn_task_b_run : sn_task_a_run, 0);
     return 0;
 }
 `
@@ -169,10 +170,9 @@ func TestLoadPE(t *testing.T) {
 	}
 }
 
-// TestPatchPE patches the bounds of a PE binary of each processor: the
-// table found by its symbol, the bounded task's bound written into it
-// and the recursive task's left unbounded, and the table read back as
-// written.
+// TestPatchPE patches the bounds of a PE binary of each processor: each
+// task's bound found by its symbol, the bounded task's written and the
+// recursive task's left unbounded, and the bounds read back as written.
 func TestPatchPE(t *testing.T) {
 	for _, arch := range []string{platform.AMD64, platform.ARM64} {
 		t.Run(arch, func(t *testing.T) {
@@ -182,13 +182,14 @@ func TestPatchPE(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if len(bounds) != 2 || !bounds[0].Known() || bounds[0].Bytes < 200 || bounds[1].Known() || !strings.Contains(bounds[1].Reason, "recursion") {
-				t.Fatalf("bounds %+v, want the first known and the second a recursion", bounds)
+			a, b := bounds["sn_task_a_run"], bounds["sn_task_b_run"]
+			if len(bounds) != 2 || !a.Known() || a.Bytes < 200 || b.Known() || !strings.Contains(b.Reason, "recursion") {
+				t.Fatalf("bounds %+v, want sn_task_a_run's known and sn_task_b_run's a recursion", bounds)
 			}
 
 			table, err := Table(bin)
-			if err != nil || len(table) != 2 || int64(table[0]) != bounds[0].Bytes || table[1] != lower.Unbounded {
-				t.Fatalf("table %v, %v, want %d and unbounded", table, err, bounds[0].Bytes)
+			if err != nil || len(table) != 2 || int64(table["sn_task_a_run"]) != a.Bytes || table["sn_task_b_run"] != lower.Unbounded {
+				t.Fatalf("table %v, %v, want %d and unbounded", table, err, a.Bytes)
 			}
 		})
 	}

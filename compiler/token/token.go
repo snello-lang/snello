@@ -389,6 +389,28 @@ func (s *FileSet) AddFile(name string, size int) *File {
 	return f
 }
 
+// AddFileLines adds a file of the given size whose lines begin at the
+// offsets lines gives, the first line's 0 first, in increasing order and
+// none past the file's end, as a file read back from export data has
+// them, taking lines as its own; it returns nil, adding nothing, for
+// offsets out of that order.
+func (s *FileSet) AddFileLines(name string, size int, lines []int) *File {
+	if len(lines) == 0 || lines[0] != 0 || lines[len(lines)-1] > size {
+		return nil
+	}
+
+	for i := 1; i < len(lines); i++ {
+		if lines[i] <= lines[i-1] {
+			return nil
+		}
+	}
+
+	f := &File{name: name, base: s.base, size: size, lines: lines}
+	s.files = append(s.files, f)
+	s.base += size + 1
+	return f
+}
+
 // Files returns the files of the set, in the order added.
 func (s *FileSet) Files() []*File { return s.files }
 
@@ -420,6 +442,13 @@ func newFile(name string, base, size int) *File {
 
 // Name returns the file name.
 func (f *File) Name() string { return f.name }
+
+// Size returns the file's size in bytes.
+func (f *File) Size() int { return f.size }
+
+// Lines returns the byte offsets the file's lines begin at, the first
+// line's 0 among them; the caller does not change them.
+func (f *File) Lines() []int { return f.lines }
 
 // Pos returns the Pos for a byte offset in the file.
 func (f *File) Pos(offset int) Pos { return Pos(f.base + offset) }

@@ -853,6 +853,32 @@ func (t *Trait) ValueMethods() []*Func {
 	return fns
 }
 
+// OwnMethods returns the methods the trait declares itself, those an
+// implementor declares and then those with a body, without those of the
+// traits it refines.
+func (t *Trait) OwnMethods() []*Func {
+	return append(slices.Clip(t.required), t.defaults...)
+}
+
+// MethodNames returns the name of every method the trait declares, with
+// a body or without, and those of the traits it refines: what a type
+// listing it answers, those written with Self among them, as Eq's is,
+// which the compiler calls for == though a trait value cannot.
+func (t *Trait) MethodNames() []string {
+	var names []string
+	for tr := range t.lineage() {
+		for _, list := range [][]*Func{tr.required, tr.defaults} {
+			for _, m := range list {
+				if !slices.Contains(names, m.name) {
+					names = append(names, m.name)
+				}
+			}
+		}
+	}
+
+	return names
+}
+
 // addValueMethod appends the method name of a value of t to fns, unless
 // it is already there or a trait value cannot call it.
 func (t *Trait) addValueMethod(fns []*Func, name string) []*Func {
@@ -992,7 +1018,7 @@ func (c *Checker) checkDefaultBodies() {
 		c.self = d.trait.self
 		c.checkBody(sig, d.decl.Recv, d.decl.Params, d.decl.Body)
 		c.self = nil
-		d.fn.decl = d.decl // a default is generic over Self, the type that inherits it
+		d.fn.setDecl(d.decl) // a default is generic over Self, the type that inherits it
 		if sig.tparams != nil {
 			c.closeScope()
 		}

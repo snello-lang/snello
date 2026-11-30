@@ -113,7 +113,7 @@ func chanOf(t Type) *Chan {
 		return nil
 	}
 
-	c, _ := stripRef(t).Underlying().(*Chan)
+	c, _ := pointee(t).Underlying().(*Chan)
 	return c
 }
 
