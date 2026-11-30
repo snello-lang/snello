@@ -650,7 +650,7 @@ func placeType(p place) Type {
 	for path := p.path; path != ""; {
 		name, rest, _ := strings.Cut(path, ".") // walked in place: a place's type is asked for at every loan
 		path = rest
-		s, ok := stripRef(t).Underlying().(*Struct)
+		s, ok := pointee(t).Underlying().(*Struct)
 		if !ok {
 			return t
 		}
@@ -680,7 +680,7 @@ func behindBorrow(v *Var, part returnedPart) bool {
 	for path := part.path; path != ""; {
 		name, rest, _ := strings.Cut(path, ".")
 		path = rest
-		s, ok := stripRef(t).Underlying().(*Struct)
+		s, ok := pointee(t).Underlying().(*Struct)
 		if !ok {
 			return false
 		}

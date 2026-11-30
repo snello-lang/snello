@@ -221,7 +221,7 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 		p := l.place(lhs, false)
 		l.emit(Instr{Op: OpRead, Place: p, Expr: lhs, Pos: lhs.Pos()})
 		var v Operand
-		if fn := OperatorMethod(stripRef(l.typeOf(lhs)), s.Tok.Binary(), false); fn != nil { // a type's own operator: the right side goes to its parameter
+		if fn := OperatorMethod(pointee(l.typeOf(lhs)), s.Tok.Binary(), false); fn != nil { // a type's own operator: the right side goes to its parameter
 			v = l.value(s.Rhs[0], fn.typ.(*Signature).params[0].typ)
 			l.take(v)
 		} else {

@@ -15,7 +15,7 @@
 // No function of the package panics on a text or a base it is given.
 package strconv
 
-import ("fmt"; "math"; "unicode/utf8")
+import ("math"; "unicode/utf8")
 
 // The reasons an Error gives in its Msg: a text that is not of the
 // kind asked for, a number its type does not hold, and a base that is
@@ -56,6 +56,13 @@ const digitSeparator byte = '_'
 const binaryPrefix byte = 'b'
 const octalPrefix byte = 'o'
 const hexPrefix byte = 'x'
+
+// An Error's message is the package, the function, the text quoted and
+// the reason, between these: strconv.Atoi: parsing "4x": invalid
+// syntax.
+const errorPrefix = "strconv."
+const errorParsing = ": parsing "
+const errorReason = ": "
 
 // lowerCaseBit is the bit that makes an ASCII letter lower case: c |
 // lowerCaseBit is the letter c in lower case.
@@ -102,7 +109,15 @@ enum Kind impl Copy, Clone, Eq {
 // reason, strconv.Atoi: parsing "4x": invalid syntax. It allocates the
 // string it returns.
 func (e ref Error) Error() string {
-	return fmt.Sprintf("strconv.%s: parsing %q: %s", e.Func, e.Text, e.Msg)
+	quoted := quoteString(e.Text)
+	b := make([]byte, 0, errorPrefix.Len()+e.Func.Len()+errorParsing.Len()+quoted.Len()+errorReason.Len()+e.Msg.Len())
+	b.Extend(errorPrefix.Bytes())
+	b.Extend(e.Func.Bytes())
+	b.Extend(errorParsing.Bytes())
+	b.Extend(quoted.Bytes())
+	b.Extend(errorReason.Bytes())
+	b.Extend(e.Msg.Bytes())
+	return string(take(mut b))
 }
 
 // Kind returns why the text did not read: Range for a number that does
@@ -171,7 +186,7 @@ func Atoi(s ref string) Result<int, Error> {
 // Itoa returns n in decimal, with a minus sign when it is negative:
 // Itoa(-120) is "-120". It allocates the string it returns.
 func Itoa(n int) string {
-	return fmt.Sprint(n)
+	return intText(n)
 }
 
 // ParseInt reads an integer from s, which it only borrows, written in
@@ -200,8 +215,7 @@ func ParseInt(s ref string, base int) Result<int, Error> {
 //
 //	n := strconv.ParseUint("0xFFFF_FFFF", 0)?   // 4294967295
 func ParseUint(s ref string, base int) Result<uint, Error> {
-	un := u64(0)
-	code := readUnsigned(s, 0, base, mut un)
+	un, code := readUnsigned(s, 0, base)
 	if code != parsed {
 		return Err(parseError("ParseUint", s, failureReason(code, base)))
 	}
@@ -222,10 +236,10 @@ func FormatInt(n int, base int) string? {
 	}
 
 	if n < 0 {
-		return Some(formatBits(0-u64(n), base, true))
+		return Some(formatBits(0-u64(n), base, true, smallDigits))
 	}
 
-	return Some(formatBits(u64(n), base, false))
+	return Some(formatBits(u64(n), base, false, smallDigits))
 }
 
 // FormatUint returns n written in the base given, from 2 to 36, as
@@ -235,7 +249,7 @@ func FormatUint(n uint, base int) string? {
 		return None
 	}
 
-	return Some(formatBits(u64(n), base, false))
+	return Some(formatBits(u64(n), base, false, smallDigits))
 }
 
 // AppendInt writes n after the bytes of b, in the base given, from 2 to
@@ -310,7 +324,7 @@ func AppendBool(b mut []byte, v bool) {
 //
 //	strconv.Quote("tab\there")   // "tab\there", its quotes included
 func Quote(s ref string) string {
-	return fmt.Sprintf("%q", s)
+	return quoteString(s)
 }
 
 // AppendQuote writes s as a literal in double quotes, as Quote writes
@@ -393,7 +407,7 @@ func ParseFloat32(s ref string) Result<f32, Error> {
 //	strconv.FormatFloat(0.1, -1)      // "0.1"
 func FormatFloat(f f64, prec int) string {
 	if prec < 0 {
-		return fmt.Sprint(f)
+		return shortestText(f, false)
 	}
 
 	return formatFixed(f, prec)
@@ -405,7 +419,7 @@ func FormatFloat(f f64, prec int) string {
 // 0.10000000149011612.
 func FormatFloat32(f f32, prec int) string {
 	if prec < 0 {
-		return fmt.Sprint(f)
+		return shortestText(f64(f), true)
 	}
 
 	return formatFixed(f64(f), prec)
@@ -451,8 +465,7 @@ func parseInt(fn string, s ref string, base int) Result<int, Error> {
 		from = 1
 	}
 
-	un := u64(0)
-	code := readUnsigned(s, from, base, mut un)
+	un, code := readUnsigned(s, from, base)
 	if code == badSyntax || code == badBase {
 		return Err(parseError(fn, s, failureReason(code, base)))
 	}
@@ -485,15 +498,17 @@ func failureReason(code int, base int) string {
 	return invalidSyntax
 }
 
-// readUnsigned reads the digits of s from the index from into out, in
-// base, or in the base its prefix names when base is 0, and returns
-// parsed, or why it could not. A number past the largest u64 is read
-// to its end all the same, so that text which is no number is
-// badSyntax however large its first digits are, and badRange only
-// when every byte is a digit.
-func readUnsigned(s ref string, from int, base int, out mut u64) int {
+// readUnsigned reads the digits of s from the index from, in base, or in
+// the base its prefix names when base is 0, and returns the number and
+// parsed, or zero and why it could not. The digits are read until the
+// number passes the largest u64, and the rest of the text is then only
+// checked by overflowed, so that text which is no number is badSyntax
+// however large its first digits are, badRange only when every byte is a
+// digit, and the loop that reads the number leaves at once, keeping no
+// flag.
+func readUnsigned(s ref string, from int, base int) (u64, int) {
 	if from >= s.Len() {
-		return badSyntax
+		return (0, badSyntax)
 	}
 
 	i := from
@@ -521,52 +536,81 @@ func readUnsigned(s ref string, from int, base int, out mut u64) int {
 				}
 			}
 		},
-		base < minBase || base > maxBase => return badBase,
+		base < minBase || base > maxBase => return (0, badBase),
 		_ => {},
 	}
 
 	// At cutoff and above, one more digit does not fit.
 	cutoff := math.MaxUint64/b + 1
 	underscores := false
-	over := false
 	n := u64(0)
 	for i < s.Len() {
 		c := s[i]
 		i++
-		d := match {
-			c == digitSeparator && base == 0 => {
-				underscores = true
-				continue
-			},
-			c >= '0' && c <= '9' => u64(c - '0'),
-			(c|lowerCaseBit) >= 'a' && (c|lowerCaseBit) <= 'z' => u64((c|lowerCaseBit)-'a') + 10,
-			_ => return badSyntax,
-		}
-
-		if d >= b {
-			return badSyntax
-		}
-
-		if over || n >= cutoff {
-			over = true
+		if c == digitSeparator && base == 0 {
+			underscores = true
 			continue
 		}
 
+		d := digitValue(c)
+		if d >= b {
+			return (0, badSyntax)
+		}
+
+		if n >= cutoff {
+			return (0, overflowed(s, i, b, base, underscores))
+		}
+
 		n *= b
-		over = n+d < n
-		n += d
+		sum := n + d
+		if sum < n {
+			return (0, overflowed(s, i, b, base, underscores))
+		}
+
+		n = sum
 	}
 
 	if underscores && !hasWellPlacedUnderscores(s) {
+		return (0, badSyntax)
+	}
+
+	return (n, parsed)
+}
+
+// overflowed is what readUnsigned returns for s once the number it reads
+// passes the largest u64 before the index at: badSyntax when a byte from
+// at on is no digit of b, or the underscores, those before at among them
+// when underscores says so, are not well placed, and badRange otherwise.
+func overflowed(s ref string, at int, b u64, base int, underscores bool) int {
+	seen := underscores
+	for i := at; i < s.Len(); i++ {
+		if s[i] == digitSeparator && base == 0 {
+			seen = true
+			continue
+		}
+
+		if digitValue(s[i]) >= b {
+			return badSyntax
+		}
+	}
+
+	if seen && !hasWellPlacedUnderscores(s) {
 		return badSyntax
 	}
 
-	if over {
-		return badRange
-	}
+	return badRange
+}
 
-	*out = n
-	return parsed
+// digitValue is c as a digit of any base up to maxBase, a letter of
+// either case past nine, and maxBase, past the digits of every base, for
+// a byte that is no digit.
+func digitValue(c byte) u64 {
+	lower := c | lowerCaseBit
+	return match {
+		c >= '0' && c <= '9' => u64(c - '0'),
+		lower >= 'a' && lower <= 'z' => u64(lower-'a') + decimalBase,
+		_ => u64(maxBase),
+	}
 }
 
 // hasWellPlacedUnderscores reports whether the underscores of s stand
@@ -791,26 +835,6 @@ func unquoteChar(body ref string, i int, quote byte, out mut []byte) int {
 
 // hexValue is the value of a hexadecimal digit, or -1 for another byte.
 func hexValue(c byte) int {
-	if c >= '0' && c <= '9' {
-		return int(c - '0')
-	}
-
-	folded := c | lowerCaseBit
-	if folded >= 'a' && folded <= 'f' {
-		return int(folded-'a') + 10
-	}
-
-	return -1
+	d := digitValue(c)
+	return if d < hexBase { int(d) } else { -1 }
 }
-
-// formatFixed writes f with prec digits after the point, prec not
-// negative. The runtime provides it.
-func formatFixed(f f64, prec int) string
-
-// appendFloat writes f in its shortest form, as an f32 when single says
-// so, after the bytes of b. The runtime provides it.
-func appendFloat(b mut []byte, f f64, single bool)
-
-// appendFixed writes f with prec digits after the point, prec not
-// negative, after the bytes of b. The runtime provides it.
-func appendFixed(b mut []byte, f f64, prec int)

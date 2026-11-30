@@ -766,7 +766,7 @@ func receiverNamed(fn *Func) *Named {
 		return nil
 	}
 
-	n, ok := stripRef(sig.recv.typ).(*Named)
+	n, ok := pointee(sig.recv.typ).(*Named)
 	if !ok || n.obj == nil {
 		return nil
 	}

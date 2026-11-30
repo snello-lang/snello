@@ -87,6 +87,10 @@ const exactStepMost int = 27
 // to 10^8 is.
 var exactSteps = []int{1, 3, 6, 9, 13, 16, 19, 23, 26}
 
+// exactPowers64 are the powers of ten an f64 holds exactly, 10^0 to
+// 10^exactPower64: read-only data, as a package variable of numbers is.
+var exactPowers64 = [exactPower64 + 1]f64{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22}
+
 // A floatLayout is a float type's: the bits of its mantissa and of its
 // exponent, and the exponent's bias.
 struct floatLayout {
@@ -400,11 +404,6 @@ func exact64(mant u64, exp int, neg bool, out mut f64) bool {
 		return true
 	}
 
-	// The powers of ten a double holds exactly: a local array of
-	// constants is emitted as one constant of the module, where a
-	// package variable would be set up on first use and checked at each
-	// read.
-	exactPowers64 := [exactPower64 + 1]f64{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22}
 	if exp > 0 && exp <= exactShift64+exactPower64 {
 		if exp > exactPower64 { // zeros moved into the integer
 			f *= exactPowers64[exp-exactPower64]
@@ -539,8 +538,9 @@ func scaled32(d u64, p int, sign u32, over mut bool) f32 {
 // each power's 128 bits rounded down, the low word first; a power from
 // 10^0 to 10^55 is exact in them, and any other is one more.
 func prescale(c mut scaler, e int, p int, lp int) {
-	hi := u64(0)
-	lo := pow10Words(p+pow10Zero, mut hi)
+	at := (p + pow10Zero) * 2
+	lo := pow10Table[at]
+	hi := pow10Table[at+1]
 	if p < 0 || p > pow10Exact {
 		lo++
 		if lo == 0 {
@@ -732,8 +732,3 @@ func signOf64(neg bool) u64 {
 func signOf32(neg bool) u32 {
 	return if neg { u32(1) << signBit32 } else { 0 }
 }
-
-// pow10Words is 10^(i-pow10Zero)'s mantissa in 128 bits, the entry i of
-// the table floats are printed with: the low word, with the high one
-// written in high. The runtime provides it, one read of its table.
-func pow10Words(i int, high mut u64) u64

@@ -606,23 +606,6 @@ sn_string sn_join(sn_string a, sn_string b,
                   int owned); // concatenates, then drops the inputs owned says it may: 1 for a, 2 for b
 bool sn_string_eq(sn_string a, sn_string b);
 int sn_string_cmp(sn_string a, sn_string b);
-sn_string sn_int_to_string(int64_t v);
-sn_string sn_uint_to_string(uint64_t v);
-sn_string sn_f64_to_string(double v);
-sn_string sn_f32_to_string(float v);
-sn_string sn_f64_g(double v, int64_t prec);
-sn_string sn_f64_fixed(double v, int64_t prec);
-sn_string sn_f64_e(double v, int64_t prec);
-sn_string sn_int_base(int64_t v, int64_t base, bool upper);
-sn_string sn_uint_base(uint64_t v, int64_t base, bool upper);
-sn_string sn_char(int64_t r);
-sn_string sn_hex(sn_string s, bool upper, bool owned);
-sn_string sn_hex_bytes(sn_slice b, bool upper);
-sn_string sn_pad_zero(sn_string s, int64_t width, bool owned);
-sn_string sn_bool_to_string(bool v);
-sn_string sn_pad(sn_string s, int64_t width, bool left, bool owned);
-sn_string sn_int_digits(sn_string s, int64_t prec);
-sn_string sn_truncate(sn_string s, int64_t prec, bool owned);
 double sn_f64_min(double a, double b);
 double sn_f64_max(double a, double b);
 bool sn_isprint(int32_t r); // a letter, mark, number, punctuation or symbol, or the ASCII space: printable as
@@ -770,10 +753,6 @@ void sn_os_Unsetenv(sn_string key);
 sn_string sn_os_TempDir(void);
 void sn_os_environ(void *out); // a []string that holds nothing
 void sn_os_env_free(void);     // the copies kept for the program's life, the environment and its own path, released at the end of a debug build
-uint64_t sn_strconv_pow10Words(int64_t i, uint64_t *high);
-sn_string sn_strconv_formatFixed(double v, int64_t prec);
-void sn_strconv_appendFloat(sn_slice_u8 *b, double v, bool single);
-void sn_strconv_appendFixed(sn_slice_u8 *b, double v, int64_t prec);
 int64_t sn_time_now(void);
 void sn_time_Sleep(int64_t d);
 

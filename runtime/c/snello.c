@@ -8,8 +8,8 @@
 // rune's UTF-8, an integer's decimal digits, a write of every byte to a
 // descriptor, a random number per thread, and the queues a task waits
 // on for a channel or a lock. Each part of the library's runtime has a
-// file of its own: slice.c, sort.c, string.c, format.c, map.c, os.c,
-// print.c, math.c, time.c, chan.c and sync.c.
+// file of its own: slice.c, sort.c, string.c, map.c, os.c, print.c,
+// math.c, time.c, chan.c and sync.c.
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE     // glibc's syscall, for the futex the queue lock sleeps on
@@ -130,10 +130,8 @@ void sn_slice_grow(sn_slice *s, int64_t need, size_t size) {
     s->cap = cap;
 }
 
-// Integers are written two digits a step from a table, from the end
-// of a buffer on the stack, then copied once into a block of exactly
-// their length. 0 to 99 are small numbers, views of the table that
-// own nothing.
+// The integers a panic's message and print.c write are written two
+// digits a step from a table, from the end of a buffer on the stack.
 const char sn_digit_pairs[201] =
     "000102030405060708091011121314151617181920212223242526272829303132333435363738394041424344454647484950515253545556"
     "57585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
@@ -154,23 +152,6 @@ char *sn_format_uint(uint64_t u, char *end) {
     }
 
     return end;
-}
-
-sn_string sn_format_int(uint64_t u, bool neg) {
-    if (!neg && u < 100) {
-        return SN_STR(sn_digit_pairs + u * 2 + (u < 10), u < 10 ? 1 : 2);
-    }
-
-    char buf[24];
-    char *end = buf + sizeof buf, *p = sn_format_uint(u, end);
-    if (neg) {
-        *--p = '-';
-    }
-
-    size_t n = (size_t)(end - p);
-    uint8_t *q = sn_alloc(n);
-    memcpy(q, p, n);
-    return SN_OWNED(q, (int64_t)n);
 }
 
 // sn_utf8_decode reads the rune at p, at most n bytes long: a

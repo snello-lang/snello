@@ -354,6 +354,64 @@ func TestEmitSplitStable(t *testing.T) {
 	}
 }
 
+// TestUnusedVarsUnwritten writes a package variable a reached body uses,
+// and one only its value names, and leaves out one no reached code uses,
+// whether a constant table or one made on first use, with the function
+// its value calls.
+func TestUnusedVarsUnwritten(t *testing.T) {
+	out := emitSource(t, `package main
+func made() int { return 2 }
+func unmade() int { return 3 }
+var base = made()
+var used = [2]int{base, 1}
+var table = [3]u64{1, 2, 3}
+var lazyUnused = unmade()
+func main() {
+	print(used[0])
+}`)
+	for _, want := range []string{"@sn__used", "@sn__base", "@sn__made("} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the module lacks %s, which main reaches:\n%s", want, out)
+		}
+	}
+
+	for _, unwanted := range []string{"@sn__table", "@sn__lazyUnused", "@sn__unmade("} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("the module writes %s, which nothing reached uses", unwanted)
+		}
+	}
+}
+
+// TestStaticArrays writes a package variable of numbers as read-only
+// data: an array of constants, an array of arrays with an element left
+// to zero, a number and an array of booleans are constants of the
+// module, made by nothing before they are read, and an array with an
+// element a call makes is made on its first use; each reads back its
+// values in both builds.
+func TestStaticArrays(t *testing.T) {
+	const src = "package main\nimport \"fmt\"\nvar table = [4]u64{1, 2, 3, 0xffffffffffffffff}\nvar grid = [2][2]i32{[2]i32{1, -2}, [2]i32{3}}\nvar made = [2]int{two(), 1}\nvar scalar = 5\nvar flags = [2]bool{true, false}\nfunc two() int { return 2 }\nfunc main() {\n\tfmt.Println(table[len(grid)+1], grid[1][0], grid[0][1], grid[1][1], made[0], scalar, flags[0])\n}\n"
+	out := emitSource(t, src)
+	for _, want := range []string{
+		"@sn__table = internal constant [4 x i64] [i64 1, i64 2, i64 3, i64 -1]",
+		"@sn__grid = internal constant [2 x [2 x i32]] [[2 x i32] [i32 1, i32 -2], [2 x i32] [i32 3, i32 0]]",
+		"@sn__scalar = internal constant i64 5",
+		"@sn__flags = internal constant [2 x i1] [i1 true, i1 false]",
+		"@sn__made_lazy = ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the module lacks %q", want)
+		}
+	}
+
+	for _, name := range []string{"table", "grid", "scalar", "flags"} {
+		if strings.Contains(out, "@sn__"+name+"_lazy") {
+			t.Errorf("%s is made at its first use, not written as a constant", name)
+		}
+	}
+
+	runBuilds(t, "statics", src, "18446744073709551615 3 -2 0 2 5 true\n")
+}
+
 // TestSplitGroups links the two modules of a program split for Windows
 // with LLVM's linker: every definition both write, a drop, a map's
 // hash and its table, a trait's table, is in a COMDAT group of its own

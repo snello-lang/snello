@@ -37,20 +37,10 @@ const (
 // from are mostly this short.
 const PieceMost = 16
 
-// The quoting the backend writes for %q and for a string inside a value
-// printed as it would be written: the functions of fmt that do it,
-// written in Snello in std/fmt, a string as %q writes one and an
-// integer as a rune; the helper a backend writes once to quote an
-// owned string and drop it; and what a backend reports for a program
-// without fmt, which the checker loads into every program.
-const (
-	fmtPackage      = "fmt"
-	quoteStringFunc = "quoteString"
-	quoteRuneFunc   = "quoteRune"
-	QuotedOwned     = "sn_quoted_owned"
-	NoQuoteString   = "quoting a string in a program without fmt"
-	NoQuoteRune     = "quoting a rune in a program without fmt"
-)
+// QuotedOwned is the helper a backend writes once to quote an owned
+// string with strconv's quoteString, for %q and for a string inside a
+// value printed as it would be written, and drop it.
+const QuotedOwned = "sn_quoted_owned"
 
 // The fields of fmt.State as std/fmt declares them, which a backend
 // fills before it calls a Format and reads after: the text written,
@@ -605,60 +595,6 @@ func unborrowed(e ast.Expr) ast.Expr {
 	return e
 }
 
-// Simple reports whether an expression may be evaluated twice without
-// anyone noticing: a name, a literal, a field or an element of one, or
-// the predeclared len of one. The parts of a condition are shown for
-// such operands alone, since showing them evaluates them again.
-func Simple(info *types.Info, e ast.Expr) bool {
-	switch x := e.(type) {
-	case *ast.Ident, *ast.BasicLit:
-		return true
-	case *ast.ParenExpr:
-		return Simple(info, x.X)
-	case *ast.SelectorExpr:
-		return Simple(info, x.X)
-	case *ast.IndexExpr:
-		return Simple(info, x.X) && Simple(info, x.Index)
-	case *ast.CallExpr:
-		id, ok := x.Fun.(*ast.Ident)
-		if !ok || id.Name != "len" || len(x.Args) != 1 {
-			return false
-		}
-
-		_, builtin := info.Uses[id].(*types.Builtin) // not a function of the program's named len
-		return builtin && Simple(info, x.Args[0])
-	}
-
-	return false
-}
-
-// Comparison reports whether a condition is a comparison of two
-// operands worth showing: both simple, and not both literals.
-func Comparison(info *types.Info, e ast.Expr) (x, y ast.Expr, ok bool) {
-	b, isBinary := e.(*ast.BinaryExpr)
-	if !isBinary {
-		return nil, nil, false
-	}
-
-	switch b.Op {
-	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-	default:
-		return nil, nil, false
-	}
-
-	if !Simple(info, b.X) || !Simple(info, b.Y) {
-		return nil, nil, false
-	}
-
-	_, xlit := b.X.(*ast.BasicLit)
-	_, ylit := b.Y.(*ast.BasicLit)
-	if xlit && ylit {
-		return nil, nil, false
-	}
-
-	return b.X, b.Y, true
-}
-
 // Parts says what the parts of an assertion are, which the backend
 // then writes: typed for Equal, NotEqual and
 // EqualSlice, whose parts are the name of the type compared, or the
@@ -670,23 +606,10 @@ func Parts(info *types.Info, x *ast.CallExpr, name string) (typed bool, operands
 	case "Equal", "NotEqual", "EqualSlice":
 		return len(x.Args) > 0, nil
 	case "True", "False":
-		if len(x.Args) != 1 {
-			return false, nil
-		}
-
-		l, r, ok := Comparison(info, x.Args[0])
-		if !ok {
-			return false, nil
-		}
-
-		for _, operand := range []ast.Expr{l, r} {
-			if _, lit := operand.(*ast.BasicLit); !lit {
-				operands = append(operands, operand)
-			}
-		}
+		return false, types.AssertionOperands(info, x)
 	}
 
-	return false, operands
+	return false, nil
 }
 
 // Key returns the key of fn among the lowered functions, path.Name, or
@@ -797,22 +720,6 @@ func FormatState(t types.Type) types.Type {
 	return fn.Type().(*types.Signature).Params()[0].Type().(*types.Ref).Elem()
 }
 
-// QuoteFuncs returns the symbols of fmt's quoteString and quoteRune
-// among the libraries of the program, which the checker loads fmt into,
-// or empty strings for a program without fmt, which prints nothing.
-func QuoteFuncs(info *types.Info, libraries []Library) (quoteString, quoteRune string) {
-	str, r := quoteFuncObjects(info, libraries)
-	if str != nil {
-		quoteString = ObjName(str)
-	}
-
-	if r != nil {
-		quoteRune = ObjName(r)
-	}
-
-	return quoteString, quoteRune
-}
-
 // Temporary reports whether x, of type t, is an owned value no place
 // holds: a call's result or a literal, and not a borrow. A conversion
 // of such a value may take its memory, where one of a place copies,
@@ -838,16 +745,6 @@ func Temporary(x ast.Expr, t types.Type) bool {
 	}
 
 	return false
-}
-
-// SelfFormatted reports whether the verb p prints a value of type t
-// through the type's own Format: t lists fmt.Formatter, or is a trait
-// value of it, and the verb is not %+v, an error's chain, which fmt
-// prints itself through Error and Source. The Format is given the
-// verb, its width, precision and flags, and the backend pads nothing
-// it writes.
-func SelfFormatted(p types.FormatPiece, t types.Type) bool {
-	return types.IsFormatter(t) && !(p.Verb == 'v' && p.Plus)
 }
 
 // HasSymbol reports whether fn is a function the program may name

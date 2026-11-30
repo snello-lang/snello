@@ -1,0 +1,75 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fmt
+
+import "unicode/utf8"
+
+// The text the compiler writes for a format's verbs that is no number,
+// which it calls by name: a character for %c and any text widened to a
+// width; runeOffset, in fmt.snello, is where a precision cuts a string.
+// strconv writes the numbers and the bytes of a string in hexadecimal.
+
+// spaces is the run of padding a text is widened with.
+const spaces = "                                                                "
+
+// charText is r as %c writes it: the character it is, and U+FFFD for a
+// number that is no character, past the last one or a surrogate, its
+// range checked before it is a rune, which a number past 32 bits would
+// wrap into.
+func charText(r int) string {
+	c := rune(utf8.RuneError)
+	if r >= 0 && r <= int(utf8.MaxRune) && utf8.ValidRune(rune(r)) {
+		c = rune(r)
+	}
+
+	b := make([]byte, 0, utf8.UTFMax)
+	utf8.AppendRune(mut b, c)
+	return string(take(mut b))
+}
+
+// pad is s widened to width characters with spaces, after it when left
+// says so and before it otherwise, as a width in a format widens it; a
+// character is a UTF-8 sequence, an invalid byte one. s comes back as
+// it is when it is as wide already.
+func pad(s string, width int, left bool) string {
+	fill := width - utf8.RuneCountInString(s)
+	if fill <= 0 {
+		return s
+	}
+
+	return widened(s, fill, left)
+}
+
+// padded is s, which it borrows, widened to width as pad widens it, in a
+// string of its own however wide s is: the padding of a text its caller
+// keeps, made with one allocation.
+func padded(s ref string, width int, left bool) string {
+	return widened(s, max(width-utf8.RuneCountInString(s), 0), left)
+}
+
+// widened is s with fill spaces, after it when left says so and before
+// it otherwise: the two joined into one string of exactly their length,
+// a run of spaces taken from spaces, and for a fill past its length a
+// slice made for it, the spaces copied from spaces a run at a time.
+func widened(s ref string, fill int, left bool) string {
+	if fill <= spaces.Len() {
+		return if left { s + spaces[:fill] } else { spaces[:fill] + s }
+	}
+
+	b := make([]byte, 0, s.Len()+fill)
+	if left {
+		b.Extend(s.Bytes())
+	}
+
+	for rest := fill; rest > 0; rest -= spaces.Len() {
+		b.Extend(spaces.Bytes()[:min(rest, spaces.Len())])
+	}
+
+	if !left {
+		b.Extend(s.Bytes())
+	}
+
+	return string(take(mut b))
+}

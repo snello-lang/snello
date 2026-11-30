@@ -1182,7 +1182,7 @@ func (c *Checker) refuseMutMapBinding(x ast.Expr, b *Ref, outer *Scope) {
 	names := c.names
 	c.names = outer // the value's names resolve outside the pattern's: match o { Some(o) => ... } binds a new o out of the old
 	defer func() { c.names = names }()
-	if ix, ok := x.(*ast.IndexExpr); ok && isMap(stripRef(c.placeType(ix.X))) {
+	if ix, ok := x.(*ast.IndexExpr); ok && isMap(pointee(c.placeType(ix.X))) {
 		c.errorf(x.Pos(), "cannot bind mut through "+exprText(x)+": a key the map does not hold reads the zero value; use "+exprText(ix.X)+".GetMut("+exprText(ix.Index)+")")
 	}
 }

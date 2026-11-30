@@ -74,6 +74,17 @@ const (
 	// inlined there, and the path laid out apart from the usual one.
 	coldCallAttrs = " noinline cold"
 
+	// smallNumbers are the integers a printed value's text is a view of a
+	// constant for, 0 to 99, in the module's table smallNumbersName, as
+	// most numbers printed are small.
+	smallNumbers     = 100
+	smallNumbersName = "sn_small_numbers"
+
+	// staticElemRoom is the bytes an element of a static array is written
+	// in at most, its type and a 64-bit integer's twenty digits and sign,
+	// what the array's text is grown by for each.
+	staticElemRoom = 32
+
 	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
 	// a byte copy and the store of a constant table are written with, and
 	// memmoveName and memmoveDecl the one whose ranges may overlap, which
@@ -114,69 +125,68 @@ type Config struct {
 // written out before the program's functions: the IR reads a module
 // in any order, a reader does not.
 type Emitter struct {
-	quoteString, quoteRune string // fmt's own quoting, which %q and a string inside a printed value call: the symbols, or "" when the program has no fmt
-	cfg                    Config
-	abi                    abi
-	section                string // after a function's attributes: the code section of the target's system, quoted
-	info                   *types.Info
-	file                   *token.File
-	types                  bytes.Buffer                    // the named types of the module
-	consts                 bytes.Buffer                    // string literals and tables, as private constants
-	decls                  map[string]string               // the runtime functions and globals used, by name, each declared once
-	helpers                bytes.Buffer                    // generated functions: droppers, printers, comparers, adapters
-	funcs                  bytes.Buffer                    // the program's function definitions
-	globalDefs             bytes.Buffer                    // the program's top-level variables
-	globals                map[*types.Var]bool             // the top-level variables, reached as globals
-	localConst             map[*types.Const]string         // the constants declared in a function, each a global of its own
-	constArrays            map[string]int64                // the array literals of constants alone, by their text, with their size in bytes: a store of one copies it from a constant of the module
-	fn                     *function                       // the function being written
-	strs                   int                             // string constants written so far
-	meta                   bytes.Buffer                    // the metadata nodes of the line tables: the unit, the files, each function and each location
-	nmeta                  int                             // metadata nodes written so far
-	unit                   int                             // the compile unit's node
-	dfiles                 map[*token.File]int             // each source file's node, the generated file's under nil
-	mainAt                 token.Position                  // where the program declares main, which the entry is written at
-	mainFile               *token.File                     // and the file it is in
-	dlocs                  map[dloc]int                    // each location's node
-	ownFiles               map[*token.File]bool            // the program's own files, whose functions a debug build leaves unoptimized
-	stdFiles               map[*token.File]string          // the standard library's files, named under lower.SourceName's directory
-	dir                    string                          // the directory a debug build runs in, which the line tables' relative names are from
-	dtypes                 map[string]int                  // each type's node in a debug build, by the type (debug.go)
-	cnodes                 map[string]int                  // each C type's node, by its C name (debug.go)
-	within                 string                          // the name the program gives the function being written, for its closures' names
-	nclosure               int                             // closures of the function being written, counted for their names
-	traced                 []lower.TraceName               // every function written, its symbol and the name the program gives it
-	constants              map[string]value                // the constant written for each constant value lent, by its text: its type and its global
-	closures               int                             // closures written so far, numbering their functions
-	seq                    int                             // values and deferred calls registered so far, ordering what a return releases
-	tasks                  int                             // spawn statements written so far, numbering their trampolines
-	boxWords               int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
-	boxNeed                int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
-	state                  map[string]bool                 // the named types and helpers written so far
-	namedAligns            map[string]int64                // each named type's alignment, its body's, recorded where the body is written
-	seen                   map[string]bool                 // the unsupported constructs reported so far
-	used                   map[types.Object]bool           // the objects the program refers to
-	guards                 map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
-	subst                  map[*types.TypeParam]types.Type // the type arguments of the instance being written (mono.go)
-	partCopy               map[*types.Part]lower.PartCopy  // the copy of each loop over a type's parts being written, its field (stmt.go)
-	generics               map[*types.Func]*ast.FuncDecl   // the generic functions and methods, written per instance
-	files                  map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
-	external               map[*types.Var]bool             // the library variables the runtime defines
-	runtime                map[string]bool                 // the library functions the runtime defines, by name, called under its convention
-	statics                []owned                         // the top-level variables owning something, dropped when main returns
-	lazy                   map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
-	lazies                 []owned                         // the lazy variables owning something, dropped when main returns if they were made
-	making                 *types.Var                      // the lazy variable whose initializer is being written, which names the cell itself
-	part                   modulePart                      // which of the program's code the module holds
-	linkage                string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
-	exports                map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
-	groups                 []string                        // the definitions given a COMDAT group of their own name, which the module declares
-	done                   map[string]bool                 // the instances asked for, by name
-	work                   []instance                      // the instances still to write
-	registers              []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
-	slots                  []string                        // the slot names, %s1 at 1, the same way
-	spare                  []*function                     // the records of functions written, kept for the next ones with their buffers and tables
-	errors                 []string
+	reach       lower.Reach // the functions and package variables the program can reach, which alone are written
+	cfg         Config
+	abi         abi
+	section     string // after a function's attributes: the code section of the target's system, quoted
+	info        *types.Info
+	file        *token.File
+	types       bytes.Buffer                    // the named types of the module
+	consts      bytes.Buffer                    // string literals and tables, as private constants
+	decls       map[string]string               // the runtime functions and globals used, by name, each declared once
+	helpers     bytes.Buffer                    // generated functions: droppers, printers, comparers, adapters
+	funcs       bytes.Buffer                    // the program's function definitions
+	globalDefs  bytes.Buffer                    // the program's top-level variables
+	globals     map[*types.Var]bool             // the top-level variables, reached as globals
+	localConst  map[*types.Const]string         // the constants declared in a function, each a global of its own
+	constArrays map[string]int64                // the array literals of constants alone, by their text, with their size in bytes: a store of one copies it from a constant of the module
+	fn          *function                       // the function being written
+	strs        int                             // string constants written so far
+	meta        bytes.Buffer                    // the metadata nodes of the line tables: the unit, the files, each function and each location
+	nmeta       int                             // metadata nodes written so far
+	unit        int                             // the compile unit's node
+	dfiles      map[*token.File]int             // each source file's node, the generated file's under nil
+	mainAt      token.Position                  // where the program declares main, which the entry is written at
+	mainFile    *token.File                     // and the file it is in
+	dlocs       map[dloc]int                    // each location's node
+	ownFiles    map[*token.File]bool            // the program's own files, whose functions a debug build leaves unoptimized
+	stdFiles    map[*token.File]string          // the standard library's files, named under lower.SourceName's directory
+	dir         string                          // the directory a debug build runs in, which the line tables' relative names are from
+	dtypes      map[string]int                  // each type's node in a debug build, by the type (debug.go)
+	cnodes      map[string]int                  // each C type's node, by its C name (debug.go)
+	within      string                          // the name the program gives the function being written, for its closures' names
+	nclosure    int                             // closures of the function being written, counted for their names
+	traced      []lower.TraceName               // every function written, its symbol and the name the program gives it
+	constants   map[string]value                // the constant written for each constant value lent, by its text: its type and its global
+	closures    int                             // closures written so far, numbering their functions
+	seq         int                             // values and deferred calls registered so far, ordering what a return releases
+	tasks       int                             // spawn statements written so far, numbering their trampolines
+	boxWords    int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
+	boxNeed     int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
+	state       map[string]bool                 // the named types and helpers written so far
+	namedAligns map[string]int64                // each named type's alignment, its body's, recorded where the body is written
+	seen        map[string]bool                 // the unsupported constructs reported so far
+	guards      map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
+	subst       map[*types.TypeParam]types.Type // the type arguments of the instance being written (mono.go)
+	partCopy    map[*types.Part]lower.PartCopy  // the copy of each loop over a type's parts being written, its field (stmt.go)
+	generics    map[*types.Func]*ast.FuncDecl   // the generic functions and methods, written per instance
+	files       map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
+	external    map[*types.Var]bool             // the library variables the runtime defines
+	runtime     map[string]bool                 // the library functions the runtime defines, by name, called under its convention
+	statics     []owned                         // the top-level variables owning something, dropped when main returns
+	lazy        map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
+	lazies      []owned                         // the lazy variables owning something, dropped when main returns if they were made
+	making      []*types.Var                    // the lazy variables whose initializer is being written, which names their cells itself
+	part        modulePart                      // which of the program's code the module holds
+	linkage     string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
+	exports     map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
+	groups      []string                        // the definitions given a COMDAT group of their own name, which the module declares
+	done        map[string]bool                 // the instances asked for, by name
+	work        []instance                      // the instances still to write
+	registers   []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
+	slots       []string                        // the slot names, %s1 at 1, the same way
+	spare       []*function                     // the records of functions written, kept for the next ones with their buffers and tables
+	errors      []string
 }
 
 // A modulePart is which of the program's code a module holds: all of
@@ -281,9 +291,10 @@ func EmitFiles(cfg Config, files []*token.File, fs []*ast.File, info *types.Info
 		return nil, err
 	}
 
+	reach := lower.Reached(info, libraries, fs) // once: what a pass writes, whatever its boxes
 	words := minBoxWords
 	for pass := 0; ; pass++ {
-		out, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, wholeProgram, nil)
+		out, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, reach, wholeProgram, nil)
 		if err != nil || need == 0 {
 			return out, err
 		}
@@ -310,14 +321,15 @@ func EmitSplit(cfg Config, files []*token.File, fs []*ast.File, info *types.Info
 		return nil, nil, err
 	}
 
+	reach := lower.Reached(info, libraries, fs) // once: what each module writes, whatever its boxes
 	words := minBoxWords
 	for pass := 0; ; pass++ {
-		lib, libNeed, made, err := emitPass(cfg, target, words, files, fs, info, libraries, libraryPart, nil)
+		lib, libNeed, made, err := emitPass(cfg, target, words, files, fs, info, libraries, reach, libraryPart, nil)
 		if err != nil {
 			return nil, nil, err
 		}
 
-		prog, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, programPart, made)
+		prog, need, _, err := emitPass(cfg, target, words, files, fs, info, libraries, reach, programPart, made)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -339,11 +351,9 @@ func EmitSplit(cfg Config, files []*token.File, fs []*ast.File, info *types.Info
 // words, and returns it with the larger size a closure needed, or zero
 // when every closure fit; the library's module comes back with what the
 // program's needs of it, lib, which the program's is given.
-func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.File, info *types.Info, libraries []lower.Library, part modulePart, lib *libraryModule) ([]byte, int, *libraryModule, error) {
-	quoteString, quoteRune := lower.QuoteFuncs(info, libraries)
+func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.File, info *types.Info, libraries []lower.Library, reach lower.Reach, part modulePart, lib *libraryModule) ([]byte, int, *libraryModule, error) {
 	e := &Emitter{
-		quoteString: quoteString,
-		quoteRune:   quoteRune,
+		reach:       reach,
 		cfg:         cfg,
 		abi:         target,
 		section:     sectionOf(cfg.OS),
@@ -355,7 +365,6 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		state:       make(map[string]bool),
 		namedAligns: make(map[string]int64),
 		seen:        make(map[string]bool),
-		used:        make(map[types.Object]bool, len(info.Uses)),
 		guards:      make(map[*types.Named]bool),
 		generics:    make(map[*types.Func]*ast.FuncDecl),
 		files:       make(map[*ast.FuncDecl]*token.File),
@@ -401,10 +410,6 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	}
 
 	e.unit = e.metaNode("distinct !DICompileUnit(language: DW_LANG_C99, file: !" + strconv.Itoa(e.dfile(unitFile, unitName)) + ", producer: \"snello\", " + kind + ")")
-	for _, obj := range info.Uses {
-		e.used[obj] = true
-	}
-
 	e.sizeBoxes()
 	units := append([]lower.Library(nil), libraries...)
 	for i, f := range fs {
@@ -437,7 +442,6 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		}
 	}
 
-	reached := lower.Reached(info, libraries, fs) // the functions the program can call, the rest left unwritten
 	for _, u := range units {
 		if !e.owns(u) {
 			continue
@@ -447,7 +451,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		for _, d := range u.Syntax.Decls {
 			if d, ok := d.(*ast.FuncDecl); ok {
 				fn := info.Defs[d.Name].(*types.Func)
-				if e.generics[fn] == nil && (reached == nil || reached[fn]) {
+				if e.generics[fn] == nil && e.reach.Func(fn) {
 					e.funcDecl(d)
 				}
 			}
@@ -621,11 +625,12 @@ func (e *Emitter) group(name, link string, data bool) string {
 }
 
 // quoteNames quotes each name of the module, a global's after @, a
-// type's after % or a COMDAT group's after $, that holds a byte past ASCII, a Snello name of another
-// script's letters: the IR's plain names hold letters, digits and
-// plainNameChars alone, and LLVM's own printer quotes any other name as
-// it writes it. A string and a comment are left as they are. A module
-// all of ASCII, nearly every one, comes back as it is.
+// type's after % or a COMDAT group's after $, that holds a byte past
+// ASCII, a Snello name of another script's letters: the IR's plain names
+// hold letters, digits and plainNameChars alone, and LLVM's own printer
+// quotes any other name as it writes it. A string and a comment are left
+// as they are. A module all of ASCII, nearly every one, comes back as it
+// is.
 func quoteNames(module []byte) []byte {
 	if !slices.ContainsFunc(module, func(c byte) bool { return c >= utf8.RuneSelf }) {
 		return module
@@ -707,7 +712,12 @@ func (e *Emitter) mainFunc() {
 	}
 
 	for i := len(e.lazies) - 1; i >= 0; i-- { // a lazy variable is dropped when it was made
-		state := e.op("load atomic i32, ptr "+e.lazies[i].slot+"_lazy acquire, align 4", "i32")
+		madeBy := e.lazies[i].slot
+		if e.lazies[i].made != "" {
+			madeBy = e.lazies[i].made
+		}
+
+		state := e.op("load atomic i32, ptr "+madeBy+"_lazy acquire, align 4", "i32")
 		made := e.op("icmp eq i32 "+state.s+", 2", "i1")
 		drop, skip := e.block("drop"), e.block("skip")
 		e.branch(made.s, drop, skip)
@@ -781,6 +791,18 @@ func (e *Emitter) unsupported(pos token.Pos, what string) {
 	e.errors = append(e.errors, e.file.Position(pos).String()+": the LLVM backend does not support "+what+" yet")
 }
 
+// bug reports at pos what the backend found that the compiler's own
+// passes should have made impossible, once each: a compiler bug,
+// reported where it is found and not as a symbol the link cannot find.
+func (e *Emitter) bug(pos token.Pos, what string) {
+	if e.seen[what] {
+		return
+	}
+
+	e.seen[what] = true
+	e.errors = append(e.errors, e.file.Position(pos).String()+": a compiler bug: "+what)
+}
+
 // declare records the declaration of a runtime function or an
 // external global the module uses, once.
 func (e *Emitter) declare(name, decl string) {
@@ -790,17 +812,23 @@ func (e *Emitter) declare(name, decl string) {
 // varDecl writes a top-level variable or constant as a global of the
 // module. A constant is written from the value the checker folded; a
 // variable's value must be a literal, a number, character, boolean or
-// string, a negated number, or a struct of such, or it is made the
-// first time the variable is used, since the module runs nothing
-// before main. A library variable declared without a value is the runtime's,
-// defined in it under the variable's name; a program's variable
-// without a value starts at zero. A variable that may come to own
-// something, by assignment, is dropped when main returns, so that a
-// debug build reports what the program itself leaked. A variable the
-// module does not define, define false, the library's in the program's
-// module, is noted as a global and for main's drops alone, and the
-// library's module declares it.
+// string, a negated number, or a struct or an array of such, or it is
+// made the first time the variable is used, since the module runs
+// nothing before main. A variable of numbers alone is read-only data. A
+// library variable declared without a value is the runtime's, defined in
+// it under the variable's name; a program's variable without a value
+// starts at zero. A variable that may come to own something, by
+// assignment, is dropped when main returns, so that a debug build
+// reports what the program itself leaked. A variable the module does not
+// define, define false, the library's in the program's module, is noted
+// as a global and for main's drops alone, and the library's module
+// declares it.
 func (e *Emitter) varDecl(d *ast.VarDecl, library, define bool) {
+	if len(d.Names) > 1 && len(d.Values) == 1 { // var a, b = pair(): one call gives every name its value
+		e.tupleVarDecl(d, define)
+		return
+	}
+
 	for i, name := range d.Names {
 		if d.Const && name.Name == "_" {
 			continue // its value was checked, and nothing reads it
@@ -808,6 +836,10 @@ func (e *Emitter) varDecl(d *ast.VarDecl, library, define bool) {
 
 		obj := e.info.Defs[name]
 		if v, ok := obj.(*types.Var); ok {
+			if !e.reach.Var(v) { // no reached code uses it, so it is never made
+				continue
+			}
+
 			e.globals[v] = true
 		}
 
@@ -840,7 +872,7 @@ func (e *Emitter) varDecl(d *ast.VarDecl, library, define bool) {
 		}
 
 		qualifier := "global "
-		if d.Const {
+		if d.Const || readOnly(obj.Type()) {
 			qualifier = "constant "
 		} else if needsDrop(obj.Type()) {
 			e.statics = append(e.statics, owned{slot: "@" + lower.ObjName(obj), typ: obj.Type()})
@@ -862,13 +894,34 @@ func (e *Emitter) varDecl(d *ast.VarDecl, library, define bool) {
 // getter every use of the variable goes through, which makes it on
 // the first.
 func (e *Emitter) lazyVar(v *types.Var, name *ast.Ident, value ast.Expr, t string) {
+	e.lazyVarOf(v, name, value, t, []*ast.Ident{name})
+}
+
+// lazyVarOf is lazyVar for v, one of the variables names its initializer
+// value gives values to, each the cell of the assignment its
+// initializer is: var a, b = pair() makes a and b with one call.
+func (e *Emitter) lazyVarOf(v *types.Var, name *ast.Ident, value ast.Expr, t string, names []*ast.Ident) {
 	e.lazy[v] = true
 	g := "@" + lower.ObjName(v)
-	cell := &ast.Ident{NamePos: name.NamePos, Name: name.Name}
-	e.info.Uses[cell] = v
-	e.info.Types[cell] = v.Type()
-	body := &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: []ast.Expr{cell}, TokPos: name.NamePos, Tok: token.ASSIGN, Rhs: []ast.Expr{value}}}}
-	e.making = v
+	cells := make([]ast.Expr, len(names))
+	for i, n := range names {
+		cell := &ast.Ident{NamePos: n.NamePos, Name: n.Name}
+		if nv, ok := e.info.Defs[n].(*types.Var); ok {
+			e.info.Uses[cell] = nv
+			e.info.Types[cell] = nv.Type()
+		}
+
+		cells[i] = cell
+	}
+
+	body := &ast.BlockStmt{List: []ast.Stmt{&ast.AssignStmt{Lhs: cells, TokPos: name.NamePos, Tok: token.ASSIGN, Rhs: []ast.Expr{value}}}}
+	e.making = e.making[:0]
+	for _, n := range names {
+		if nv, ok := e.info.Defs[n].(*types.Var); ok {
+			e.making = append(e.making, nv)
+		}
+	}
+
 	e.writeFunction(lower.LazyInit(lower.ObjName(v)), name.Name+".init", types.NewSignature(nil, nil, nil), body, name.Pos())
 	e.making = nil
 	e.declare("sn_lazy_make", "declare void @sn_lazy_make(ptr, ptr, ptr)")
@@ -886,6 +939,136 @@ func (e *Emitter) lazyVar(v *types.Var, name *ast.Ident, value ast.Expr, t strin
 	if needsDrop(v.Type()) {
 		e.lazies = append(e.lazies, owned{slot: g, typ: v.Type()})
 	}
+}
+
+// tupleVarDecl writes the variables of var a, b = pair(), whose one
+// call gives every name its value: all of them when the program reaches
+// any, since the call stores into each. The first variable is made on
+// first use as lazyVar makes one, its initializer the assignment of the
+// call's results to every name, and each other's getter makes the
+// first before it gives its own global, so that the call runs once.
+func (e *Emitter) tupleVarDecl(d *ast.VarDecl, define bool) {
+	var first *types.Var
+	reached := false
+	for _, name := range d.Names {
+		if v, ok := e.info.Defs[name].(*types.Var); ok {
+			reached = reached || e.reach.Var(v)
+			if first == nil {
+				first = v
+			}
+		}
+	}
+
+	if !reached {
+		return
+	}
+
+	for _, name := range d.Names { // each a global before the first's initializer names them
+		if v, ok := e.info.Defs[name].(*types.Var); ok {
+			e.globals[v] = true
+			e.lazy[v] = true
+		}
+	}
+
+	for _, name := range d.Names {
+		v, ok := e.info.Defs[name].(*types.Var)
+		if !ok {
+			continue
+		}
+
+		t := e.irType(v.Type(), name.Pos())
+		switch {
+		case !define: // the library's variable, which the program's module names through its getter
+			if needsDrop(v.Type()) {
+				e.lazies = append(e.lazies, owned{slot: "@" + lower.ObjName(v), typ: v.Type(), made: "@" + lower.ObjName(first)})
+			}
+		case v == first:
+			e.lazyVarOf(v, name, d.Values[0], t, d.Names)
+		default:
+			e.followerVar(v, first, t)
+		}
+	}
+}
+
+// followerVar writes the global of v and its getter, which makes first,
+// whose initializer gives v its value too, before it gives v's global.
+func (e *Emitter) followerVar(v, first *types.Var, t string) {
+	g := "@" + lower.ObjName(v)
+	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer\n")
+	getter := localLinkage
+	if e.part == libraryPart {
+		getter = exportLinkage
+		e.exports[g[1:]+"_get"] = "declare hidden ptr " + g + "_get()"
+	}
+
+	put(&e.funcs, "define ", getter, "ptr ", g, "_get()", funcAttrs, e.section, " {\nentry:\n  call ptr @", lower.ObjName(first), "_get()\n  ret ptr ", g, "\n}\n\n")
+	if needsDrop(v.Type()) {
+		e.lazies = append(e.lazies, owned{slot: g, typ: v.Type(), made: "@" + lower.ObjName(first)})
+	}
+}
+
+// staticArray writes the array literal x, of type at, as a constant a
+// global can have, its elements in order and the rest zero, when each
+// element written is one; empty otherwise, for a value made as any
+// other is.
+//
+// The text is written in one buffer, and an integer literal of an
+// integer array, as a table's every element is, has its digits written
+// into it in place, so that a table of a thousand words costs a few
+// allocations and not several for each word.
+func (e *Emitter) staticArray(x *ast.CompositeLit, at *types.Array) string {
+	elem := e.irType(at.Elem(), x.Pos())
+	integers := isInteger(at.Elem())
+	var b strings.Builder
+	b.Grow(int(at.Len()) * staticElemRoom)
+	b.WriteByte('[')
+	var digits [staticElemRoom]byte
+	for i := 0; i < int(at.Len()); i++ {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+
+		b.WriteString(elem)
+		b.WriteByte(' ')
+		if i >= len(x.Elts) {
+			b.WriteString(zero(elem))
+			continue
+		}
+
+		if lit, ok := x.Elts[i].(*ast.BasicLit); ok && integers && lit.Kind == token.INT {
+			if n, err := strconv.ParseUint(lit.Value, 0, 64); err == nil { // base 0 reads 0x, 0b, 0o and _, as literalOf does
+				b.Write(strconv.AppendInt(digits[:0], int64(n), 10))
+				continue
+			}
+		}
+
+		v := e.staticValue(x.Elts[i], at.Elem())
+		if v == "" {
+			return ""
+		}
+
+		b.WriteString(v)
+	}
+
+	b.WriteByte(']')
+	return b.String()
+}
+
+// readOnly reports whether a package variable of type t holds nothing
+// that changes once it is made, so that its global is a constant of
+// the binary's read-only data: a number, a boolean or an array of
+// such. A package variable is never assigned; a lock or an atomic,
+// which change in place, and a string or a slice, which own a block,
+// are not of these.
+func readOnly(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&(types.IsNumeric|types.IsBoolean) != 0
+	case *types.Array:
+		return readOnly(u.Elem())
+	}
+
+	return false
 }
 
 // staticValue writes x as a constant a global of type t can have: a
@@ -914,6 +1097,10 @@ func (e *Emitter) staticValue(x ast.Expr, t types.Type) string {
 	case *ast.ParenExpr:
 		return e.staticValue(x.X, t)
 	case *ast.CompositeLit:
+		if at, ok := t.Underlying().(*types.Array); ok {
+			return e.staticArray(x, at)
+		}
+
 		st, ok := t.Underlying().(*types.Struct)
 		if !ok {
 			return ""

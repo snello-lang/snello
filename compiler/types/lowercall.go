@@ -266,11 +266,11 @@ func (l *lowering) lendFor(p Operand, e ast.Expr, ref *Ref) Operand {
 // same value under another name, and read, a copy made, between numbers
 // and between a string and its bytes or runes.
 func (l *lowering) converted(x *ast.CallExpr, arg ast.Expr) Operand {
-	if r, view := l.typeOf(x).(*Ref); view && conversionTakes(stripRef(l.typeOf(arg)), r.elem) {
+	if r, view := l.typeOf(x).(*Ref); view && conversionTakes(pointee(l.typeOf(arg)), r.elem) {
 		return l.value(arg, nil) // a borrow seen as another type: the borrow itself, lending what it lends
 	}
 
-	if target := l.typeOf(x); conversionTakes(stripRef(l.typeOf(arg)), target) {
+	if target := l.typeOf(x); conversionTakes(pointee(l.typeOf(arg)), target) {
 		a := l.value(arg, target)
 		l.take(a)
 		return a

@@ -297,7 +297,7 @@ func (l *lowering) unary(x *ast.UnaryExpr, want Type) Operand {
 		return l.made(x, l.args(ch), true)
 	}
 
-	if fn := OperatorMethod(stripRef(l.typeOf(x.X)), x.Op, true); fn != nil { // a type's own operator: a call, whose operand goes to its receiver
+	if fn := OperatorMethod(pointee(l.typeOf(x.X)), x.Op, true); fn != nil { // a type's own operator: a call, whose operand goes to its receiver
 		a := l.value(x.X, fn.typ.(*Signature).recv.typ)
 		l.take(a)
 		t := l.temp(l.typeOf(x), true, x)
@@ -323,7 +323,7 @@ func (l *lowering) binary(x *ast.BinaryExpr) Operand {
 		return result
 	}
 
-	if fn := OperatorMethod(stripRef(l.typeOf(x.X)), x.Op, false); fn != nil { // a type's own operator: a call, whose operands go to its receiver and parameter
+	if fn := OperatorMethod(pointee(l.typeOf(x.X)), x.Op, false); fn != nil { // a type's own operator: a call, whose operands go to its receiver and parameter
 		sig := fn.typ.(*Signature)
 		a := l.value(x.X, sig.recv.typ)
 		b := l.value(x.Y, sig.params[0].typ)

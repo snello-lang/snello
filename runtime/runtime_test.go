@@ -7,7 +7,6 @@ package runtime
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -283,6 +282,22 @@ var ucd = filepath.Join("testdata", "ucd", "18.0.0")
 // definition or declaration in the runtime's C, attributes and all,
 // alloc.c's HELPER among them, and names the function.
 var staticFunction = regexp.MustCompile(`(?m)^(?:SN_HELD_STATIC\s+)?(?:static\s+(?:inline\s+)?(?:__attribute__\(\([^)]*\)\)\s+)?(?:inline\s+)?(?:_Noreturn\s+)?|HELPER\s+)[A-Za-z_][\w \*]*?[ \*](\w+)\(`)
+
+// TestPowersOfTen checks that std/strconv/pow10.snello, strconv's table
+// of powers of ten, is what mkpow10.go writes, so the table cannot be
+// edited by hand.
+func TestPowersOfTen(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "pow10.snello")
+	if b, err := exec.Command("go", "run", "mkpow10.go", "-o", out).CombinedOutput(); err != nil {
+		t.Fatalf("mkpow10: %v\n%s", err, b)
+	}
+
+	want, _ := os.ReadFile(out)
+	got, _ := os.ReadFile(filepath.Join("..", "std", "strconv", "pow10.snello"))
+	if len(want) == 0 || !bytes.Equal(got, want) {
+		t.Fatal("std/strconv/pow10.snello is stale: run go run mkpow10.go in runtime/")
+	}
+}
 
 // TestUnicodeTables checks that c/unicode.c is what mkunicode.go writes
 // from the database under testdata, so the tables cannot be edited by
@@ -3895,222 +3910,5 @@ int main(void) {
 	slices.Sort(ratios)
 	if middle := ratios[len(ratios)/2]; middle > allocScalesLimit {
 		t.Errorf("a processor's time to allocate, four threads against one, grows %.2f times what listing's grows in the middle run, want under %.1f", middle, allocScalesLimit)
-	}
-}
-
-// TestNumberFormats holds what the runtime writes for the verbs of a
-// base, a character and an exponent, for the zero flag and for
-// strconv's FormatInt and FormatFloat to Go's fmt and strconv: integers
-// of every size in every base, floats of every magnitude to a
-// precision in each of the three layouts, the infinities and NaN among
-// them, the digits of a float to its last one that is not zero and
-// past it, however many are asked for, and for the verbs a precision
-// below zero or past the largest a format takes, which is held to what
-// a format writes.
-func TestNumberFormats(t *testing.T) {
-	probe := `#include "snello.h"
-#include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
-static void show(sn_string s) {
-    fwrite(s.ptr, 1, (size_t)s.len, stdout); // every byte, a zero among them
-    putchar('\n');
-    sn_string_drop(&s);
-}
-int main(void) {
-    char op;
-    uint64_t bits;
-    long long a, b;
-    while (scanf(" %c %" SCNx64 " %lld %lld", &op, &bits, &a, &b) == 4) {
-        double v;
-        memcpy(&v, &bits, 8);
-        switch (op) {
-        case 'i': show(sn_int_base((int64_t)bits, a, b != 0)); break;
-        case 'u': show(sn_uint_base(bits, a, b != 0)); break;
-        case 'c': show(sn_char((int64_t)bits)); break;
-        case 'e': show(sn_f64_e(v, a)); break;
-        case 'g': show(sn_f64_g(v, a)); break;
-        case 'f': show(sn_strconv_formatFixed(v, a)); break;
-        case 'z': show(sn_pad_zero(sn_int_base((int64_t)bits, a, false), b, true)); break;
-        case 'Z': show(sn_pad_zero(sn_f64_fixed(v, a), b, true)); break;
-        case 'E': show(sn_pad_zero(sn_f64_e(v, a), b, true)); break;
-        case 'h': {
-            uint8_t raw[8];
-            memcpy(raw, &bits, 8);
-            show(sn_hex((sn_string){raw, a, 0}, b != 0, false));
-            show(sn_hex_bytes((sn_slice){raw, a, a}, b != 0));
-            break;
-        }
-        }
-    }
-    return 0;
-}
-`
-	r := rand.New(rand.NewPCG(5, 6))
-	var in strings.Builder
-	var want []string
-	ask := func(op byte, bits uint64, a, b int, answers ...string) {
-		fmt.Fprintf(&in, "%c %x %d %d\n", op, bits, a, b)
-		want = append(want, answers...)
-	}
-
-	upper := func(s string, yes int) string {
-		if yes != 0 {
-			return strings.ToUpper(s)
-		}
-
-		return s
-	}
-
-	ints := []uint64{0, 1, 9, 10, 35, 36, 255, 1 << 31, 1<<63 - 1, 1 << 63, 1<<64 - 1}
-	for range 3000 {
-		ints = append(ints, r.Uint64()>>r.IntN(64))
-	}
-
-	for _, u := range ints {
-		base, up, width := []int{2, 8, 16}[r.IntN(3)], r.IntN(2), r.IntN(70)
-		ask('i', u, base, up, upper(strconv.FormatInt(int64(u), base), up))
-		ask('u', u, base, up, upper(strconv.FormatUint(u, base), up))
-		ask('z', u, base, width, zeroPadded(strconv.FormatInt(int64(u), base), width))
-		n := r.IntN(9)
-		raw := make([]byte, 8)
-		for i := range raw {
-			raw[i] = byte(u >> (8 * i))
-		}
-
-		text := upper(hex.EncodeToString(raw[:n]), up)
-		ask('h', u, n, up, text, text)
-	}
-
-	for _, c := range []int64{0, 'A', 0xE9, 0x1F642, 0x10FFFF, 0x110000, 0xD800, 0xDFFF, 0xD7FF, 0xE000, -1, math.MinInt64, math.MaxInt64, 1<<32 + 'A'} {
-		ch := rune(0xFFFD)
-		if c >= 0 && c <= 0x10FFFF && (c < 0xD800 || c > 0xDFFF) {
-			ch = rune(c)
-		}
-
-		ask('c', uint64(c), 0, 0, string(ch))
-	}
-
-	floats := []float64{0, math.Copysign(0, -1), 1, -1, 0.1, 2.5, 3.5, 9.9996, 1e21, 1e22, 1e-7, 1e100, 1e-310, 5e-324, math.MaxFloat64, math.Inf(1), math.Inf(-1), math.NaN()}
-	for range 3000 {
-		floats = append(floats, math.Float64frombits(r.Uint64()), math.Ldexp(r.Float64(), r.IntN(120)-60))
-	}
-
-	for _, v := range floats {
-		prec, width := r.IntN(25), r.IntN(40)
-		ask('e', math.Float64bits(v), prec, 0, strconv.FormatFloat(v, 'e', prec, 64))
-		ask('g', math.Float64bits(v), 1+prec, 0, strconv.FormatFloat(v, 'g', 1+prec, 64))
-		ask('E', math.Float64bits(v), prec, width, fmt.Sprintf("%0*.*e", width, prec, v))
-		if a := math.Abs(v); !(a > 1e40) { // a NaN among them
-			ask('f', math.Float64bits(v), prec, 0, strconv.FormatFloat(v, 'f', prec, 64))
-			ask('Z', math.Float64bits(v), prec, width, fmt.Sprintf("%0*.*f", width, prec, v))
-		}
-	}
-
-	for _, v := range []float64{5e-324, 1.5, math.MaxFloat64, 1.0 / 3, 0.5, 2.5, 0.999, 9.5e-10, math.Inf(-1), math.NaN(), 0, math.Copysign(0, -1)} { // past a double's last digit
-		for _, prec := range []int{0, 1, 9, 18, 60, 400, 1073, 1074, 1075, 1100, 5000} {
-			ask('f', math.Float64bits(v), prec, 0, strconv.FormatFloat(v, 'f', prec, 64))
-			ask('f', math.Float64bits(-v), prec, 0, strconv.FormatFloat(-v, 'f', prec, 64))
-			if prec <= 1100 {
-				ask('e', math.Float64bits(v), prec, 0, strconv.FormatFloat(v, 'e', prec, 64))
-				ask('g', math.Float64bits(v), prec, 0, strconv.FormatFloat(v, 'g', prec, 64))
-			}
-		}
-	}
-
-	// The functions the verbs call hold their precision to what a
-	// format takes: none below zero, and a million at most, whatever
-	// number reaches them.
-	for _, prec := range []int{-1, -5, math.MinInt64, 1000001, 1 << 40, math.MaxInt64} {
-		held := min(max(prec, 0), 1000000)
-		ask('Z', math.Float64bits(1.5), prec, 0, strconv.FormatFloat(1.5, 'f', held, 64))
-		ask('e', math.Float64bits(-1.5), prec, 0, strconv.FormatFloat(-1.5, 'e', held, 64))
-		ask('g', math.Float64bits(1.0/3), prec, 0, strconv.FormatFloat(1.0/3, 'g', held, 64))
-	}
-
-	// strconv's FormatFloat writes as many digits as it is asked for,
-	// past a million too.
-	for _, prec := range []int{1000001, 2500000} {
-		ask('f', math.Float64bits(-1.5), prec, 0, strconv.FormatFloat(-1.5, 'f', prec, 64))
-		ask('f', math.Float64bits(5e-324), prec, 0, strconv.FormatFloat(5e-324, 'f', prec, 64))
-	}
-
-	got := probeLines(t, "formats", probe, in.String())
-	if len(got) != len(want) {
-		t.Fatalf("the probe wrote %d lines, want %d", len(got), len(want))
-	}
-
-	bad := 0
-	for i := range want {
-		if got[i] != want[i] {
-			if bad++; bad <= 10 {
-				t.Errorf("line %d: got %.200s, want %.200s", i, got[i], want[i])
-			}
-		}
-	}
-}
-
-// zeroPadded is the text of an integer made up to width with zeros
-// after its sign, in base ten.
-func zeroPadded(s string, width int) string {
-	sign := ""
-	if strings.HasPrefix(s, "-") {
-		sign, s = "-", s[1:]
-	}
-
-	for len(sign)+len(s) < width {
-		s = "0" + s
-	}
-
-	return sign + s
-}
-
-// TestNumbersWhateverTheLocale writes floats after the program's locale
-// is set to one that writes a comma for the point, as a C library a
-// program binds may set it: the runtime writes a point all the same,
-// since no float goes through the C library. Reading a float is
-// strconv's Snello, which never asks the C library. It is skipped where
-// the system has no such locale.
-func TestNumbersWhateverTheLocale(t *testing.T) {
-	probe := `#include "snello.h"
-#include <locale.h>
-#include <stdio.h>
-static void show(sn_string s) {
-    fwrite(s.ptr, 1, (size_t)s.len, stdout);
-    putchar('\n');
-    sn_string_drop(&s);
-}
-int main(void) {
-    const char *names[] = {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "de_DE", "fr_FR"};
-    const char *set = NULL;
-    for (size_t i = 0; set == NULL && i < sizeof names / sizeof names[0]; i++) set = setlocale(LC_ALL, names[i]);
-    if (set == NULL || localeconv()->decimal_point[0] != ',') {
-        puts("no locale");
-        return 0;
-    }
-    double d = 1.5;
-    float f = 2.5f;
-    show(sn_f64_to_string(d));
-    show(sn_f32_to_string(f));
-    show(sn_f64_fixed(1.5, 2));
-    show(sn_f64_fixed(1.5, 20));
-    show(sn_f64_fixed(1e20, 3));
-    show(sn_f64_g(1.5, 20));
-    show(sn_f64_e(1.5, 20));
-    show(sn_strconv_formatFixed(0.1, 30));
-    return 0;
-}
-`
-	got := probeLines(t, "locale", probe, "")
-	if len(got) == 1 && got[0] == "no locale" {
-		t.Skip("the system has no locale that writes a comma for the point")
-	}
-
-	want := []string{
-		"1.5", "2.5", "1.50", "1.50000000000000000000", "100000000000000000000.000", "1.5", "1.50000000000000000000e+00",
-		"0.100000000000000005551115123126",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

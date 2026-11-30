@@ -9,13 +9,11 @@
 // which internal.h declares; each part of the language and the library
 // has a file of its own: slice.c and sort.c, driftsort, for slices,
 // string.c for strings, map.c for maps, chan.c and sync.c for channels
-// and locks, format.c and decimal.c for numbers as text, rune.c for the
-// unicode packages, and os.c, print.c, math.c, rand.c, time.c and
-// testing.c for theirs, with os_windows.c in place of os.c on Windows.
-// alloc.c is the allocator, unicode.c the tables of Unicode's
-// properties that mkunicode.go writes, pow10.c the powers of ten floats
-// are written and read with, which mkpow10.go writes, sched.c the
-// scheduler that runs the tasks, scope.c the scopes their cancellation
+// and locks, rune.c for the unicode packages, and os.c, print.c, math.c,
+// rand.c, time.c and testing.c for theirs, with os_windows.c in place
+// of os.c on Windows. alloc.c is the allocator, unicode.c the tables of
+// Unicode's properties that mkunicode.go writes, sched.c the scheduler
+// that runs the tasks, scope.c the scopes their cancellation
 // and deadlines belong to, timer.c the timers, net.c the sockets over
 // its poller, lookup.c the addresses and the names they look up,
 // process.c the signals and the programs a program runs, with the
@@ -33,13 +31,13 @@ import (
 	"path/filepath"
 )
 
-//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/format.c c/decimal.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/pow10.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c
+//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c
 var files embed.FS
 
 // sources are the runtime's files a build compiles.
 var sources = []string{
-	"snello.c", "slice.c", "sort.c", "string.c", "format.c", "decimal.c", "map.c",
-	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c", "pow10.c",
+	"snello.c", "slice.c", "sort.c", "string.c", "map.c",
+	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c",
 	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c",
 }
 

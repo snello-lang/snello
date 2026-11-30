@@ -63,7 +63,7 @@ func (c *Checker) literal(lit *ast.BasicLit, expected Type) Type {
 
 		return t
 	case token.STRING:
-		if t := basicExpected(stripRef(expected), IsString); t != nil {
+		if t := basicExpected(pointee(expected), IsString); t != nil {
 			return t // a declared string type, Name, as readily as string: n == "snello", n[1:3] == "ne"
 		}
 

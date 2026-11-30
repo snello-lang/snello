@@ -4,49 +4,81 @@
 
 package strconv
 
-import "math/bits"
+import ("math"; "math/bits")
 
-// smallDigits are the digits of every base up to thirty-six, the
-// letters small; pairs are 00 to 99, two digits a number, by which base
-// ten writes two digits a step; decimalBase is ten, and twoDigits,
-// fourDigits and eightDigits are the powers of ten that split off as
-// many digits, all in the arithmetic of a u64; and mostDigits is the
-// most a u64 takes in any base, sixty-four binary digits and a sign.
+// smallDigits are the digits of every base up to thirty-six, the letters
+// small; pairs are 00 to 99, two digits a number, by which base ten
+// writes two digits a step; decimalBase is ten, hexBase sixteen, and
+// twoDigits, fourDigits and eightDigits are the powers of ten that split
+// off as many digits, all in the arithmetic of a u64; and mostDigits is
+// the most a u64 takes in any base, sixty-four binary digits and a sign.
 const smallDigits = "0123456789abcdefghijklmnopqrstuvwxyz"
 const pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
 const decimalBase u64 = 10
+const hexBase u64 = 16
 const twoDigits u64 = 100
 const fourDigits u64 = 10000
 const eightDigits u64 = 100000000
 const mostDigits int = 65
 
-// formatBits returns u in base, from 2 to 36, in small letters, after a
-// minus sign when neg says so: its digits written into a slice of
-// their own, which the string takes whole.
-func formatBits(u u64, base int, neg bool) string {
-	b := make([]byte, 0, mostDigits)
-	appendBits(mut b, u, base, neg)
-	return string(take(mut b))
+// An infinity and NaN are spelled so; an f64 has no digit that is not
+// zero past the lastDigit-th after its point, being a whole number
+// times a power of two no smaller than 2^-1074; %g writes an exponent
+// from a number's own of shortExponent up when it asks for the shortest
+// form, and below tinyExponent always; zeroDigit is the digit 0; and
+// textRoom is the bytes of a number's text written before they are
+// copied out, room for any short one.
+const positiveInf = "+Inf"
+const negativeInf = "-Inf"
+const notANumber = "NaN"
+const lastDigit int = 1074
+const shortExponent int = 6
+const tinyExponent int = -4
+const zeroDigit byte = '0'
+const zeroText = "0"
+const textRoom int = 64
+
+// formatBits returns u in base, from 2 to 36, after a minus sign when
+// neg says so, the digits past nine taken from digits, smallDigits or
+// largeDigits: written into a buffer on the stack and copied once into
+// a string of exactly their length.
+func formatBits(u u64, base int, neg bool, digits ref string) string {
+	var buf [mostDigits]byte
+	i := bitsInto(mut buf, u, base, neg, digits)
+	return string(ref buf[i:])
 }
 
 // appendBits writes u in base, from 2 to 36, after the bytes of b, after
-// a minus sign when neg says so: base ten by appendDecimal and any other
-// by appendInBase, each into a buffer on the stack copied after b once,
-// so that nothing is allocated but the room b may need.
+// a minus sign when neg says so: a number below a hundred in base ten
+// pushed as it is, and any other into a buffer on the stack copied after
+// b once, so that nothing is allocated but the room b may need.
 func appendBits(b mut []byte, u u64, base int, neg bool) {
-	if u64(base) == decimalBase {
-		appendDecimal(mut b, u, neg)
-	} else {
-		appendInBase(mut b, u, u64(base), neg)
+	if u64(base) == decimalBase && u < twoDigits {
+		appendSmall(mut b, u, neg)
+		return
 	}
+
+	var buf [mostDigits]byte
+	i := bitsInto(mut buf, u, base, neg, smallDigits)
+	b.Extend(ref buf[i:])
 }
 
-// appendInBase writes u in base, from 2 to 36 and not ten, after the
-// bytes of b, after a minus sign when neg says so: the digits last first
-// into a buffer on the stack, a power of two by shifts and any other base
-// by dividing, and copied after b once.
-func appendInBase(b mut []byte, u u64, base u64, neg bool) {
-	var buf [mostDigits]byte
+// bitsInto writes u in base, from 2 to 36, after a minus sign when neg
+// says so, at the end of buf, and returns where it begins: base ten by
+// decimalInto and any other by baseInto, with digits.
+func bitsInto(buf mut [mostDigits]byte, u u64, base int, neg bool, digits ref string) int {
+	if u64(base) == decimalBase {
+		return decimalInto(mut buf, u, neg)
+	}
+
+	return baseInto(mut buf, u, u64(base), neg, digits)
+}
+
+// baseInto writes u in base, from 2 to 36 and not ten, after a minus
+// sign when neg says so, at the end of buf, the digits taken from
+// digits, and returns where it begins: the digits last first, a power of
+// two by shifts and any other base by dividing.
+func baseInto(buf mut [mostDigits]byte, u u64, base u64, neg bool, digits ref string) int {
 	i := mostDigits
 	match {
 		base&(base-1) == 0 => {
@@ -54,55 +86,54 @@ func appendInBase(b mut []byte, u u64, base u64, neg bool) {
 			mask := base - 1
 			for u >= base {
 				i--
-				buf[i] = smallDigits[int(u&mask)]
+				buf[i] = digits[int(u&mask)]
 				u >>= shift
 			}
 		},
 		_ => {
 			for u >= base {
 				i--
-				buf[i] = smallDigits[int(u%base)]
+				buf[i] = digits[int(u%base)]
 				u /= base
 			}
 		},
 	}
 
 	i--
-	buf[i] = smallDigits[int(u)]
+	buf[i] = digits[int(u)]
 	if neg {
 		i--
 		buf[i] = minusSign
 	}
 
-	b.Extend(ref buf[i:])
+	return i
 }
 
-// appendDecimal writes u in base ten after the bytes of b, after a minus
-// sign when neg says so. A number below a hundred, most of what a
-// program writes, is pushed after b as it is, one or two digits. Any
-// other is written into a buffer on the stack last digit first and
-// copied after b once: eight digits for each division of u by a hundred
-// million, which the arithmetic of a u32 then splits, so that a long
-// number divides a u64 once for every eight digits; then the rest,
-// below a hundred million, four digits a step and the two or one left.
-// A pair's place in pairs is a remainder of a division by a hundred,
-// below 200, so reading pairs needs no check, and each pair is read and
-// written first byte first, so that the two are one load and one store.
-func appendDecimal(b mut []byte, u u64, neg bool) {
-	if u < twoDigits {
-		if neg {
-			b.Push(minusSign)
-		}
-
-		if u >= decimalBase {
-			b.Push(pairs[int(u)*2])
-		}
-
-		b.Push(pairs[int(u)*2+1])
-		return
+// appendSmall pushes u, below a hundred, most of what a program writes,
+// after the bytes of b as it is, one or two digits, after a minus sign
+// when neg says so.
+func appendSmall(b mut []byte, u u64, neg bool) {
+	if neg {
+		b.Push(minusSign)
 	}
 
-	var buf [mostDigits]byte
+	if u >= decimalBase {
+		b.Push(pairs[int(u)*2])
+	}
+
+	b.Push(pairs[int(u)*2+1])
+}
+
+// decimalInto writes u in base ten, after a minus sign when neg says so,
+// at the end of buf, last digit first, and returns where it begins:
+// eight digits for each division of u by a hundred million, which the
+// arithmetic of a u32 then splits, so that a long number divides a u64
+// once for every eight digits; then the rest, below a hundred million,
+// four digits a step and the two or one left. A pair's place in pairs is
+// a remainder of a division by a hundred, below 200, so reading pairs
+// needs no check, and each pair is read and written first byte first,
+// so that the two are one load and one store.
+func decimalInto(buf mut [mostDigits]byte, u u64, neg bool) int {
 	i := mostDigits
 	for u >= eightDigits {
 		chunk := u32(u % eightDigits)
@@ -144,16 +175,432 @@ func appendDecimal(b mut []byte, u u64, neg bool) {
 		buf[i] = minusSign
 	}
 
-	b.Extend(ref buf[i:])
+	return i
 }
 
 // writeQuad writes q, below ten thousand, as four digits into buf from
-// at, its leading zeros among them: two pairs from pairs.
+// at, its leading zeros among them: two pairs from pairs. The digits go
+// through a view of the four bytes, whose one check of its range stands
+// for the four stores', so that the function stays small enough to be
+// inlined wherever it is called.
 func writeQuad(buf mut [mostDigits]byte, at int, q u32) {
 	high := int(q/u32(twoDigits)) * 2
 	low := int(q%u32(twoDigits)) * 2
-	buf[at] = pairs[high]
-	buf[at+1] = pairs[high+1]
-	buf[at+2] = pairs[low]
-	buf[at+3] = pairs[low+1]
+	quad := mut buf[at:at+4]
+	quad[0] = pairs[high]
+	quad[1] = pairs[high+1]
+	quad[2] = pairs[low]
+	quad[3] = pairs[low+1]
+}
+
+// appendFloat writes f after the bytes of b in its shortest form, the
+// fewest digits that read back as f, as an f32 when single says so, as
+// %v writes a float: 15 for 15.0, 0.1, an exponent from a million up,
+// 1e+06, and below 0.0001, 1e-05; an infinity or NaN as appendSpecial
+// spells it.
+func appendFloat(b mut []byte, f f64, single bool) {
+	if appendSpecial(mut b, f) {
+		return
+	}
+
+	var t text
+	if math.Signbit(f) {
+		t.put(mut b, minusSign)
+	}
+
+	mant, exp := f64Parts(f)
+	if single {
+		mant, exp = f32Parts(f32(f))
+	}
+
+	if mant == 0 {
+		t.put(mut b, zeroDigit)
+		t.flush(mut b)
+		return
+	}
+
+	shift := wordBits - bits.Len64(mant)
+	d, p := shortest(mant<<u64(shift), exp-shift, single)
+	var buf [mostDigits]byte
+	nd, dp := setDigits(mut buf, d, p)
+	t.putG(mut b, ref buf[:nd], dp, nd, true)
+	t.flush(mut b)
+}
+
+// appendFixed writes f after the bytes of b with prec digits after the
+// point, prec not negative, rounded to them, a tie to the even digit,
+// as %f writes it, however many digits that is: fixedMost or fewer by
+// the fixed form of unrounded scaling, and more from every digit of f,
+// exact, zeros past the lastDigit-th after the point made up without
+// arithmetic. An infinity or NaN is spelled as appendSpecial spells it.
+func appendFixed(b mut []byte, f f64, prec int) {
+	if appendSpecial(mut b, f) {
+		return
+	}
+
+	var t text
+	if math.Signbit(f) {
+		t.put(mut b, minusSign)
+	}
+
+	mant, exp := f64Parts(f)
+	top := exp + f64MantBits // the exponent of f's first bit, for a normal number
+	digits := if top >= 0 { 1 + log10Pow2(1+top) + prec } else { 1 + prec - log10Pow2(-top) }
+	match {
+		mant == 0 => t.putF(mut b, ref "".Bytes(), 0, prec),
+		digits <= fixedMost => t.putShortFixed(mut b, mant, exp, digits, prec),
+		_ => {
+			t.putExactFixed(mut b, mant, exp, min(prec, lastDigit))
+			t.n = t.zerosAt(mut b, t.n, prec-lastDigit)
+		},
+	}
+
+	t.flush(mut b)
+}
+
+// appendEFormat writes f after the bytes of b as %e writes it, one digit
+// before the point and prec after it, rounded to them, and an exponent of
+// two digits at least: 1.234568e+03; zero is 0 and its zeros, and an
+// infinity or NaN is spelled as appendSpecial spells it.
+func appendEFormat(b mut []byte, f f64, prec int) {
+	if appendSpecial(mut b, f) {
+		return
+	}
+
+	var t text
+	if math.Signbit(f) {
+		t.put(mut b, minusSign)
+	}
+
+	mant, exp := f64Parts(f)
+	match {
+		mant == 0 => t.putE(mut b, ref zeroText.Bytes(), 1, prec),
+		prec+1 <= fixedMost => {
+			var buf [mostDigits]byte
+			nd, dp := significant(mut buf, mant, exp, prec+1)
+			t.putE(mut b, ref buf[:nd], dp, prec)
+		},
+		_ => {
+			var a decimal
+			a.assign(mant)
+			a.shift(exp)
+			a.round(prec + 1)
+			t.putE(mut b, ref a.d[:a.nd], a.dp, prec)
+		},
+	}
+
+	t.flush(mut b)
+}
+
+// appendGFormat writes f after the bytes of b as %g writes it with prec
+// significant digits, one for a prec of zero: an exponent when the
+// number's own is below tinyExponent or at least prec, and the zeros
+// that end the digits left out; zero is 0.
+func appendGFormat(b mut []byte, f f64, prec int) {
+	if appendSpecial(mut b, f) {
+		return
+	}
+
+	prec = max(prec, 1)
+	var t text
+	if math.Signbit(f) {
+		t.put(mut b, minusSign)
+	}
+
+	mant, exp := f64Parts(f)
+	match {
+		mant == 0 => t.put(mut b, zeroDigit),
+		prec <= fixedMost => {
+			var buf [mostDigits]byte
+			nd, dp := significant(mut buf, mant, exp, prec)
+			t.putG(mut b, ref buf[:nd], dp, prec, false)
+		},
+		_ => {
+			var a decimal
+			a.assign(mant)
+			a.shift(exp)
+			a.round(prec)
+			t.putG(mut b, ref a.d[:a.nd], a.dp, prec, false)
+		},
+	}
+
+	t.flush(mut b)
+}
+
+// significant writes the n significant digits of mant * 2^exp, not
+// zero, rounded to nearest, a tie to even, into buf by the fixed form,
+// n at most fixedMost, and returns how many it wrote without the zeros
+// that end them, and where the point goes among them.
+func significant(buf mut [mostDigits]byte, mant u64, exp int, n int) (int, int) {
+	shift := wordBits - bits.Len64(mant)
+	d, p := fixedWidth(mant<<u64(shift), exp-shift, n, 0, false)
+	return setDigits(mut buf, d, p)
+}
+
+// shortestText returns f written as appendFloat writes it, in a string
+// of its own.
+func shortestText(f f64, single bool) string {
+	b := make([]byte, 0, mostDigits)
+	appendFloat(mut b, f, single)
+	return string(take(mut b))
+}
+
+// formatFixed returns f written as appendFixed writes it, in a string
+// of its own.
+func formatFixed(f f64, prec int) string {
+	b := make([]byte, 0, mostDigits)
+	appendFixed(mut b, f, prec)
+	return string(take(mut b))
+}
+
+// appendSpecial writes f after the bytes of b when it has no digits, an
+// infinity or NaN, whose exponent's bits are all set, and reports
+// whether it did.
+func appendSpecial(b mut []byte, f f64) bool {
+	bits := math.Float64bits(f)
+	if (bits>>u64(f64MantBits))&f64ExpField != f64ExpField {
+		return false
+	}
+
+	match {
+		bits&(u64(1)<<u64(f64MantBits)-1) != 0 => b.Extend(notANumber.Bytes()),
+		bits>>signBit64 != 0 => b.Extend(negativeInf.Bytes()),
+		_ => b.Extend(positiveInf.Bytes()),
+	}
+
+	return true
+}
+
+// A text is a number's text as it is written: in a buffer on the stack,
+// copied after the bytes of b when it is full and when the number is
+// written, so that writing a byte is a store and a short text reaches
+// b in one copy, however long the text is. The writers keep the count
+// in a cursor of their own while they write, putAt's, so that it stays
+// in a register, and give it back to n when they are done.
+struct text {
+	buf [textRoom]byte
+	n   int
+}
+
+// put writes the byte c.
+func (t mut text) put(b mut []byte, c byte) {
+	t.n = t.putAt(mut b, t.n, c)
+}
+
+// putAt writes the byte c at the cursor at, the count of t the writer
+// keeps, after copying t out when it is full, and returns the cursor
+// past c.
+func (t mut text) putAt(b mut []byte, at int, c byte) int {
+	if at == textRoom {
+		t.n = at
+		t.flush(mut b)
+		at = 0
+	}
+
+	t.buf[at] = c
+	return at + 1
+}
+
+// zerosAt writes k zeros at the cursor at and returns the cursor past
+// them.
+func (t mut text) zerosAt(b mut []byte, at int, k int) int {
+	for i := 0; i < k; i++ {
+		at = t.putAt(mut b, at, zeroDigit)
+	}
+
+	return at
+}
+
+// runAt writes the bytes of part at the cursor at and returns the
+// cursor past them: a run of fixedMost or fewer, as the fixed and the
+// shortest forms make, a byte at a time, which costs less than a copy's
+// call, and a longer one by bulkAt, kept apart so that runAt is small
+// enough to be written into its callers.
+func (t mut text) runAt(b mut []byte, at int, part ref []byte) int {
+	if len(part) > fixedMost {
+		return t.bulkAt(mut b, at, part)
+	}
+
+	for i := 0; i < len(part); i++ {
+		at = t.putAt(mut b, at, part[i])
+	}
+
+	return at
+}
+
+// bulkAt writes the bytes of part, a run of every digit of a number, at
+// the cursor at in one copy, into t when it fits and otherwise after
+// what t holds, straight after the bytes of b, and returns the cursor
+// past them.
+func (t mut text) bulkAt(b mut []byte, at int, part ref []byte) int {
+	if at+len(part) > textRoom {
+		t.n = at
+		t.flush(mut b)
+		b.Extend(part)
+		return 0
+	}
+
+	room := mut t.buf[at : at+len(part)]
+	room.Copy(part)
+	return at + len(part)
+}
+
+// flush copies what t holds after the bytes of b and empties t.
+func (t mut text) flush(b mut []byte) {
+	b.Extend(ref t.buf[:t.n])
+	t.n = 0
+}
+
+// putG writes the digits, with the point at dp, as %g lays them out: an
+// exponent when the number's own is below tinyExponent or at least the
+// precision, which is shortExponent for the shortest form, so that a
+// million is 1e+06 and 123456 is 123456; prec is the significant digits
+// asked for, the digits made when fewest says so.
+func (t mut text) putG(b mut []byte, digits ref []byte, dp int, prec int, fewest bool) {
+	nd := len(digits)
+	most := prec
+	if most > nd && nd >= dp {
+		most = nd
+	}
+
+	if fewest {
+		most = shortExponent
+	}
+
+	exp := dp - 1
+	if exp < tinyExponent || exp >= most {
+		t.putE(mut b, digits, dp, min(prec, nd)-1)
+		return
+	}
+
+	shown := if prec > dp { nd } else { prec }
+	t.putF(mut b, digits, dp, max(shown-dp, 0))
+}
+
+// putE writes the digits, with the point at dp, as %e does, with prec
+// digits after the point and an exponent of two digits at least:
+// 1.234568e+03.
+func (t mut text) putE(b mut []byte, digits ref []byte, dp int, prec int) {
+	at := t.putAt(mut b, t.n, digits[0])
+	if prec > 0 {
+		at = t.putAt(mut b, at, decimalPoint)
+		shown := min(prec, len(digits)-1)
+		at = t.runAt(mut b, at, digits[1:1+shown])
+		at = t.zerosAt(mut b, at, prec-shown)
+	}
+
+	exp := dp - 1
+	at = t.putAt(mut b, at, decimalExponent)
+	at = t.putAt(mut b, at, if exp < 0 { minusSign } else { plusSign })
+	if exp < 0 {
+		exp = -exp
+	}
+
+	if exp >= int(twoDigits) { // two digits at least, and an f64's exponent has three at most
+		at = t.putAt(mut b, at, zeroDigit+byte(exp/int(twoDigits)))
+		exp %= int(twoDigits)
+	}
+
+	at = t.putAt(mut b, at, pairs[exp*2])
+	t.n = t.putAt(mut b, at, pairs[exp*2+1])
+}
+
+// putF writes the digits, with the point at dp, as %f does, with prec
+// digits after the point: the digits before the point and after it in
+// runs, and the zeros that stand for the places past the digits.
+func (t mut text) putF(b mut []byte, digits ref []byte, dp int, prec int) {
+	nd := len(digits)
+	at := t.n
+	match {
+		dp > 0 => {
+			whole := min(dp, nd)
+			at = t.runAt(mut b, at, digits[:whole])
+			at = t.zerosAt(mut b, at, dp-whole)
+		},
+		_ => {
+			at = t.putAt(mut b, at, zeroDigit)
+		},
+	}
+
+	if prec > 0 {
+		at = t.putAt(mut b, at, decimalPoint)
+		lead := min(max(-dp, 0), prec) // the places between the point and the first digit
+		at = t.zerosAt(mut b, at, lead)
+		from, to := max(dp, 0), min(dp+prec, nd)
+		shown := max(to-from, 0)
+		if shown > 0 {
+			at = t.runAt(mut b, at, digits[from:to])
+		}
+
+		at = t.zerosAt(mut b, at, prec-lead-shown)
+	}
+
+	t.n = at
+}
+
+// putShortFixed writes mant * 2^exp, not zero, with prec digits after
+// the point as %f does, by the fixed form of digits digits, the most the
+// binary exponent allows before the point and prec after it: none means
+// the number rounds to zero at the place asked for, and otherwise the
+// fixed form cuts them to prec after the point.
+func (t mut text) putShortFixed(b mut []byte, mant u64, exp int, digits int, prec int) {
+	var buf [mostDigits]byte
+	nd, dp := 0, 0
+	if digits > 0 {
+		shift := wordBits - bits.Len64(mant)
+		d, p := fixedWidth(mant<<u64(shift), exp-shift, digits, prec, true)
+		if d != 0 {
+			nd, dp = setDigits(mut buf, d, p)
+		}
+	}
+
+	t.putF(mut b, ref buf[:nd], dp, prec)
+}
+
+// putExactFixed writes mant * 2^exp, not zero, with prec digits after
+// the point from every digit of the number, rounded to the place asked
+// for: the text putShortFixed does not make.
+func (t mut text) putExactFixed(b mut []byte, mant u64, exp int, prec int) {
+	var a decimal
+	a.assign(mant)
+	a.shift(exp)
+	a.round(a.dp + prec)
+	t.putF(mut b, ref a.d[:a.nd], a.dp, prec)
+}
+
+// f64Parts is f's mantissa, its hidden bit set for a normal number, and
+// the exponent of its last bit, f being mant * 2^exp.
+func f64Parts(f f64) (u64, int) {
+	b := math.Float64bits(f)
+	width := u64(f64MantBits)
+	exp := int((b >> width) & f64ExpField)
+	mant := b & (u64(1)<<width - 1)
+	match {
+		exp == 0 => {
+			exp++
+		},
+		_ => {
+			mant |= u64(1) << width
+		},
+	}
+
+	return (mant, exp + f64Bias - f64MantBits)
+}
+
+// f32Parts is f64Parts for an f32.
+func f32Parts(f f32) (u64, int) {
+	b := math.Float32bits(f)
+	width := u32(f32MantBits)
+	exp := int((b >> width) & f32ExpField)
+	mant := u64(b & (u32(1)<<width - 1))
+	match {
+		exp == 0 => {
+			exp++
+		},
+		_ => {
+			mant |= u64(1) << u64(width)
+		},
+	}
+
+	return (mant, exp + f32Bias - f32MantBits)
 }

@@ -131,6 +131,11 @@ type Checker struct {
 	// refuses says a refuse was checked, which the walk of reach.go
 	// reports where it is reached.
 	refuses bool
+	// printsNumber says a call checked prints through one of strconv's
+	// text functions (PrintSite), which notePrint, made for a package
+	// that loads strconv on use, notes as each call is checked.
+	printsNumber bool
+	notePrint    func(name string)
 	// sawParts says the body being checked reaches a field with v.[f],
 	// which selectParts makes a selector once the body is checked.
 	sawParts bool
@@ -320,7 +325,17 @@ func (conf *Config) CheckFiles(path string, files []*token.File, fs []*ast.File,
 		info.Values = make(map[ast.Expr]Constant)
 	}
 
+	if conf.Importer != nil && !textBase[c.pkg.path] {
+		c.notePrint = func(name string) { c.printsNumber = c.printsNumber || TextPackage(name) == StrconvPath }
+	}
+
 	c.checkFiles(fs)
+	if c.notePrint != nil && len(c.errors) == 0 && (c.printsNumber || derivedPrintsNumbers(info, fs)) { // a number's text is strconv's, which a package that prints one has, as every program has fmt
+		if _, err := conf.Importer.Import(StrconvPath); err != nil && !errors.Is(err, ErrNoPackage) {
+			return nil, err
+		}
+	}
+
 	c.errors.Sort()
 	return c.pkg, c.errors.Err()
 }

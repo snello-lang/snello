@@ -270,19 +270,100 @@ func (e *Emitter) textAt(p string, t types.Type, pos token.Pos, quoted bool) tex
 	case isString(b):
 		return text{v, false}
 	case b.Kind() == types.Bool:
-		return text{e.rt("sn_bool_to_string", "%sn_string", v), false}
+		return text{e.op("select i1 "+v.s+", %sn_string "+e.constString("true").s+", %sn_string "+e.constString("false").s, "%sn_string"), false}
 	case b.Info()&types.IsFloat != 0 && ir == "float": // the fewest digits that read back as the same f32
-		return text{e.rt("sn_f32_to_string", "%sn_string", v), true}
+		return text{e.textCall(types.TextFloat, "%sn_string", pos, e.op("fpext float "+v.s+" to double", "double"), value{"i1", "true"}), true}
 	case b.Info()&types.IsFloat != 0:
-		return text{e.rt("sn_f64_to_string", "%sn_string", v), true}
+		return text{e.textCall(types.TextFloat, "%sn_string", pos, v, value{"i1", "false"}), true}
 	case b.Info()&types.IsUnsigned != 0:
-		return text{e.rt("sn_uint_to_string", "%sn_string", e.widen(v, false)), true}
+		return e.numberText(e.widen(v, false), false, pos)
 	case b.Info()&types.IsInteger != 0:
-		return text{e.rt("sn_int_to_string", "%sn_string", e.widen(v, true)), true}
+		return e.numberText(e.widen(v, true), true, pos)
 	}
 
 	e.unsupported(pos, "printing values of type "+t.String())
 	return e.lit("?")
+}
+
+// textCall writes the call of the text function name, strconv's or
+// fmt's, which printing calls (types.PrintSite), with the arguments args
+// and the IR type ret of its result; a program missing its package,
+// which the checker loads for any program that prints through it, is
+// reported.
+func (e *Emitter) textCall(name, ret string, pos token.Pos, args ...value) value {
+	fn := e.reach.Text(name)
+	switch {
+	case fn == nil:
+		e.unsupported(pos, "printing through "+types.TextPackage(name)+"'s "+name+" in a program without "+types.TextPackage(name))
+		return value{ret, zero(ret)}
+	case !e.reach.Func(fn): // the walk of what the program reaches and this printing disagree
+		e.bug(pos, "this printing calls "+types.TextPackage(name)+"'s "+name+", which the walk of what the program reaches did not reach")
+		return value{ret, zero(ret)}
+	}
+
+	symbol := lower.ObjName(fn)
+
+	typed := make([]string, len(args))
+	for i, a := range args {
+		typed[i] = a.typed()
+	}
+
+	return e.op("call "+ret+" @"+symbol+"("+strings.Join(typed, ", ")+")", ret)
+}
+
+// truncatedText cuts s to its first prec characters, as %.2s does: a
+// view of a lent string's bytes, and a copy of an owned one's, which is
+// then dropped; the count is fmt's runeOffset.
+func (e *Emitter) truncatedText(s text, prec value, pos token.Pos) text {
+	n := e.textCall(types.TextCut, "i64", pos, s.v, prec)
+	view := e.insert(e.insert(s.v, n, 1), value{"i64", "0"}, 2)
+	if !s.owned {
+		return text{view, false}
+	}
+
+	cut := e.rt("sn_string_clone", "%sn_string", view)
+	e.dropOf(e.spill(s.v), types.Typ[types.String], pos)
+	return text{cut, true}
+}
+
+// numberText writes the decimal text of v, an i64, signed or not: a
+// number from 0 to 99 a view of the module's table of them, which
+// nothing allocates, as most numbers a program prints are, and any
+// other strconv's intText or uintText, which the text owns.
+func (e *Emitter) numberText(v value, signed bool, pos token.Pos) text {
+	name := types.TextInt
+	if !signed {
+		name = types.TextUint
+	}
+
+	small, large, done := e.block("small"), e.block("large"), e.block("number.done")
+	e.branch(e.op("icmp ult i64 "+v.s+", "+strconv.Itoa(smallNumbers), "i1").s, small, large) // a negative number is past the table as an unsigned one
+	e.label(small)
+	view := e.load("%sn_string", e.elem("%sn_string", e.smallNumberTable(), v.s))
+	e.jump(done)
+	e.label(large)
+	built := e.textCall(name, "%sn_string", pos, v)
+	e.jump(done)
+	e.label(done)
+	return text{e.op("phi %sn_string ["+view.s+", %"+small+"], ["+built.s+", %"+large+"]", "%sn_string"), true} // a view's drop frees nothing
+}
+
+// smallNumberTable returns the module's table of the texts of 0 to
+// smallNumbers-1, each a view of a constant, written on first use.
+func (e *Emitter) smallNumberTable() string {
+	name := "@" + smallNumbersName
+	if e.state[smallNumbersName] {
+		return name
+	}
+
+	e.state[smallNumbersName] = true
+	entries := make([]string, smallNumbers)
+	for i := range entries {
+		entries[i] = "%sn_string " + e.constString(strconv.Itoa(i)).s
+	}
+
+	put(&e.consts, name, " = ", localLinkage, "constant [", strconv.Itoa(smallNumbers), " x %sn_string] [", strings.Join(entries, ", "), "]\n")
+	return name
 }
 
 // widen extends an integer value to a word, by its sign or with
@@ -301,25 +382,20 @@ func (e *Emitter) widen(v value, signed bool) value {
 
 // quotedString writes the call quoting the string v as %q writes a
 // string, and as a string inside a value printed as it would be
-// written is quoted, Some("x"): fmt's own quoteString, written in
-// Snello, which every program has since the checker loads fmt; the
-// string is given as its three words, as a ref string is. owned says v
-// is built here, so a helper drops it once quoted.
+// written is quoted, Some("x"): strconv's quoteString, written in
+// Snello, which the checker loads for a program that quotes; the string
+// is given as its three words, as a ref string is. owned says v is
+// built here, so a helper drops it once quoted.
 func (e *Emitter) quotedString(v value, owned bool, pos token.Pos) value {
-	if e.quoteString == "" {
-		e.unsupported(pos, lower.NoQuoteString)
-		return e.constString("?")
-	}
-
-	if !owned {
-		return e.op("call %sn_string @"+e.quoteString+"("+v.typed()+")", "%sn_string")
+	if !owned || e.reach.Text(types.TextQuote) == nil {
+		return e.textCall(types.TextQuote, "%sn_string", pos, v)
 	}
 
 	name := lower.QuotedOwned
 	if !e.state[name] {
 		e.state[name] = true
 		e.helper(name, "%sn_string", []string{"%sn_string %s"}, func() {
-			q := e.op("call %sn_string @"+e.quoteString+"(%sn_string %s)", "%sn_string")
+			q := e.textCall(types.TextQuote, "%sn_string", pos, value{"%sn_string", "%s"})
 			e.dropOf(e.spill(value{"%sn_string", "%s"}), types.Typ[types.String], pos)
 			e.ret(text{q, true})
 		})
@@ -329,15 +405,10 @@ func (e *Emitter) quotedString(v value, owned bool, pos token.Pos) value {
 }
 
 // quotedRune writes the call quoting the integer v, an i64, as %q
-// writes a rune: fmt's own quoteRune, which writes one that is no rune
+// writes a rune: strconv's quoteRune, which writes one that is no rune
 // as U+FFFD.
 func (e *Emitter) quotedRune(v value, pos token.Pos) value {
-	if e.quoteRune == "" {
-		e.unsupported(pos, lower.NoQuoteRune)
-		return e.constString("?")
-	}
-
-	return e.op("call %sn_string @"+e.quoteRune+"("+v.typed()+")", "%sn_string")
+	return e.textCall(types.TextQuoteR, "%sn_string", pos, v)
 }
 
 // formatter returns the name of the function printing a value of type

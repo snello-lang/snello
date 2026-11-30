@@ -526,6 +526,20 @@ func (n *Named) Method(name string) *Func {
 	return nil
 }
 
+// Impls returns the traits the type's declaration lists after impl, an
+// instance's being its declaration's; a trait that failed to resolve is
+// left out.
+func (n *Named) Impls() []*Trait {
+	var traits []*Trait
+	for _, t := range n.Origin().impls {
+		if t != nil {
+			traits = append(traits, t)
+		}
+	}
+
+	return traits
+}
+
 // ImplementsDecl reports whether the declaration listed after impl the
 // trait decl, an instance of it, or a trait refining one: whether a
 // method decl declares is one the type answers, whatever the arguments.

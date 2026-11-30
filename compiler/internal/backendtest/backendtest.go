@@ -2970,7 +2970,114 @@ func main() {
 			Out: "\"\" 0  \"\" \"\" \"\"\n\"   \" 0  \"\" \"   \" \"   \"\n\"a\" 1 [a] \"a\" \"A\" \"a\"\n\" a b  c \" 3 [a][b][c] \"a b  c\" \" A B  C \" \" a b  c \"\n\"\\ta\\nb\\vc\\fd\\re \" 5 [a][b][c][d][e] \"a\\nb\\vc\\fd\\re\" \"\\tA\\nB\\vC\\fD\\rE \" \"\\ta\\nb\\vc\\fd\\re \"\n\"x\\u0085y\\u00a0z\\u3000w\" 4 [x][y][z][w] \"x\\u0085y\\u00a0z\\u3000w\" \"X\\u0085Y\\u00a0Z\\u3000W\" \"x\\u0085y\\u00a0z\\u3000w\"\n\"\\xff a \\xfe\" 3 [\xff][a][\xfe] \"\\xff a \\xfe\" \"\xef\xbf\xbd A \xef\xbf\xbd\" \"\xef\xbf\xbd a \xef\xbf\xbd\"\n\"Hello, World! 123\" 3 [Hello,][World!][123] \"Hello, World! 123\" \"HELLO, WORLD! 123\" \"hello, world! 123\"\n\"\xc3\x80\xc3\xa9\xc3\x8e\xc3\xb5\xc3\x9c stra\xc3\x9fe \xc7\x85\" 3 [\xc3\x80\xc3\xa9\xc3\x8e\xc3\xb5\xc3\x9c][stra\xc3\x9fe][\xc7\x85] \"\xc3\x80\xc3\xa9\xc3\x8e\xc3\xb5\xc3\x9c stra\xc3\x9fe \xc7\x85\" \"\xc3\x80\xc3\x89\xc3\x8e\xc3\x95\xc3\x9c STRASSE \xc7\x84\" \"\xc3\xa0\xc3\xa9\xc3\xae\xc3\xb5\xc3\xbc stra\xc3\x9fe \xc7\x86\"\n\"  lead\" 1 [lead] \"lead\" \"  LEAD\" \"  lead\"\n\"trail\\t\\n\" 1 [trail] \"trail\" \"TRAIL\\t\\n\" \"trail\\t\\n\"\n\"a\\x80b c\" 2 [a\x80b][c] \"a\\x80b c\" \"A\xef\xbf\xbdB C\" \"a\xef\xbf\xbdb c\"\n",
 		},
 		{
-			Name: "fixed-floats", // %f with a precision and %v with one through Ryū's fixed digits, rounded half to even on the exact value: the ties 0.125, 2.5 and 0.375, 1.005 and 9.995 just off them, their neighbours, and doubles of every magnitude, with the C library past seventeen digits; the expected output is Go's
+			Name:   "tuple-var", // var a, b = pair() at the top level: one call, its results each name's value
+			Src:    "package main\nfunc pair() (int, int) {\n\tprint(\"pair\\n\")\n\treturn (1, 2)\n}\nvar a, b = pair()\nfunc main() {\n\tprint(a, \" \", b, \"\\n\")\n\tprint(b, \" \", a, \"\\n\")\n}\n",
+			Stderr: "pair\n1 2\n2 1\n",
+		},
+		{
+			Name:   "tuple-var-second", // only the second name used, which still makes the call and reads its own result
+			Src:    "package main\nfunc pair() (int, int) {\n\treturn (1, 2)\n}\nvar a, b = pair()\nfunc main() {\n\tprint(b, \"\\n\")\n}\n",
+			Stderr: "2\n",
+		},
+		{
+			Name:   "tuple-var-owned", // owned strings among the names, one of them unused yet made by the call, each dropped when main returns
+			Src:    "package main\nfunc named() (string, int, string) {\n\treturn (\"xxx\".Clone(), 4, \"yy\".Clone())\n}\nvar label, n, s = named()\nfunc main() {\n\tprint(s, \" \", n, \"\\n\")\n}\n",
+			Stderr: "yy 4\n",
+		},
+		// Each way a program prints a number or quotes a string, as the
+		// only printing in it: the checker loads strconv for it and the
+		// walk of what the program reaches writes the text functions it
+		// calls, or the build fails at the backend or at the link.
+		{
+			Name:   "prints-print", // a number written by the predeclared print
+			Src:    "package main\nfunc main() {\n\tn := 40 + 2\n\tprint(n)\n}\n",
+			Stderr: "42",
+		},
+		{
+			Name: "prints-println", // fmt.Println's %v
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(40 + 2)\n}\n",
+			Out:  "42\n",
+		},
+		{
+			Name: "prints-sprint", // fmt.Sprint's %v of a float
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\ts := fmt.Sprint(2.5)\n\tfmt.Println(s)\n}\n",
+			Out:  "2.5\n",
+		},
+		{
+			Name: "prints-sprintf", // fmt.Sprintf's verbs with a width, a base and a character
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\tn := 40 + 2\n\ts := fmt.Sprintf(\"%05d|%x|%c\", n, n, n)\n\tfmt.Println(s)\n}\n",
+			Out:  "00042|2a|*\n",
+		},
+		{
+			Name: "prints-printf", // fmt.Printf's float verbs
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Printf(\"%.2f %e %.3g\\n\", 1.5, 1.5, 1.5)\n}\n",
+			Out:  "1.50 1.500000e+00 1.5\n",
+		},
+		{
+			Name: "prints-fprint", // fmt.Fprint to a writer
+			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprint(mut os.Stdout(), 42, \"\\n\")\n}\n",
+			Out:  "42\n",
+		},
+		{
+			Name: "prints-fprintln", // fmt.Fprintln of an unsigned number
+			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprintln(mut os.Stdout(), u8(7))\n}\n",
+			Out:  "7\n",
+		},
+		{
+			Name: "prints-fprintf", // fmt.Fprintf of a zero-padded float and a quoted rune
+			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprintf(mut os.Stdout(), \"%08.3f|%q\\n\", 2.5, 65)\n}\n",
+			Out:  "0002.500|'A'\n",
+		},
+		{
+			Name: "prints-quoted", // a string inside an option, quoted
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(Some(\"x\"))\n}\n",
+			Out:  "Some(\"x\")\n",
+		},
+		{
+			Name: "prints-quoted-verb", // %q of a string
+			Src:  "package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Printf(\"%q\\n\", \"a\\tb\")\n}\n",
+			Out:  "\"a\\tb\"\n",
+		},
+		{
+			Name: "prints-derived", // a derived Error called by its name
+			Src:  "package main\nimport \"fmt\"\nstruct Code impl Error { n int }\nfunc main() {\n\tc := Code{n: 3}\n\ts := c.Error()\n\tfmt.Println(s)\n}\n",
+			Out:  "{3}\n",
+		},
+		{
+			Name:   "prints-derived-trait", // a derived Error called through a trait value
+			Src:    "package main\nstruct Code impl Error { n int }\nfunc main() {\n\tvar e Error = Code{n: 3}\n\tprint(e.Error())\n}\n",
+			Stderr: "{3}",
+		},
+		{
+			Name: "prints-derived-print", // a derived Error printed by fmt
+			Src:  "package main\nimport \"fmt\"\nstruct Code impl Error { n int }\nfunc main() {\n\tfmt.Println(Code{n: 4})\n}\n",
+			Out:  "{4}\n",
+		},
+		{
+			Name:   "prints-derived-basic", // a derived Error over a basic type
+			Src:    "package main\ntype Code int impl Error\nfunc main() {\n\tc := Code(5)\n\tprint(c.Error())\n}\n",
+			Stderr: "5",
+		},
+		{
+			Name:   "prints-unwrap", // a Result's Unwrap, whose panic prints its error
+			Src:    "package main\nfunc get(ok bool) Result<string, int> {\n\tif ok {\n\t\treturn Ok(\"fine\")\n\t}\n\n\treturn Err(7)\n}\nfunc main() {\n\tprint(get(true).Unwrap(), \"\\n\")\n\tprint(get(false).Unwrap())\n}\n",
+			Stderr: "fine\npanic: Unwrap on Err: 7",
+			Code:   2,
+		},
+		{
+			Name:   "prints-unwrap-derived", // Unwrap of an error with a derived Error
+			Src:    "package main\nstruct Code impl Error { n int }\nfunc get() Result<string, Code> {\n\treturn Err(Code{n: 6})\n}\nfunc main() {\n\tprint(get().Unwrap())\n}\n",
+			Stderr: "panic: Unwrap on Err: {6}",
+			Code:   2,
+		},
+		{
+			Name:   "prints-expect", // a Result's Expect, whose panic quotes the string its error holds
+			Src:    "package main\nfunc get(ok bool) Result<string, string?> {\n\tif ok {\n\t\treturn Ok(\"fine\")\n\t}\n\n\treturn Err(Some(\"bad\"))\n}\nfunc main() {\n\tprint(get(false).Expect(\"get\"))\n}\n",
+			Stderr: "panic: get: Some(\"bad\")",
+			Code:   2,
+		},
+		{
+			Name: "fixed-floats", // %f with a precision and %v with one through the fixed form of unrounded scaling, rounded half to even on the exact value: the ties 0.125, 2.5 and 0.375, 1.005 and 9.995 just off them, their neighbours, and doubles of every magnitude, with every digit worked out past eighteen; the expected output is Go's
 			Src: `package main
 import ("fmt"; "strconv")
 func main() {
