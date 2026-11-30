@@ -1,6 +1,6 @@
 # Fast builds: whole-program optimization at the speed of a cached build
 
-Status: steps 1 and 2 built; step 3 proposed. This note is the design the work is done from.
+Status: steps 1, 2 and 3 built; step 4 proposed. This note is the design the work is done from.
 
 ## Why
 
@@ -68,7 +68,17 @@ As built, the library's objects are kept in `library/` in Snello's cache. A cons
 
 ### 3. What every build still does twice
 
-The query of clang's version on every build, 12 ms, is answered from the cache while the compiler's path, size and time are unchanged, as the runtime's key already knows them. The final link, 38 ms, exists to add the trace's table; a table written into space the first link reserves, as its anchors are patched into the binary already, saves it. Each is measured before it is decided.
+The query of clang's version on every build, 12 ms, is answered from the cache while the compiler's path, size and time are unchanged, as the runtime's key already knows them: the version is kept in `compiler/` under a hash of them, and an Apple launcher in `/usr/bin`, whose own file never changes when Xcode does, is identified by the compilers it may start as well, those under the developer directory `DEVELOPER_DIR` or `xcode-select` chose, or under each of Xcode's and the Command Line Tools' when none is chosen, with the `TOOLCHAINS` and `SDKROOT` that choose among them; a launcher whose compilers are not found is asked every time, as before (`TestCompilerIDKept`). The final link, 40 ms, existed to add the trace's table, which is known only once the link-time optimizer wrote its objects: the first link of a release build on macOS and Linux now reserves room for it, as much as the program's table took the build before, kept in `table/` under the program's name and target, and an eighth more, with the final link's flags, and the table is written into that binary and its anchors patched as they were, `trace.Reserve` and `trace.Fill`. A first build, or a table grown past its room, is linked again with its table, so the reservation decides only the build's time (`TestTableReserved`). Windows reads its table from a first image's DWARF, which its binary does not keep, and links again. On the machine above, median of twelve, a build after an edit: hello world 128 ms where it was 181, a program printing a number 141 where it was 183, one calling `strconv`'s floats 149 where it was 193; Go's build after an edit, 150 ms.
+
+### 4. The standard library, checked once
+
+Every build parses and checks the standard packages it loads, from the sources the compiler embeds, though those sources change only with the compiler. As library code moves from the runtime's C into Snello, the check grows with it: a program that prints a number loads `strconv` and `math`, about 5,000 lines, and its load and check took 10.1 ms where `main`'s took 3.8, most of it the passes over function bodies, the borrows' and the moves' among them. Loading a package only when a program needs it, as `strconv` is loaded only for a program that prints a number, keeps that cost off a program that does not; it does not take it off one that does, and every row moved from C adds to it.
+
+- **What must be kept.** The emitter writes a standard package's functions from its syntax and from what the checker recorded against it: each expression's type, each name's object, the places a move empties, each closure's captures, the instances of the generic functions, the constants' values and the rest of `types.Info`, all keyed by the syntax's own nodes. A package checked once is therefore its syntax, its type graph and those records, together, not only its declarations.
+- **Precedents.** Go writes each package's export data, its declarations and, since its unified IR, the bodies of the functions another package may inline or instantiate, and reads it instead of the package's source; Rust's `rmeta` carries the MIR of a crate's generic and inline functions; Swift's `.swiftmodule` the SIL of its inlinable ones. Each is a serialization of the checker's output that the next compile reads in place of checking.
+- **The design proposed.** Each standard package is checked once per compiler, the first time a build loads it, and kept in Snello's cache under the compiler's own build, since the embedded sources are part of it: its syntax, its types and its records in one file, which a build reads into the same structures the checker makes, with the nodes and objects shared as the checker shares them. A build checks only the program's own packages and those of its modules; a standard package read from a directory, `StdDir`, is checked as now.
+- **What it costs to build.** A reader and a writer for the syntax tree, the type graph and the records, a format with a version, and a test that a package read back gives the emitter the same module as the package checked, byte for byte, for every standard package. It is a project of its own, with no change to what a program means or to how it is checked.
+- **The bar.** Reading a package must cost a small part of checking it, measured on `strconv`, `math` and `fmt`, and a program that prints a number must load and check in no more time than `main`'s 3.8 ms.
 
 ## What a developer sees
 

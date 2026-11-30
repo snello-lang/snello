@@ -873,16 +873,71 @@ func Patch(path string, layout *Layout) ([]byte, error) {
 		return nil, err
 	}
 
+	return data, patchAnchors(path, data, addresses, place, layout)
+}
+
+// Reserve returns a table of zeros with room for parts bytes after its
+// header, for a link to lay out where the program's table is written
+// once it is known (Fill): the same two symbols, the header and the
+// parts, as the program's own.
+func Reserve(parts int) []byte {
+	return make([]byte, int(headerBytes)+parts)
+}
+
+// Parts is how many bytes of table, a table Table or Reserve made, are
+// its parts and not its header: the room Reserve takes for a table as
+// large.
+func Parts(table []byte) int {
+	return max(len(table)-int(headerBytes), 0)
+}
+
+// Fill writes table, the program's, into the table the binary at path
+// was linked with from Reserve, reserved bytes long, and then patches
+// its anchors as Patch does; it returns the binary's bytes so written,
+// for the caller to write, and false, writing nothing, when the table
+// is larger than the room reserved, which a link with the table itself
+// then makes.
+func Fill(path string, table []byte, layout *Layout, reserved int) ([]byte, bool, error) {
+	if len(table) > reserved {
+		return nil, false, nil
+	}
+
+	addresses, place, err := symbols(path)
+	if err != nil {
+		return nil, false, err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+
+	at, ok := place(tableSymbol)
+	if !ok || at+uint64(reserved) > uint64(len(data)) {
+		return nil, false, fmt.Errorf("%s: the table reserved for the panic's trace is not in the binary", path)
+	}
+
+	copy(data[at:], table)
+	if layout == nil || len(layout.Anchors) == 0 {
+		return data, true, nil
+	}
+
+	return data, true, patchAnchors(path, data, addresses, place, layout)
+}
+
+// patchAnchors is Patch on the bytes data of the binary at path, whose
+// symbols are addresses, at the file offsets place gives.
+func patchAnchors(path string, data []byte, addresses map[string]uint64, place func(string) (uint64, bool), layout *Layout) error {
 	table, ok := place(tableSymbol)
 	addr, found := addresses[tableSymbol]
 	if !ok || !found || table+headerBytes > uint64(len(data)) {
-		return nil, fmt.Errorf("%s: the table of the panic's trace is not in the binary", path)
+		return fmt.Errorf("%s: the table of the panic's trace is not in the binary", path)
 	}
 
 	parts, ok := place(partsSymbol)
 	at := parts + binary.LittleEndian.Uint64(data[table+anchorsField:])
 	if !ok || at+uint64(len(layout.Anchors))*anchorBytes > uint64(len(data)) {
-		return nil, fmt.Errorf("%s: the anchors of the panic's trace are not in the binary", path)
+		return fmt.Errorf("%s: the anchors of the panic's trace are not in the binary", path)
 	}
 
 	records := make([][]byte, len(layout.Anchors))
@@ -903,7 +958,7 @@ func Patch(path string, layout *Layout) ([]byte, error) {
 
 	copy(data[at:], sorted)
 	binary.LittleEndian.PutUint64(data[table:], addr)
-	return data, nil
+	return nil
 }
 
 // symbols reads the binary's function and data symbols by name, those

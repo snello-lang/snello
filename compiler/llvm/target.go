@@ -148,14 +148,7 @@ func target(triple string) (string, error) {
 
 	targets.Store(key, attrs)
 	if kept != "" { // written beside and renamed, so that a build reads the answer whole or not at all
-		if os.MkdirAll(filepath.Dir(kept), 0o755) == nil {
-			if f, err := os.CreateTemp(filepath.Dir(kept), "new-*"); err == nil {
-				_, werr := f.WriteString(attrs)
-				if cerr := f.Close(); werr != nil || cerr != nil || os.Rename(f.Name(), kept) != nil {
-					os.Remove(f.Name())
-				}
-			}
-		}
+		native.KeepFile(kept, []byte(attrs))
 	}
 
 	return attrs, nil

@@ -70,6 +70,66 @@ func TestRuntimeCache(t *testing.T) {
 	}
 }
 
+// TestTableReserved builds a program that panics three times in a cache
+// of its own and reads its trace each time: the first build, with no
+// table's size kept, links twice, the second with its table; the second
+// build reserves room for the table in its first link and writes the
+// table into that binary, with no second link; with a size kept too
+// small for the table, a build links again with it; and so does one with
+// a size kept far too large, a larger program's of the same name, which
+// would leave the binary that much room in zeros, after which the size
+// is the program's own again. Every trace names the frames' lines.
+func TestTableReserved(t *testing.T) {
+	if platform.Host().OS == platform.Windows {
+		t.Skip("a Windows build reads its table from a first image and always links again")
+	}
+
+	clang, log := backendtest.CountingCompiler(t, "clang")
+	t.Setenv("CLANG", clang)
+	cache := t.TempDir()
+	t.Setenv("SNELLO_CACHE", cache)
+	const src = "package main\nfunc inner(xs []int) int { return xs[len(xs)] }\nfunc main() {\n\tprint(inner([]int{1, 2}))\n}\n"
+	tableLinks := func() int {
+		data, _ := os.ReadFile(log)
+		if strings.Contains(string(data), "thinlto-index-only") {
+			t.Skip("the build runs ThinLTO's compiles itself, and links once whatever it reserves")
+		}
+
+		return strings.Count(string(data), "trace.table.o")
+	}
+
+	build := func(want int) {
+		t.Helper()
+		_, stderr, code := run(t, "reserved", src, false)
+		if code != 2 || !strings.Contains(stderr, "inner at reserved.snello:2") || !strings.Contains(stderr, "main at reserved.snello:4") {
+			t.Fatalf("exit %d, stderr %q, want a panic whose trace names both frames", code, stderr)
+		}
+
+		if got := tableLinks(); got != want {
+			t.Fatalf("%d links with the table so far, want %d", got, want)
+		}
+	}
+
+	build(1)
+	build(1)
+	kept, err := filepath.Glob(filepath.Join(cache, "table", "*"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the cache keeps %v for the table, want one size: %v", kept, err)
+	}
+
+	if err := os.WriteFile(kept[0], []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build(2)
+	if err := os.WriteFile(kept[0], []byte("1000000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build(3)
+	build(3)
+}
+
 // TestModuleTriple reads the triple a module names, and nothing from a
 // module that names none or whose line is cut before its closing quote.
 func TestModuleTriple(t *testing.T) {

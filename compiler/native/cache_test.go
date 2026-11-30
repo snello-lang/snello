@@ -137,6 +137,110 @@ func TestCompilerID(t *testing.T) {
 	}
 }
 
+// TestCompilerIDKept keeps the version of a compiler whose -### names
+// itself in the cache and reads it from there in a later build, here the
+// same process with its own answers forgotten: the version in the cache,
+// changed to a marker, is the one given back, so no compiler ran; a
+// compiler rewritten in place is asked again, its stamp no longer the
+// kept one's. A launcher, whose -### names another compiler, has its
+// version asked each build, which a launcher that picks its compiler by
+// an environment variable needs, every file staying the same.
+func TestCompilerIDKept(t *testing.T) {
+	if goruntime.GOOS == platform.Windows {
+		t.Skip("the fake compilers are shell scripts, which Windows does not run")
+	}
+
+	root := t.TempDir()
+	t.Setenv(CacheEnv, root)
+	dir := t.TempDir()
+	driver := func(runs, version string) []byte { // a driver whose -### names runs as the compiler it starts
+		return []byte("#!/bin/sh\nif [ \"$1\" = '-###' ]; then echo ' \"" + runs + "\" \"-cc1\" \"-triple\"' >&2; exit 0; fi\necho \"" + version + "\"\n")
+	}
+
+	forget := func() {
+		compilerIDs.Range(func(k, _ any) bool {
+			compilerIDs.Delete(k)
+			return true
+		})
+	}
+
+	cc := filepath.Join(dir, "cc")
+	if err := os.WriteFile(cc, driver(cc, "fake 2.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := CompilerID(cc); err != nil {
+		t.Fatal(err)
+	}
+
+	kept, err := filepath.Glob(filepath.Join(root, compilerDir, "*"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the cache keeps %v for the compiler, want one file: %v", kept, err)
+	}
+
+	if err := os.WriteFile(kept[0], []byte("marker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	forget()
+	if id, err := CompilerID(cc); err != nil || !strings.HasSuffix(id, "\nmarker") {
+		t.Errorf("a later build's identity is %q, %v, want the kept version", id, err)
+	}
+
+	if err := os.WriteFile(cc, driver(cc, "fake 2.1, rebuilt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	forget()
+	if id, err := CompilerID(cc); err != nil || !strings.Contains(id, "fake 2.1, rebuilt") {
+		t.Errorf("a compiler rewritten in place has the identity %q, %v, want its new version", id, err)
+	}
+
+	launcher := filepath.Join(dir, "launcher")
+	if err := os.WriteFile(launcher, driver(filepath.Join(dir, "clang-real"), "fake $FAKE_CLANG"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, version := range []string{"18", "19"} { // the launcher picks another compiler, no file changing
+		t.Setenv("FAKE_CLANG", version)
+		forget()
+		if id, err := CompilerID(launcher); err != nil || !strings.Contains(id, "fake "+version) {
+			t.Errorf("a launcher picking clang %s has the identity %q, %v, want its version asked", version, id, err)
+		}
+	}
+
+	records, _ := filepath.Glob(filepath.Join(root, compilerDir, "*"))
+	launchers := 0
+	for _, record := range records {
+		if data, _ := os.ReadFile(record); string(data) == launcherRecord {
+			launchers++
+		}
+	}
+
+	if launchers != 1 {
+		t.Errorf("the cache keeps %d launcher records, want one, which says to ask the version each build", launchers)
+	}
+}
+
+// TestParseDriven reads the compiler from the -### lines of clang, of
+// gcc and of clang on Windows, whose program is quoted with its
+// backslashes escaped, and finds none where no line names one.
+func TestParseDriven(t *testing.T) {
+	for _, c := range []struct {
+		out, want string
+		ok        bool
+	}{
+		{"clang version 21\n \"/usr/bin/clang\" \"-cc1\" \"-triple\" \"arm64-apple-macosx\"\n", "/usr/bin/clang", true},
+		{"Using built-in specs.\n /usr/libexec/gcc/aarch64-linux-gnu/14/cc1 -quiet -imultiarch aarch64-linux-gnu /dev/null\n", "/usr/libexec/gcc/aarch64-linux-gnu/14/cc1", true},
+		{` "C:\\Program Files\\LLVM\\bin\\clang.exe" "-cc1" "-triple" "x86_64-pc-windows-msvc"` + "\n", `C:\Program Files\LLVM\bin\clang.exe`, true},
+		{"fake 2.0\n", "", false},
+	} {
+		if got, ok := parseDriven(c.out); got != c.want || ok != c.ok {
+			t.Errorf("parseDriven(%q) = %q, %v, want %q, %v", c.out, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 // TestHeadersUnchanged checks that an entry is used only while every
 // system header it lists has the size and time it had when made.
 func TestHeadersUnchanged(t *testing.T) {

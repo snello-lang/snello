@@ -274,3 +274,33 @@ func compileC(t *testing.T, cc, dir, name, src string, flags ...string) string {
 
 	return obj
 }
+
+// TestReserveAndFill reserves a table of zeros whose parts are the room
+// asked for, reads that room back from it, and fills a binary's reserved
+// table only when the table fits: one larger than the room is refused
+// with nothing read, and a file that is no binary is an error.
+func TestReserveAndFill(t *testing.T) {
+	for _, parts := range []int{0, 1, 4096} {
+		room := Reserve(parts)
+		if got := Parts(room); got != parts || len(room) != int(headerBytes)+parts || slices.ContainsFunc(room, func(b byte) bool { return b != 0 }) {
+			t.Errorf("Reserve(%d) is %d bytes with %d of parts, want zeros with %d of parts", parts, len(room), got, parts)
+		}
+	}
+
+	if got := Parts(nil); got != 0 {
+		t.Errorf("Parts of no table is %d, want 0", got)
+	}
+
+	notBinary := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(notBinary, []byte("no binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, fits, err := Fill(notBinary, Reserve(8), nil, len(Reserve(4))); data != nil || fits || err != nil {
+		t.Errorf("a table past its room fills %d bytes, %v, %v; want nothing, not fitting, no error", len(data), fits, err)
+	}
+
+	if _, fits, err := Fill(notBinary, Reserve(4), nil, len(Reserve(4))); fits || err == nil {
+		t.Errorf("filling a file that is no binary fits: %v, %v; want an error", fits, err)
+	}
+}

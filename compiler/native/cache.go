@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/runtime"
 )
@@ -49,12 +50,45 @@ const (
 	CacheOff = "off"
 )
 
+// A compiler's version is kept in compilerDir in the cache under a hash
+// of what identifies the compiler, so that a build asks a compiler for
+// it once and not every time: 12 ms of each build. The version is kept
+// only for a driver that is itself the compiler it runs, as its -###
+// says, clang's, or one of Apple's launchers below; any other, ccache's
+// or a script that picks a compiler by an environment variable, may run
+// another compiler with its own file and that compiler's unchanged, so
+// its record is launcherRecord and each build asks the version, without
+// asking -### again. gcc's driver runs gccCompiler, a file of its own,
+// and is asked each build, as a launcher in front of gcc is. Apple's compilers in
+// /usr/bin, appleShims, are launchers of the clang of the developer
+// directory chosen by developerDirEnv or by xcodeSelectLink, whichever
+// toolchain toolchainsEnv names, with the SDK sdkRootEnv names, so the
+// launcher's own file never changes when Xcode does: a launcher is
+// identified by the compilers it may start, those of appleCompilers
+// under the developer directory, or under each of appleDeveloperDirs
+// when none is chosen.
+const (
+	compilerDir     = "compiler"
+	appleShims      = "/usr/bin/"
+	developerDirEnv = "DEVELOPER_DIR"
+	xcodeSelectLink = "/var/db/xcode_select_link"
+	toolchainsEnv   = "TOOLCHAINS"
+	sdkRootEnv      = "SDKROOT"
+	gccCompiler     = "cc1"
+	launcherRecord  = "a launcher: the version is asked each build\n"
+)
+
 const (
 	cacheVersion = "snello runtime cache 1" // a change to what an entry holds or how its key is made
 	trimAfter    = 5 * 24 * time.Hour       // an entry unused this long is removed
 	renewAfter   = time.Hour                // how stale an entry's time may be before a use renews it
 	leftoverAge  = time.Hour                // a directory being made, or set aside as stale, this old was left by a build that stopped
 	manifestName = "manifest"
+)
+
+var (
+	appleCompilers     = []string{"Toolchains/XcodeDefault.xctoolchain/usr/bin/clang", "usr/bin/clang"}
+	appleDeveloperDirs = []string{"/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"}
 )
 
 // CacheDir returns the directory Snello keeps what it need not make
@@ -296,10 +330,11 @@ func IsGCC(cc string) bool {
 }
 
 // CompilerID identifies the compiler cc: the path it resolves to, the
-// file's size and time, which a compiler rebuilt in place changes, and
-// what it says its version is, asked once per binary. A compiler that
-// cannot be found or does not run is a *toolchain.MissingError, which
-// says why and how to install one.
+// file's size and time, which a compiler rebuilt in place changes, those
+// of the compilers an Apple launcher may start, and what it says its
+// version is, asked once per compiler and kept in the cache. A compiler
+// that cannot be found or does not run is a *toolchain.MissingError,
+// which says why and how to install one.
 func CompilerID(cc string) (string, error) {
 	path, err := exec.LookPath(cc)
 	if err != nil {
@@ -310,14 +345,26 @@ func CompilerID(cc string) (string, error) {
 		path = abs
 	}
 
-	fi, err := os.Stat(path)
+	stamp, known, err := compilerStamp(path)
 	if err != nil {
 		return "", err
 	}
 
-	stamp := fmt.Sprintf("%s %d %d", path, fi.Size(), fi.ModTime().UnixNano())
 	if v, ok := compilerIDs.Load(stamp); ok {
 		return v.(string), nil
+	}
+
+	kept, launcher := "", false
+	if record, ok := cacheRecord(compilerDir, stamp); ok && known {
+		kept = record
+		if data, err := os.ReadFile(kept); err == nil {
+			used(kept)
+			if launcher = string(data) == launcherRecord; !launcher {
+				id := stamp + "\n" + string(data)
+				compilerIDs.Store(stamp, id)
+				return id, nil
+			}
+		}
 	}
 
 	version, err := exec.Command(path, "--version").Output()
@@ -330,9 +377,191 @@ func CompilerID(cc string) (string, error) {
 		return "", toolchain.Unusable(cc, toolchain.EnvOf(cc), stderr, err) // a compiler that is there and does not run, as the launcher of one not installed
 	}
 
+	if kept != "" && !launcher {
+		record := []byte(launcherRecord)
+		if isAppleShim(path) || runsItself(path) {
+			record = version
+		}
+
+		KeepFile(kept, record)
+		trim(filepath.Dir(kept))
+	}
+
 	id := stamp + "\n" + string(version)
 	compilerIDs.Store(stamp, id)
 	return id, nil
+}
+
+// KeepFile writes data to path whole, through a file of its own renamed
+// into place, so that a reader sees all of it or none; a cache that
+// cannot be written is passed over, what it would keep made again by
+// the next build.
+func KeepFile(path string, data []byte) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*")
+	if err != nil {
+		return
+	}
+
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil || cerr != nil || os.Rename(f.Name(), path) != nil {
+		os.Remove(f.Name())
+	}
+}
+
+// compilerStamp is what identifies the compiler at path, without asking
+// it: its size and time, and for an Apple launcher those of every
+// compiler it may start and what chooses among them; known says whether
+// the stamp changes whenever the compiler does, so that the version
+// kept for it can be trusted, which an Apple launcher whose compilers
+// are not found leaves unsaid.
+func compilerStamp(path string) (string, bool, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", false, err
+	}
+
+	stamp := path + " " + stampOf(fi)
+	if !isAppleShim(path) {
+		return stamp, true, nil
+	}
+
+	dirs := appleDeveloperDirs
+	if dir := os.Getenv(developerDirEnv); dir != "" {
+		dirs = []string{dir}
+	} else if dir, err := os.Readlink(xcodeSelectLink); err == nil {
+		dirs = []string{dir}
+	}
+
+	var b strings.Builder
+	b.WriteString(stamp)
+	for _, env := range []string{toolchainsEnv, sdkRootEnv} { // what chooses among the compilers, each as name="value"
+		b.WriteByte(' ')
+		b.WriteString(env)
+		b.WriteByte('=')
+		b.WriteString(strconv.Quote(os.Getenv(env)))
+	}
+	found := false
+	for _, dir := range dirs {
+		for _, rel := range appleCompilers {
+			compiler := filepath.Join(dir, rel)
+			if st, err := fileStamp(compiler); err == nil {
+				b.WriteByte(' ')
+				b.WriteString(compiler)
+				b.WriteByte(' ')
+				b.WriteString(st)
+				found = true
+			}
+		}
+	}
+
+	return b.String(), found, nil
+}
+
+// runsItself reports whether the driver at path is the compiler it runs
+// for C, the same file after its links, as its -### says without
+// running it, and so whether its own stamp changes whenever that
+// compiler does; a launcher, ccache's or a script that picks a compiler
+// by an environment variable, is not, nor a driver whose -### says no
+// compiler.
+func runsItself(path string) bool {
+	driven, ok := drivenCompiler(path)
+	if !ok {
+		return false
+	}
+
+	a, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+
+	b, err := os.Stat(driven)
+	return err == nil && os.SameFile(a, b)
+}
+
+// isAppleShim reports whether path is one of Apple's launchers in
+// /usr/bin, whose stamp names the compilers it may start and what
+// chooses among them (compilerStamp).
+func isAppleShim(path string) bool {
+	return strings.HasPrefix(path, appleShims) && platform.Host().OS == platform.Darwin
+}
+
+// drivenCompiler is the compiler the driver at path runs for C, as its
+// -### says without running it: the line of clang's that gives the
+// compiler -cc1 after it, or gcc's whose program is cc1. ok is false
+// for a driver that says neither, whose version is then not kept.
+func drivenCompiler(path string) (string, bool) {
+	out, err := exec.Command(path, "-###", "-x", "c", "-c", "-o", os.DevNull, os.DevNull).CombinedOutput()
+	if err != nil {
+		return "", false
+	}
+
+	return parseDriven(string(out))
+}
+
+// parseDriven reads the compiler a driver's -### lines name: each line's
+// program, quoted, its escapes read, or up to the first space, is the
+// compiler when -cc1 follows it or its name is cc1.
+func parseDriven(out string) (string, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		program, rest := line, ""
+		if strings.HasPrefix(line, `"`) {
+			end := strings.Index(line[1:], `" `)
+			if end < 0 {
+				continue
+			}
+
+			unquoted, err := strconv.Unquote(line[:end+2])
+			if err != nil {
+				continue
+			}
+
+			program, rest = unquoted, line[end+3:]
+		} else {
+			program, rest, _ = strings.Cut(line, " ")
+		}
+
+		name := strings.TrimSuffix(filepath.Base(program), ".exe")
+		if strings.HasPrefix(rest, `"-cc1"`) || strings.HasPrefix(rest, "-cc1 ") || name == gccCompiler {
+			return program, true
+		}
+	}
+
+	return "", false
+}
+
+// cacheRecord is the path of the cache's record of key in its directory
+// dir, under the key's hash, or false with the cache off.
+func cacheRecord(dir, key string) (string, bool) {
+	root, ok := CacheDir()
+	if !ok {
+		return "", false
+	}
+
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(root, dir, hex.EncodeToString(sum[:])), true
+}
+
+// fileStamp is the file at path's size and time, which a compiler
+// installed or rebuilt in place changes.
+func fileStamp(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+
+	return stampOf(fi), nil
+}
+
+// stampOf is fi's size and time.
+func stampOf(fi os.FileInfo) string {
+	return strconv.FormatInt(fi.Size(), 10) + " " + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
 }
 
 // lookup returns the objects of the entry, when it is whole and the
@@ -361,12 +590,18 @@ func lookup(entry string) ([]string, bool) {
 		}
 	}
 
-	if fi, err := os.Stat(entry); err == nil && time.Since(fi.ModTime()) > renewAfter {
-		now := time.Now()
-		os.Chtimes(entry, now, now) // a failure only lets the entry be trimmed sooner
-	}
-
+	used(entry)
 	return objs, true
+}
+
+// used renews the time of the cache's entry at path, a directory or a
+// record, when a build uses it and its time is older than renewAfter,
+// so that trim keeps what builds use.
+func used(path string) {
+	if fi, err := os.Stat(path); err == nil && time.Since(fi.ModTime()) > renewAfter {
+		now := time.Now()
+		os.Chtimes(path, now, now) // a failure only lets the entry be trimmed sooner
+	}
 }
 
 // headersUnchanged reports whether every header a manifest lists has
@@ -383,8 +618,7 @@ func headersUnchanged(manifest []byte) bool {
 			return false
 		}
 
-		fi, err := os.Stat(path)
-		if err != nil || strconv.FormatInt(fi.Size(), 10) != size || strconv.FormatInt(fi.ModTime().UnixNano(), 10) != mtime {
+		if st, err := fileStamp(path); err != nil || st != line[:len(size)+1+len(mtime)] { // the line's stamp, before its path
 			return false
 		}
 	}
@@ -505,7 +739,10 @@ func headerManifest(dir string) ([]byte, error) {
 			return nil, err
 		}
 
-		fmt.Fprintf(&b, "%d %d %s\n", fi.Size(), fi.ModTime().UnixNano(), p)
+		b.WriteString(stampOf(fi))
+		b.WriteByte(' ')
+		b.WriteString(p)
+		b.WriteByte('\n')
 	}
 
 	return b.Bytes(), nil
