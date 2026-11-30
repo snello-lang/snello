@@ -191,8 +191,16 @@ SN_HELD_STATIC static void sema_release(sn_lock *l, semaphore *s) {
     sn_queue_claimed(woken);
 }
 
-SN_HELD void sn_sync_lock(int64_t h) {
-    sn_lock *l = (sn_lock *)(intptr_t)h;
+// A Mutex's lock and unlock, uncontended, are one compare-and-swap and
+// one exchange on the lock's word, which reads nothing of the
+// thread: they are not held, so an optimizing link writes them into the
+// program's code, where each was a call. Everything else, a contended
+// lock, a wake, an RwLock's readers, is one cold call, held and
+// external (internal.h).
+
+// sn_sync_lockSlow takes l the long way: found held, or an RwLock's,
+// whose readers a writer holds back and waits for.
+SN_HELD __attribute__((cold)) void sn_sync_lockSlow(sn_lock *l) {
     mutex_lock(l);
     if (l->rw) { // hold back new readers, and wait for those in to leave
         int64_t r = atomic_fetch_sub(&l->readers, max_readers);
@@ -202,16 +210,36 @@ SN_HELD void sn_sync_lock(int64_t h) {
     }
 }
 
-SN_HELD void sn_sync_unlock(int64_t h) {
-    sn_lock *l = (sn_lock *)(intptr_t)h;
-    if (l->rw) { // let in the readers that waited
-        int64_t r = atomic_fetch_add(&l->readers, max_readers) + max_readers;
-        for (int64_t i = 0; i < r; i++) {
-            sema_release(l, &l->reading);
-        }
+// sn_sync_unlockSlow gives an RwLock back, letting in the readers that
+// waited, or wakes a task waiting for a plain lock given back.
+SN_HELD __attribute__((cold)) void sn_sync_unlockSlow(sn_lock *l) {
+    if (!l->rw) {
+        wake_one(l);
+        return;
+    }
+
+    int64_t r = atomic_fetch_add(&l->readers, max_readers) + max_readers;
+    for (int64_t i = 0; i < r; i++) {
+        sema_release(l, &l->reading);
     }
 
     mutex_unlock(l);
+}
+
+void sn_sync_lock(int64_t h) {
+    sn_lock *l = (sn_lock *)(intptr_t)h;
+    int32_t free = 0;
+    if (l->rw ||
+        !atomic_compare_exchange_strong_explicit(&l->state, &free, 1, memory_order_acquire, memory_order_relaxed)) {
+        sn_sync_lockSlow(l);
+    }
+}
+
+void sn_sync_unlock(int64_t h) {
+    sn_lock *l = (sn_lock *)(intptr_t)h;
+    if (l->rw || atomic_exchange_explicit(&l->state, 0, memory_order_release) == 2) {
+        sn_sync_unlockSlow(l); // an RwLock, or a plain lock given back with a task perhaps waiting
+    }
 }
 
 SN_HELD void sn_sync_lockShared(int64_t h) {
@@ -271,10 +299,17 @@ SN_HELD void sn_sync_wait(int64_t h) {
     sn_await_wait(&ws);
 }
 
+// The atomic steps below are one instruction each on memory the
+// program's values own: they hold no lock, read nothing of the thread
+// and never switch, so they are not held, and an optimizing link writes
+// each into the program's code, where it was a call. The words are
+// made and freed by the allocator, which reads the thread's caches, so
+// cellNew and cellFree are held.
+
 // sn_sync_atomicAdd adds d to *n as one step no other task's add can
 // interleave with, and returns the new value; the Arc's count is kept
 // with it, and the handle that brings it to zero drops the value.
-SN_HELD int64_t sn_sync_atomicAdd(int64_t *n, int64_t d) { return __atomic_add_fetch(n, d, __ATOMIC_SEQ_CST); }
+int64_t sn_sync_atomicAdd(int64_t *n, int64_t d) { return __atomic_add_fetch(n, d, __ATOMIC_SEQ_CST); }
 
 // The words of sync.Counter: one each on the
 // heap, named by its address as a lock is, so that a handle is a plain
@@ -288,20 +323,82 @@ SN_HELD int64_t sn_sync_cellNew(int64_t v) {
     return (int64_t)(intptr_t)p;
 }
 
-SN_HELD int64_t sn_sync_cellLoad(int64_t h) { return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST); }
+int64_t sn_sync_cellLoad(int64_t h) { return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST); }
 
-SN_HELD void sn_sync_cellStore(int64_t h, int64_t v) { __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST); }
+void sn_sync_cellStore(int64_t h, int64_t v) { __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST); }
 
-SN_HELD int64_t sn_sync_cellAdd(int64_t h, int64_t d) {
+int64_t sn_sync_cellAdd(int64_t h, int64_t d) {
     return __atomic_add_fetch((int64_t *)(intptr_t)h, d, __ATOMIC_SEQ_CST);
 }
 
-SN_HELD bool sn_sync_cellSwap(int64_t h, int64_t old, int64_t v) {
+bool sn_sync_cellSwap(int64_t h, int64_t old, int64_t v) {
     return __atomic_compare_exchange_n((int64_t *)(intptr_t)h, &old, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 
-SN_HELD int64_t sn_sync_cellExchange(int64_t h, int64_t v) {
+int64_t sn_sync_cellExchange(int64_t h, int64_t v) {
     return __atomic_exchange_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 SN_HELD void sn_sync_cellFree(int64_t h) { sn_free((void *)(intptr_t)h); }
+
+// An event is the one park the sync package's waits are built on, one
+// in each task's record (internal.h): a task parks on its own until
+// another task sets it, as a channel of one value would hand a wake
+// over, without the channel's ring, its handles and their counts, and
+// with nothing allocated or kept by the package: a waiter woken takes
+// no lock to give its event back. The queue of waiters, its order and
+// what a wake means are the package's, in Snello; this is the
+// scheduler's part alone.
+
+// sn_sync_eventSelf returns the running task's event, as the int the
+// package holds it by.
+SN_HELD int64_t sn_sync_eventSelf(void) { return (int64_t)(intptr_t)sn_task_event(sn_self()); }
+
+// sn_sync_eventSet wakes the task parked on the event, or keeps the
+// wake for the task about to park.
+SN_HELD void sn_sync_eventSet(int64_t h) {
+    sn_event *e = (sn_event *)(intptr_t)h;
+    sn_qlock_take(&e->mu);
+    sn_waiter *w = sn_dequeue(&e->q);
+    if (w == NULL) {
+        e->set = true;
+    }
+
+    // The event is in the woken task's record, which the task may end
+    // and free once the wake is finished: the lock is given back first,
+    // and the wake finished after it. The waiter dequeued is claimed, so
+    // no operation and no cancel reaches it meanwhile, and its task
+    // waits in its wait until the wake is finished.
+    sn_qlock_give(&e->mu);
+    if (w != NULL) {
+        sn_queue_claimed(sn_finish_wait(w, true));
+    }
+}
+
+// sn_sync_eventWait takes a kept wake, or parks the task until the
+// event is set, and reports true; false when the task's scope is
+// cancelled first, its wait then taken back, so that no set reaches it
+// after.
+SN_HELD bool sn_sync_eventWait(int64_t h) {
+    sn_event *e = (sn_event *)(intptr_t)h;
+    sn_qlock_take(&e->mu);
+    if (e->set) {
+        e->set = false;
+        sn_qlock_give(&e->mu);
+        return true;
+    }
+
+    sn_task *t = sn_self();
+    sn_wait_state ws = { 0 };
+    sn_waiter me = { t, NULL, &ws, 0, false, false, NULL, NULL };
+    sn_enqueue(&e->q, &me);
+    sn_qlock_give(&e->mu);
+    if (sn_await_cancellable(t, &ws)) {
+        return true;
+    }
+
+    sn_qlock_take(&e->mu);
+    sn_remove_waiter(&e->q, &me);
+    sn_qlock_give(&e->mu);
+    return false;
+}

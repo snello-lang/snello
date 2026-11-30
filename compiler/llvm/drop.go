@@ -504,17 +504,43 @@ func (e *Emitter) hold(slot string, t types.Type) {
 // a Drop method, so that a panic runs it too.
 func (e *Emitter) guard(slot string, t types.Type) {
 	if e.guarded(t) {
-		e.declare("sn_guard", "declare void @sn_guard(ptr, ptr)")
-		e.inst("call void @sn_guard(ptr " + slot + ", ptr @" + e.dropper(t, token.NoPos) + ")")
+		e.guardAt(slot, "@"+e.dropper(t, token.NoPos))
 	}
+}
+
+// guardAt registers the value at slot, or a deferred call's record,
+// with its dropper, on the running task's guard stack.
+func (e *Emitter) guardAt(slot, dropper string) {
+	e.declare("sn_guard_at", "declare void @sn_guard_at(ptr, ptr, ptr)")
+	e.inst("call void @sn_guard_at(ptr " + e.taskSlot() + ", ptr " + slot + ", ptr " + dropper + ")")
+}
+
+// unguard removes the value at slot, or a deferred call's record, from
+// the running task's guard stack.
+func (e *Emitter) unguard(slot string) {
+	e.declare("sn_unguard_at", "declare void @sn_unguard_at(ptr, ptr)")
+	e.inst("call void @sn_unguard_at(ptr " + e.taskSlot() + ", ptr " + slot + ")")
+}
+
+// taskSlot returns the slot of the function's frame that its guards
+// keep the running task in, made at the function's entry with nothing
+// in it the first time a guard is written: a function runs in one task
+// from its entry to its return, so the runtime asks the thread for the
+// task at the first guard of a call and reads the slot after.
+func (e *Emitter) taskSlot() string {
+	if e.fn.self == "" {
+		e.fn.self = "%sn.self"
+		put(&e.fn.allocas, "  %sn.self = alloca ptr, align 8\n  store ptr null, ptr %sn.self, align 8\n")
+	}
+
+	return e.fn.self
 }
 
 func (e *Emitter) dropVars(vars []owned, pos token.Pos) {
 	for _, v := range slices.Backward(vars) {
 		e.dropOf(v.slot, v.typ, pos)
 		if e.guarded(v.typ) {
-			e.declare("sn_unguard", "declare void @sn_unguard(ptr)")
-			e.inst("call void @sn_unguard(ptr " + v.slot + ")")
+			e.unguard(v.slot)
 		}
 	}
 }

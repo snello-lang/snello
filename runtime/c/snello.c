@@ -416,7 +416,9 @@ SN_HELD sn_waiter *sn_dequeue(sn_waitq *q) {
 }
 
 // sn_finish_wait ends a wait sn_dequeue took and claims its task's
-// wake, under the lock of the queue the waiter was on: it returns the
+// wake, under the lock of the queue the waiter was on, or after it for
+// a queue in the woken task's own record, sync.c's event, which the
+// task may free once woken: it returns the
 // task for the caller to queue with sn_wake_queue once it has let the
 // lock go, or NULL when the task is still running and consumes the wake
 // at its park. Queuing a task takes its worker's slot and may wake a

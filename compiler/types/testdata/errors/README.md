@@ -53,6 +53,9 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A spawn moves what its closure mentions | use-after-spawn, spawn-twice |
 | What crosses a task boundary is `Send` | spawn-not-send, channel-not-send |
 | Lock-protected data is reached only through a guard, a borrow | guard-across-spawn, guard-of-temporary |
+| A Cond's Wait takes the lock again before it returns, so the guard it was lent still holds the lock: the lock cannot be taken again while the guard lives | cond-guard-kept |
+| A Cond, a Barrier, a Semaphore and a Lazy hold state no zero value stands in for, so each comes only from its New function | sync-waits-no-zero |
+| A Lazy's value is made in one task and lent to every task after, so its type is Send | lazy-not-send |
 | The races a task can make: a value used after it was sent, an Arc's value changed, a borrowing closure spawned | use-after-send, mutate-through-arc, borrowing-closure-spawned |
 | 3. A returned borrow has one source | return-two-borrows, return-local-borrow, closure-returned |
 | An iterator over a collection, and every adapter over it, holds the collection's borrow: the collection outlives it and does not change while it lives, and owned data cannot hold it | iter-outlives-source, iter-source-changed, iter-adapter-stored |
@@ -97,6 +100,6 @@ The messages are the plan for the checker, chosen here so that they read the sam
 - A signature that cannot be written (`return-two-borrows`) is reported on the `func` line; a statement that breaks a rule is reported on its own line. An error in a type does not cascade: the line after `[]ref string{}` is not reported again.
 - Rule 4 is checked after the arguments of a call are evaluated, so `v.Push(v.Len())` is accepted (`04-borrows-ref-and-mut.md`, ordering rule); no negative program tests the call itself.
 
-The programs assume the call-site rule from `05-standard-library.md` section 5: an owned value passed to a `ref` parameter is borrowed without a keyword, `mut` is written when the argument is an owned place, and a borrow variable is passed on as itself with no keyword, since its mode is part of its type (`bump(a, b)` in `two-mut`, `push(xs)` in `ref-as-mut`).
+The programs assume the call-site rule from `05-standard-library.md`, "The call-site rule": an owned value passed to a `ref` parameter is borrowed without a keyword, `mut` is written when the argument is an owned place, and a borrow variable is passed on as itself with no keyword, since its mode is part of its type (`bump(a, b)` in `two-mut`, `push(xs)` in `ref-as-mut`).
 
 The checker reports both ends of a conflict, the use and the move, or the two borrows, as Go reports both uses of a redeclared name. The annotation names only the line the error is anchored at.

@@ -1,0 +1,20 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a Cond, a Barrier, a Semaphore and a Lazy each hold a handle
+// on state they share or a value they make, which no zero value stands
+// in for, so each comes only from its New function.
+// Fix: c := sync.NewCond(), b := sync.NewBarrier(n) ?? ..., and so on.
+
+package p
+
+import "sync"
+
+func main() {
+	var c sync.Cond                    // ERROR "cannot declare c without a value: sync.Cond has no zero value"
+	var b sync.Barrier                 // ERROR "cannot declare b without a value: sync.Barrier has no zero value"
+	var s sync.Semaphore               // ERROR "cannot declare s without a value: sync.Semaphore has no zero value"
+	var l sync.Lazy<int>               // ERROR "cannot declare l without a value: sync.Lazy<int> has no zero value"
+	print(c, b, s, l)
+}

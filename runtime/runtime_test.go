@@ -805,7 +805,8 @@ static void deep_drop(void *p) {
     dropped += frame[0] - 1;
 }
 static void boom(void *ctx) {
-    sn_guard(ctx, deep_drop);
+    void *self = NULL;
+    sn_guard_at(&self, ctx, deep_drop);
     sn_panic(SN_STR("boom", 4));
 }
 static void catcher(void *arg) {

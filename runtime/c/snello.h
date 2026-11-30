@@ -125,9 +125,10 @@ bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg,
 // it is dropped, so that a panic can still run them, innermost first.
 // A value is registered by its address, which a variable keeps for
 // its whole life; a value that moved away leaves an empty place, whose
-// drop does nothing.
-void sn_guard(void *p, void (*drop)(void *));
-void sn_unguard(void *p);
+// drop does nothing. self is a slot of the caller's frame, NULL at its
+// entry, that the first of them keeps the running task in.
+void sn_guard_at(void **self, void *p, void (*drop)(void *));
+void sn_unguard_at(void **self, void *p);
 
 // A package variable whose initializer is a call is made once, on
 // first use, under a lazy: its state is 0 before, 1 while the maker
@@ -779,6 +780,9 @@ void sn_sync_lockShared(int64_t h);
 void sn_sync_unlockShared(int64_t h);
 bool sn_sync_count(int64_t h, int64_t n);
 void sn_sync_wait(int64_t h);
+int64_t sn_sync_eventSelf(void);
+void sn_sync_eventSet(int64_t h);
+bool sn_sync_eventWait(int64_t h);
 int64_t sn_sync_atomicAdd(int64_t *n, int64_t d);
 int64_t sn_sync_cellNew(int64_t v); // a Counter's word, named by its handle, as a lock is; see sync.c
 int64_t sn_sync_cellLoad(int64_t h);

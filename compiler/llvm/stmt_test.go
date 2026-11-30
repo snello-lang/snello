@@ -426,8 +426,8 @@ func main() { work(false) }`)
 
 	for _, want := range []string{
 		"store i1 true, ptr " + rec + ", align 1",
-		"call void @sn_guard(ptr " + rec + ", ptr @sn__work$defer1",
-		"call void @sn_unguard(ptr " + rec + ")",
+		"call void @sn_guard_at(ptr %sn.self, ptr " + rec + ", ptr @sn__work$defer1",
+		"call void @sn_unguard_at(ptr %sn.self, ptr " + rec + ")",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("work lacks %q:\n%s", want, body)

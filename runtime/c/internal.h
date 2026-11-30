@@ -34,6 +34,11 @@
 // write, since the linker gives such a section marks a program may
 // name, and a function written into its callers would stay in the
 // program beside them.
+// A held function that code outside the section reaches is external,
+// never static: ThinLTO imports into the program no function that
+// calls a static function placed in a section of its own, so a static
+// one would keep its unheld caller a call too (sn_guard_at's
+// sn_guard_room).
 #if defined(__APPLE__)
 #define SN_HELD_STATIC __attribute__((section("__TEXT,__sn_held,regular,pure_instructions")))
 #elif defined(_WIN32)
@@ -156,6 +161,25 @@ static inline void sn_qlock_give(sn_qlock *l) {
         sn_qlock_wake(l);
     }
 }
+
+// An sn_event is the park the sync package's waits are built on, one
+// in each task's record, since a task waits in one place at a time:
+// the task parks on it until another sets it, a set with no task parked
+// kept for the task about to park. A kept set ends the task's next wait
+// at once, whatever it waits for, so a wait the package takes back
+// after a set it did not consume takes that set itself, as the queue's
+// withdraw does. The event is in the record its task may end and free
+// once woken, so a waker gives its lock back before it finishes the
+// wake. The queue of waiters, its order and what a wake means are the
+// package's, in Snello (sync.c).
+typedef struct {
+    sn_qlock mu;
+    bool set;   // a wake the task has not taken yet
+    sn_waitq q; // the task, while parked on it
+} sn_event;
+
+// sn_task_event returns the event of the task t; sched.c's.
+sn_event *sn_task_event(sn_task *t);
 
 // An sn_once is a setup run once, the first time sn_once_call is called
 // on it, the other callers sleeping on its word until it has run. It is

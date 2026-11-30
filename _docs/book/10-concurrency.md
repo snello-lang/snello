@@ -119,6 +119,39 @@ Some state genuinely must be reached from several tasks: a counter, a cache, a c
 - **`sync.RwLock<T>`** lends either for reading to any number of tasks, with `Read`, or for changing to one, with `Write`; each returns a guard of its kind. A task waiting to write holds back the readers that come after it, as Go's `RWMutex` does, so readers cannot keep a writer out; a task therefore does not `Read` again a lock it is reading.
 - **`sync.Counter`** is an `int` several tasks add to as one step each, `hits.Add(1)`, with `Load`, `Store`, `Swap` and `CompareAndSwap`: one instruction, no lock, nothing parks. **`sync.Atomic<T>`** holds a value of any `Send`, `Clone` and `Eq` type that tasks read and replace as one step each, a flag, a name, a configuration: `Load` gives a copy, `Store` and `Swap` replace it, and `CompareAndSwap` replaces it when it equals the value expected. Both take `ref self`, as a lock does, since what they hold is what makes a change through a `ref` safe.
 - **`sync.Once`** runs a function the first time `Do` is called and never again; **`sync.WaitGroup`** counts tasks with `Add` and `Done` and waits for zero with `Wait`. A `WaitGroup` is an owned handle like a channel: a task is given its own with `wg.Clone()` before the `spawn`, and the counter is freed with the last handle. `wg.Spawn(f, a)` spawns a task that runs `f(a)`, as `spawn f(a)` does, and counts it in and out itself, the task's value `a` moved in beside the closure as a spawned call's argument is: `wg.Spawn(func(h sync.Arc<sync.Counter>) { h.Get().Add(1) }, hits.Clone())`, with several values as one tuple. The closure itself captures only copies, since a closure stored in a `func` value does; what the task needs goes in `a`.
+- **`sync.Cond`** is where tasks wait for a value under a `Mutex` to change. `c.Wait(mut g)` gives back the lock the guard `g` holds, waits for a `Signal` or a `Broadcast`, and takes the lock again before it returns, so `g` lends the value again; `c.WaitWhile(mut g, waiting)` waits for as long as `waiting` says so of the value, the loop every wait needs, since a wake only says the value may have changed. A task is in the queue before it gives the lock back, so a `Signal` sent after that is never missed. `Signal` wakes the task that has waited longest, `Broadcast` every one.
+- **`sync.Barrier`** holds tasks back until `n` of them have arrived, then lets them all go, and starts the next round: `b.Wait()` gives `Some(true)` to the task that arrived last, the one to do the round's single piece of work, and `Some(false)` to the rest.
+- **`sync.Semaphore`** holds units that tasks take and give back, which bounds how many run some work at once: `s.Acquire(n)` waits until `n` units are free and returns a `Permit` holding them, which gives them back when it is dropped; `TryAcquire(n)` takes them only if they are free now. Tasks are served in the order they asked, so a request for many units is not passed over for ever by requests for one. A `Permit` owns a handle on its semaphore, so it moves into the task whose work it bounds.
+- **`sync.Lazy<T>`** holds a value made the first time it is asked for: `sync.NewLazy(f)`, and `Get` runs `f` on the first call and lends the value to every call after, each of them one atomic read. It is lent with `ref`, so a package variable can hold one, below.
+
+`Cond`, `Barrier` and `Semaphore` are owned handles, as a `WaitGroup` is, each task given its own with `Clone`. Their waits are where a cancel lands (chapter 33): `Wait` and `WaitWhile` return `false`, with the lock taken again, and `Barrier.Wait` and `Acquire` give `None`, a cancelled arrival at a barrier withdrawn so that its round waits for another task. A queue handed from one task to another:
+
+```go
+jobs := sync.NewArc(sync.NewMutex([]int{}))
+ready := sync.NewCond()
+done := sync.NewWaitGroup()
+q := jobs.Clone()
+c := ready.Clone()
+w := done.Clone()
+done.Add(1)
+spawn func() {
+	g := q.Get().Lock()
+	if c.WaitWhile(mut g, func(xs ref []int) bool { return len(xs) == 0 }) {
+		fmt.Println(g.Get().Pop() ?? 0) // 7
+	}
+
+	w.Done()
+}()
+
+{
+	g := jobs.Get().Lock()
+	g.Get().Push(7)
+}
+
+ready.Signal()
+done.Wait()
+```
+
 
 ```go
 counter := sync.NewArc(sync.NewMutex(0))
@@ -152,6 +185,7 @@ var hits = sync.NewCounter(0)                  // hits.Add(1) from any task, exa
 var state = sync.NewAtomic("idle")             // state.Swap("busy".Clone()), state.Load()
 var cache = sync.NewMutex(map[string]int{})    // g := cache.Lock(); g.Get().Insert(k, v)
 var config = load("snello.toml")               // a call: made once, on first use
+var zones = sync.NewLazy(loadZones)            // zones.Get(): loadZones runs on the first Get
 ```
 
 What the compiler says to the three ways of changing one, an assignment, a `mut` lent to a function or a method, and a move out:

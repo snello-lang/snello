@@ -810,6 +810,7 @@ struct sn_task {
     sn_string places[3];   // the place of the test call being made, testing.c's: the task's own, so that parallel tests
                            // do not share it
     uintptr_t *trace; // the frames of its last panic, kept for a test's runner under a catch that keeps them, or NULL
+    sn_event event;   // what its waits in the sync package park on, empty as the record is cleared
     _Alignas(SN_MAX_ALIGN) uint8_t args[few_args]; // room for the arguments, aligned for any program value: read once,
                                                    // as the task starts, so last
 #ifdef SN_DEBUG
@@ -1419,6 +1420,8 @@ SN_HELD_STATIC static void stack_free(worker *w, void *s, int c) {
     pool_give();
     unmap_guarded(s);
 }
+
+sn_event *sn_task_event(sn_task *t) { return &t->event; }
 
 // sn_self returns the running task; on the main thread before any
 // task exists, it makes the main task from the thread itself.
@@ -4131,38 +4134,64 @@ SN_HELD void sn_wake(sn_task *t) {
 // count it among the program's blocks. A panic unwinds the task it
 // happens in and no other, since the others are on other workers or
 // parked in the middle of their work.
-SN_HELD void sn_guard(void *p, void (*drop)(void *)) {
-    task *t = sn_self();
-    if (t->nguards == t->guardcap) {
-        if (t->guards == NULL) {
-            t->guards = t->few;
-            t->guardcap = few_guards;
-        } else {
-            int64_t cap = t->guardcap < guards_grow ? guards_grow : t->guardcap * 2;
-            guard *more = t->guards == t->few ? malloc((size_t)cap * sizeof *more)
-                                              : realloc(t->guards, (size_t)cap * sizeof *more);
-            if (more == NULL) {
-                sn_panic(SN_STR("out of memory", 13)); // the stack so far is intact for the unwinding
-            }
+//
+// A value is registered and removed through sn_guard_at and
+// sn_unguard_at, given a slot of the caller's frame that holds the
+// running task, NULL until the first: a function runs in one task from
+// its entry to its return, whichever threads it runs on, so the thread
+// is asked for its task once a call, not once a value. The common
+// push, with the slot filled and room on the stack, and the common pop,
+// of the top entry with no mark above it, touch the task's record and
+// nothing of the thread, so they are not held, and an optimizing link
+// writes them into the program's code as a store or two. Everything
+// else is one cold call, held and external (internal.h): kept out of
+// the caller, so that a guard written into a loop's cold path leaves
+// the loop its registers.
 
-            if (t->guards == t->few) {
-                memcpy(more, t->few, sizeof t->few);
-            }
-
-            t->guards = more;
-            t->guardcap = cap;
-        }
+// sn_guard_room returns the task the slot names, asking the thread for
+// it the first time, with room on its stack for one more guard.
+SN_HELD __attribute__((cold)) task *sn_guard_room(void **self) {
+    task *t = *self;
+    if (t == NULL) {
+        t = sn_self();
+        *self = t;
     }
 
-    t->guards[t->nguards++] = (guard){ p, drop };
+    if (t->nguards < t->guardcap) {
+        return t;
+    }
+
+    if (t->guards == NULL) {
+        t->guards = t->few;
+        t->guardcap = few_guards;
+        return t;
+    }
+
+    int64_t cap = t->guardcap < guards_grow ? guards_grow : t->guardcap * 2;
+    guard *more = t->guards == t->few ? malloc((size_t)cap * sizeof *more) : realloc(t->guards, (size_t)cap * sizeof *more);
+    if (more == NULL) {
+        sn_panic(SN_STR("out of memory", 13)); // the stack so far is intact for the unwinding
+    }
+
+    if (t->guards == t->few) {
+        memcpy(more, t->few, sizeof t->few);
+    }
+
+    t->guards = more;
+    t->guardcap = cap;
+    return t;
 }
 
-// sn_unguard removes the guard of p, searched from the top: a value is
-// usually dropped in the reverse order of its registration, but a
-// temporary of a statement may be dropped after a variable the
-// statement declared.
-SN_HELD void sn_unguard(void *p) {
-    task *t = sn_self();
+// sn_unguard_search removes the guard of p below the top, or under a
+// mark, asking the thread for the task the first time: a temporary of
+// a statement may be dropped after a variable the statement declared.
+SN_HELD __attribute__((cold)) void sn_unguard_search(void **self, void *p) {
+    task *t = *self;
+    if (t == NULL) {
+        t = sn_self();
+        *self = t;
+    }
+
     for (int64_t i = t->nguards - 1; i >= 0; i--) {
         if (t->guards[i].p == p) {
             for (sn_mark *m = t->marks; m != NULL && m->nguards > i; m = m->prev) {
@@ -4175,6 +4204,27 @@ SN_HELD void sn_unguard(void *p) {
             return;
         }
     }
+}
+
+void sn_guard_at(void **self, void *p, void (*drop)(void *)) {
+    task *t = *self;
+    if (t == NULL || t->nguards == t->guardcap) {
+        t = sn_guard_room(self);
+    }
+
+    t->guards[t->nguards] = (guard){ p, drop }; // the entry before the count that makes it the stack's
+    t->nguards++;
+}
+
+void sn_unguard_at(void **self, void *p) {
+    task *t = *self;
+    int64_t n = t != NULL ? t->nguards : 0;
+    if (n > 0 && t->guards[n - 1].p == p && (t->marks == NULL || t->marks->nguards < n)) {
+        t->nguards = n - 1; // the top, with no mark above it to move, as nearly every drop finds it
+        return;
+    }
+
+    sn_unguard_search(self, p);
 }
 
 // sn_panic prints the message, then runs the drops of the guarded
@@ -4265,9 +4315,10 @@ SN_HELD void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name) {
     __atomic_store_n(&o->state, 1, __ATOMIC_RELAXED);
     o->maker = self;
     sn_mutex_unlock(&lazy_mu);
-    sn_guard(o, lazy_abandon);
+    void *slot = self;
+    sn_guard_at(&slot, o, lazy_abandon);
     init();
-    sn_unguard(o);
+    sn_unguard_at(&slot, o);
     sn_mutex_lock(&lazy_mu);
     o->maker = NULL;
     __atomic_store_n(&o->state, 2, __ATOMIC_RELEASE);
