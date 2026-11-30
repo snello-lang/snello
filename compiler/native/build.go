@@ -45,10 +45,13 @@ const (
 	// unreferenced Windows', which keeps them once a symbol table is
 	// asked for: under ThinLTO, a function another module imported and
 	// inlined stays defined in its own, called or not, which full LTO's
-	// internalizing had dropped.
+	// internalizing had dropped. Windows' leaves functions of the same
+	// code apart, as the other two do: /opt:ref folds them into one by
+	// default, /opt:icf, which leaves the others no symbol, and the
+	// analysis of the stacks finds a task's function by its symbol.
 	deadStrip    = "-Wl,-dead_strip"
 	gcSections   = "-Wl,--gc-sections"
-	unreferenced = "-Wl,/opt:ref"
+	unreferenced = "-Wl,/opt:ref,/opt:noicf"
 
 	// keepDebugger and includeDebugger make the runtime's table of a
 	// debug build, sn_debugger, which a debugger alone reads, a root of
