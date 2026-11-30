@@ -1,6 +1,6 @@
 # 31. Iterators
 
-The design is the section "A type argument that holds a borrow" of `../design/00-syntax-conventions.md`, and decision 16 of `../design/05-standard-library.md`. The library is `std/iter/iter.snello`, and its tests are `std/iter/iter_test.snello`.
+The design is the section "A type argument that holds a borrow" of `../design/00-syntax-conventions.md`, and the `iter` package of `../design/05-standard-library.md`. The library is `std/iter/iter.snello`, and its tests are `std/iter/iter_test.snello`.
 
 An iterator is a value a loop pulls items from, one at a time. A collection makes one over its items, an adapter wraps one in another that changes what it gives, and a consumer pulls every item and gives one answer:
 
