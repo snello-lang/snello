@@ -7,7 +7,9 @@ package types
 import (
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,10 +67,10 @@ func TestReadExportDamaged(t *testing.T) {
 
 // TestReadExportCrafted refuses data made to look whole that no writer
 // wrote, without stopping, without time past its size and without
-// memory past it: an index past what an int holds, lists nested each
-// claiming every byte left, and a syntax list claiming millions of
-// statements. A damaged entry fails its hash first; this holds the
-// reader itself to its data.
+// memory past it: an index past what an int holds, lists nested deep,
+// each naming the next twice, and a syntax list claiming millions of
+// statements, each with the checksums a writer would give it, so that
+// the reader's own checks are what refuse it.
 func TestReadExportCrafted(t *testing.T) {
 	u := func(b []byte, xs ...uint64) []byte {
 		for _, x := range xs {
@@ -78,36 +80,61 @@ func TestReadExportCrafted(t *testing.T) {
 		return b
 	}
 
-	header := func() []byte { // the package p, of no file and no default, declaring one object
-		b := u([]byte(exportMagic), refNew, 1)
-		b = append(b, 'p')
-		return u(b, refFirst, 0, 0, 0, 1)
+	crafted := func(elems [elemKinds][][]byte) []byte { // the package p, of no file, declaring p, its first object, of the elements of each kind
+		header := u(append(u(nil, 1), 'p'), 1)
+		header = u(append(header, 'p'), 0, 0, 1, 1) // not standard, no file, one declaration
+		header = u(append(header, 'p'), 1)
+		var table, body []byte
+		for _, kind := range elems {
+			header = u(header, uint64(len(kind)))
+			for _, e := range kind {
+				table = binary.LittleEndian.AppendUint32(table, uint32(len(body)))
+				table = binary.LittleEndian.AppendUint32(table, crc32.Checksum(e, castagnoli))
+				body = append(u(body, uint64(len(e))), e...)
+			}
+		}
+
+		header = u(header, uint64(len(body)))
+		data := append(u([]byte(exportMagic), uint64(len(header))), header...)
+		data = binary.LittleEndian.AppendUint32(data, crc32.Checksum(header, castagnoli)) // sums the writer's own, so that the reader's checks of the elements are what refuses them
+		return append(append(data, table...), body...)
 	}
 
-	common := func(b []byte) []byte { return u(b, refFirst, refNone, 0, refNone) } // the name p, no position, of no package, no type
+	name := append(u(nil, 1), 'p')
+	common := func(kind, typ uint64) []byte { return u(nil, kind, 1, refNone, 0, typ) } // the name p, the first string, no position, of no package, of the type typ
 
 	t.Run("origin index", func(t *testing.T) {
-		b := u(header(), refNew, objFunc)
-		b = u(common(b), funcOrigin, refNone, refNew, tagTrait, refNew, objTypeName) // flags, no trait inherited from, the owner: a trait
-		b = u(common(b), refNew, tagTypeParam, refNew, objTypeName)                  // its Self
-		b = u(common(b), 0, 0, 0)                                                    // Self's index, bounds and hiding
-		b = u(b, 0, 0, 0, 0, 0, 0)                                                   // the trait's parameters, refinements, order, fields and methods
-		b = u(b, originRequired, 1<<63, refNone, 0, 0)                               // the origin, no declaration, no inits, no attributes
-		if _, _, err := ReadExport(b, token.NewFileSet(), nil, nil); err == nil {
+		var elems [elemKinds][][]byte
+		elems[elemString] = [][]byte{name}
+		elems[elemObject] = [][]byte{
+			u(common(objFunc, refNone), funcOrigin, refNone, 1, originRequired, 1<<63, refNone, 0), // flags, no trait inherited from, the owner, the origin, no declaration, no attributes
+			u(common(objTypeName, 1), 0), // the trait's name, no attributes
+			u(common(objTypeName, 2), 0), // its Self's
+		}
+		elems[elemType] = [][]byte{
+			u(nil, tagTrait, 2, 2, 0, 0, 0, 0, 0, 0), // its name, its Self, its parameters, refinements, order, fields and methods
+			u(nil, tagTypeParam, 3, 0, 0, 0),         // Self: its name, index, bounds and hiding
+		}
+
+		if _, _, err := readExport(crafted(elems), token.NewFileSet(), nil, nil); err == nil {
 			t.Error("an origin index past an int was read")
 		}
 	})
 
 	t.Run("nested lists", func(t *testing.T) {
-		inner := u(nil, refNew, tagTuple, 0)
-		for range 16000 {
-			inner = append(u(nil, refNew, tagTuple, uint64(len(inner))), inner...)
+		const depth = 16000
+		var elems [elemKinds][][]byte
+		elems[elemString] = [][]byte{name}
+		elems[elemObject] = [][]byte{u(common(objVar, 1), 0, 0, 0, 0)} // of the first list: no flags, no default, no init, no attributes
+		for i := range uint64(depth) {
+			elems[elemType] = append(elems[elemType], u(nil, tagTuple, 2, i+2, i+2))
 		}
 
-		b := append(common(u(header(), refNew, objVar)), inner...)
+		elems[elemType] = append(elems[elemType], u(nil, tagTuple, 1<<40))
+		b := crafted(elems)
 		start := time.Now()
-		if _, _, err := ReadExport(b, token.NewFileSet(), nil, nil); err == nil {
-			t.Error("nested lists claiming every byte were read")
+		if _, _, err := readExport(b, token.NewFileSet(), nil, nil); err == nil {
+			t.Error("a list claiming more elements than bytes was read")
 		}
 
 		if d := time.Since(start); d > time.Second {
@@ -116,18 +143,23 @@ func TestReadExportCrafted(t *testing.T) {
 	})
 
 	t.Run("syntax list", func(t *testing.T) {
-		block := &exportWriter{strings: map[string]uint64{}, files: map[*token.File]uint64{}, fset: token.NewFileSet()}
+		block := &exportWriter{strings: map[string]int{}, files: map[*token.File]int{}, fset: token.NewFileSet()}
 		block.nodes = ast.NewNodeWriter(block)
 		block.nodes.Node(&ast.BlockStmt{})
-		prefix := block.buf[:3]                                             // a new node, its type, and its brace at no position
-		b := u(common(u(header(), refNew, objConst)), uint64(ConstUnknown)) // a struct constant, its literal next
+		prefix := block.buf[:3] // a new node, its type, and its brace at no position
+		var unit []byte
 		for range 3 {
-			b = u(append(b, prefix...), 1<<24)
+			unit = u(append(unit, prefix...), 1<<24)
 		}
 
+		var elems [elemKinds][][]byte
+		elems[elemString] = [][]byte{name}
+		elems[elemObject] = [][]byte{u(common(objConst, refNone), uint64(ConstUnknown), 1, 0)} // a struct constant, its literal the unit, no attributes
+		elems[elemUnit] = [][]byte{unit}
+		b := crafted(elems)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		if _, _, err := ReadExport(b, token.NewFileSet(), nil, nil); err == nil {
+		if _, _, err := readExport(b, token.NewFileSet(), nil, nil); err == nil {
 			t.Error("a list of millions of statements in a few bytes was read")
 		}
 
@@ -136,4 +168,110 @@ func TestReadExportCrafted(t *testing.T) {
 			t.Errorf("%d bytes allocated %d", len(b), grew)
 		}
 	})
+}
+
+// TestReadExportDeclarationFirst checks that a declaration read first,
+// before any other of its package, reads back as the round trip reads
+// it, for every declaration of every standard package: a reader starts
+// wherever a program's first look into a package does, and an element
+// read alone is read whole.
+func TestReadExportDeclarationFirst(t *testing.T) {
+	src, data := exported(t)
+	for _, path := range stdPaths(t) {
+		want := describePackage(src.loaded[path], src.info, src.fset.Position, src.loaded)
+		for _, name := range src.loaded[path].scope.Names() {
+			read := &exportImporter{data: data, loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, lazy: true}
+			got, err := read.Import(path)
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+
+			if got.scope.Lookup(name) == nil {
+				t.Errorf("%s.%s: not read", path, name)
+				continue
+			}
+
+			if have := describePackage(got, read.info, read.fset.Position, read.loaded); have != want {
+				t.Errorf("%s, %s read first: read back differs\n%s", path, name, firstDifference(want, have))
+			}
+		}
+	}
+}
+
+// TestReadExportLazy checks that a package opened reads no declaration
+// until one is looked up, that a lookup reads the declaration and what
+// it names but not the package's others, and that a generic function's
+// body is read when its declaration is asked for, not with the
+// function.
+func TestReadExportLazy(t *testing.T) {
+	_, data := exported(t)
+	read := &exportImporter{data: data, loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, lazy: true}
+	pkg, err := read.Import("slices")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scope := pkg.Scope()
+	if held := scope.Held(); len(held) != 0 {
+		t.Errorf("opening the package read %q", held)
+	}
+
+	fn, ok := scope.Lookup("IndexBy").(*Func)
+	if !ok {
+		t.Fatal("slices.IndexBy is not a function")
+	}
+
+	if held := scope.Held(); !slices.Contains(held, "IndexBy") || len(held) >= scope.Len() {
+		t.Errorf("a lookup of IndexBy read %q of %d declarations", held, scope.Len())
+	}
+
+	if fn.decl == nil || fn.decl.export == nil || fn.decl.syntax != nil {
+		t.Error("IndexBy's body was read with the function")
+	}
+
+	if d := fn.Decl(); d == nil || d.Body == nil || fn.decl.export != nil {
+		t.Error("IndexBy's declaration was not read when asked for")
+	}
+}
+
+// TestReadExportDamagedLate checks that data whose header, strings and
+// files are whole and whose other elements' entries are changed opens,
+// and that the first read of a declaration then refuses it: the package is marked damaged and its
+// scope gives nothing, not even what a read gave before.
+func TestReadExportDamagedLate(t *testing.T) {
+	_, data := exported(t)
+	whole := data["strings"]
+	pkg := &Package{scope: NewScope(Universe)}
+	r, _, err := openExport(pkg, whole, token.NewFileSet(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed := append([]byte(nil), whole...)
+	table := len(whole) - len(r.data) - len(r.table)
+	for i := table + r.first[elemType]*entryWidth; i < table+len(r.table); i++ { // the entries of the types, objects, units and records, and not of the strings and files an opening reads
+		changed[i] ^= 0x55
+	}
+
+	read := &exportImporter{data: map[string][]byte{"strings": changed}, loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, lazy: true}
+	got, err := read.Import("strings")
+	if err != nil {
+		t.Fatalf("data with a whole header did not open: %v", err)
+	}
+
+	if got.Damaged() {
+		t.Fatal("the package was marked damaged before a declaration was read")
+	}
+
+	if got.Scope().Lookup("ToUpper") != nil {
+		t.Error("a changed element was read")
+	}
+
+	if !got.Damaged() {
+		t.Error("the package was not marked damaged")
+	}
+
+	if held := got.Scope().Held(); len(held) != 0 || got.Scope().Len() != 0 {
+		t.Errorf("a damaged package's scope still gives %q", held)
+	}
 }

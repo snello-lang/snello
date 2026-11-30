@@ -77,18 +77,6 @@ func recvParams(sig *types.Signature) []*types.TypeParam {
 	return nil
 }
 
-// selfMethod reports whether fn is a trait's default method, whose
-// receiver is Self.
-func selfMethod(fn *types.Func) bool {
-	recv := fn.Type().(*types.Signature).Recv()
-	if recv == nil {
-		return false
-	}
-
-	_, ok := lower.ValueType(recv.Type()).(*types.TypeParam)
-	return ok
-}
-
 // request asks for the instance of the generic function or method fn
 // with the given type arguments, the receiver's type's first, and
 // returns its name. The instance is written once, later.
@@ -97,14 +85,14 @@ func (e *Emitter) request(fn *types.Func, targs []types.Type) string {
 	sig := origin.Type().(*types.Signature)
 	name := lower.FuncName(origin)
 	own := targs
-	if owner := lower.TypeOwner(e.info, e.generics[origin]); owner != nil { // a function of a generic type: the type's arguments first
+	if owner := lower.TypeOwner(e.info, e.genericDecl(origin)); owner != nil { // a function of a generic type: the type's arguments first
 		k := len(owner.TypeParams())
 		own = targs[k:]
 		name = lower.MethodName(types.Instantiate(owner, targs[:k]), origin.Name())
 	} else if recv := sig.Recv(); recv != nil {
 		k := len(recvParams(sig))
 		own = targs[k:]
-		if selfMethod(origin) {
+		if lower.SelfMethod(origin) {
 			trait := lower.ValueType(recv.Type()).(*types.TypeParam).Bounds()[0]
 			name = lower.MethodName(targs[0], trait.Obj().Name()+"_"+origin.Name()) // the implementing type's copy of the default
 		} else {
@@ -116,9 +104,9 @@ func (e *Emitter) request(fn *types.Func, targs []types.Type) string {
 		name += "_" + lower.Mangle(t)
 	}
 
-	if !e.done[name] {
+	if d := e.genericDecl(origin); !e.done[name] && d != nil { // none of export data found damaged, which fails the build (damagedExports)
 		e.done[name] = true
-		e.work = append(e.work, instance{e.generics[origin], origin, targs, name})
+		e.work = append(e.work, instance{d, origin, targs, name})
 	}
 
 	return name
@@ -173,7 +161,7 @@ func (e *Emitter) callInstance(id *ast.Ident, fn *types.Func, recv types.Type) (
 	var targs []types.Type
 	if recv != nil {
 		t := lower.ValueType(e.sub(recv))
-		if selfMethod(fn.Origin()) {
+		if lower.SelfMethod(fn.Origin()) {
 			targs = append(targs, t)
 			if from := fn.FromTrait(); from != nil { // the arguments of the trait instance the type inherited the default from
 				for _, a := range from.TypeArgs() {

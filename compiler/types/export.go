@@ -7,8 +7,10 @@ package types
 import (
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"math"
 	"math/big"
+	"reflect"
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -16,34 +18,62 @@ import (
 )
 
 // Export data: what a checked package declares, written once so that a
-// build reads it in place of the package's source. It is one stream:
-// each string, file, type and object is written in full where it is
-// first met and named by its index after, so that a type that mentions
-// itself, a struct holding an Option of itself, reads back as one
-// value. A type or a trait of another package is named by its package's
-// path and its name, and one the universe declares by its name alone.
+// build reads it in place of the package's source. A header, the
+// package's name, path and files, an index of its declarations by name,
+// the number of elements of each kind and the body's size, by which a
+// reader refuses data cut short before reading any, and the header's
+// CRC-32C; a table of where each element begins and the CRC-32C of its
+// bytes; then the body, the elements, each after its length. Each string, file, type,
+// object, unit of syntax and unit's records is an element, written
+// whole, and names any other by its index, never holding one inside it,
+// so that a reader decodes any element alone, in any order, at the
+// offset the table gives: a build decodes the declarations its program
+// looks up and what they name, and nothing else. A type that mentions
+// itself, a struct holding an Option of itself, names itself by its
+// index and reads back as one value. A type or a trait of another
+// package is named by its package's path and its name, and one the
+// universe declares by its name alone.
 //
-// After the declarations come the syntax another package's program
-// writes code from, the bodies of the generic functions, methods and
-// trait defaults, the defaults of the structs' fields and the values of
-// the attributes, and the checker's records for every node of it, node
-// by node in the order the syntax was written, so that a program writes
-// the instances of a generic function from them as from the source. An
-// object a body names that the package does not declare is named by
-// what holds it: the universe, another package and its name, or a type
-// and the member's name, which the reader looks up as the checker did.
+// The syntax another package's program writes code from, the body of a
+// generic function, method or trait default, a field's default, an
+// attribute's value or a struct constant's literal, is a unit: its nodes
+// numbered from the unit's first, then the checker's records for each,
+// so that a program writes the instances of a generic function from
+// them as from the source. An object a body names that the package does
+// not declare is named by what holds it: the universe, another package
+// and its name, or a type and the member's name, which the reader looks
+// up as the checker did.
 
 const (
 	// exportMagic begins every export data and says its version: data of
 	// another version is read as missing, and made again.
-	exportMagic = "snello export 1\n"
+	exportMagic = "snello export 4\n"
 
-	// A reference to a string, a file, a type or an object: none, one
-	// written in full after it, or the index of one written before, from
-	// refFirst on.
-	refNone  = 0
-	refNew   = 1
-	refFirst = 2
+	// refNone is a reference to nothing; a reference to an element is
+	// its index in its kind plus one.
+	refNone = 0
+
+	// entryWidth is the width of an element's entry in the table, its
+	// offset and the CRC-32C of its bytes, 4 bytes each, so that a reader
+	// finds an element by its index alone and refuses one changed since
+	// it was written the first time it reads it; sumWidth is the width of
+	// the header's CRC-32C, which follows it.
+	entryWidth = 8
+	sumWidth   = 4
+)
+
+// The kinds of element, in the order the table lists them. A unit's
+// records are an element of their own, written once every declaration
+// is, so that a member they name is written where its type declares
+// it, and read once the declarations a reader asked for are whole.
+const (
+	elemString = iota
+	elemFile
+	elemType
+	elemObject
+	elemUnit
+	elemRecords
+	elemKinds
 )
 
 // The kinds of a type written in full.
@@ -129,24 +159,46 @@ const (
 	originDefaults
 )
 
-// An exportWriter writes one package's export data, with the index each
-// string, file, type and object was given when first written.
+// castagnoli is the table of CRC-32C, the checksum the processors
+// compute in hardware.
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// An exportWriter writes one package's export data: the index of each
+// string, file, type, object and unit written, and where each element
+// of each kind begins in the body.
 type exportWriter struct {
-	buf       []byte
+	buf       []byte // the element being written
+	body      []byte
+	entries   [elemKinds][]tableEntry
+	spare     [][]byte // the buffers of elements written, for the next to reuse
 	pkg       *Package
 	info      *Info
 	fset      *token.FileSet
-	nodes     *ast.NodeWriter
-	strings   map[string]uint64
-	files     map[*token.File]uint64
-	types     map[Type]uint64
-	objects   map[Object]uint64
-	order     []Object                            // the objects by index, whose attributes follow the declarations
+	nodes     *ast.NodeWriter // the unit being written's
+	strings   map[string]int
+	files     map[*token.File]int
+	types     map[Type]int
+	objects   map[Object]int
+	units     map[ast.Node]int
 	members   map[Object]member                   // the methods, fields and variants of the types written, by which a body's use names them
 	typeOf    map[Type]Object                     // the signatures of the functions named by what holds them, written as theirs
 	params    map[*Package]map[*TypeParam]paramAt // the type parameters each package declares, the universe's under nil (paramsDeclared)
 	inherited []*Package                          // the packages whose traits the package's types and traits list (inheritedFrom)
+	records   []recordsToWrite                    // the records of the units written, written once the declarations are
 	err       error
+}
+
+// A tableEntry is where an element begins in the body and the CRC-32C
+// of its bytes.
+type tableEntry struct {
+	offset, sum uint32
+}
+
+// recordsToWrite is the records of a unit whose nodes are written: by
+// the nodes they are of, the element they are.
+type recordsToWrite struct {
+	nodes *ast.NodeWriter
+	index int
 }
 
 // A paramAt is where a package declares a type parameter: the type or
@@ -174,75 +226,56 @@ func Export(pkg *Package, files []*token.File, info *Info, fset *token.FileSet) 
 		pkg:     pkg,
 		info:    info,
 		fset:    fset,
-		strings: make(map[string]uint64),
-		files:   make(map[*token.File]uint64),
-		types:   make(map[Type]uint64),
-		objects: make(map[Object]uint64),
+		strings: make(map[string]int),
+		files:   make(map[*token.File]int),
+		types:   make(map[Type]int),
+		objects: make(map[Object]int),
+		units:   make(map[ast.Node]int),
 		members: make(map[Object]member),
 		typeOf:  make(map[Type]Object),
 		params:  make(map[*Package]map[*TypeParam]paramAt),
 	}
 
-	w.nodes = ast.NewNodeWriter(w)
-	w.buf = append(w.buf, exportMagic...)
-	w.string(pkg.name)
-	w.string(pkg.path)
-	w.bool(pkg.std)
-	w.uint(uint64(len(files)))
+	header := binary.AppendUvarint(nil, uint64(len(pkg.name)))
+	header = append(header, pkg.name...)
+	header = binary.AppendUvarint(header, uint64(len(pkg.path)))
+	header = append(header, pkg.path...)
+	header = binary.AppendUvarint(header, boolBit(pkg.std))
+	header = binary.AppendUvarint(header, uint64(len(files)))
 	for _, f := range files {
-		w.pos(f.Pos(0))
-	}
-
-	w.uint(uint64(len(pkg.defaults)))
-	for _, d := range pkg.defaults {
-		w.nodes.Node(d)
+		header = binary.AppendUvarint(header, w.fileRef(f))
 	}
 
 	names := pkg.scope.Names()
-	w.uint(uint64(len(names)))
+	header = binary.AppendUvarint(header, uint64(len(names)))
 	for _, name := range names {
-		w.object(pkg.scope.elems[name])
+		header = binary.AppendUvarint(header, uint64(len(name)))
+		header = append(header, name...)
+		header = binary.AppendUvarint(header, w.objectRef(pkg.scope.elems[name]))
 	}
 
-	w.inits(names)
-	w.attributes()
-	seen := make(map[Type]bool)
-	for i := range w.nodes.Count() {
-		if e, ok := w.nodes.Numbered(i).(ast.Expr); ok {
-			w.noteMembers(info.Types[e], seen)
+	w.writeRecords()
+	if w.err != nil {
+		return nil, w.err
+	}
+
+	for _, entries := range w.entries {
+		header = binary.AppendUvarint(header, uint64(len(entries)))
+	}
+
+	header = binary.AppendUvarint(header, uint64(len(w.body)))
+
+	out := append([]byte(exportMagic), binary.AppendUvarint(nil, uint64(len(header)))...)
+	out = append(out, header...)
+	out = binary.LittleEndian.AppendUint32(out, crc32.Checksum(header, castagnoli))
+	for _, entries := range w.entries {
+		for _, e := range entries {
+			out = binary.LittleEndian.AppendUint32(out, e.offset)
+			out = binary.LittleEndian.AppendUint32(out, e.sum)
 		}
 	}
 
-	for i := 0; i < w.nodes.Count() && w.err == nil; i++ { // a part's selectors are nodes, whose records follow in turn
-		w.objectRecords(w.nodes.Numbered(i))
-	}
-
-	for i := 0; i < w.nodes.Count() && w.err == nil; i++ {
-		w.typeRecords(w.nodes.Numbered(i))
-	}
-
-	if w.err == nil {
-		w.err = w.nodes.Err()
-	}
-
-	return w.buf, w.err
-}
-
-// inits writes how each package variable with a value gets it, the
-// variables by the order of their names.
-func (w *exportWriter) inits(names []string) {
-	var vars []*Var
-	for _, name := range names {
-		if v, ok := w.pkg.scope.elems[name].(*Var); ok && w.pkg.inits[v] != InitNone {
-			vars = append(vars, v)
-		}
-	}
-
-	w.uint(uint64(len(vars)))
-	for _, v := range vars {
-		w.object(v)
-		w.uint(uint64(w.pkg.inits[v]))
-	}
+	return append(out, w.body...), nil
 }
 
 // The Encoder a NodeWriter writes syntax through.
@@ -251,6 +284,49 @@ func (w *exportWriter) Uint(x uint64)   { w.uint(x) }
 func (w *exportWriter) Int(x int64)     { w.int(x) }
 func (w *exportWriter) String(s string) { w.string(s) }
 func (w *exportWriter) Pos(p token.Pos) { w.pos(p) }
+
+// element gives the next index of an element of kind, its offset in
+// the table to be set once it is written.
+func (w *exportWriter) element(kind int) int {
+	w.entries[kind] = append(w.entries[kind], tableEntry{})
+	return len(w.entries[kind]) - 1
+}
+
+// begin starts an element, written in a buffer of its own so that an
+// element it names is written whole before it, and returns the buffer
+// of the element it was writing.
+func (w *exportWriter) begin() []byte {
+	outer := w.buf
+	w.buf = nil
+	if n := len(w.spare); n > 0 {
+		w.buf, w.spare = w.spare[n-1][:0], w.spare[:n-1]
+	}
+
+	return outer
+}
+
+// end puts the element written into the body as the element index of
+// kind, after its length, and goes back to writing outer.
+func (w *exportWriter) end(kind, index int, outer []byte) {
+	if len(w.body) > math.MaxUint32 {
+		w.fail("a body past the offsets the table holds")
+	}
+
+	w.entries[kind][index] = tableEntry{uint32(len(w.body)), crc32.Checksum(w.buf, castagnoli)}
+	w.body = binary.AppendUvarint(w.body, uint64(len(w.buf)))
+	w.body = append(w.body, w.buf...)
+	w.spare = append(w.spare, w.buf)
+	w.buf = outer
+}
+
+// boolBit is 1 for true and 0 for false.
+func boolBit(b bool) uint64 {
+	if b {
+		return 1
+	}
+
+	return 0
+}
 
 func (w *exportWriter) uint(x uint64) { w.buf = binary.AppendUvarint(w.buf, x) }
 
@@ -265,22 +341,24 @@ func (w *exportWriter) bool(b bool) {
 	w.buf = append(w.buf, 0)
 }
 
-// string writes s in full the first time, and its index after.
-func (w *exportWriter) string(s string) {
+// string writes a reference to s, an element of its length and bytes.
+func (w *exportWriter) string(s string) { w.uint(w.stringRef(s)) }
+
+func (w *exportWriter) stringRef(s string) uint64 {
 	if i, ok := w.strings[s]; ok {
-		w.uint(i + refFirst)
-		return
+		return uint64(i) + 1
 	}
 
-	w.strings[s] = uint64(len(w.strings))
-	w.uint(refNew)
+	i := w.element(elemString)
+	w.strings[s] = i
+	outer := w.begin()
 	w.uint(uint64(len(s)))
 	w.buf = append(w.buf, s...)
+	w.end(elemString, i, outer)
+	return uint64(i) + 1
 }
 
-// pos writes a position as its file and its offset in it, the file in
-// full the first time, its name, size and the offsets its lines begin
-// at, so that a reader adds it to its own set.
+// pos writes a position as its file and its offset in it.
 func (w *exportWriter) pos(p token.Pos) {
 	f := w.fset.File(p)
 	if !p.IsValid() || f == nil {
@@ -288,23 +366,33 @@ func (w *exportWriter) pos(p token.Pos) {
 		return
 	}
 
+	w.uint(w.fileRef(f))
+	w.uint(uint64(f.Offset(p)))
+}
+
+// fileRef returns a reference to f, an element of its name, size and
+// the offsets its lines begin at, so that a reader adds it to its own
+// set.
+func (w *exportWriter) fileRef(f *token.File) uint64 {
 	if i, ok := w.files[f]; ok {
-		w.uint(i + refFirst)
-	} else {
-		w.files[f] = uint64(len(w.files))
-		w.uint(refNew)
-		w.string(f.Name())
-		w.uint(uint64(f.Size()))
-		lines := f.Lines()
-		w.uint(uint64(len(lines)))
-		last := 0
-		for _, l := range lines {
-			w.uint(uint64(l - last))
-			last = l
-		}
+		return uint64(i) + 1
 	}
 
-	w.uint(uint64(f.Offset(p)))
+	i := w.element(elemFile)
+	w.files[f] = i
+	outer := w.begin()
+	w.string(f.Name())
+	w.uint(uint64(f.Size()))
+	lines := f.Lines()
+	w.uint(uint64(len(lines)))
+	last := 0
+	for _, l := range lines {
+		w.uint(uint64(l - last))
+		last = l
+	}
+
+	w.end(elemFile, i, outer)
+	return uint64(i) + 1
 }
 
 // position writes a resolved position, which a message quotes.
@@ -315,9 +403,9 @@ func (w *exportWriter) position(p token.Position) {
 	w.uint(uint64(p.Column))
 }
 
-// typ writes a type in full the first time and its index after. A type
-// gets its index before its parts are written, so that a part that
-// mentions it names it by the index.
+// typ writes a reference to a type. A type gets its index before its
+// parts are written, so that a part that mentions it names it by the
+// index.
 func (w *exportWriter) typ(t Type) {
 	if t == nil {
 		w.uint(refNone)
@@ -325,12 +413,20 @@ func (w *exportWriter) typ(t Type) {
 	}
 
 	if i, ok := w.types[t]; ok {
-		w.uint(i + refFirst)
+		w.uint(uint64(i) + 1)
 		return
 	}
 
-	w.types[t] = uint64(len(w.types))
-	w.uint(refNew)
+	i := w.element(elemType)
+	w.types[t] = i
+	w.uint(uint64(i) + 1)
+	outer := w.begin()
+	w.typeElement(t)
+	w.end(elemType, i, outer)
+}
+
+// typeElement writes the element of a type: its kind and its parts.
+func (w *exportWriter) typeElement(t Type) {
 	if obj, ok := w.typeOf[t]; ok {
 		w.uint(tagTypeOf)
 		w.object(obj)
@@ -529,7 +625,7 @@ func paramsDeclared(pkg *Package) map[*TypeParam]paramAt {
 	}
 
 	for _, name := range scope.Names() {
-		switch obj := scope.elems[name].(type) {
+		switch obj := scope.Lookup(name).(type) {
 		case *Func:
 			if sig, ok := obj.typ.(*Signature); ok {
 				add(paramAt{fn: obj}, sig.tparams)
@@ -798,26 +894,36 @@ func (w *exportWriter) funcs(fs []*Func) {
 	}
 }
 
-// object writes an object in full the first time and its index after;
-// like a type, it gets its index before its parts are written. One the
-// package does not declare is named by what holds it.
-func (w *exportWriter) object(obj Object) {
+// object writes a reference to an object, which, like a type, gets its
+// index before its parts are written.
+func (w *exportWriter) object(obj Object) { w.uint(w.objectRef(obj)) }
+
+func (w *exportWriter) objectRef(obj Object) uint64 {
 	if obj == nil {
-		w.uint(refNone)
-		return
+		return refNone
 	}
 
 	if i, ok := w.objects[obj]; ok {
-		w.uint(i + refFirst)
-		return
+		return uint64(i) + 1
 	}
 
-	w.objects[obj] = uint64(len(w.objects))
-	w.order = append(w.order, obj)
-	w.uint(refNew)
+	i := w.element(elemObject)
+	w.objects[obj] = i
+	outer := w.begin()
+	w.objectElement(obj)
+	w.end(elemObject, i, outer)
+	return uint64(i) + 1
+}
+
+// objectElement writes the element of an object: one the package does
+// not declare named by what holds it, one it does in full, followed by
+// the attributes written on it.
+func (w *exportWriter) objectElement(obj Object) {
 	if w.reference(obj) {
 		return
 	}
+
+	defer w.attributes(obj)
 
 	switch obj := obj.(type) {
 	case *TypeName:
@@ -831,7 +937,7 @@ func (w *exportWriter) object(obj Object) {
 		w.uint(objConst)
 		w.common(&obj.object)
 		w.constant(obj.val)
-		w.nodes.Node(obj.lit)
+		w.unit(obj.lit)
 	case *Func:
 		w.uint(objFunc)
 		w.common(&obj.object)
@@ -925,25 +1031,79 @@ func (w *exportWriter) fail(msg string) {
 	}
 }
 
-// attributes writes the attributes written on the objects declared so
-// far, their types and the syntax of their values.
-func (w *exportWriter) attributes() {
-	var objs []Object
-	for _, obj := range w.order {
-		if len(w.info.Attrs[obj]) > 0 {
-			objs = append(objs, obj)
-		}
+// attributes writes the attributes written on obj, their types and the
+// syntax of their values.
+func (w *exportWriter) attributes(obj Object) {
+	attrs := w.info.Attrs[obj]
+	w.uint(uint64(len(attrs)))
+	for _, a := range attrs {
+		w.typ(namedOrNil(a.Type))
+		w.unit(a.Value)
+	}
+}
+
+// unit writes a reference to the syntax root holds, a body, a default,
+// an attribute's value or a literal: an element of its nodes, numbered
+// from the unit's first, and the index of their records, which
+// writeRecords writes.
+func (w *exportWriter) unit(root ast.Node) {
+	if root == nil || reflect.ValueOf(root).IsNil() {
+		w.uint(refNone)
+		return
 	}
 
-	w.uint(uint64(len(objs)))
-	for _, obj := range objs {
-		w.object(obj)
-		attrs := w.info.Attrs[obj]
-		w.uint(uint64(len(attrs)))
-		for _, a := range attrs {
-			w.typ(namedOrNil(a.Type))
-			w.nodes.Node(a.Value)
+	if i, ok := w.units[root]; ok {
+		w.uint(uint64(i) + 1)
+		return
+	}
+
+	i := w.element(elemUnit)
+	w.units[root] = i
+	w.uint(uint64(i) + 1)
+	outer := w.begin()
+	nodes := ast.NewNodeWriter(w)
+	nodes.Node(root)
+	if err := nodes.Err(); err != nil && w.err == nil {
+		w.err = err
+	}
+
+	records := w.element(elemRecords)
+	w.records = append(w.records, recordsToWrite{nodes: nodes, index: records})
+	w.uint(uint64(records))
+	w.end(elemUnit, i, outer)
+}
+
+// writeRecords writes the records of every unit written, after the
+// declarations, and of the units they write in turn: first the members
+// of the types the unit's nodes have, by which a use names them, then
+// the checker's records of each node, those that name objects before
+// those that hold types.
+func (w *exportWriter) writeRecords() {
+	for len(w.records) > 0 && w.err == nil {
+		u := w.records[0]
+		w.records = w.records[1:]
+		outer := w.begin()
+		w.nodes = u.nodes
+		seen := make(map[Type]bool)
+		for i := range w.nodes.Count() {
+			if e, ok := w.nodes.Numbered(i).(ast.Expr); ok {
+				w.noteMembers(w.info.Types[e], seen)
+			}
 		}
+
+		for i := 0; i < w.nodes.Count() && w.err == nil; i++ { // a part's selectors are nodes, whose records follow in turn
+			w.objectRecords(w.nodes.Numbered(i))
+		}
+
+		for i := 0; i < w.nodes.Count() && w.err == nil; i++ {
+			w.typeRecords(w.nodes.Numbered(i))
+		}
+
+		if err := w.nodes.Err(); err != nil && w.err == nil {
+			w.err = err
+		}
+
+		w.end(elemRecords, u.index, outer)
 	}
 }
 
@@ -1064,6 +1224,12 @@ func (w *exportWriter) variable(v *Var) {
 		w.string(v.keptBy.how)
 		w.position(v.keptBy.at)
 	}
+
+	if v.def != 0 {
+		w.unit(v.Default())
+	}
+
+	w.uint(uint64(w.pkg.inits[v])) // none for a variable that is no package's
 }
 
 // function writes a function's flags, the trait a default method came
@@ -1090,7 +1256,7 @@ func (w *exportWriter) function(f *Func) {
 		w.uint(uint64(index))
 	}
 
-	w.nodes.Node(funcDeclOrNil(f.decl))
+	w.unit(f.Decl())
 }
 
 // constant writes a folded value: its kind, then the part that holds it.
@@ -1184,14 +1350,6 @@ func signatureOrNil(s *Signature) Type {
 	}
 
 	return s
-}
-
-func funcDeclOrNil(d *ast.FuncDecl) ast.Node {
-	if d == nil {
-		return nil
-	}
-
-	return d
 }
 
 func namedOrNil(n *Named) Type {

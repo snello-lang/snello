@@ -198,6 +198,10 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 		err = parseErr // a file that does not parse reports its syntax errors alone
 	}
 
+	if damage := imp.damaged(); damage != nil {
+		err = damage
+	}
+
 	if err != nil {
 		return nil, nil, err
 	}

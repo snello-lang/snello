@@ -24,9 +24,15 @@ var dynamicNames = []string{"Next", "Iter", "IterMut"}
 type Reach struct {
 	funcs map[*types.Func]bool
 	vars  map[*types.Var]bool
-	text  map[string]*types.Func // the text functions of the libraries loaded, by name (types.TextPackage)
+	text  textFuncs // the packages of the text functions of the libraries loaded, a function found in them by its name (types.TextPackage)
 	all   bool
 }
+
+// textFuncs are the packages of the text functions, strconv and fmt,
+// by path, which a function is looked up in by its name when it is
+// asked for, so that a package of them nothing prints through is not
+// read (types.LazyPackage).
+type textFuncs map[string]*types.Package
 
 // A reachedWalk is one walk of Reached: each function's declaration,
 // each type's methods and functions by the type's name, the types seen
@@ -44,9 +50,12 @@ type reachedWalk struct {
 	dynamic      map[string]bool      // the names of the methods a call may find by a value's type
 	live         []*types.TypeName    // the named types a reached body holds a value of, whose methods a name made dynamic later reaches
 	isLive       map[*types.TypeName]bool
-	text         map[string]*types.Func  // the text functions printing calls, by name
-	values       map[*types.Var]ast.Expr // each package variable's value, nil for none, walked when a reached body uses the variable
-	vars         map[*types.Var]bool     // the package variables reached
+	text         textFuncs                // the packages of the text functions printing calls, a function found in them by its name
+	values       map[*types.Var]ast.Expr  // each package variable's value, nil for none, walked when a reached body uses the variable
+	vars         map[*types.Var]bool      // the package variables reached
+	apart        map[*types.Package]bool  // the standard packages compiled apart, whose declarations are taken as the walk meets them
+	apartOrder   []*types.Package         // the same, in the libraries' order
+	traits       map[*types.TypeName]bool // the traits of those packages whose default methods are reached
 }
 
 // Reached returns the functions with a body and the package variables
@@ -81,7 +90,12 @@ type reachedWalk struct {
 // the walk takes of each its declarations, and walks the bodies of its
 // generic functions and of its traits' default methods alone, which the
 // program's instances are written from, and not its others, which the
-// package's object holds whether the program reaches them or not.
+// package's object holds whether the program reaches them or not. Its
+// declarations are read as something names them, a body the walk reads
+// among them, so that the walk takes each as it meets it: a type's
+// methods, a package variable, a trait's method, and, once the work is
+// done, the default methods of the traits read since, until no more are
+// read.
 func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) Reach {
 	main := mainOf(info, fs)
 	if main == nil {
@@ -90,23 +104,24 @@ func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) 
 
 	text := textFuncObjects(libraries)
 
-	w := reachedWalk{info: info, decls: map[*types.Func]*ast.FuncDecl{}, methodsOf: map[*types.TypeName][]*types.Func{}, seen: map[types.Type]bool{}, reached: map[*types.Func]bool{}, traitMethods: map[*types.Func]bool{}, dynamic: map[string]bool{}, isLive: map[*types.TypeName]bool{}, values: map[*types.Var]ast.Expr{}, vars: map[*types.Var]bool{}}
+	w := reachedWalk{info: info, decls: map[*types.Func]*ast.FuncDecl{}, methodsOf: map[*types.TypeName][]*types.Func{}, seen: map[types.Type]bool{}, reached: map[*types.Func]bool{}, traitMethods: map[*types.Func]bool{}, dynamic: map[string]bool{}, isLive: map[*types.TypeName]bool{}, values: map[*types.Var]ast.Expr{}, vars: map[*types.Var]bool{}, apart: map[*types.Package]bool{}, traits: map[*types.TypeName]bool{}}
 	for _, name := range dynamicNames {
 		w.dynamic[name] = true
 	}
 
 	units := make([]*ast.File, 0, len(libraries)+len(fs))
 	var defaults []*types.Func
-	indexed := map[*types.Package]bool{}
 	for _, l := range libraries {
 		switch {
 		case !apart || !l.Std:
 			units = append(units, l.Syntax)
-		case !indexed[l.Pkg]: // a package of several files is one package
-			indexed[l.Pkg] = true
-			defaults = append(defaults, w.indexPackage(l.Pkg)...)
+		case !w.apart[l.Pkg]: // a package of several files is one package
+			w.apart[l.Pkg] = true
+			w.apartOrder = append(w.apartOrder, l.Pkg)
 		}
 	}
+
+	defaults = append(defaults, w.newDefaults()...)
 
 	units = append(units, fs...)
 	for _, f := range units {
@@ -118,11 +133,27 @@ func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) 
 		w.reach(fn)
 	}
 
-	for len(w.work) > 0 {
-		fn := w.work[len(w.work)-1]
-		w.work = w.work[:len(w.work)-1]
-		if d := w.decls[fn]; d != nil && d.Body != nil {
-			w.walk(d.Body)
+	for {
+		for len(w.work) > 0 {
+			fn := w.work[len(w.work)-1]
+			w.work = w.work[:len(w.work)-1]
+			d, ok := w.decls[fn]
+			if !ok {
+				d = fn.Decl() // a generic function of a package compiled apart, its body read once reached
+			}
+
+			if d != nil && d.Body != nil {
+				w.walk(d.Body)
+			}
+		}
+
+		more := w.newDefaults() // of the traits the bodies walked read
+		if len(more) == 0 {
+			break
+		}
+
+		for _, fn := range more {
+			w.reach(fn)
 		}
 	}
 
@@ -153,7 +184,7 @@ func (r Reach) Var(v *types.Var) bool {
 // backend writes for printing calls (types.PrintSite), or nil when the
 // program did not load its package.
 func (r Reach) Text(name string) *types.Func {
-	return r.text[name]
+	return r.text.get(name)
 }
 
 // index notes the functions f declares, each method and function of a
@@ -200,36 +231,22 @@ func (w *reachedWalk) index(f *ast.File) []*types.Func {
 	return defaults
 }
 
-// indexPackage is index for a standard package compiled apart, from its
-// declarations: its functions and its types' methods, each with the
-// declaration a generic one is written from, and its variables, whose
-// values are the package's own code; and it returns its traits' methods.
-func (w *reachedWalk) indexPackage(pkg *types.Package) []*types.Func {
+// newDefaults returns the methods of the traits of the packages compiled
+// apart read since it last looked, whose defaults a program's types may
+// inherit, each trait once: the walk reaches them as it reaches main.
+func (w *reachedWalk) newDefaults() []*types.Func {
 	var defaults []*types.Func
-	scope := pkg.Scope()
-	for _, name := range scope.Names() {
-		switch obj := scope.Lookup(name).(type) {
-		case *types.Func:
-			w.decls[obj] = obj.Decl()
-		case *types.Var:
-			w.values[obj] = nil
-		case *types.TypeName:
-			switch t := obj.Type().(type) {
-			case *types.Named:
-				if t.Obj() != obj {
-					continue
-				}
+	for _, pkg := range w.apartOrder {
+		scope := pkg.Scope()
+		for _, name := range scope.Held() {
+			tn, ok := scope.Lookup(name).(*types.TypeName)
+			if !ok || w.traits[tn] {
+				continue
+			}
 
-				for _, m := range t.OwnMethods() { // as its file declares them
-					w.decls[m] = m.Decl()
-					w.methodsOf[obj] = append(w.methodsOf[obj], m)
-				}
-			case *types.Trait:
-				for _, m := range t.OwnMethods() {
-					w.decls[m] = m.Decl()
-					w.traitMethods[m] = true
-					defaults = append(defaults, m)
-				}
+			if t, ok := tn.Type().(*types.Trait); ok {
+				w.traits[tn] = true
+				defaults = append(defaults, t.OwnMethods()...)
 			}
 		}
 	}
@@ -237,11 +254,43 @@ func (w *reachedWalk) indexPackage(pkg *types.Package) []*types.Func {
 	return defaults
 }
 
+// methods returns the methods of the named type tn as its declaration
+// lists them: one of a package compiled apart taken the first time.
+func (w *reachedWalk) methods(tn *types.TypeName) []*types.Func {
+	ms, ok := w.methodsOf[tn]
+	if ok || !w.apart[tn.Pkg()] {
+		return ms
+	}
+
+	if n, ok := tn.Type().(*types.Named); ok && n.Obj() == tn {
+		ms = n.OwnMethods()
+	}
+
+	w.methodsOf[tn] = ms
+	return ms
+}
+
+// traitMethod reports whether fn is a method a trait declares, a call
+// of which the value's type answers: one of a package compiled apart by
+// its receiver, Self.
+func (w *reachedWalk) traitMethod(fn *types.Func) bool {
+	if w.traitMethods[fn] || !SelfMethod(fn) {
+		return w.traitMethods[fn]
+	}
+
+	bounds := ValueType(fn.Type().(*types.Signature).Recv().Type()).(*types.TypeParam).Bounds() // Self, bound by the trait that declares fn, which has a package where a method has none
+	return len(bounds) > 0 && bounds[0].Obj() != nil && w.apart[bounds[0].Obj().Pkg()]
+}
+
 // reachVar notes the variable v as used, and for a package variable
 // walks its value the first time: what the value names is reached when
 // the variable is, as a function's body is when the function is.
 func (w *reachedWalk) reachVar(v *types.Var) {
 	value, global := w.values[v]
+	if !global && v.IsGlobal() && w.apart[v.Pkg()] { // a package's own code gives its value
+		global = true
+	}
+
 	if !global || w.vars[v] {
 		return
 	}
@@ -276,7 +325,7 @@ func (w *reachedWalk) walk(n ast.Node) {
 
 		switch obj := w.info.Uses[id].(type) {
 		case *types.Func:
-			if w.traitMethods[obj.Origin()] { // a call through a trait or a type parameter, which the value's type answers
+			if w.traitMethod(obj.Origin()) { // a call through a trait or a type parameter, which the value's type answers
 				w.callable(obj.Name())
 			}
 
@@ -352,7 +401,7 @@ func (w *reachedWalk) makeLive(t types.Type) {
 			w.isLive[t.Obj()] = true
 			w.live = append(w.live, t.Obj())
 			listed := listedNames(t)
-			for _, fn := range w.methodsOf[t.Obj()] {
+			for _, fn := range w.methods(t.Obj()) {
 				if w.dynamic[fn.Name()] || listed[fn.Name()] {
 					w.reach(fn)
 				}
@@ -432,7 +481,7 @@ func listedNames(n *types.Named) map[string]bool {
 // reachText reaches the text function name, when the program loaded
 // its package.
 func (w *reachedWalk) reachText(name string) {
-	w.reach(w.text[name])
+	w.reach(w.text.get(name))
 }
 
 // callable notes name as one a call may find by a value's type, and
@@ -444,7 +493,7 @@ func (w *reachedWalk) callable(name string) {
 
 	w.dynamic[name] = true
 	for _, obj := range w.live {
-		for _, fn := range w.methodsOf[obj] {
+		for _, fn := range w.methods(obj) {
 			if fn.Name() == name {
 				w.reach(fn)
 			}
@@ -496,23 +545,29 @@ func mainOf(info *types.Info, fs []*ast.File) *types.Func {
 	return nil
 }
 
-// textFuncObjects is each text function the code a backend writes for
-// printing calls (types.PrintSite), by its name, among the libraries:
-// a function of a package the program did not load is missing.
-func textFuncObjects(libraries []Library) map[string]*types.Func {
-	funcs := map[string]*types.Func{}
+// textFuncObjects is the packages of the text functions the code a
+// backend writes for printing calls (types.PrintSite) among the
+// libraries: a function of a package the program did not load is
+// missing.
+func textFuncObjects(libraries []Library) textFuncs {
+	pkgs := textFuncs{}
 	for _, lib := range libraries {
-		if lib.Path != types.StrconvPath && lib.Path != types.FmtPath {
-			continue
-		}
-
-		scope := lib.Pkg.Scope()
-		for _, name := range scope.Names() {
-			if fn, ok := scope.Lookup(name).(*types.Func); ok && types.TextPackage(name) == lib.Path {
-				funcs[name] = fn
-			}
+		if lib.Path == types.StrconvPath || lib.Path == types.FmtPath {
+			pkgs[lib.Path] = lib.Pkg
 		}
 	}
 
-	return funcs
+	return pkgs
+}
+
+// get returns the text function name, looked up in its package, or nil
+// when the program did not load the package.
+func (t textFuncs) get(name string) *types.Func {
+	pkg := t[types.TextPackage(name)]
+	if pkg == nil {
+		return nil
+	}
+
+	fn, _ := pkg.Scope().Lookup(name).(*types.Func)
+	return fn
 }

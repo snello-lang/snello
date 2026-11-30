@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -457,5 +459,64 @@ func TestPackageEntryRepaired(t *testing.T) {
 		if !set.cached(entry, "p") {
 			t.Errorf("without %s: the entry made again is not read", lost)
 		}
+	}
+}
+
+// TestExportCacheEntry checks the frame of a kept entry of export data:
+// what Store keeps Load gives back, and an entry one byte longer or
+// shorter than its size says, or empty, is read as missing; Remove takes
+// it away.
+func TestExportCacheEntry(t *testing.T) {
+	c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+	data := []byte("the export data of a package")
+	c.Store("fmt", data)
+	if got, ok := c.Load("fmt"); !ok || string(got) != string(data) {
+		t.Fatalf("Load gave %q, %v; want what Store kept", got, ok)
+	}
+
+	whole, err := os.ReadFile(c.entry("fmt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, damaged := range map[string][]byte{
+		"longer":  append(append([]byte(nil), whole...), 0),
+		"shorter": whole[:len(whole)-1],
+		"empty":   nil,
+	} {
+		c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+		if err := os.WriteFile(c.entry("fmt"), damaged, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, ok := c.Load("fmt"); ok {
+			t.Errorf("an entry %s than its size says was read", name)
+		}
+	}
+
+	c.Remove("fmt")
+	if _, ok := c.Load("fmt"); ok {
+		t.Error("a removed entry was read")
+	}
+}
+
+// TestBuildColdCache builds, with the cache empty, a program whose
+// standard packages' modules call each other's functions, as the first
+// build after an install writes every package's module: each package's
+// module is written after those of the packages it calls, whatever
+// order a program's imports name them in.
+func TestBuildColdCache(t *testing.T) {
+	t.Setenv("SNELLO_CACHE", t.TempDir())
+	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"snello\"), strconv.Itoa(42))\n}\n"
+	info := &types.Info{}
+	load := importer.Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(src)}, Standalone: true, Exports: StdExports(platform.Host())}
+	imp, prog, err := importer.LoadProgramFrom(load, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libraries(imp)}
+	if stdout, _, code := execute(t, "cold", program, false, nil, 0); stdout != "SNELLO 42\n" || code != 0 {
+		t.Errorf("printed %q and exited %d, want \"SNELLO 42\\n\" and 0", stdout, code)
 	}
 }

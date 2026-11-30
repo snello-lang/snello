@@ -95,7 +95,7 @@ func Libraries(pkgs []*importer.Package) []Library {
 func StdFiles(libraries []Library) map[*token.File]string {
 	out := make(map[*token.File]string)
 	for _, l := range libraries {
-		if l.Std {
+		if l.Std && l.File != nil { // a package registered and never read has no file
 			out[l.File] = strings.TrimSuffix(l.Path, importer.TestSuffix) + "/" + path.Base(filepath.ToSlash(l.File.Name()))
 		}
 	}

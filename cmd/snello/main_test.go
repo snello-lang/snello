@@ -32,6 +32,14 @@ import (
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
+// crossExample is an example TestCrossBuild builds: by name, for a
+// debugger when debug says so, its tasks' bounds checked when it spawns.
+type crossExample struct {
+	name   string
+	debug  bool
+	spawns bool
+}
+
 // TestProgramName checks the name a build gives its binary: the last
 // element of the path, read from the absolute path for . and .., and
 // without the .snello extension of a file or of a directory so named.
@@ -438,17 +446,19 @@ func TestCheckTarget(t *testing.T) {
 	}
 }
 
-// TestCrossBuild builds two examples for every target but the host
-// that this machine has the tools for: bound,
-// whose packages bind C and choose files by platform, and pipeline,
-// whose tasks the stacks' analysis bounds, which it must for every
-// target whose C library's stacks are measured, read by the objdump
-// for the target's processor; a Windows binary, which the analysis does
-// not read yet, is checked for its format alone. It runs each where the
-// machine can run the target's programs: under Rosetta for macOS on the
-// other processor, under qemu for the other Linux. A target this
-// machine cannot build for is named in the log and passed over; one it
-// builds for but cannot run is checked for its format.
+// TestCrossBuild builds three examples for every target but the host
+// that this machine has the tools for: bound, whose packages bind C and
+// choose files by platform; pipeline, whose tasks the stacks' analysis
+// bounds, which it must for every target whose C library's stacks are
+// measured, read by the objdump for the target's processor; and group,
+// in a release build and in a debug build, whose tasks run functions of
+// the same code, which its link must keep apart for the analysis to
+// find each by its symbol.
+// It runs each where the machine can run the target's programs: under
+// Rosetta for macOS on the other processor, under qemu for the other
+// Linux. A target this machine cannot build for is named in the log and
+// passed over; one it builds for but cannot run is checked for its
+// format.
 func TestCrossBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program for each target")
@@ -470,21 +480,30 @@ func TestCrossBuild(t *testing.T) {
 			continue
 		}
 
-		for _, name := range []string{"bound", "pipeline"} {
-			crossBuild(t, filepath.Join(examples, name), name, target)
+		for _, example := range []crossExample{
+			{name: "bound"},
+			{name: "pipeline", spawns: true},
+			{name: "group", spawns: true},
+			{name: "group", debug: true, spawns: true},
+		} {
+			crossBuild(t, filepath.Join(examples, example.name), example, target)
 		}
 	}
 }
 
-// crossBuild builds the example in dir, named name, for target, checks
-// its format and, for one that spawns, its tasks' bounds, and runs it
-// where this machine can, against its output.
-func crossBuild(t *testing.T, dir, name string, target platform.Target) {
+// crossBuild builds the example in dir for target, checks its format
+// and, for one that spawns, its tasks' bounds, and runs it where this
+// machine can, against its output.
+func crossBuild(t *testing.T, dir string, example crossExample, target platform.Target) {
 	t.Helper()
-	what := name + " for " + target.String()
-	bin := target.Executable(name)
+	what := example.name + " for " + target.String()
+	if example.debug {
+		what += ", a debug build"
+	}
+
+	bin := target.Executable(example.name)
 	var code int
-	msgs := stderrOf(t, func() { code = build(dir, target, false, "") })
+	msgs := stderrOf(t, func() { code = build(dir, target, example.debug, "") })
 	if code != exitSuccess {
 		t.Errorf("%s: the build failed:\n%s", what, msgs)
 		return
@@ -495,7 +514,7 @@ func crossBuild(t *testing.T, dir, name string, target platform.Target) {
 		return
 	}
 
-	if name == "pipeline" && stacksMeasured(target) {
+	if example.spawns && stacksMeasured(target) {
 		table, err := stack.Table(bin) // the bounds the build wrote, from the link's map on Windows
 		if err != nil || len(table) == 0 {
 			t.Errorf("%s: the build bounded %d tasks, %v", what, len(table), err)
@@ -520,7 +539,7 @@ func crossBuild(t *testing.T, dir, name string, target platform.Target) {
 		return
 	}
 
-	want, err := os.ReadFile(filepath.Join(dir, name+".out"))
+	want, err := os.ReadFile(filepath.Join(dir, example.name+".out"))
 	if err != nil {
 		t.Fatal(err)
 	}

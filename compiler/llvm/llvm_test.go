@@ -398,6 +398,87 @@ func TestLinked(t *testing.T) {
 	}
 }
 
+// TestLazyNamed reads a package's entry only when the program's module
+// names one of its symbols, or links a package that names it: hello
+// world, which prints a string through the runtime, reads none; a
+// program that pads and prints a character reads fmt's and
+// unicode/utf8's, and not io's, which fmt imports. And every symbol a
+// standard package exports is found its package by its prefix, the
+// longest, so that no symbol a module names goes undeclared.
+func TestLazyNamed(t *testing.T) {
+	for src, want := range map[string][]string{
+		"package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n":                nil,
+		"package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Printf(\"%5s|%c\\n\", \"x\", 233)\n}\n": {"fmt", "unicode/utf8"},
+	} {
+		prog := checkProgram(t, "lazy", src)
+		packages, err := EmitPackages(Config{}, minBoxWords, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		all := NamedOf(packages)
+		var paths, read []string
+		for _, p := range packages {
+			paths = append(paths, p.Path)
+		}
+
+		var named *Named
+		named = Lazy(paths, func(path string) bool { // the entry of path, as the cache gives it
+			read = append(read, path)
+			for name, owner := range all.Owners {
+				if owner == path {
+					named.Decls[name], named.Owners[name] = all.Decls[name], path
+				}
+			}
+
+			named.Refs[path] = all.Refs[path]
+			return true
+		})
+
+		exports := func(int) (*Named, int, error) { return named, 0, nil }
+		if _, _, err := EmitProgram(Config{}, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...); err != nil {
+			t.Fatal(err)
+		}
+
+		if slices.Sort(read); !slices.Equal(read, want) {
+			t.Errorf("%q read the entries of %v, want %v", src, read, want)
+		}
+	}
+}
+
+// TestPackageSymbolsByPrefix finds every symbol every standard package
+// exports its package by its prefix (Named.packageOf), so that a build
+// that reads a package's entry as a module names its symbols reads the
+// right one for each, and no symbol goes undeclared.
+func TestPackageSymbolsByPrefix(t *testing.T) {
+	paths := slices.DeleteFunc(importer.Paths(), func(path string) bool { return path == "builtin" }) // the predeclared names' documentation, never imported
+	info, libs, err := checkStd(Config{}, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := []*token.File{token.NewFile("all.snello", 0)}
+	packages, err := EmitPackages(Config{}, minBoxWords, files, nil, info, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byPrefix := Lazy(paths, nil)
+	n := 0
+	for _, p := range packages {
+		for name := range p.Exports {
+			n++
+			if found := byPrefix.packageOf([]byte(name)); found != p.Path {
+				t.Errorf("%s, of %s, is found by its prefix in %q", name, p.Path, found)
+			}
+		}
+	}
+
+	if n == 0 {
+		t.Fatal("no package exports a symbol")
+	}
+}
+
 // TestEmitProgramFromExports writes every program of the shared ones
 // and every example of one file twice, in both builds: its standard
 // packages checked from their files, and read from the export data a
@@ -512,6 +593,8 @@ func (c exportsInMemory) Load(path string) ([]byte, bool) {
 }
 
 func (c exportsInMemory) Store(path string, data []byte) { c[path] = data }
+
+func (c exportsInMemory) Remove(path string) { delete(c, path) }
 
 // packagePrograms are two programs that share some standard packages
 // and differ in the rest: their own code, the packages they load beside

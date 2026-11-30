@@ -45,10 +45,11 @@ const (
 	// unreferenced Windows', which keeps them once a symbol table is
 	// asked for: under ThinLTO, a function another module imported and
 	// inlined stays defined in its own, called or not, which full LTO's
-	// internalizing had dropped. Windows' leaves functions of the same
-	// code apart, as the other two do: /opt:ref folds them into one by
-	// default, /opt:icf, which leaves the others no symbol, and the
-	// analysis of the stacks finds a task's function by its symbol.
+	// internalizing had dropped. The Windows link keeps functions of the
+	// same code apart, as the other two do: /opt:ref folds them into one
+	// by default, /opt:icf, which leaves the others no symbol, while the
+	// analysis of the stacks and the trace's table find a function by
+	// its symbol.
 	deadStrip    = "-Wl,-dead_strip"
 	gcSections   = "-Wl,--gc-sections"
 	unreferenced = "-Wl,/opt:ref,/opt:noicf"

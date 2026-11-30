@@ -7,8 +7,10 @@ package types
 import (
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"math"
 	"slices"
+	"unsafe"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
@@ -18,29 +20,60 @@ import (
 // that a damaged size adds no file of a size no source has.
 const maxFileSize = 1 << 30
 
-// errExportData is what reading export data that is damaged, or of
-// another version, gives: the data is read as missing and made again,
-// never trusted.
-var errExportData = errors.New("export data damaged")
+var (
+	// errExportData is what reading export data that is damaged, or of
+	// another version, gives: the data is read as missing and made
+	// again, never trusted.
+	errExportData = errors.New("export data damaged")
 
-// An exportReader reads one package's export data. The first mistake
-// it meets sets err and empties the data, so that every read after it
-// gives nothing and every loop stops, and the reader returns the error.
+	// What a reader keeps of an element it is reading, which a reference
+	// from inside it finds: a type or unit named by a part of its own,
+	// which no writer writes, or an object found elsewhere, not yet
+	// found.
+	typeBeingRead   Type     = &Tuple{}
+	objectBeingRead Object   = &Var{}
+	unitBeingRead   ast.Node = &ast.BadExpr{}
+)
+
+// An exportReader reads one package's export data: the body, from
+// which it decodes an element a reference names at the offset the
+// table gives, each once, kept by its index. The strings it reads are
+// the data's own bytes, never copied, which the data, never written,
+// keeps. The first mistake it meets sets err, and every read after it
+// gives nothing, so that every loop stops, and the reader returns the
+// error.
 type exportReader struct {
-	data    []byte
-	fset    *token.FileSet
-	imp     Importer
-	info    *Info
-	nodes   *ast.NodeReader
-	pkg     *Package
-	err     error
+	data   []byte // the body
+	at     int    // where the next read begins
+	table  []byte // the entry of each element, entryWidth bytes each, by kind
+	first  [elemKinds]int
+	counts [elemKinds]int
+	fset   *token.FileSet
+	imp    Importer
+	info   *Info
+	nodes  *ast.NodeReader // the unit being read's
+	pkg    *Package
+	err    error
+
 	strings []string
 	files   []*token.File
 	types   []Type
 	objects []Object
+	units   []ast.Node
+	names   []string // the names of the declarations of the package's scope, sorted
+	decls   []int    // the index of each one's object, beside its name
+	depth   int      // the declarations being read, one inside another's, whose records wait for the outermost
 
-	ownTraits []*Trait // the traits the package declares, resolved once every one is read
-	origins   []origin // the methods made from a trait's, whose origins are in place once the traits are filled
+	ownTraits []*Trait        // the traits the package declares, resolved once every one is read
+	origins   []origin        // the methods made from a trait's, whose origins are in place once the traits are filled
+	records   []recordsToRead // the records of the units read, read once the declarations asked for are whole
+}
+
+// recordsToRead is the records of a unit whose nodes are read: the
+// element they are, by the nodes they are of.
+type recordsToRead struct {
+	nodes *ast.NodeReader
+	index int
 }
 
 // An origin is a method made from a trait's, the method at index in
@@ -52,11 +85,31 @@ type origin struct {
 	index int
 }
 
-// ReadExport reads a package's export data, adding the files its
-// positions are in to fset, loading the packages it names through imp
-// and recording what the checker recorded of its syntax into info, and
-// returns the package as its check left it, with its own files.
-func ReadExport(data []byte, fset *token.FileSet, imp Importer, info *Info) (*Package, []*token.File, error) {
+// OpenExportInto opens a package's export data into pkg, a package
+// importers hold already (LazyPackage), reading the header alone: the
+// package's name, path and files, which it adds to fset and returns, and
+// the names it declares, each of whose declarations pkg's scope reads
+// the first time it is looked up, with what that declaration holds,
+// loading the packages it names through imp and recording what the
+// checker recorded of its syntax into info. A program pays for the
+// declarations it names, never for the rest of the package. Data that
+// names another path is refused; data a later read finds damaged marks
+// the package damaged (Package.Damaged), its scope giving nothing more.
+func OpenExportInto(pkg *Package, data []byte, fset *token.FileSet, imp Importer, info *Info) ([]*token.File, error) {
+	r, files, err := openExport(pkg, data, fset, imp, info)
+	if err != nil {
+		return nil, err
+	}
+
+	pkg.scope.lazy = &lazyScope{names: r.names, find: r.declaration}
+	return files, nil
+}
+
+// openExport reads the header of a package's export data into pkg, its
+// name, path and files and the index of its declarations, and returns
+// the reader of its body, which decodes a declaration as it is asked
+// for (declaration).
+func openExport(pkg *Package, data []byte, fset *token.FileSet, imp Importer, info *Info) (*exportReader, []*token.File, error) {
 	if len(data) < len(exportMagic) || string(data[:len(exportMagic)]) != exportMagic {
 		return nil, nil, errExportData
 	}
@@ -66,58 +119,75 @@ func ReadExport(data []byte, fset *token.FileSet, imp Importer, info *Info) (*Pa
 	}
 
 	makeRecords(info)
-	r := &exportReader{data: data[len(exportMagic):], fset: fset, imp: imp, info: info}
-	r.nodes = ast.NewNodeReader(r)
-	pkg := &Package{scope: NewScope(Universe)}
-	pkg.name = r.string()
-	pkg.path = r.string()
-	pkg.std = r.bool()
-	r.pkg = pkg
-	var files []*token.File
-	for n := r.count(); n > 0 && r.err == nil; n-- {
-		if f := r.fset.File(r.pos()); f != nil {
-			files = append(files, f)
-		} else {
-			r.fail()
+	h := &exportReader{data: data[len(exportMagic):]}
+	header := h.bytes()
+	rest := h.data[h.at:]
+	if h.err != nil || len(rest) < sumWidth || binary.LittleEndian.Uint32(rest) != crc32.Checksum(header, castagnoli) {
+		return nil, nil, errExportData
+	}
+
+	rest = rest[sumWidth:]
+
+	r := &exportReader{fset: fset, imp: imp, info: info, pkg: pkg}
+	h = &exportReader{data: header}
+	name, path := h.bytes(), h.bytes()
+	if pkg.path != "" && string(path) != pkg.path {
+		h.fail()
+	}
+
+	pkg.name, pkg.path, pkg.std = string(name), string(path), h.bool()
+	fileRefs := make([]uint64, h.count())
+	for i := range fileRefs {
+		fileRefs[i] = h.uint()
+	}
+
+	r.names = make([]string, h.count())
+	r.decls = make([]int, len(r.names))
+	for i := range r.names {
+		r.names[i] = h.text()
+		r.decls[i] = int(h.index()) - 1
+		if i > 0 && r.names[i] <= r.names[i-1] { // sorted, each once
+			h.fail()
 		}
 	}
 
-	for n := r.count(); n > 0 && r.err == nil; n-- {
-		d, _ := r.nodes.Node().(ast.Expr)
-		pkg.defaults = append(pkg.defaults, d)
+	elements := 0
+	for kind := range elemKinds {
+		r.first[kind], r.counts[kind] = elements, h.index() // bounded by the table's size below
+		elements += r.counts[kind]
 	}
 
-	for n := r.count(); n > 0 && r.err == nil; n-- {
-		if obj := r.object(); obj != nil {
-			pkg.scope.Insert(obj)
+	size := h.uint()
+	if h.err != nil || h.at != len(h.data) || elements > len(rest)/entryWidth || size != uint64(len(rest)-elements*entryWidth) || elements > math.MaxInt32 {
+		return nil, nil, errExportData
+	}
+
+	r.table, r.data = rest[:elements*entryWidth], rest[elements*entryWidth:]
+	r.strings = make([]string, r.counts[elemString])
+	r.files = make([]*token.File, r.counts[elemFile])
+	r.types = make([]Type, r.counts[elemType])
+	r.objects = make([]Object, r.counts[elemObject])
+	r.units = make([]ast.Node, r.counts[elemUnit])
+	for _, i := range r.decls {
+		if i < 0 || i >= r.counts[elemObject] {
+			return nil, nil, errExportData
 		}
 	}
 
-	r.finish()
-	r.inits()
-	r.attributes()
-	for i := 0; i < r.nodes.Count() && r.err == nil; i++ {
-		r.objectRecords(r.nodes.Numbered(uint64(i)))
-	}
+	files := make([]*token.File, len(fileRefs))
+	for i, ref := range fileRefs {
+		if ref == refNone || ref > uint64(r.counts[elemFile]) {
+			return nil, nil, errExportData
+		}
 
-	for i := 0; i < r.nodes.Count() && r.err == nil; i++ {
-		r.typeRecords(r.nodes.Numbered(uint64(i)))
-	}
-
-	r.finish()
-	if r.err == nil && r.nodes.Err() != nil {
-		r.fail()
-	}
-
-	if r.err == nil && len(r.data) != 0 {
-		r.fail()
+		files[i] = r.fileAt(int(ref - 1))
 	}
 
 	if r.err != nil {
-		return nil, nil, r.err
+		return nil, nil, errExportData
 	}
 
-	return pkg, files, nil
+	return r, files, nil
 }
 
 // The Decoder a NodeReader reads syntax through.
@@ -127,33 +197,77 @@ func (r *exportReader) Int() int64     { return r.int() }
 func (r *exportReader) String() string { return r.string() }
 func (r *exportReader) Pos() token.Pos { return r.pos() }
 
+// Len returns the bytes left to read, none after a mistake: the most
+// elements a list read from them can have.
+func (r *exportReader) Len() int {
+	if r.err != nil || r.at > len(r.data) {
+		return 0
+	}
+
+	return len(r.data) - r.at
+}
+
+// declaration reads the declaration of the package's scope named name,
+// which goes into the scope as it is read, and, once the outermost
+// declaration being read is whole, the records of what it holds; it
+// returns nil when the index has none or the data is damaged.
+func (r *exportReader) declaration(name string) Object {
+	i, ok := slices.BinarySearch(r.names, name)
+	if !ok || r.err != nil {
+		return nil
+	}
+
+	off := r.decls[i]
+	r.depth++
+	obj := r.objectAt(off)
+	r.depth--
+	if r.depth == 0 {
+		r.finish()
+	}
+
+	if r.err != nil {
+		r.damaged()
+		return nil
+	}
+
+	return obj
+}
+
 func (r *exportReader) fail() {
 	if r.err == nil {
 		r.err = errExportData
 	}
-
-	r.data = nil
 }
 
 func (r *exportReader) uint() uint64 {
-	x, n := binary.Uvarint(r.data)
+	if r.err != nil || r.at > len(r.data) {
+		r.fail()
+		return 0
+	}
+
+	x, n := binary.Uvarint(r.data[r.at:])
 	if n <= 0 {
 		r.fail()
 		return 0
 	}
 
-	r.data = r.data[n:]
+	r.at += n
 	return x
 }
 
 func (r *exportReader) int() int64 {
-	x, n := binary.Varint(r.data)
+	if r.err != nil || r.at > len(r.data) {
+		r.fail()
+		return 0
+	}
+
+	x, n := binary.Varint(r.data[r.at:])
 	if n <= 0 {
 		r.fail()
 		return 0
 	}
 
-	r.data = r.data[n:]
+	r.at += n
 	return x
 }
 
@@ -161,8 +275,6 @@ func (r *exportReader) bool() bool {
 	return r.uint() != 0
 }
 
-// count reads the length of a list, which cannot exceed the bytes left,
-// since every element takes one at least.
 // index reads a count, an index, a line or an offset, which is never
 // past what a source holds, maxFileSize: a damaged number is a mistake,
 // never an int that wraps negative.
@@ -176,13 +288,11 @@ func (r *exportReader) index() int {
 	return int(n)
 }
 
-// Len returns the bytes left to read, none after a mistake: the most
-// elements a list read from them can have.
-func (r *exportReader) Len() int { return len(r.data) }
-
+// count reads the length of a list, which cannot exceed the bytes left,
+// since every element takes one at least.
 func (r *exportReader) count() int {
 	n := r.uint()
-	if n > uint64(len(r.data)) {
+	if n > uint64(r.Len()) {
 		r.fail()
 		return 0
 	}
@@ -190,94 +300,159 @@ func (r *exportReader) count() int {
 	return int(n)
 }
 
-// bytes reads n bytes.
+// text reads a length and as many bytes, as a string of the data's own
+// bytes.
+func (r *exportReader) text() string {
+	b := r.bytes()
+	if len(b) == 0 {
+		return ""
+	}
+
+	return unsafe.String(&b[0], len(b))
+}
+
+// bytes reads a length and as many bytes.
 func (r *exportReader) bytes() []byte {
 	n := r.count()
-	b := r.data[:n]
-	r.data = r.data[n:]
+	if r.err != nil {
+		return nil
+	}
+
+	b := r.data[r.at : r.at+n]
+	r.at += n
 	return b
 }
 
-// ref reads a reference: none, new, or the index of one read before,
-// which it checks against the number read.
-func (r *exportReader) ref(read int) (index int, isNew bool) {
+// ref reads a reference to an element of kind: none, as -1, or its
+// index.
+func (r *exportReader) ref(kind int) int {
 	x := r.uint()
 	switch {
-	case x == refNone:
-		return -1, false
-	case x == refNew:
-		return 0, true
-	case x-refFirst >= uint64(read):
+	case x == refNone || r.err != nil:
+		return -1
+	case x > uint64(r.counts[kind]):
 		r.fail()
-		return -1, false
+		return -1
 	}
 
-	return int(x - refFirst), false
+	return int(x - 1)
 }
 
+// seek moves the reader to the element index of kind, refusing one
+// whose bytes are not those its CRC-32C was taken of, and returns where
+// it was, for the reader to go back to once the element is read. Each
+// element is sought once, the first time it is read.
+func (r *exportReader) seek(kind, index int) int {
+	at := r.at
+	entry := r.table[(r.first[kind]+index)*entryWidth:]
+	off, sum := uint64(binary.LittleEndian.Uint32(entry)), binary.LittleEndian.Uint32(entry[4:])
+	r.at = len(r.data)
+	if off >= uint64(len(r.data)) {
+		r.fail()
+		return at
+	}
+
+	size, k := binary.Uvarint(r.data[off:])
+	start := off + uint64(k)
+	if k <= 0 || size > uint64(len(r.data))-start || crc32.Checksum(r.data[start:start+size], castagnoli) != sum {
+		r.fail()
+		return at
+	}
+
+	r.at = int(start)
+	return at
+}
+
+// string reads a reference to a string, whose bytes are the data's.
 func (r *exportReader) string() string {
-	i, isNew := r.ref(len(r.strings))
-	switch {
-	case isNew:
-		s := string(r.bytes())
-		r.strings = append(r.strings, s)
-		return s
-	case i < 0:
+	i := r.ref(elemString)
+	if i < 0 {
 		r.fail()
 		return ""
 	}
 
-	return r.strings[i]
+	if s := r.strings[i]; s != "" {
+		return s
+	}
+
+	at := r.seek(elemString, i)
+	s := r.text()
+	r.at = at
+	r.strings[i] = s
+	return s
 }
 
-// pos reads a position, adding its file to the set the first time.
+// pos reads a position: its file, added to the set the first time, and
+// its offset in it.
 func (r *exportReader) pos() token.Pos {
-	i, isNew := r.ref(len(r.files))
-	switch {
-	case isNew:
-		name := r.string()
-		size := r.uint()
-		if size > maxFileSize {
-			r.fail()
-			return token.NoPos
-		}
-
-		r.files = append(r.files, r.file(name, int(size)))
-		i = len(r.files) - 1
-	case i < 0:
+	i := r.ref(elemFile)
+	if i < 0 {
 		return token.NoPos
 	}
 
+	f := r.fileAt(i)
+
 	offset := r.uint()
-	if r.err != nil || offset > uint64(r.files[i].Size()) {
+	if r.err != nil || f == nil || offset > uint64(f.Size()) {
 		r.fail()
 		return token.NoPos
 	}
 
-	return r.files[i].Pos(int(offset))
+	return f.Pos(int(offset))
 }
 
-// file reads the line starts of a file of the given name and size, and
-// returns the set's file of that name and size, adding it the first
-// time: a file one package's export data names, another's may name
-// too, for a method a type there inherited from a trait here.
-func (r *exportReader) file(name string, size int) *token.File {
-	var lines []int
-	line := 0
-	for n := r.count(); n > 0 && r.err == nil; n-- {
-		line += r.index()
-		lines = append(lines, line)
+// fileAt returns the file element index, read the first time.
+func (r *exportReader) fileAt(index int) *token.File {
+	if f := r.files[index]; f != nil {
+		return f
 	}
 
+	at := r.seek(elemFile, index)
+	f := r.readFile()
+	r.at = at
+	r.files[index] = f
+	return f
+}
+
+// readFile reads a file: its name, its size and the offsets its lines
+// begin at.
+func (r *exportReader) readFile() *token.File {
+	name := r.string()
+	size := r.uint()
+	if size > maxFileSize || r.err != nil {
+		r.fail()
+		return nil
+	}
+
+	return r.file(name, int(size))
+}
+
+// file returns the set's file of the given name and size, adding it the
+// first time with the line starts it reads: a file one package's export
+// data names, another's may name too, for a method a type there
+// inherited from a trait here.
+func (r *exportReader) file(name string, size int) *token.File {
 	for _, f := range r.fset.Files() {
 		if f.Name() == name && f.Size() == size {
 			return f
 		}
 	}
 
-	f := r.fset.AddFile(name, size)
-	for _, l := range lines {
-		f.AddLine(l)
+	n := r.count()
+	lines := make([]int, 0, n)
+	line := 0
+	for ; n > 0 && r.err == nil; n-- {
+		line += r.index()
+		lines = append(lines, line)
+	}
+
+	if r.err != nil {
+		return nil
+	}
+
+	f := r.fset.AddFileLines(name, size, lines)
+	if f == nil {
+		r.fail()
 	}
 
 	return f
@@ -292,21 +467,29 @@ func (r *exportReader) position() token.Position {
 // one the reader finds elsewhere, a basic type, the universe's or
 // another package's, or an instance, gets its index once found.
 func (r *exportReader) typ() Type {
-	i, isNew := r.ref(len(r.types))
-	switch {
-	case i < 0 && !isNew:
+	i := r.ref(elemType)
+	if i < 0 {
 		return nil
-	case !isNew:
-		if r.types[i] == nil { // being found, and named by a part of its own, which no writer writes
-			r.fail()
-		}
-
-		return r.types[i]
 	}
 
-	index := len(r.types)
-	r.types = append(r.types, nil)
+	return r.typeAt(i)
+}
+
+// typeAt reads the type element index, the first time.
+func (r *exportReader) typeAt(index int) Type {
+	switch t := r.types[index]; t {
+	case typeBeingRead:
+		r.fail()
+		return nil
+	case nil:
+	default:
+		return t
+	}
+
+	r.types[index] = typeBeingRead
+	at := r.seek(elemType, index)
 	t := r.newType(index)
+	r.at = at
 	if r.err != nil {
 		return nil
 	}
@@ -644,12 +827,49 @@ func (r *exportReader) traitInstance() Type {
 	return inst
 }
 
-// finish resolves the traits the package declares and fills their
-// instances, as the checker does once a trait's methods are attached,
-// and gives each method made from a trait's its origin: once the
-// declarations are read, before a body's records make an instance of
-// one, and again after them.
+// finish reads the records of the units read, once the declarations
+// that hold them are whole, so that a record naming a member finds it
+// among every member of its type, and resolves the traits, before the
+// records and after each round of them, which can read declarations of
+// their own.
 func (r *exportReader) finish() {
+	r.resolve()
+	for len(r.records) > 0 && r.err == nil {
+		rest := r.records
+		r.records = nil
+		for _, u := range rest {
+			r.unitRecords(u)
+		}
+
+		r.resolve()
+	}
+}
+
+// unitRecords reads the records of a unit, those that name objects
+// before those that hold types.
+func (r *exportReader) unitRecords(u recordsToRead) {
+	outer := r.nodes
+	r.nodes = u.nodes
+	at := r.seek(elemRecords, u.index)
+	for i := 0; i < r.nodes.Count() && r.err == nil; i++ { // a part's selectors are nodes, whose records follow in turn
+		r.objectRecords(r.nodes.Numbered(uint64(i)))
+	}
+
+	for i := 0; i < r.nodes.Count() && r.err == nil; i++ {
+		r.typeRecords(r.nodes.Numbered(uint64(i)))
+	}
+
+	if r.nodes.Err() != nil {
+		r.fail()
+	}
+
+	r.at, r.nodes = at, outer
+}
+
+// resolve resolves the traits the package declares and fills their
+// instances, as the checker does once a trait's methods are attached,
+// and gives each method made from a trait's its origin.
+func (r *exportReader) resolve() {
 	if r.err != nil {
 		return
 	}
@@ -734,16 +954,35 @@ func (r *exportReader) funcs() []*Func {
 // object reads an object. Like a type, it is made and given its index
 // before its parts are read.
 func (r *exportReader) object() Object {
-	i, isNew := r.ref(len(r.objects))
-	switch {
-	case i < 0 && !isNew:
+	i := r.ref(elemObject)
+	if i < 0 {
 		return nil
-	case !isNew:
-		return r.objects[i]
 	}
 
-	index := len(r.objects)
-	r.objects = append(r.objects, nil)
+	return r.objectAt(i)
+}
+
+// objectAt reads the object element index, the first time.
+func (r *exportReader) objectAt(index int) Object {
+	switch obj := r.objects[index]; obj {
+	case objectBeingRead: // found elsewhere, and named while being found, which no writer writes
+		r.fail()
+		return nil
+	case nil:
+	default:
+		return obj
+	}
+
+	r.objects[index] = objectBeingRead
+	at := r.seek(elemObject, index)
+	obj := r.readObject(index)
+	r.at = at
+	return obj
+}
+
+// readObject reads the object of the element index, where the reader
+// is, with the attributes written on it.
+func (r *exportReader) readObject(index int) Object {
 	var obj Object
 	var common *object
 	switch kind := r.uint(); kind {
@@ -787,12 +1026,16 @@ func (r *exportReader) object() Object {
 
 	r.objects[index] = obj
 	r.common(common)
+	if i, ok := slices.BinarySearch(r.names, common.name); ok && r.decls[i] == index && common.pkg == r.pkg { // a declaration of the scope, however it was reached
+		r.pkg.scope.set(obj)
+	}
+
 	switch o := obj.(type) {
 	case *Var:
 		r.variable(o)
 	case *Const:
 		o.val = r.constant()
-		o.lit, _ = r.nodes.Node().(ast.Expr)
+		o.lit, _ = r.unit().(ast.Expr)
 	case *Func:
 		r.function(o)
 	case *Variant:
@@ -805,6 +1048,7 @@ func (r *exportReader) object() Object {
 		o.variant = r.bool()
 	}
 
+	r.attributes(obj)
 	return obj
 }
 
@@ -829,7 +1073,6 @@ func (r *exportReader) load(path string) *Package {
 	pkg, err := r.imp.Import(path)
 	if err != nil {
 		r.err = err
-		r.data = nil
 		return nil
 	}
 
@@ -907,40 +1150,58 @@ func varObject(v *Var) Object {
 	return v
 }
 
-// inits reads how the package's variables get their values: a
-// variable of the package each, and a way the checker gives.
-func (r *exportReader) inits() {
+// attributes reads the attributes written on obj.
+func (r *exportReader) attributes(obj Object) {
+	var attrs []Attribute
 	for n := r.count(); n > 0 && r.err == nil; n-- {
-		v, ok := r.object().(*Var)
-		init := r.uint()
-		if !ok || v.pkg != r.pkg || init == uint64(InitNone) || init > uint64(InitMade) {
-			r.fail()
-			return
-		}
+		t, _ := r.typ().(*Named)
+		v, _ := r.unit().(ast.Expr)
+		attrs = append(attrs, Attribute{Type: t, Value: v})
+	}
 
-		if r.pkg.inits == nil {
-			r.pkg.inits = make(map[*Var]Init)
-		}
-
-		r.pkg.inits[v] = Init(init)
+	if attrs != nil && obj != nil {
+		r.info.Attrs[obj] = attrs
 	}
 }
 
-// attributes reads the attributes written on the package's objects.
-func (r *exportReader) attributes() {
-	for n := r.count(); n > 0 && r.err == nil; n-- {
-		obj := r.object()
-		var attrs []Attribute
-		for m := r.count(); m > 0; m-- {
-			t, _ := r.typ().(*Named)
-			v, _ := r.nodes.Node().(ast.Expr)
-			attrs = append(attrs, Attribute{Type: t, Value: v})
-		}
-
-		if obj != nil {
-			r.info.Attrs[obj] = attrs
-		}
+// unit reads the syntax a unit holds, its nodes, each unit once, and
+// keeps their records for finish.
+func (r *exportReader) unit() ast.Node {
+	i := r.ref(elemUnit)
+	if i < 0 {
+		return nil
 	}
+
+	return r.unitAt(i)
+}
+
+// unitAt reads the unit element index, the first time: its nodes,
+// numbered from its first, and the index of their records, which
+// finish reads.
+func (r *exportReader) unitAt(index int) ast.Node {
+	switch n := r.units[index]; n {
+	case unitBeingRead: // named from inside itself, which no writer writes
+		r.fail()
+		return nil
+	case nil:
+	default:
+		return n
+	}
+
+	r.units[index] = unitBeingRead
+	at := r.seek(elemUnit, index)
+	nodes := ast.NewNodeReader(r)
+	root := nodes.Node()
+	records := r.uint()
+	r.at = at
+	if nodes.Err() != nil || root == nil || records >= uint64(r.counts[elemRecords]) {
+		r.fail()
+		return nil
+	}
+
+	r.records = append(r.records, recordsToRead{nodes: nodes, index: int(records)})
+	r.units[index] = root
+	return root
 }
 
 // objectRecords reads the records of the node n that name objects, as
@@ -1089,9 +1350,36 @@ func (r *exportReader) variable(v *Var) {
 	v.global = flags&varGlobal != 0
 	v.kept = flags&varKept != 0
 	v.lent = flags&varLent != 0
-	v.def = int32(r.uint())
+	def := r.count() // an index into the defaults, each of a byte at least
+	v.def = int32(def)
 	if flags&varKeptBy != 0 {
 		v.keptBy = &keptBy{how: r.string(), at: r.position()}
+	}
+
+	if def != 0 {
+		d, _ := r.unit().(ast.Expr)
+		if v.pkg != r.pkg || d == nil {
+			r.fail()
+			return
+		}
+
+		for len(r.pkg.defaults) < def {
+			r.pkg.defaults = append(r.pkg.defaults, nil)
+		}
+
+		r.pkg.defaults[def-1] = d
+	}
+
+	switch init := r.uint(); {
+	case init == uint64(InitNone):
+	case init > uint64(InitMade) || !v.global || v.pkg != r.pkg:
+		r.fail()
+	default:
+		if r.pkg.inits == nil {
+			r.pkg.inits = make(map[*Var]Init)
+		}
+
+		r.pkg.inits[v] = Init(init)
 	}
 }
 
@@ -1113,7 +1401,35 @@ func (r *exportReader) function(f *Func) {
 		r.origins = append(r.origins, origin{f, owner, list, index})
 	}
 
-	f.decl, _ = r.nodes.Node().(*ast.FuncDecl)
+	if i := r.ref(elemUnit); i >= 0 { // read on Decl
+		f.decl = &funcDecl{export: r, unit: i}
+	}
+}
+
+// body reads the unit index, a function's declaration, and the records
+// of what it holds, once it is whole; nil for damaged data.
+func (r *exportReader) body(index int) ast.Node {
+	r.depth++
+	n := r.unitAt(index)
+	r.depth--
+	if r.depth == 0 {
+		r.finish()
+	}
+
+	if r.err != nil {
+		r.damaged()
+		return nil
+	}
+
+	return n
+}
+
+// damaged marks the package damaged, once a read of its data failed:
+// its scope gives no declaration from then on, not even one read before,
+// so that no object of data that is not trusted reaches a check.
+func (r *exportReader) damaged() {
+	r.pkg.damaged = true
+	r.pkg.scope.elems, r.pkg.scope.lazy = nil, nil
 }
 
 func (r *exportReader) constant() Constant {

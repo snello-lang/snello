@@ -53,7 +53,9 @@ var stdPaths = sync.OnceValue(func() []string {
 // A Package is one source file of a library package as loaded: its
 // import path, the file and its syntax, and the package the checker
 // built from all of its files. A package of several files is several
-// entries, in the order of their names, each the backend's unit.
+// entries, in the order of their names, each the backend's unit. A
+// standard package a build registered and nothing has looked into yet
+// is one entry with no file (types.LazyPackage).
 type Package struct {
 	Path   string
 	File   *token.File
@@ -223,14 +225,11 @@ func (imp *Importer) ImportFrom(importPath, dir string) (*types.Package, error) 
 	}
 
 	if imp.isStd(importPath) {
-		return imp.loadOnce(importPath, true, func() (*types.Package, []*Package, error) {
-			exportable := imp.exportable(importPath)
-			if exportable {
-				if pkg, entries, ok := imp.readExport(importPath); ok {
-					return pkg, entries, nil
-				}
-			}
+		if imp.exportable(importPath) {
+			return imp.lazyStd(importPath), nil
+		}
 
+		return imp.loadOnce(importPath, true, func() (*types.Package, []*Package, error) {
 			want := isSource
 			if imp.Tests == importPath { // the package under test: its test files join it
 				want = func(name string) bool { return strings.HasSuffix(name, SourceExt) }
@@ -241,12 +240,7 @@ func (imp *Importer) ImportFrom(importPath, dir string) (*types.Package, error) 
 				return nil, nil, err
 			}
 
-			pkg, entries, err := imp.load(importPath, names, srcs, nil, nil, &imp.std)
-			if err == nil && exportable {
-				imp.keepExport(importPath, pkg, entries)
-			}
-
-			return pkg, entries, err
+			return imp.load(importPath, names, srcs, nil, nil, &imp.std)
 		})
 	}
 

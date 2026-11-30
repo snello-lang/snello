@@ -7,6 +7,7 @@ package llvm
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -39,7 +40,8 @@ import (
 // and the packages its object names. newEntryPattern names an entry
 // being made.
 // exportCacheKey names the keys of the packages' export data, kept
-// beside, each a file ending in exportSuffix.
+// beside, each a file ending in exportSuffix, after its size in
+// exportSizeWidth bytes.
 const (
 	packagesDir      = "packages"
 	packagesCacheDir = "packages"
@@ -48,8 +50,9 @@ const (
 	packageExports   = "exports"
 	packageRefs      = "refs"
 	newEntryPattern  = "tmp-*"
-	exportCacheKey   = "snello export 1"
+	exportCacheKey   = "snello export 2"
 	exportSuffix     = ".export"
+	exportSizeWidth  = 8
 
 	// functionSections and dataSections give each function and datum of
 	// an ELF or COFF object a section of its own, which the link may
@@ -167,7 +170,12 @@ func BuildProgram(dir, name string, prog Program, t platform.Target, debug bool,
 	args := compileArgs(t, debug)
 	found := map[int]*packageSet{}
 	var set *packageSet
+	lazy := true // the packages' entries read as the program's module names them, until one is missing
 	exports := func(words int) (*Named, int, error) {
+		if found[words] == nil && lazy {
+			found[words], _ = lazyPackages(args, words, prog)
+		}
+
 		if found[words] == nil {
 			s, need, err := findPackages(dir, cfg, args, words, prog)
 			if err != nil || need > words {
@@ -182,6 +190,16 @@ func BuildProgram(dir, name string, prog Program, t platform.Target, debug bool,
 	}
 
 	module, linked, err := EmitProgram(cfg, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...)
+	if err == nil && set != nil && set.named.Missing() { // a package the program names has no entry: every package's module is written, and the program's again
+		lazy, set = false, nil
+		clear(found)
+		module, linked, err = EmitProgram(cfg, prog.Files, prog.Syntax, prog.Info, exports, prog.Libraries...)
+	}
+
+	if damage := damagedExports(prog.Libraries, t); damage != nil {
+		return "", nil, damage
+	}
+
 	if err != nil {
 		return "", nil, err
 	}
@@ -212,34 +230,48 @@ func StdExports(t platform.Target) importer.ExportCache {
 }
 
 // Load returns the export data kept for the package at path, when its
-// entry is there whole.
+// entry is there whole, of the size it says: its bytes mapped, read as
+// a reader touches them. An entry is put in place whole, by a rename,
+// so that its size tells a whole one, as the export data's own checks
+// tell a damaged one.
 func (c exportCache) Load(path string) ([]byte, bool) {
 	entry := c.entry(path)
-	data, err := os.ReadFile(entry)
-	if err != nil || len(data) < sha256.Size {
-		return nil, false
-	}
-
-	if sum := sha256.Sum256(data[sha256.Size:]); !bytes.Equal(sum[:], data[:sha256.Size]) {
+	data, err := native.MapFile(entry)
+	if err != nil || len(data) < exportSizeWidth || binary.LittleEndian.Uint64(data) != uint64(len(data)-exportSizeWidth) {
 		return nil, false
 	}
 
 	native.UseEntry(entry)
-	return data[sha256.Size:], true
+	return data[exportSizeWidth:], true
 }
 
-// Store keeps the export data of the package at path, after its hash.
+// Store keeps the export data of the package at path, after its size.
 func (c exportCache) Store(path string, data []byte) {
-	sum := sha256.Sum256(data)
-	native.KeepFile(c.entry(path), append(sum[:], data...))
+	native.KeepFile(c.entry(path), append(binary.LittleEndian.AppendUint64(nil, uint64(len(data))), data...))
 	native.Trim(c.dir)
 }
+
+// Remove removes the export data kept for the package at path.
+func (c exportCache) Remove(path string) { os.Remove(c.entry(path)) }
 
 // entry returns the file the package at path is kept in.
 func (c exportCache) entry(path string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\n%s\n%s\n%s\n", exportCacheKey, c.self, c.target, path)
 	return filepath.Join(c.dir, hex.EncodeToString(h.Sum(nil))[:32]+exportSuffix)
+}
+
+// damagedExports returns an error naming the standard packages among
+// libraries whose export data a read found damaged while the program's
+// module was written, a generic body read for an instance, and removes
+// their entries (importer.RemoveDamaged); nil when there are none.
+func damagedExports(libraries []lower.Library, t platform.Target) error {
+	pkgs := make([]*types.Package, 0, len(libraries))
+	for _, l := range libraries {
+		pkgs = append(pkgs, l.Pkg)
+	}
+
+	return importer.RemoveDamaged(StdExports(t), pkgs)
 }
 
 // checkStd checks the standard packages of paths, and those they use,
@@ -281,6 +313,30 @@ func compileArgs(t platform.Target, debug bool) []string {
 	}
 
 	return append(args, native.LTOFlag(Compiler(), t))
+}
+
+// lazyPackages returns the standard packages prog loads for modules with
+// boxes of words words as a set that reads nothing yet: the entry of a
+// package, its declarations, the packages it names and its object, is
+// read when the program's module names one of its symbols, or links a
+// package that names it (Lazy), so that a package the program's code
+// does not call costs the build no read. False when the cache is off.
+func lazyPackages(args []string, words int, prog Program) (*packageSet, bool) {
+	root, keyed := packagesRoot(args, words, prog)
+	if !keyed {
+		return nil, false
+	}
+
+	var paths []string
+	for _, l := range prog.Libraries {
+		if l.Std && !slices.Contains(paths, l.Path) {
+			paths = append(paths, l.Path)
+		}
+	}
+
+	set := &packageSet{objects: map[string]string{}}
+	set.named = Lazy(paths, func(path string) bool { return set.cached(root(path), path) })
+	return set, true
 }
 
 // findPackages finds the standard packages prog loads for modules with

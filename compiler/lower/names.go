@@ -541,6 +541,18 @@ func ValueType(t types.Type) types.Type {
 	}
 }
 
+// SelfMethod reports whether fn is a method a trait declares, whose
+// receiver is Self, a required one or a default.
+func SelfMethod(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return false
+	}
+
+	_, self := ValueType(sig.Recv().Type()).(*types.TypeParam)
+	return self
+}
+
 // IsLocal reports whether t is the marker a library type's field has
 // to keep its values in their task, which holds nothing and prints as
 // nothing.

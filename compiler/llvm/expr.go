@@ -125,7 +125,7 @@ func (e *Emitter) ident(x *ast.Ident) value {
 
 		return e.load(e.irType(e.typeOf(x), x.Pos()), "@"+e.constName(obj))
 	case *types.Func:
-		if e.generics[obj] != nil {
+		if e.isGeneric(obj) {
 			e.unsupported(x.Pos(), "a generic function as a value")
 			return value{e.irType(e.typeOf(x), x.Pos()), "zeroinitializer"}
 		}
@@ -151,6 +151,10 @@ func (e *Emitter) varSlot(v *types.Var, pos token.Pos) string {
 
 	if s, ok := e.fn.captured[v]; ok {
 		return s
+	}
+
+	if !e.globals[v] && v.IsGlobal() && e.compiledApart(v.Pkg()) { // a package's, compiled apart, met first here
+		e.packageVar(v)
 	}
 
 	if e.lazy[v] && !slices.Contains(e.making, v) {

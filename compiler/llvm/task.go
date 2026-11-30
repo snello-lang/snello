@@ -361,7 +361,7 @@ func (e *Emitter) spawnee(fun ast.Expr, pos token.Pos) (string, *types.Signature
 // calleeName names a function at a call, instantiated when it is
 // generic.
 func (e *Emitter) calleeName(id *ast.Ident, fn *types.Func) (string, *types.Signature) {
-	if e.generics[fn] != nil {
+	if e.isGeneric(fn) {
 		return e.callInstance(id, fn, nil)
 	}
 

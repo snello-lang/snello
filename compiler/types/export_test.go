@@ -28,26 +28,9 @@ import (
 // the bodies, field defaults and attributes with every record of it,
 // described alike.
 func TestExportRoundTrip(t *testing.T) {
-	src := &fileImporter{loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, files: make(map[string][]*token.File)}
-	src.std = Config{Importer: src, Standard: true}
-	read := &exportImporter{data: make(map[string][]byte), loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, files: make(map[string][]*token.File)}
-	paths := stdPaths(t)
-	for _, path := range paths {
-		if _, err := src.Import(path); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-	}
-
-	for _, path := range paths { // once every package is checked, so that what a later check worked out about a type is in the data too
-		data, err := Export(src.loaded[path], src.files[path], src.info, src.fset)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		read.data[path] = data
-	}
-
-	for _, path := range paths {
+	src, data := exported(t)
+	read := &exportImporter{data: data, loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, files: make(map[string][]*token.File)}
+	for _, path := range stdPaths(t) {
 		got, err := read.Import(path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
@@ -101,7 +84,7 @@ func Bound(n int) int
 		t.Fatal(err)
 	}
 
-	read, files, err := ReadExport(data, token.NewFileSet(), nil, &Info{})
+	read, files, err := readExport(data, token.NewFileSet(), nil, &Info{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +129,7 @@ type exportImporter struct {
 	fset   *token.FileSet
 	info   *Info
 	files  map[string][]*token.File // each package's own files by its path, when set
+	lazy   bool                     // a package's declarations read as they are looked up (OpenExportInto)
 }
 
 func (imp *exportImporter) Import(path string) (*Package, error) {
@@ -158,7 +142,13 @@ func (imp *exportImporter) Import(path string) (*Package, error) {
 		return nil, ErrNoPackage
 	}
 
-	pkg, files, err := ReadExport(data, imp.fset, imp, imp.info)
+	pkg := &Package{scope: NewScope(Universe)}
+	read := readExportInto
+	if imp.lazy {
+		read = OpenExportInto
+	}
+
+	files, err := read(pkg, data, imp.fset, imp, imp.info)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +158,65 @@ func (imp *exportImporter) Import(path string) (*Package, error) {
 		imp.files[path] = files
 	}
 	return pkg, nil
+}
+
+// readExport reads a package's export data whole, as the tests compare
+// it, and returns the package as its check left it, with its own files.
+func readExport(data []byte, fset *token.FileSet, imp Importer, info *Info) (*Package, []*token.File, error) {
+	pkg := &Package{scope: NewScope(Universe)}
+	files, err := readExportInto(pkg, data, fset, imp, info)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return pkg, files, nil
+}
+
+// readExportInto is readExport into pkg: it opens the data and reads
+// every declaration, and returns the error of the first read that fails.
+func readExportInto(pkg *Package, data []byte, fset *token.FileSet, imp Importer, info *Info) ([]*token.File, error) {
+	r, files, err := openExport(pkg, data, fset, imp, info)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, name := range r.names {
+		r.declaration(name)
+	}
+
+	if r.err != nil {
+		return nil, r.err
+	}
+
+	return files, nil
+}
+
+// exported checks every standard package from its files and returns
+// the importer that checked them and their export data, by path, each
+// written once every package is checked, so that what a later check
+// worked out about a type is in the data too.
+func exported(t *testing.T) (*fileImporter, map[string][]byte) {
+	t.Helper()
+	src := &fileImporter{loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}, files: make(map[string][]*token.File)}
+	src.std = Config{Importer: src, Standard: true}
+	paths := stdPaths(t)
+	for _, path := range paths {
+		if _, err := src.Import(path); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+
+	data := make(map[string][]byte)
+	for _, path := range paths {
+		d, err := Export(src.loaded[path], src.files[path], src.info, src.fset)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data[path] = d
+	}
+
+	return src, data
 }
 
 // stdPaths returns the import path of every package of the std
@@ -433,9 +482,9 @@ func (d *describer) object(obj Object) {
 	case *Builtin:
 		d.line("builtin")
 	case *Func:
-		d.line("func", strconv.FormatBool(o.derived), strconv.FormatBool(o.static), strconv.FormatBool(o.word), strconv.FormatBool(o.bound), strconv.FormatBool(o.origin != nil), strconv.FormatBool(o.decl != nil))
-		if o.decl != nil {
-			d.bodies = append(d.bodies, o.decl)
+		d.line("func", strconv.FormatBool(o.derived), strconv.FormatBool(o.static), strconv.FormatBool(o.word), strconv.FormatBool(o.bound), strconv.FormatBool(o.origin != nil), strconv.FormatBool(o.HasDecl()))
+		if decl := o.Decl(); decl != nil {
+			d.bodies = append(d.bodies, decl)
 		}
 		if owner, list, index := originOf(o); owner != nil {
 			d.line("origin", owner.String(), strconv.Itoa(list), strconv.Itoa(index))

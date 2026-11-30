@@ -382,7 +382,7 @@ func anyOwned(fields []*types.Var) bool {
 // trait's default.
 func (e *Emitter) dropMethod(t types.Type) string {
 	if n, ok := t.(*types.Named); ok {
-		if fn := n.Method("Drop"); fn != nil && e.generics[fn.Origin()] != nil {
+		if fn := n.Method("Drop"); fn != nil && e.isGeneric(fn.Origin()) {
 			name, _ := e.callInstance(nil, fn, n)
 			return name
 		}

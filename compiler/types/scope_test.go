@@ -40,3 +40,45 @@ func TestVisible(t *testing.T) {
 		t.Errorf("Names: %q, want the scope's own, sorted", got)
 	}
 }
+
+// TestScopeFind checks a scope that reads each declaration the first
+// time its name is looked up: it knows every name before reading any,
+// a lookup reads the declaration once, Held lists those read and
+// nothing more, Insert refuses a name it declares unread, and Visible
+// reads them all.
+func TestScopeFind(t *testing.T) {
+	var found []string
+	s := NewScope(nil)
+	s.lazy = &lazyScope{names: []string{"a", "b", "c"}}
+	s.lazy.find = func(name string) Object {
+		if !slices.Contains(s.lazy.names, name) {
+			return nil
+		}
+
+		found = append(found, name)
+		obj := NewVar(token.NoPos, name, Typ[Int])
+		s.set(obj)
+		return obj
+	}
+
+	if s.Len() != 3 || !slices.Equal(s.Names(), s.lazy.names) || len(s.Held()) != 0 {
+		t.Errorf("before a lookup: Len %d, Names %q, Held %q", s.Len(), s.Names(), s.Held())
+	}
+
+	b := s.Lookup("b")
+	if b == nil || s.Lookup("b") != b || s.Lookup("z") != nil {
+		t.Error("a lookup did not read b once, or found z, which the scope does not declare")
+	}
+
+	if !slices.Equal(s.Held(), []string{"b"}) {
+		t.Errorf("Held %q, want b alone", s.Held())
+	}
+
+	if old := s.Insert(NewVar(token.NoPos, "c", Typ[Int])); old == nil || old.Name() != "c" {
+		t.Error("Insert put c in place of the one the scope declares")
+	}
+
+	if len(s.Visible()) != 3 || !slices.Equal(found, []string{"b", "c", "a"}) {
+		t.Errorf("Visible read %q, want each declaration once", found)
+	}
+}

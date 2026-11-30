@@ -1018,7 +1018,7 @@ func (c *Checker) checkDefaultBodies() {
 		c.self = d.trait.self
 		c.checkBody(sig, d.decl.Recv, d.decl.Params, d.decl.Body)
 		c.self = nil
-		d.fn.decl = d.decl // a default is generic over Self, the type that inherits it
+		d.fn.setDecl(d.decl) // a default is generic over Self, the type that inherits it
 		if sig.tparams != nil {
 			c.closeScope()
 		}

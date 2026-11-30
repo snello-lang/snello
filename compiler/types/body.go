@@ -40,7 +40,7 @@ func (c *Checker) funcBodies(f *ast.File) {
 			c.word = nil
 			c.scope = outer
 			if d.Body != nil && (genericDecl(fn) || d.Of != nil && len(d.Of.Args) > 0) { // a function of a generic type is generic over the type's parameters
-				fn.decl = d
+				fn.setDecl(d)
 			}
 		}
 	}

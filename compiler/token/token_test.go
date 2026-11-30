@@ -51,6 +51,26 @@ func TestFileSet(t *testing.T) {
 	}
 }
 
+// TestAddFileLines checks that a file added with its line starts
+// resolves positions as one whose lines were added one by one, after the
+// files before it, and that line starts out of order, not from 0 or past
+// the file's end add nothing.
+func TestAddFileLines(t *testing.T) {
+	fset := NewFileSet()
+	a := fset.AddFile("a.snello", 10)
+	b := fset.AddFileLines("b.snello", 5, []int{0, 2})
+	if b == nil || b.Pos(0) <= a.Pos(10) || fset.Position(b.Pos(3)).String() != "b.snello:2:2" {
+		t.Fatalf("b added with its lines resolves %v", fset.Position(b.Pos(3)))
+	}
+
+	for _, lines := range [][]int{nil, {1}, {0, 2, 2}, {0, 3, 2}, {0, 6}} {
+		before := len(fset.Files())
+		if f := fset.AddFileLines("c.snello", 5, lines); f != nil || len(fset.Files()) != before {
+			t.Errorf("line starts %v were added", lines)
+		}
+	}
+}
+
 // TestIsRefused tells the keyword the parser refuses, switch, from the
 // keywords a construct begins with.
 func TestIsRefused(t *testing.T) {

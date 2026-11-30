@@ -71,6 +71,11 @@ const (
 	sharedLinkage = "linkonce_odr hidden "
 	packageFile   = "snello package "
 
+	// methodSpace begins a method's symbol before its type's own
+	// (lower.MethodName), which a package's type's begins with the
+	// package's prefix: sn_sn_io_Discard_Write is io's.
+	methodSpace = "sn_"
+
 	// coldCallAttrs mark a call on a path a program seldom takes: never
 	// inlined there, and the path laid out apart from the usual one.
 	coldCallAttrs = " noinline cold"
@@ -184,6 +189,7 @@ type Emitter struct {
 	subst       map[*types.TypeParam]types.Type // the type arguments of the instance being written (mono.go)
 	partCopy    map[*types.Part]lower.PartCopy  // the copy of each loop over a type's parts being written, its field (stmt.go)
 	generics    map[*types.Func]*ast.FuncDecl   // the generic functions and methods, written per instance
+	libraries   []lower.Library                 // the libraries, whose files hold the declarations of those of packages compiled apart
 	files       map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
 	external    map[*types.Var]bool             // the library variables the runtime defines
 	runtime     map[string]bool                 // the library functions the runtime defines, by name, called under its convention
@@ -280,11 +286,18 @@ type Exports func(words int) (named *Named, need int, err error)
 // Named is what the standard packages' modules define that another
 // module may name: the declaration of each function and variable, by
 // name, the package that defines it, and the packages each package's
-// module names in turn, which a build that links it links too.
+// module names in turn, which a build that links it links too. A Named
+// a build makes reads a package's entry only when a module names one of
+// its symbols, found by the symbol's prefix (Lazy).
 type Named struct {
 	Decls  map[string]string
 	Owners map[string]string
 	Refs   map[string][]string
+
+	prefixes map[string]string      // each package's symbol prefix, lower.StdPrefix, by which a name is found its package
+	load     func(path string) bool // reads the entry of the package at path into the Named, false when there is none
+	tried    map[string]bool        // the packages load was asked for
+	missing  bool                   // a package a module named had no entry
 }
 
 // A Package is the module of one standard package, by its import path,
@@ -368,6 +381,51 @@ func NamedOf(packages []Package) *Named {
 	return n
 }
 
+// Lazy returns a Named of the standard packages of paths that reads
+// nothing until a module names a symbol: then it reads, through load,
+// the entry of the package the symbol's prefix names, once.
+func Lazy(paths []string, load func(path string) bool) *Named {
+	n := NamedOf(nil)
+	n.prefixes, n.load, n.tried = make(map[string]string, len(paths)), load, map[string]bool{}
+	for _, path := range paths {
+		n.prefixes[lower.StdPrefix(path)] = path
+	}
+
+	return n
+}
+
+// ExitOrder returns the packages of linked in the order their exit
+// functions run: each before the packages its code names, whose code
+// its variables' drops may call, and in order of path otherwise.
+func (n *Named) ExitOrder(linked []string) []string {
+	var order []string // each after the packages it names
+	done := map[string]bool{}
+	var visit func(path string)
+	visit = func(path string) {
+		if done[path] || !slices.Contains(linked, path) {
+			return
+		}
+
+		done[path] = true
+		for _, ref := range n.Refs[path] {
+			visit(ref)
+		}
+
+		order = append(order, path)
+	}
+
+	for _, path := range linked {
+		visit(path)
+	}
+
+	slices.Reverse(order)
+	return order
+}
+
+// Missing reports whether a module named a package that had no entry,
+// whose declarations a build then makes by writing the packages' modules.
+func (n *Named) Missing() bool { return n.missing }
+
 // Linked returns the packages a module that names the functions and
 // variables names links: those that define them, and every package
 // those name in turn, in order of path.
@@ -379,11 +437,64 @@ func (n *Named) Linked(names []string) []string {
 		work = work[:len(work)-1]
 		if !linked[path] {
 			linked[path] = true
+			n.read(path)
 			work = append(work, n.Refs[path]...)
 		}
 	}
 
 	return slices.Sorted(maps.Keys(linked))
+}
+
+// decl returns the declaration of the function or variable name, reading
+// the entry of its package the first time one of its symbols is asked
+// for, and whether some package defines it. It takes the name's bytes as
+// the module's text holds them, which a lookup reads without a copy.
+func (n *Named) decl(name []byte) (string, bool) {
+	if decl, ok := n.Decls[string(name)]; ok || n.load == nil {
+		return decl, ok
+	}
+
+	path := n.packageOf(name)
+	if path == "" || n.tried[path] {
+		return "", false
+	}
+
+	n.read(path)
+	decl, ok := n.Decls[string(name)]
+	return decl, ok
+}
+
+// packageOf returns the package whose symbol prefix name begins with,
+// the longest, so that unicode/utf8's names are not unicode's, or "";
+// a method's, the prefix its type's symbol begins with.
+func (n *Named) packageOf(name []byte) string {
+	if k := len(methodSpace); len(name) > 2*k && string(name[:k]) == methodSpace && string(name[k:2*k]) == methodSpace {
+		name = name[k:]
+	}
+
+	path := ""
+	for i := range len(name) {
+		if name[i] == '_' {
+			if p, ok := n.prefixes[string(name[:i+1])]; ok {
+				path = p
+			}
+		}
+	}
+
+	return path
+}
+
+// read reads the entry of the package at path, once, noting when there
+// is none.
+func (n *Named) read(path string) {
+	if n.load == nil || n.tried[path] {
+		return
+	}
+
+	n.tried[path] = true
+	if !n.load(path) {
+		n.missing = true
+	}
 }
 
 // add notes the package at path, which defines exports and names refs.
@@ -530,6 +641,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		seen:        make(map[string]bool),
 		guards:      make(map[*types.Named]bool),
 		generics:    make(map[*types.Func]*ast.FuncDecl),
+		libraries:   libraries,
 		files:       make(map[*ast.FuncDecl]*token.File),
 		external:    make(map[*types.Var]bool),
 		runtime:     make(map[string]bool),
@@ -588,7 +700,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		if part == programPart && u.Std { // a package compiled apart, read from its declarations, which its export data gives without its syntax
 			if !apart[u.Pkg] {
 				apart[u.Pkg] = true
-				e.packageDecls(u.Pkg, libraries)
+				e.packageDecls(u.Pkg)
 			}
 
 			continue
@@ -628,7 +740,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		for _, d := range u.Syntax.Decls {
 			if d, ok := d.(*ast.FuncDecl); ok {
 				fn := info.Defs[d.Name].(*types.Func)
-				if e.generics[fn] == nil && e.reach.Func(fn) {
+				if !e.isGeneric(fn) && e.reach.Func(fn) {
 					e.funcDecl(d)
 				}
 			}
@@ -661,11 +773,11 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 			return nil, need, nil, nil, err
 		}
 
-		e.declareNamed(defined.Decls)
+		e.declareNamed(defined)
 		taken = e.namedOthers
 		if part == programPart {
 			taken = defined.Linked(e.namedOthers)
-			e.exitsFunc(taken, libraries, defined.Decls)
+			e.exitsFunc(taken, defined)
 		}
 	}
 
@@ -815,7 +927,7 @@ func (e *Emitter) sourceName(name string) string {
 // standard packages', that the module's text names and does not define,
 // so that a module calls into a package's as into the runtime, and
 // notes each name in namedOthers, once.
-func (e *Emitter) declareNamed(exports map[string]string) {
+func (e *Emitter) declareNamed(exports *Named) {
 	for _, text := range []*bytes.Buffer{&e.consts, &e.globalDefs, &e.helpers, &e.funcs} {
 		b := text.Bytes()
 		for i := 0; i < len(b); i++ {
@@ -828,7 +940,7 @@ func (e *Emitter) declareNamed(exports map[string]string) {
 				j++
 			}
 
-			if decl, ok := exports[string(b[i+1:j])]; ok {
+			if decl, ok := exports.decl(b[i+1 : j]); ok {
 				name := string(b[i+1 : j])
 				e.namedOthers = append(e.namedOthers, name) // whatever else declared it, the package that defines it is linked
 				e.declare(name, decl)
@@ -999,19 +1111,14 @@ func (e *Emitter) exitFunc() {
 }
 
 // exitsFunc writes the function main calls to drop the variables of
-// the standard packages linked, by the exit function of each, those that
-// load others first, the reverse of libraries' order: a package not
-// linked ran no code, so made no variable.
-func (e *Emitter) exitsFunc(linked []string, libraries []lower.Library, decls map[string]string) {
+// the standard packages linked, by the exit function of each, a package
+// before those its code names (Named.ExitOrder): a package not linked
+// ran no code, so made no variable.
+func (e *Emitter) exitsFunc(linked []string, named *Named) {
 	put(&e.funcs, "define internal void @", lower.ExitsName, "()", funcAttrs, e.section, " {\nentry:\n")
-	for i := len(libraries) - 1; i >= 0; i-- {
-		l := libraries[i]
-		if !l.Std || i > 0 && libraries[i-1].Path == l.Path || !slices.Contains(linked, l.Path) { // a package of several files once
-			continue
-		}
-
-		name := lower.ExitName(l.Path)
-		e.declare(name, decls[name])
+	for _, path := range named.ExitOrder(linked) {
+		name := lower.ExitName(path)
+		e.declare(name, named.Decls[name])
 		put(&e.funcs, "  call void @", name, "()\n")
 	}
 
@@ -1111,54 +1218,69 @@ func (e *Emitter) declare(name, decl string) {
 	e.decls[name] = decl
 }
 
-// packageDecls notes what the program's module needs of the standard
-// package pkg, compiled apart, from its declarations alone: the
-// functions the runtime defines, called as C is called; the generic
-// functions, the generic types' methods and the traits' default
-// methods, whose instances the module writes from their declarations;
-// and the variables the program reaches, which the package's module
-// defines. Its constants are written as the module names them
-// (constName).
-func (e *Emitter) packageDecls(pkg *types.Package, libraries []lower.Library) {
+// packageDecls notes the functions the runtime defines of the standard
+// package pkg, compiled apart, called as C is called, from its
+// declarations alone. It takes the declarations read so far
+// (types.Scope.Held), which hold every function the module names: the
+// walk of what the program reaches (lower.Reached) read every body the
+// module writes instances from before the module is written, and with
+// them what they name. The module takes the rest of what it needs of
+// such a package as it meets it: a generic function by its having a
+// declaration (isGeneric), a variable by its being the package's
+// (varSlot), and a constant as it names it (constName).
+func (e *Emitter) packageDecls(pkg *types.Package) {
 	scope := pkg.Scope()
-	for _, name := range scope.Names() {
+	for _, name := range scope.Held() {
 		switch obj := scope.Lookup(name).(type) {
 		case *types.Func:
-			e.packageFunc(obj, libraries)
-		case *types.Var:
-			e.packageVar(obj)
+			e.packageFunc(obj)
 		case *types.TypeName:
-			switch t := obj.Type().(type) {
-			case *types.Named:
-				if t.Obj() != obj {
-					continue
-				}
-
+			if t, ok := obj.Type().(*types.Named); ok && t.Obj() == obj {
 				for _, m := range t.OwnMethods() { // as its file declares them
-					e.packageFunc(m, libraries)
-				}
-			case *types.Trait:
-				for _, m := range t.OwnMethods() {
-					if d := m.Decl(); d != nil {
-						e.generics[m], e.files[d] = d, fileOf(libraries, d.Pos()) // a default method is written once per implementing type
-					}
+					e.packageFunc(m)
 				}
 			}
 		}
 	}
 }
 
-// packageFunc notes a function of a standard package compiled apart:
-// the runtime's, or a generic one.
-func (e *Emitter) packageFunc(fn *types.Func, libraries []lower.Library) {
+// packageFunc notes a function of a standard package compiled apart
+// that the runtime defines.
+func (e *Emitter) packageFunc(fn *types.Func) {
 	if fn.Bound() {
 		e.runtime[lower.FuncName(fn)] = true // the runtime's, called as C is called
 	}
+}
 
-	if d := fn.Decl(); d != nil {
-		e.file = fileOf(libraries, d.Pos())
-		e.generic(d, fn)
+// isGeneric reports whether fn is a generic function or method, written
+// once per instance: one the module writes from its syntax, noted before
+// any body is written (generic), or, in the program's module, any other
+// with a declaration, which is a standard package's compiled apart, a
+// trait's default method among them, written once per implementing
+// type. A method has no package of its own to tell it by.
+func (e *Emitter) isGeneric(fn *types.Func) bool {
+	return e.generics[fn] != nil || e.part == programPart && fn.HasDecl()
+}
+
+// compiledApart reports whether pkg is a standard package compiled
+// apart from the program's module, whose declarations the module takes
+// from its export data.
+func (e *Emitter) compiledApart(pkg *types.Package) bool {
+	return e.part == programPart && pkg != nil && pkg.Standard()
+}
+
+// genericDecl returns the declaration the instances of the generic
+// function or method fn are written from: one of a package compiled
+// apart is read the first time an instance asks for it, so that a build
+// reads the bodies it writes instances of and no other.
+func (e *Emitter) genericDecl(fn *types.Func) *ast.FuncDecl {
+	if e.generics[fn] == nil && e.isGeneric(fn) {
+		if d := fn.Decl(); d != nil {
+			e.generics[fn], e.files[d] = d, fileOf(e.libraries, d.Pos())
+		}
 	}
+
+	return e.generics[fn]
 }
 
 // packageVar notes a variable of a standard package compiled apart that
@@ -1191,7 +1313,7 @@ func (e *Emitter) constName(c *types.Const) string {
 	}
 
 	sym := lower.ObjName(c)
-	if e.part != programPart || c.Pkg() == nil || !c.Pkg().Standard() || e.libConsts[c] {
+	if !e.compiledApart(c.Pkg()) || e.libConsts[c] {
 		return sym
 	}
 
