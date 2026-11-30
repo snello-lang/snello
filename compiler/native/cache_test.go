@@ -441,7 +441,7 @@ func TestTrim(t *testing.T) {
 		os.Chtimes(dir, then, then)
 	}
 
-	trim(root)
+	Trim(root)
 	var left []string
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {

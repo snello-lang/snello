@@ -894,13 +894,11 @@ int main(int argc, char **argv) {
 func TestPanicTrace(t *testing.T) {
 	probe := `#include "snello.h"
 #include <string.h>
-// The parts: two anchors, two rows, two frames, two symbols, one file, and the strings.
-enum { anchors_at = 0, rows_at = 48, frames_at = 64, symbols_at = 96, files_at = 104, strings_at = 108, parts_room = 160 };
+// The parts: two anchors, two rows, two frames, two functions, one file, and the strings.
+enum { anchors_at = 0, rows_at = 48, frames_at = 64, functions_at = 96, files_at = 112, strings_at = 116, parts_room = 160 };
 enum { function_room = 512 };
-const sn_trace_table sn_trace = { (uintptr_t)&sn_trace, anchors_at, 2, rows_at, 2, frames_at, 2, symbols_at, 2, files_at, 1, strings_at };
+const sn_trace_table sn_trace = { (uintptr_t)&sn_trace, anchors_at, 2, rows_at, 2, frames_at, 2, functions_at, 2, files_at, 1, strings_at };
 uint8_t sn_trace_parts[parts_room] = { 0 }; // defined, not tentative, so that it replaces the runtime's own
-const sn_trace_name sn_trace_names[] = { { "deep", "deep" }, { "main", "main" } };
-const int64_t sn_trace_names_count = 2;
 __attribute__((noinline)) static int deep(int n) {
     if (n > 0) {
         int r = deep(n - 1);
@@ -917,11 +915,12 @@ int main(int argc, char **argv) {
     sn_trace_anchor anchors[2] = { deep_first ? of_deep : of_main, deep_first ? of_main : of_deep };
     sn_trace_row rows[2] = { { 0, 0 }, { 0, 1 } };
     sn_trace_frame frames[2] = { { 0, 0, 10, SN_TRACE_NONE }, { 1, 0, 20, SN_TRACE_NONE } };
-    int32_t symbols[2] = { 0, 5 }, files[1] = { 10 };
+    sn_trace_function functions[2] = { { 0, 0 }, { 5, 5 } };
+    int32_t files[1] = { 10 };
     memcpy(sn_trace_parts + anchors_at, anchors, sizeof anchors);
     memcpy(sn_trace_parts + rows_at, rows, sizeof rows);
     memcpy(sn_trace_parts + frames_at, frames, sizeof frames);
-    memcpy(sn_trace_parts + symbols_at, symbols, sizeof symbols);
+    memcpy(sn_trace_parts + functions_at, functions, sizeof functions);
     memcpy(sn_trace_parts + files_at, files, sizeof files);
     memcpy(sn_trace_parts + strings_at, "deep\0main\0probe.snello", 23);
     deep(3); // not returned, which would make the call a jump and leave main no frame

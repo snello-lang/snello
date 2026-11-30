@@ -29,6 +29,14 @@ const (
 	// MainName is the symbol of the program's main.
 	MainName = "sn_main"
 
+	// exitSuffix ends the name of a standard package's exit function
+	// (ExitName), after a byte no symbol made of a Snello name holds.
+	exitSuffix = "$exit"
+
+	// ExitsName is the function of a program's module that calls the
+	// exit function of each standard package the build links.
+	ExitsName = MainName + "$exits"
+
 	// The text section a program's own code goes in on each system, as
 	// the runtime's header names it too (snello.h, SN_OPEN_CODE): the
 	// scheduler takes a task off its worker only at an address inside
@@ -225,6 +233,13 @@ func PathPrefix(path string) string {
 // at an import path.
 func StdPrefix(path string) string {
 	return qualified("sn_", path, "")
+}
+
+// ExitName returns the name of the function that drops the variables of
+// the standard package at path, sn_strconv_$exit, which the module of
+// the package defines and the program's main calls as it ends.
+func ExitName(path string) string {
+	return StdPrefix(path) + exitSuffix
 }
 
 // qualified writes a symbol in the space space of the package at path,
@@ -565,10 +580,4 @@ func DisplayName(fn *types.Func, recv types.Type, targs []types.Type) string {
 	}
 
 	return name
-}
-
-// A TraceName pairs a function's symbol with the name the program
-// gives it, for the table the runtime prints a panic's trace from.
-type TraceName struct {
-	Symbol, Name string
 }

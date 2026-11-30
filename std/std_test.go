@@ -816,11 +816,7 @@ func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 		t.Fatal(err)
 	}
 
-	pkgs := imp.Packages()
-	libs := make([]lower.Library, len(pkgs))
-	for i, p := range pkgs {
-		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
-	}
+	libs := lower.Libraries(imp.Packages())
 
 	module, err := llvm.Emit(llvm.Config{Debug: debug}, file, f, info, libs...)
 	if err != nil {

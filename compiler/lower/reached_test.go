@@ -59,7 +59,7 @@ func main() {
 	f := func() int { return viaClosure() }
 	print(helper(), f(), twice(1), b.Grow(), s.Area(), start, r.n)
 }`)
-	reached := Reached(info, nil, []*ast.File{f})
+	reached := Reached(info, nil, []*ast.File{f}, false)
 	names := map[string]bool{}
 	for fn := range reached.funcs {
 		names[reachedName(fn)] = true
@@ -75,6 +75,27 @@ func main() {
 		if names[unwanted] {
 			t.Errorf("%s is reached", unwanted)
 		}
+	}
+}
+
+// TestEverything reaches what Reached leaves out of a program: a
+// function nothing calls and a variable nothing reads, as a standard
+// package's own module writes them for any program.
+func TestEverything(t *testing.T) {
+	f, info := checkSource(t, `package main
+var unread = 4
+func orphan() int { return 5 }
+func main() {
+	print(1)
+}`)
+	orphan := info.Defs[f.Decls[1].(*ast.FuncDecl).Name].(*types.Func)
+	unread := info.Defs[f.Decls[0].(*ast.VarDecl).Names[0]].(*types.Var)
+	if reached := Reached(info, nil, []*ast.File{f}, false); reached.Func(orphan) || reached.Var(unread) {
+		t.Fatalf("Reached reaches orphan or unread, which the program never uses")
+	}
+
+	if all := Everything(nil); !all.Func(orphan) || !all.Var(unread) {
+		t.Errorf("Everything leaves out orphan or unread")
 	}
 }
 
@@ -95,7 +116,7 @@ func main() {
 	var s Shape = Tile{n: 3}
 	print(keep(ref s))
 }`)
-	reached := Reached(info, nil, []*ast.File{f})
+	reached := Reached(info, nil, []*ast.File{f}, false)
 	names := map[string]bool{}
 	for fn := range reached.funcs {
 		names[reachedName(fn)] = true
@@ -121,7 +142,7 @@ func main() {
 	a, b := Key{n: 1}, Key{n: 1}
 	print(a == b)
 }`)
-	reached := Reached(info, nil, []*ast.File{f})
+	reached := Reached(info, nil, []*ast.File{f}, false)
 	names := map[string]bool{}
 	for fn := range reached.funcs {
 		names[reachedName(fn)] = true
@@ -162,7 +183,7 @@ func reachedName(fn *types.Func) string {
 func TestReachedWithoutMain(t *testing.T) {
 	f, info := checkSource(t, `package lib
 func Helper() int { return 1 }`)
-	reached := Reached(info, nil, []*ast.File{f})
+	reached := Reached(info, nil, []*ast.File{f}, false)
 	helper, _ := info.Defs[f.Decls[0].(*ast.FuncDecl).Name].(*types.Func)
 	if reached.funcs != nil || !reached.Func(helper) {
 		t.Errorf("a package without main reaches %d functions and not all, want everything, which prunes nothing", len(reached.funcs))
@@ -183,7 +204,7 @@ var unused = unmade()
 func main() {
 	print(used)
 }`)
-	reached := Reached(info, nil, []*ast.File{f})
+	reached := Reached(info, nil, []*ast.File{f}, false)
 	vars := map[string]*types.Var{}
 	funcs := map[string]*types.Func{}
 	for _, d := range f.Decls {

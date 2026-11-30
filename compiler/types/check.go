@@ -22,7 +22,8 @@ type Package struct {
 	path     string
 	std      bool
 	scope    *Scope
-	defaults []ast.Expr // the defaults its structs' fields declare, which each field names by index (Var.def)
+	defaults []ast.Expr    // the defaults its structs' fields declare, which each field names by index (Var.def)
+	inits    map[*Var]Init // how each package variable with a value gets it; one with none is absent
 }
 
 // An Importer loads the package an import path names: it parses and

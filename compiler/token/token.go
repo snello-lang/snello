@@ -421,6 +421,13 @@ func newFile(name string, base, size int) *File {
 // Name returns the file name.
 func (f *File) Name() string { return f.name }
 
+// Size returns the file's size in bytes.
+func (f *File) Size() int { return f.size }
+
+// Lines returns the byte offsets the file's lines begin at, the first
+// line's 0 among them; the caller does not change them.
+func (f *File) Lines() []int { return f.lines }
+
 // Pos returns the Pos for a byte offset in the file.
 func (f *File) Pos(offset int) Pos { return Pos(f.base + offset) }
 

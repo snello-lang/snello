@@ -7,6 +7,7 @@ package trace
 import (
 	"bytes"
 	"encoding/binary"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/runtime"
 )
 
@@ -44,6 +46,63 @@ __attribute__((nodebug, noinline)) int helper(int x) { return x * 3; }
 __attribute__((noinline)) int last(int x) { return helper(x) + first(x); }
 `
 
+// named is a module as the compiler writes a release build's: each
+// function the program names carries that name with its symbol as its
+// linkage name, under a unit of line tables that keeps every function's
+// subprogram; lone is written into nothing, and strings.Index into
+// main, where its check stays a call of its own.
+const named = `declare void @abort() noreturn
+
+define internal i64 @sn_strings_Index(i64 %a) !dbg !10 {
+  %c = icmp sgt i64 %a, 100, !dbg !13
+  br i1 %c, label %bad, label %ok, !dbg !13
+bad:
+  call void @abort(), !dbg !13
+  unreachable
+ok:
+  %b = mul i64 %a, 3, !dbg !14
+  ret i64 %b, !dbg !14
+}
+
+define i64 @sn_main(i64 %a) !dbg !20 {
+  %r = call i64 @sn_strings_Index(i64 %a), !dbg !23
+  %s = add i64 %r, 1, !dbg !24
+  ret i64 %s, !dbg !24
+}
+
+define i64 @sn_lone(i64 %a) noinline !dbg !30 {
+  %s = add i64 %a, 7, !dbg !33
+  ret i64 %s, !dbg !33
+}
+
+!llvm.dbg.cu = !{!0}
+!llvm.module.flags = !{!1, !2}
+!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !3, producer: "snello", isOptimized: true, runtimeVersion: 0, emissionKind: LineTablesOnly, debugInfoForProfiling: true)
+!1 = !{i32 7, !"Dwarf Version", i32 4}
+!2 = !{i32 2, !"Debug Info Version", i32 3}
+!3 = !DIFile(filename: "grid.snello", directory: "/src")
+!4 = !DISubroutineType(types: !{null})
+!10 = distinct !DISubprogram(name: "strings.Index", linkageName: "sn_strings_Index", scope: !3, file: !3, line: 5, type: !4, scopeLine: 5, spFlags: DISPFlagDefinition, unit: !0)
+!13 = !DILocation(line: 6, scope: !10)
+!14 = !DILocation(line: 7, scope: !10)
+!20 = distinct !DISubprogram(name: "main", linkageName: "sn_main", scope: !3, file: !3, line: 9, type: !4, scopeLine: 9, spFlags: DISPFlagDefinition, unit: !0)
+!23 = !DILocation(line: 10, scope: !20)
+!24 = !DILocation(line: 11, scope: !20)
+!30 = distinct !DISubprogram(name: "lone", linkageName: "sn_lone", scope: !3, file: !3, line: 19, type: !4, scopeLine: 19, spFlags: DISPFlagDefinition, unit: !0)
+!33 = !DILocation(line: 20, scope: !30)
+`
+
+// dropped is C shaped as a Snello program's with a function nothing
+// calls, which a link that leaves out what nothing reaches drops.
+const dropped = `#include <stdlib.h>
+#line 10 "grid.snello"
+__attribute__((noinline)) int unreached(int x) { if (x > 9) abort(); return x * 3; }
+#line 20 "grid.snello"
+__attribute__((noinline)) int reached(int x) { if (x > 9) abort(); return x + 1; }
+#line 1 "<generated>"
+int main(int argc, char **argv) { (void)argv; return reached(argc); }
+`
+
 // TestTableAndPatch reads the table of a compiled object and writes its
 // anchors into the linked binary: the table has an anchor for each
 // function, a frame of at at its line and of render at its own, and
@@ -60,7 +119,7 @@ func TestTableAndPatch(t *testing.T) {
 	// block described, and its file named by its path, which the table
 	// holds by its base name.
 	debugObj := compile("debug", strings.ReplaceAll(program, `"grid.snello"`, `"src/grid.snello"`), "-O0", "-g")
-	debugTable, debugLayout, err := Table(debugObj)
+	debugTable, debugLayout, err := Table("", debugObj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +135,7 @@ func TestTableAndPatch(t *testing.T) {
 	}
 
 	obj := compile("program", program)
-	table, layout, err := Table(obj)
+	table, layout, err := Table("", obj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +234,41 @@ func TestTableAndPatch(t *testing.T) {
 	}
 }
 
+// TestTableOfLinked reads the table of an object against the binary a
+// link made of it, which left out a function nothing calls: the
+// function has no anchor and the table no frame or name of it, as it
+// has read from the object alone.
+func TestTableOfLinked(t *testing.T) {
+	cc, dir := compilerAndHeaders(t)
+	obj := compileC(t, cc, dir, "dropped", dropped, "-ffunction-sections")
+	strip := "-Wl,--gc-sections"
+	if platform.Host().OS == platform.Darwin {
+		strip = "-Wl,-dead_strip"
+	}
+
+	bin := filepath.Join(dir, "dropped")
+	if out, err := exec.Command(cc, "-o", bin, obj, strip).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	for _, linked := range []string{"", bin} {
+		table, layout, err := Table(linked, obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		names := functionNames(t, table)
+		_, named := names["unreached"]
+		if kept := slices.Contains(layout.Anchors, "unreached"); kept != (linked == "") || named != (linked == "") {
+			t.Errorf("linked %q: unreached has an anchor %v and a name %v, want both only without the binary", linked, kept, named)
+		}
+
+		if _, ok := names["reached"]; !ok || !slices.Contains(layout.Anchors, "reached") {
+			t.Errorf("linked %q: reached has no anchor or name: %v", linked, names)
+		}
+	}
+}
+
 // TestFunctionWithoutLines holds a function the debugging information
 // says nothing of to no frame, beside two functions of the program, in
 // one text section, where the line rows of the function before it reach
@@ -200,7 +294,7 @@ func TestFunctionWithoutLines(t *testing.T) {
 // compiled with the flag named: helper has no rows, first and last some.
 func checkWithoutLines(t *testing.T, flag, obj string) {
 	t.Helper()
-	table, layout, err := Table(obj)
+	table, layout, err := Table("", obj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +317,64 @@ func checkWithoutLines(t *testing.T, flag, obj string) {
 	if rows["first"] == 0 || rows["last"] == 0 {
 		t.Errorf("%s: first and last have %d and %d rows, want some each", flag, rows["first"], rows["last"])
 	}
+}
+
+// TestProgramNames reads the names of a module written as the
+// compiler writes one: the table pairs each function's symbol with the
+// name the program gives it, a function written into another and one
+// written into none alike, on Mach-O and on ELF.
+func TestProgramNames(t *testing.T) {
+	_, dir := compilerAndHeaders(t)
+	clang := toolchain.Clang()
+	if _, err := exec.LookPath(clang); err != nil {
+		t.Skip("no clang")
+	}
+
+	module := filepath.Join(dir, "named.ll")
+	if err := os.WriteFile(module, []byte(named), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{"sn_main": "main", "sn_lone": "lone", "sn_strings_Index": "strings.Index"}
+	for _, system := range []string{platform.Darwin, platform.Linux} {
+		target := platform.Target{OS: system, Arch: platform.Host().Arch}
+		obj := filepath.Join(dir, "named-"+system+".o")
+		if out, err := exec.Command(clang, "--target="+target.Triple(), "-O2", "-Wno-override-module", "-c", "-o", obj, module).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+
+		table, _, err := Table("", obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := functionNames(t, table); !maps.Equal(got, want) {
+			t.Errorf("%s: the table names %v, want %v", system, got, want)
+		}
+	}
+}
+
+// functionNames reads the functions of a table: each symbol's name.
+func functionNames(t *testing.T, table []byte) map[string]string {
+	t.Helper()
+	var h header
+	if err := binary.Read(bytes.NewReader(table), binary.LittleEndian, &h); err != nil {
+		t.Fatal(err)
+	}
+
+	parts := table[headerBytes:]
+	text := func(at []byte) string {
+		s := parts[h.Strings+int64(binary.LittleEndian.Uint32(at)):]
+		return string(s[:bytes.IndexByte(s, 0)])
+	}
+
+	names := map[string]string{}
+	for i := range h.NFunctions {
+		entry := parts[h.Functions+i*2*offsetBytes:]
+		names[text(entry)] = text(entry[offsetBytes:])
+	}
+
+	return names
 }
 
 // compilerAndHeaders returns the C compiler, CC or cc, and a directory

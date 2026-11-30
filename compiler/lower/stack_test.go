@@ -11,21 +11,24 @@ import (
 	"github.com/snello-lang/snello/compiler/types"
 )
 
+// TestSpawnEntry names a spawn's task entry, its bound and its body
+// from the spawn's stem, and reads the bound's name back from the
+// entry's, and from no other name.
 func TestSpawnEntry(t *testing.T) {
-	for _, k := range []int{0, 1, 9, 10, 4096} {
-		name := SpawnEntry(k)
-		if got, ok := SpawnIndex(name); !ok || got != k {
-			t.Errorf("SpawnIndex(%q) = %d, %v, want %d", name, got, ok, k)
+	const stem = "sn_main$spawn1"
+	if SpawnTask(stem) != "sn_task_sn_main$spawn1" || SpawnEntry(stem) != "sn_task_sn_main$spawn1_run" || SpawnBound(stem) != "sn_task_sn_main$spawn1_bound" || SpawnBody(stem) != CaughtPrefix+stem {
+		t.Errorf("SpawnTask, SpawnEntry, SpawnBound and SpawnBody of %q: %q, %q, %q, %q", stem, SpawnTask(stem), SpawnEntry(stem), SpawnBound(stem), SpawnBody(stem))
+	}
+
+	for _, stem := range []string{stem, "sn_strconv_parse$spawn2", "sn_a_int$func1$spawn1"} {
+		if got, ok := BoundOf(SpawnEntry(stem)); !ok || got != SpawnBound(stem) {
+			t.Errorf("BoundOf(%q) = %q, %v, want %q", SpawnEntry(stem), got, ok, SpawnBound(stem))
 		}
 	}
 
-	if SpawnTask(3) != "sn_task_3" || SpawnEntry(3) != "sn_task_3_run" {
-		t.Errorf("SpawnTask(3) = %q, SpawnEntry(3) = %q", SpawnTask(3), SpawnEntry(3))
-	}
-
-	for _, name := range []string{"sn_task__run", "sn_task_01_run", "sn_task_-1_run", "sn_task_+1_run", "sn_task_1", "task_1_run", "sn_task_1_run.cold", "sn_task_x_run"} {
-		if k, ok := SpawnIndex(name); ok {
-			t.Errorf("SpawnIndex(%q) = %d, want no spawn", name, k)
+	for _, name := range []string{"sn_task__run", "sn_task_x", "task_x_run", "sn_task_x_run.cold", "sn_task_x_bound", "sn_main"} {
+		if got, ok := BoundOf(name); ok {
+			t.Errorf("BoundOf(%q) = %q, want no spawn", name, got)
 		}
 	}
 }

@@ -483,32 +483,18 @@ func linkerSaying(line string) linkerKind {
 }
 
 // ltoObjects returns the objects the first link's optimizer wrote into
-// dir, one for each module, in the order of their names: macOS's linker
-// writes them into the directory keptObjects names, and LLVM's plugin
-// and LLVM's linker for ELF beside the path they are given, that path
-// and then the path with each module's number after it.
-func ltoObjects(dir string, t platform.Target) ([]string, error) {
-	var objs []string
-	if t.OS == platform.Darwin {
-		entries, err := os.ReadDir(filepath.Join(dir, keptObjects))
-		if err != nil {
-			return nil, err
-		}
+// dir, the directory the link made for them and gave it, one for each
+// module, in the order of their names: every file of the directory,
+// which no other link writes into.
+func ltoObjects(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
 
-		for _, e := range entries {
-			objs = append(objs, filepath.Join(dir, keptObjects, e.Name()))
-		}
-	} else {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, e := range entries {
-			if n, ok := strings.CutPrefix(e.Name(), keptObjects); ok && (n == "" || isDigits(n)) {
-				objs = append(objs, filepath.Join(dir, e.Name()))
-			}
-		}
+	objs := make([]string, len(entries))
+	for i, e := range entries {
+		objs[i] = filepath.Join(dir, e.Name())
 	}
 
 	if len(objs) == 0 {
@@ -517,17 +503,6 @@ func ltoObjects(dir string, t platform.Target) ([]string, error) {
 
 	slices.Sort(objs)
 	return objs, nil
-}
-
-// isDigits reports whether s is decimal digits, one or more.
-func isDigits(s string) bool {
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-
-	return s != ""
 }
 
 // LTOFlag is the link-time optimization a release build for t compiles

@@ -5,8 +5,112 @@
 package llvm
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+)
+
+// madeSource is a package of variables a call makes, mainSource a main
+// that names them, and varsOutput what it prints.
+const (
+	madeSource = `// Package made declares variables a call makes, each on its first use,
+// which another package names.
+package made
+
+// Count is a number a call makes.
+var Count = three()
+
+// Names is a slice a call makes.
+var Names = names()
+
+// Table is a map a call makes.
+var Table = table()
+
+// Config is a struct a call makes.
+var Config = config()
+
+// Settings is a name and a level.
+struct Settings {
+	Name  string
+	Level int
+}
+
+// Scaled is n times Count, a generic function the program's module
+// writes, which names the package's variable as its own code does.
+func Scaled<T: Copy>(n int, x T) int {
+	return n * Count
+}
+
+func three() int {
+	return 3
+}
+
+func names() []string {
+	return []string{"a", "b", "c"}
+}
+
+func table() map[string]int {
+	return map[string]int{"a": 1, "b": 2}
+}
+
+func config() Settings {
+	return Settings{Name: "made", Level: 7}
+}
+`
+
+	mainSource = `// Package-vars names another package's variables, each made by a call
+// on its first use, in every form a body names one: its value, its
+// length, an element, lent to a call, ranged over, a map's entry, a
+// struct's field, in a closure, in a task and in a generic function.
+// Each read finds the variable made, whichever comes first.
+package main
+
+import (
+	"fmt"
+	"made"
+)
+
+func total(xs ref []string) int {
+	return len(xs)
+}
+
+func main() {
+	n := made.Count
+	fmt.Println("value", n)
+	fmt.Println("length", len(made.Names))
+	fmt.Println("element", made.Names[1])
+	fmt.Println("lent", total(ref made.Names))
+	for i, s := range ref made.Names {
+		fmt.Println("range", i, s)
+	}
+
+	fmt.Println("map", len(made.Table), made.Table["b"])
+	fmt.Println("field", made.Config.Name, made.Config.Level)
+	read := func() int { return made.Count + len(made.Names) }
+	fmt.Println("closure", read())
+	match (spawn func() int { return made.Count * 2 }()).Join() {
+		Ok(twice) => fmt.Println("task", twice),
+		Err(p) => fmt.Println("task failed:", p.Message()),
+	}
+
+	fmt.Println("generic", made.Scaled(5, true))
+}
+`
+
+	varsOutput = `value 3
+length 3
+element b
+lent 3
+range 0 a
+range 1 b
+range 2 c
+map 2 2
+field made 7
+closure 6
+task 6
+generic 15
+`
 )
 
 // try hands the error to passed: wrapped in the variant the checker
@@ -103,5 +207,38 @@ func main() {
 
 	if strings.Contains(irFunction(t, out, "sn__built"), "@llvm.memcpy") {
 		t.Errorf("an array with a computed element is copied from a constant:\n%s", irFunction(t, out, "sn__built"))
+	}
+}
+
+// TestPackageVariables builds a program whose main names another
+// package's variables, each made by a call on its first use, in every
+// form a body names one, in both builds: each read goes through the
+// variable's getter and finds it made, where a read of its cell would
+// find the zero it holds before, a slice of no length or a map of no
+// table.
+func TestPackageVariables(t *testing.T) {
+	files := map[string]string{
+		"snello.mod":       "snello 0.1.0\n",
+		"made/made.snello": madeSource,
+		"main.snello":      mainSource,
+	}
+
+	dir := filepath.Join(t.TempDir(), "vars")
+	for name, src := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, debug := range []bool{false, true} {
+		out, stderr, code := runDir(t, dir, debug)
+		if out != varsOutput || code != 0 {
+			t.Errorf("debug=%v printed:\n%s--- stderr ---\n%s--- exit %d, want ---\n%s", debug, out, stderr, code, varsOutput)
+		}
 	}
 }

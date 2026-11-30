@@ -61,15 +61,27 @@ var PlainVerb = types.FormatPiece{Verb: 'v', Width: -1, Prec: -1}
 // the importer loaded it: its import path, its source file and its
 // syntax, checked into the program's Info, and the .c and .h files of
 // its directory when it binds C, none for a standard package. It is
-// compiled with the program, into the same output, its names qualified
-// by its import path.
+// compiled with the program, its names qualified by its import path.
 type Library struct {
 	Path   string
 	File   *token.File
 	Syntax *ast.File
 	CFiles []string
-	Links  []string // the system libraries the package's module links
-	Std    bool     // a package of the standard library, whose files are the compiler's own (SourceName)
+	Links  []string       // the system libraries the package's module links
+	Std    bool           // a package of the standard library, whose files are the compiler's own (SourceName)
+	Uses   []string       // the packages loaded while it was checked, the checker's own among them (importer.Package)
+	Pkg    *types.Package // the package the checker made of the file and the package's others
+}
+
+// Libraries are the packages an importer loaded, pkgs, as a backend
+// takes them, in the importer's order, each after the ones it uses.
+func Libraries(pkgs []*importer.Package) []Library {
+	libs := make([]Library, len(pkgs))
+	for i, p := range pkgs {
+		libs[i] = Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std, Uses: p.Uses, Pkg: p.Pkg}
+	}
+
+	return libs
 }
 
 // StdFiles are the files of the standard library's packages among

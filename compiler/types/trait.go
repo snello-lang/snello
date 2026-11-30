@@ -853,6 +853,13 @@ func (t *Trait) ValueMethods() []*Func {
 	return fns
 }
 
+// OwnMethods returns the methods the trait declares itself, those an
+// implementor declares and then those with a body, without those of the
+// traits it refines.
+func (t *Trait) OwnMethods() []*Func {
+	return append(slices.Clip(t.required), t.defaults...)
+}
+
 // MethodNames returns the name of every method the trait declares, with
 // a body or without, and those of the traits it refines: what a type
 // listing it answers, those written with Self among them, as Eq's is,

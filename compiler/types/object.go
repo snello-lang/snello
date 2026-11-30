@@ -90,7 +90,12 @@ type keptBy struct {
 type Const struct {
 	object
 	val Constant // the folded value; unknown for a struct constant, whose fields have theirs, and after an error
+	lit ast.Expr // a struct constant's literal, which a backend writes the constant from
 }
+
+// Literal returns the literal of a struct constant, which has no folded
+// value of its own, or nil for any other constant.
+func (k *Const) Literal() ast.Expr { return k.lit }
 
 // A Func is a function or a method; its type is a *Signature. A method
 // of an instance of a generic type has its declaration's method as its
@@ -101,6 +106,7 @@ type Func struct {
 	derived bool          // written by the compiler from the type's fields, for a standard trait the type listed without the method
 	static  bool          // a function of a type, func Point.Parse(...): it takes no value of the type
 	word    bool          // the implementation keeps its trait's word (word.go): its result holds only what its receiver and parameters hold, never its receiver; in the padding beside the flags
+	bound   bool          // declared without a body: the runtime defines it, or the package's C side; in the padding beside the flags
 	trait   *Trait        // for a default method a type inherited: the trait, or instance of one, it came from
 	decl    *ast.FuncDecl // a generic function's declaration, whose body the questions a type answers walk (reach.go); it fits in the bytes the fields above leave free
 	symbol  string        // the name a backend writes for the function, kept once the lowering made it
@@ -114,6 +120,16 @@ func (f *Func) FromTrait() *Trait { return f.trait }
 // Static reports whether fn is a function of a type, func Point.Parse,
 // which takes no value of it, rather than a method.
 func (f *Func) Static() bool { return f.static }
+
+// Bound reports whether fn is declared without a body: a standard
+// package's function the runtime defines, or one a package's C side
+// defines.
+func (f *Func) Bound() bool { return f.bound }
+
+// Decl returns the declaration of a generic function, a method of a
+// generic type or a trait's default method, whose body a program's
+// instances are written from; nil for any other function.
+func (f *Func) Decl() *ast.FuncDecl { return f.decl }
 
 // Derived reports whether the method was derived from its type's
 // fields rather than declared: Eq, Cmp, Hash or Clone of a type that

@@ -85,13 +85,13 @@ const (
 // reference, and each part's offset after the parts' start and its
 // count.
 type header struct {
-	Reference         uint64
-	Anchors, NAnchors int64
-	Rows, NRows       int64
-	Frames, NFrames   int64
-	Symbols, NSymbols int64
-	Files, NFiles     int64
-	Strings           int64
+	Reference             uint64
+	Anchors, NAnchors     int64
+	Rows, NRows           int64
+	Frames, NFrames       int64
+	Functions, NFunctions int64
+	Files, NFiles         int64
+	Strings               int64
 }
 
 // headerBytes is the header's size, and anchorsField the offset of the
@@ -131,12 +131,24 @@ type symbol struct {
 // Table reads the native objects at paths, the one the link-time
 // optimizer wrote or the objects of a debug build, and returns the
 // program's table, the header and the parts after it as the runtime
-// reads them, and the layout to write into the binary. An object with
-// no line tables, the runtime's in a debug build, adds its functions
-// with no rows, which the walk passes over; a program with no table at
-// all links with the runtime's own empty one.
-func Table(paths ...string) ([]byte, *Layout, error) {
+// reads them, and the layout to write into the binary. linked, when
+// not empty, is the binary a first link made of the objects: a
+// function it does not hold, which the link left out as nothing reaches
+// it, has no anchor, and the table no frame of it. An object with no
+// line tables, the runtime's in a debug build, adds its functions with
+// no rows, which the walk passes over; a program with no table at all
+// links with the runtime's own empty one.
+func Table(linked string, paths ...string) ([]byte, *Layout, error) {
 	b := newBuilder()
+	if linked != "" {
+		held, _, err := symbols(linked)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		b.held = held
+	}
+
 	layout := &Layout{}
 	var anchors []anchorRows
 	for _, path := range paths {
@@ -198,10 +210,11 @@ func ImageTable(image string, objects ...string) ([]byte, *Layout, error) {
 // newBuilder returns a builder with nothing in it.
 func newBuilder() *builder {
 	return &builder{
-		frames:   map[frameKey]int32{},
-		files:    map[string]int32{},
-		symbols:  map[string]int32{},
-		ownFiles: map[string]string{},
+		frames:    map[frameKey]int32{},
+		files:     map[string]int32{},
+		functions: map[string]int32{},
+		ownFiles:  map[string]string{},
+		names:     map[string]string{},
 	}
 }
 
@@ -225,7 +238,7 @@ func (b *builder) object(obj *object, layout *Layout, anchors *[]anchorRows) err
 				end = s.symbols[i+1].offset
 			}
 
-			if end <= sym.offset || sym.foreign {
+			if end <= sym.offset || sym.foreign || b.held != nil && !b.holds(sym.name) {
 				continue
 			}
 
@@ -287,16 +300,22 @@ func functionRows(rows []row, start, end uint64, own func(row) int32) []row {
 	return nil
 }
 
-// own resolves an unscoped row of the function whose symbol is name to
-// the function's own frame at the row's file and line, or to none when
-// the line is no file of the program's.
-func (b *builder) own(name string) func(row) int32 {
+// own resolves an unscoped row of the function whose symbol is symbol
+// to the function's own frame at the row's file and line, or to none
+// when the line is no file of the program's. The function is named as
+// its line tables name it elsewhere, or else by its symbol.
+func (b *builder) own(symbol string) func(row) int32 {
 	return func(r row) int32 {
 		if !strings.HasSuffix(r.file, snelloSuffix) {
 			return noFrame
 		}
 
-		return b.frame(frameKey{b.symbol(name), b.file(baseName(r.file)), r.line, noFrame})
+		shown := b.names[symbol]
+		if shown == "" {
+			shown = symbol
+		}
+
+		return b.frame(frameKey{b.function(symbol, shown), b.file(baseName(r.file)), r.line, noFrame})
 	}
 }
 
@@ -391,21 +410,30 @@ func temporary(name string) bool {
 	return strings.HasPrefix(name, "ltmp") || strings.HasPrefix(name, "L") || strings.HasPrefix(name, "l_")
 }
 
-// A frameKey identifies a frame of a chain: the function's symbol, the
-// file, the line and the caller's frame, each by index.
+// A frameKey identifies a frame of a chain: the function, the file, the
+// line and the caller's frame, each by index.
 type frameKey struct {
 	function, file, line, caller int32
 }
 
 // A builder gathers the table's parts, each entry once.
 type builder struct {
-	ownFiles   map[string]string // each function's own file of the program, by name, for its code at no line
-	frames     map[frameKey]int32
-	frameList  []frameKey
-	files      map[string]int32
-	fileList   []string
-	symbols    map[string]int32
-	symbolList []string
+	ownFiles     map[string]string // each function's own file of the program, by symbol, for its code at no line
+	names        map[string]string // the name each function is shown by, by symbol, for its rows of no scope
+	frames       map[frameKey]int32
+	frameList    []frameKey
+	files        map[string]int32
+	fileList     []string
+	functions    map[string]int32
+	functionList []function
+	held         map[string]uint64 // the functions of the linked binary, by name, when the table is of one
+}
+
+// A function is a function of the program's that a frame is in: its
+// symbol, which a debugger names it by, and the name the program gives
+// it, which the trace prints.
+type function struct {
+	symbol, name string
 }
 
 // A row is a change of frame at an offset of its section: the frame,
@@ -435,15 +463,23 @@ func (b *builder) file(name string) int32 {
 	return i
 }
 
-func (b *builder) symbol(name string) int32 {
-	if i, ok := b.symbols[name]; ok {
+func (b *builder) function(symbol, name string) int32 {
+	if i, ok := b.functions[symbol]; ok {
 		return i
 	}
 
-	i := int32(len(b.symbolList))
-	b.symbols[name] = i
-	b.symbolList = append(b.symbolList, name)
+	i := int32(len(b.functionList))
+	b.functions[symbol] = i
+	b.functionList = append(b.functionList, function{symbol, name})
 	return i
+}
+
+// holds reports whether the linked binary holds the function name, as
+// one symbol of that name: a name it holds twice, Patch finds no
+// address for.
+func (b *builder) holds(name string) bool {
+	_, ok := b.held[name]
+	return ok
 }
 
 func (b *builder) frame(k frameKey) int32 {
@@ -457,12 +493,14 @@ func (b *builder) frame(k frameKey) int32 {
 	return i
 }
 
-// A scope is a function or a call the optimizer wrote into it, with the
-// addresses it covers: for a function, the program's file its own
-// lines are from, when they are; for an inlined call, the file and
-// line of the call in its caller.
+// A scope is a function or a call the optimizer wrote into it: the
+// function's symbol and the name the trace shows, with the addresses
+// it covers; for a function, the program's file its own lines are
+// from, when they are; for an inlined call, the file and line of the
+// call in its caller.
 type scope struct {
-	name     string
+	symbol   string
+	shown    string
 	ranges   [][2]uint64
 	ownFile  string
 	callFile string
@@ -553,13 +591,15 @@ func (b *builder) rows(d *dwarf.Data, s section) ([]row, error) {
 		named[sym.name] = true
 	}
 
-	for _, sc := range scopes { // a function the debugging information names as the program does, by no symbol of the object: its symbol is the object's at its start
-		if named[sc.name] || len(sc.ranges) == 0 {
-			continue
+	for _, sc := range scopes { // a function the debugging information names by no symbol of the object: its symbol is the object's at its start
+		if !named[sc.symbol] && len(sc.ranges) > 0 {
+			if name, ok := starts[sc.ranges[0][0]]; ok {
+				sc.symbol, _, _ = strings.Cut(name, cloneMark) // a compiler's copy of a function, foo.isra.0, is the function's frame
+			}
 		}
 
-		if name, ok := starts[sc.ranges[0][0]]; ok {
-			sc.name, _, _ = strings.Cut(name, cloneMark) // a compiler's copy of a function, foo.isra.0, is the function's frame
+		if sc.shown != "" {
+			b.names[sc.symbol] = sc.shown
 		}
 	}
 
@@ -575,8 +615,8 @@ func (b *builder) rows(d *dwarf.Data, s section) ([]row, error) {
 				descend(&path, sc, l.address)
 				if len(path) == 0 {
 					sc.ownFile = l.file
-					if b.ownFiles[sc.name] == "" {
-						b.ownFiles[sc.name] = l.file
+					if b.ownFiles[sc.symbol] == "" {
+						b.ownFiles[sc.symbol] = l.file
 					}
 				}
 
@@ -639,7 +679,8 @@ func readScopes(d *dwarf.Data, r *dwarf.Reader, files []string) ([]*scope, error
 
 		switch e.Tag {
 		case dwarf.TagSubprogram, dwarf.TagInlinedSubroutine:
-			sc := &scope{name: nameOf(d, e)}
+			sc := &scope{}
+			sc.symbol, sc.shown = namesOf(d, e)
 			if rs, err := d.Ranges(e); err == nil {
 				sc.ranges = rs
 			}
@@ -678,16 +719,20 @@ func readScopes(d *dwarf.Data, r *dwarf.Reader, files []string) ([]*scope, error
 	return out, nil
 }
 
-// nameOf is a subprogram's or an inlined call's function symbol: its
-// linkage name, which a function named as the program names it carries
-// beside that name, or else its name, which is the symbol of a
-// function named by it; through its abstract origin or its
-// specification when it has one.
-func nameOf(d *dwarf.Data, e *dwarf.Entry) string {
-	for _, attr := range []dwarf.Attr{dwarf.AttrLinkageName, dwarf.AttrName} { // the symbol, which a function named as the program names it carries as its linkage name
-		if name, ok := e.Val(attr).(string); ok {
-			return name
-		}
+// namesOf is a subprogram's or an inlined call's function: its symbol
+// and the name the trace shows. A function the program names carries
+// its symbol as its linkage name beside the name the program gives it;
+// any other carries its symbol as its name, which is shown. Both are
+// read through the entry's abstract origin or its specification when
+// it has one.
+func namesOf(d *dwarf.Data, e *dwarf.Entry) (symbol, shown string) {
+	name, _ := e.Val(dwarf.AttrName).(string)
+	if linkage, ok := e.Val(dwarf.AttrLinkageName).(string); ok {
+		return linkage, name
+	}
+
+	if name != "" {
+		return name, name
 	}
 
 	for _, attr := range []dwarf.Attr{dwarf.AttrAbstractOrigin, dwarf.AttrSpecification} {
@@ -695,12 +740,12 @@ func nameOf(d *dwarf.Data, e *dwarf.Entry) string {
 			r := d.Reader()
 			r.Seek(off)
 			if origin, err := r.Next(); err == nil && origin != nil {
-				return nameOf(d, origin)
+				return namesOf(d, origin)
 			}
 		}
 	}
 
-	return ""
+	return "", ""
 }
 
 // covers reports whether a scope covers an address.
@@ -735,22 +780,22 @@ func (b *builder) chain(l lineRow, scopes []*scope) int32 {
 	}
 
 	type entry struct {
-		name, file string
-		line       int32
+		symbol, shown, file string
+		line                int32
 	}
 
 	var entries []entry // innermost first
 	file, line := l.file, l.line
 	for i := len(path) - 1; i >= 0; i-- {
-		if line == 0 && b.ownFiles[path[i].name] != "" { // code the optimizer merged from two lines of a function of the program: the function's own file, at no line
-			file = b.ownFiles[path[i].name]
+		if line == 0 && b.ownFiles[path[i].symbol] != "" { // code the optimizer merged from two lines of a function of the program: the function's own file, at no line
+			file = b.ownFiles[path[i].symbol]
 		}
 
-		entries = append(entries, entry{path[i].name, file, line})
+		entries = append(entries, entry{path[i].symbol, path[i].shown, file, line})
 		file, line = path[i].callFile, path[i].callLine
 	}
 
-	for len(entries) > 0 && (!strings.HasSuffix(entries[0].file, snelloSuffix) || entries[0].name == "") {
+	for len(entries) > 0 && (!strings.HasSuffix(entries[0].file, snelloSuffix) || entries[0].shown == "") {
 		entries = entries[1:]
 	}
 
@@ -761,11 +806,11 @@ func (b *builder) chain(l lineRow, scopes []*scope) int32 {
 	caller := int32(noFrame)
 	for i := len(entries) - 1; i >= 0; i-- {
 		en := entries[i]
-		if !strings.HasSuffix(en.file, snelloSuffix) || en.name == "" {
+		if !strings.HasSuffix(en.file, snelloSuffix) || en.shown == "" {
 			continue
 		}
 
-		caller = b.frame(frameKey{b.symbol(en.name), b.file(baseName(en.file)), en.line, caller})
+		caller = b.frame(frameKey{b.function(en.symbol, en.shown), b.file(baseName(en.file)), en.line, caller})
 	}
 
 	return caller
@@ -797,6 +842,7 @@ func baseName(name string) string {
 // the header gives, the anchors first and in the table's order, which
 // Patch puts in order of address.
 func (b *builder) table(anchors []anchorRows) []byte {
+	b.compact(anchors)
 	var parts bytes.Buffer
 	h := header{Reference: unwritten, Anchors: int64(parts.Len()), NAnchors: int64(len(anchors))}
 	rows := 0
@@ -830,26 +876,82 @@ func (b *builder) table(anchors []anchorRows) []byte {
 	}
 
 	var strings bytes.Buffer
-	offsets := func(list []string) {
-		for _, name := range list {
-			var at [offsetBytes]byte
-			binary.LittleEndian.PutUint32(at[:], uint32(strings.Len()))
-			parts.Write(at[:])
-			strings.WriteString(name)
-			strings.WriteByte(0)
-		}
+	offset := func(name string) {
+		var at [offsetBytes]byte
+		binary.LittleEndian.PutUint32(at[:], uint32(strings.Len()))
+		parts.Write(at[:])
+		strings.WriteString(name)
+		strings.WriteByte(0)
 	}
 
-	h.Symbols, h.NSymbols = int64(parts.Len()), int64(len(b.symbolList))
-	offsets(b.symbolList)
+	h.Functions, h.NFunctions = int64(parts.Len()), int64(len(b.functionList))
+	for _, f := range b.functionList {
+		offset(f.symbol)
+		offset(f.name)
+	}
+
 	h.Files, h.NFiles = int64(parts.Len()), int64(len(b.fileList))
-	offsets(b.fileList)
+	for _, name := range b.fileList {
+		offset(name)
+	}
+
 	h.Strings = int64(parts.Len())
 	parts.Write(strings.Bytes())
 	var out bytes.Buffer
 	binary.Write(&out, binary.LittleEndian, h)
 	out.Write(parts.Bytes())
 	return out.Bytes()
+}
+
+// compact keeps of the frames, functions and files those the anchors'
+// rows reach, through each frame's callers, renumbered in the order the
+// rows first reach them, so that a function no anchor is kept for adds
+// nothing to the table.
+func (b *builder) compact(anchors []anchorRows) {
+	frameAt, functionAt, fileAt := map[int32]int32{}, map[int32]int32{}, map[int32]int32{}
+	var frames []frameKey
+	var functions []function
+	var files []string
+	var keep func(i int32) int32
+	keep = func(i int32) int32 {
+		if i < 0 {
+			return i
+		}
+
+		if j, ok := frameAt[i]; ok {
+			return j
+		}
+
+		f := b.frameList[i]
+		f.caller = keep(f.caller)
+		fn, ok := functionAt[f.function]
+		if !ok {
+			fn = int32(len(functions))
+			functionAt[f.function] = fn
+			functions = append(functions, b.functionList[f.function])
+		}
+
+		file, ok := fileAt[f.file]
+		if !ok {
+			file = int32(len(files))
+			fileAt[f.file] = file
+			files = append(files, b.fileList[f.file])
+		}
+
+		f.function, f.file = fn, file
+		j := int32(len(frames))
+		frameAt[i] = j
+		frames = append(frames, f)
+		return j
+	}
+
+	for _, a := range anchors {
+		for k := range a.rows {
+			a.rows[k].frame = keep(a.rows[k].frame)
+		}
+	}
+
+	b.frameList, b.functionList, b.fileList = frames, functions, files
 }
 
 // Patch writes each anchor's address, its function's in the binary at

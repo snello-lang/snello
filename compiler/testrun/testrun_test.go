@@ -600,10 +600,7 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var libs []lower.Library
-	for _, lib := range imp.Packages() {
-		libs = append(libs, lower.Library{Path: lib.Path, File: lib.File, Syntax: lib.Syntax, Std: lib.Std})
-	}
+	libs := lower.Libraries(imp.Packages())
 
 	src, err := llvm.EmitFiles(llvm.Config{}, prog.Files, prog.Syntax, info, libs...)
 	if err != nil {

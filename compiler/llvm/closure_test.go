@@ -30,12 +30,13 @@ func main() {
 }`
 
 // TestClosures holds func literals and function values to their shape:
-// each closure is a function of its own over its environment, and a
-// named function used as a value is called through a wrapper of the
-// same shape. The corpus's closures program runs them.
+// each closure is a function of its own over its environment, named
+// after the function that writes it, and a named function used as a
+// value is called through a wrapper of the same shape. The corpus's
+// closures program runs them.
 func TestClosures(t *testing.T) {
 	ir := emitSource(t, closures)
-	for _, fn := range []string{"sn_closure_1", "sn_closure_2", "sn_fnval_sn__double"} {
+	for _, fn := range []string{"sn__adder$func1", "sn_main$func1", "sn_fnval_sn__double"} {
 		if !strings.Contains(ir, " @"+fn+"(ptr %env") {
 			t.Errorf("no function @%s over an environment", fn)
 		}

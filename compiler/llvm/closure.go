@@ -63,8 +63,7 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 	sig := e.typeOf(x).(*types.Signature)
 	params := e.info.Types[x].(*types.Signature).Params() // the declaration's own objects, which the body names
 	pair := e.irType(sig, x.Pos())
-	e.closures++
-	name := "sn_closure_" + strconv.Itoa(e.closures)
+	name := e.symbol + symbolPart + "func" + strconv.Itoa(e.nclosure+1) // under the symbol of the function that writes it, as the trace's name, main.func1, is under the function's
 	captured := e.captures(x)
 	inline := true // every capture a copy: the environment is the box
 	parts := make([]string, len(captured))

@@ -835,8 +835,8 @@ typedef struct {
 } sn_case;
 
 // SN_UNBOUNDED is the bound sn_spawn is given for a task whose stack
-// the analysis of the linked program could not bound, the entry of the
-// program's table of bounds until the analysis writes one.
+// the analysis of the linked program could not bound, the value of the
+// variable of each task's bound until the analysis writes one.
 #define SN_UNBOUNDED UINT32_MAX
 
 // A panic's trace. The compiler writes a program's table of lines,
@@ -847,18 +847,20 @@ typedef struct {
 // offset from it, each the chain of frames at that offset, the
 // innermost first, a function the optimizer wrote into its caller
 // above the caller at the line of the call; a row of no frame covers
-// code that is no Snello function's, the runtime's own. The backend
-// writes the table of names, sn_trace_names, each function's symbol
-// and the name the program gives it, in order of symbol. At a panic
-// the runtime walks the panicking task's frame pointers, finds each
-// return address's row and prints a line a frame, allocating nothing.
+// code that is no Snello function's, the runtime's own. Each function
+// a frame is in carries its symbol, which a debugger names it by, and
+// the name the program gives it, which the trace prints, both read
+// from the line tables, so that the table names the linked functions
+// alone. At a panic the runtime walks the panicking task's frame
+// pointers, finds each return address's row and prints a line a frame,
+// allocating nothing.
 typedef struct {
-    const char *symbol;
-    const char *name;
-} sn_trace_name;
+    int32_t symbol; // by its offset in the strings
+    int32_t name;   // by its offset in the strings
+} sn_trace_function;
 
 typedef struct {
-    int32_t function; // its symbol, by its index in the table's symbols
+    int32_t function; // by its index in the table's functions
     int32_t file;     // by its index in the table's files
     int32_t line;
     int32_t caller; // the next frame of the chain, the caller at the line of its call, or SN_TRACE_NONE for the last
@@ -879,8 +881,9 @@ typedef struct {
 // The table's parts are bytes after sn_trace_parts, which the compiler
 // writes as one object with no pointer in it, each part at an offset
 // the table gives: the anchors in order of address, the rows, the
-// frames, the symbols and the files, each an int32_t offset of its
-// name in the strings, and the strings, each ending in a zero byte.
+// frames, the functions, the files, each an int32_t offset of its name
+// in the strings, and the strings, each ending in a zero byte; a
+// function is two such offsets, its symbol's and its name's.
 typedef struct {
     uintptr_t reference; // the address the binary was linked with for this table, written with the anchors: its
                          // distance from the table's address at run time is the slide the loader gave the
@@ -888,15 +891,13 @@ typedef struct {
     int64_t anchors, nanchors;
     int64_t rows, nrows;
     int64_t frames, nframes;
-    int64_t symbols, nsymbols;
+    int64_t functions, nfunctions;
     int64_t files, nfiles;
     int64_t strings;
 } sn_trace_table;
 
 extern const sn_trace_table sn_trace;
 extern uint8_t sn_trace_parts[];
-extern const sn_trace_name sn_trace_names[];
-extern const int64_t sn_trace_names_count;
 // SN_TRACE_UNWRITTEN is what sn_trace.reference holds in a program the
 // compiler wrote no table for: a value the loader never slides to.
 // SN_TRACE_NONE is a row's frame, or a frame's caller, when there is

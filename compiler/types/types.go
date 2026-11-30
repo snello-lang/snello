@@ -509,6 +509,21 @@ func (n *Named) Methods() []*Func {
 	return fns
 }
 
+// OwnMethods returns the methods and functions the declared type n
+// declares itself, in order, without those it inherits from its traits'
+// defaults or derives from its fields: what its package's files write
+// for it, which a reader of the package finds by name.
+func (n *Named) OwnMethods() []*Func {
+	var own []*Func
+	for _, m := range n.methods {
+		if m.trait == nil && !m.derived {
+			own = append(own, m)
+		}
+	}
+
+	return own
+}
+
 // Method returns the method with the given name, or nil. An instance's
 // method has the declaration's signature with the arguments in place
 // of the parameters.

@@ -13,10 +13,14 @@
 "use strict";
 
 // What the runtime and the compiler publish: the table of a debug
-// build's runtime, and the trace's table of names.
+// build's runtime, and the trace's table and its parts, whose header's
+// words after the reference are each part's offset and count in this
+// order; each of its functions is the offset of its symbol and of its
+// name in the strings.
 const DEBUGGER_TABLE = "sn_debugger";
-const TRACE_NAMES = "sn_trace_names";
-const TRACE_NAMES_COUNT = "sn_trace_names_count";
+const TRACE_TABLE = "sn_trace";
+const TRACE_PARTS = "sn_trace_parts";
+const TRACE_HEADER = ["anchors", "nanchors", "rows", "nrows", "frames", "nframes", "functions", "nfunctions", "files", "nfiles", "strings"];
 const GENERATED_FILE = "<generated>";
 
 // The table's form: the address of the list's head, then its 32-bit
@@ -24,7 +28,7 @@ const GENERATED_FILE = "<generated>";
 const TABLE_FIELDS = ["next", "sp", "state", "run", "saved_fp", "saved_pc", "resumed_sp", "stack_room", "running", "runnable", "parking", "parked", "done", "woken"];
 const WORD = 8;
 const NUMBER = 4;
-const NAME_PAIR = 2 * WORD;
+const FUNCTION_SIZE = 2 * NUMBER;
 const TEXT_LIMIT = 4096; // the longest name read
 const TEXT_CHUNK = 64; // the bytes of a name read at once
 const MAX_FRAMES = 128;
@@ -135,16 +139,19 @@ function utf8(bytes) {
 // symbol, from the trace's table.
 function programNames() {
     const names = {};
-    const base = address(TRACE_NAMES);
-    const countAt = address(TRACE_NAMES_COUNT);
-    if (base === null || countAt === null) {
+    const table = address(TRACE_TABLE);
+    const parts = address(TRACE_PARTS);
+    if (table === null || parts === null) {
         return names;
     }
 
-    const count = word(countAt);
+    const field = (name) => word(table.add(WORD + TRACE_HEADER.indexOf(name) * WORD));
+    const functions = parts.add(field("functions"));
+    const strings = parts.add(field("strings"));
+    const count = field("nfunctions");
     for (let i = 0; count.compareTo(i) > 0; i++) {
-        const entry = base.add(i * NAME_PAIR);
-        names[text(word(entry))] = text(word(entry.add(WORD)));
+        const entry = functions.add(i * FUNCTION_SIZE);
+        names[text(strings.add(number(entry)))] = text(strings.add(number(entry.add(NUMBER))));
     }
 
     return names;

@@ -501,15 +501,15 @@ func crossBuild(t *testing.T, dir, name string, target platform.Target) {
 			t.Errorf("%s: the build bounded %d tasks, %v", what, len(table), err)
 		}
 
-		for i, b := range table {
+		for task, b := range table {
 			if b == lower.Unbounded {
 				bounds, _ := stack.Patch(bin, nil, filepath.Join(filepath.Dir(bin), stack.LinkMapFile)) // the analysis again, for its reason, with the build's map where it wrote one
 				reason := "no reason read"
-				if i < len(bounds) {
-					reason = bounds[i].Reason
+				if got, ok := bounds[task]; ok {
+					reason = got.Reason
 				}
 
-				t.Errorf("%s: task %d unbounded: %s", what, i, reason)
+				t.Errorf("%s: %s unbounded: %s", what, task, reason)
 			}
 		}
 	}

@@ -1004,8 +1004,8 @@ func (e *Emitter) deferStmt(s *ast.DeferStmt) {
 		e.store(value{"ptr", varsAt[i]}, e.gep(typ, rec, at+i))
 	}
 
-	e.closures++
-	thunk := "sn_defer_" + strconv.Itoa(e.closures)
+	e.nthunk++
+	thunk := e.symbol + symbolPart + "defer" + strconv.Itoa(e.nthunk)
 	e.helper(thunk, "void", []string{"ptr %rec"}, func() {
 		for i, x := range saved {
 			e.fn.pre[x] = e.gep(typ, "%rec", i+1)

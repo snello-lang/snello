@@ -162,6 +162,10 @@ func (c *Checker) initializersOf(d *ast.VarDecl, scope *Scope) {
 			c.globalType(name, t)
 		}
 	}
+
+	if scope == c.pkg.scope {
+		c.noteInits(d)
+	}
 }
 
 // values checks the right side of a declaration or assignment and

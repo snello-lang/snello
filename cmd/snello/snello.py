@@ -63,10 +63,25 @@ NO_INDEX = -1
 
 # What the runtime and the compiler publish for the list of tasks and
 # the frames' names: the table of a debug build's runtime, and the
-# trace's table of names.
+# trace's table and its parts, whose header's words after the reference
+# are each part's offset and count in this order; each of its functions
+# is the offset of its symbol and of its name in the strings.
 DEBUGGER_TABLE = "sn_debugger"
-TRACE_NAMES = "sn_trace_names"
-TRACE_NAMES_COUNT = "sn_trace_names_count"
+TRACE_TABLE = "sn_trace"
+TRACE_PARTS = "sn_trace_parts"
+TRACE_HEADER = (
+    "anchors",
+    "nanchors",
+    "rows",
+    "nrows",
+    "frames",
+    "nframes",
+    "functions",
+    "nfunctions",
+    "files",
+    "nfiles",
+    "strings",
+)
 GENERATED_FILE = "<generated>"
 PATH_SEPARATOR = "/"
 
@@ -92,7 +107,7 @@ WORD = 8
 NUMBER = 4
 POINTER_FORMAT = "<Q"
 NUMBER_FORMAT = "<i"
-NAME_PAIR = 2 * WORD
+FUNCTION_SIZE = 2 * NUMBER
 
 # The walk over a waiting task's frames keeps the panic trace's rules: a
 # frame pointer aligned to FRAME_ALIGN, above the last, within the
@@ -208,14 +223,20 @@ class Memory:
 def program_names(mem):
     """The names the program gives its functions, by symbol, from the
     trace's table."""
-    base = mem.symbol_address(TRACE_NAMES)
-    count_at = mem.symbol_address(TRACE_NAMES_COUNT)
-    if base is None or count_at is None:
+    table = mem.symbol_address(TRACE_TABLE)
+    parts = mem.symbol_address(TRACE_PARTS)
+    if table is None or parts is None:
         return {}
+    header = {
+        field: mem.word(table + WORD + i * WORD) for i, field in enumerate(TRACE_HEADER)
+    }
+    strings = parts + header["strings"]
     names = {}
-    for i in range(mem.word(count_at)):
-        entry = base + i * NAME_PAIR
-        names[mem.text(mem.word(entry))] = mem.text(mem.word(entry + WORD))
+    for i in range(header["nfunctions"]):
+        entry = parts + header["functions"] + i * FUNCTION_SIZE
+        names[mem.text(strings + mem.number(entry))] = mem.text(
+            strings + mem.number(entry + NUMBER)
+        )
     return names
 
 

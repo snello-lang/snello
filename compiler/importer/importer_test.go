@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,32 @@ func TestPackages(t *testing.T) {
 			t.Errorf("%s: not the last package loaded", path)
 		}
 	}
+}
+
+// TestUses records the packages a package asked for while it was
+// checked: os/exec imports fmt and io, and its spawn has the checker
+// load task, which no import names.
+func TestUses(t *testing.T) {
+	imp := NewImporter(&types.Info{})
+	if _, err := imp.Import("os/exec"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range imp.Packages() {
+		if p.Path != "os/exec" {
+			continue
+		}
+
+		for _, want := range []string{"fmt", "io", "task"} {
+			if !slices.Contains(p.Uses, want) {
+				t.Errorf("os/exec uses %v, without %s", p.Uses, want)
+			}
+		}
+
+		return
+	}
+
+	t.Fatal("os/exec was not loaded")
 }
 
 // TestComments holds the importer to keeping comments for the packages

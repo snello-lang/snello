@@ -5,7 +5,6 @@
 package llvm
 
 import (
-	"bytes"
 	"strconv"
 	"strings"
 
@@ -155,8 +154,7 @@ func (e *Emitter) spawn(x *ast.CallExpr, h *handle, pos token.Pos) {
 
 	wants, values := e.callOperands(recv, x.Args, x.Ellipsis.IsValid(), sig)
 	e.unframeLast(sig, x.Ellipsis.IsValid(), values) // the task outlives this frame
-	e.tasks++
-	e.spawnCall(e.tasks-1, name, sig, wants, values, h, pos)
+	e.spawnCall(e.spawnStem(), name, sig, wants, values, h, pos)
 }
 
 // spawnClosure lifts a spawned closure to a function of its captures
@@ -189,12 +187,11 @@ func (e *Emitter) spawnClosure(x *ast.CallExpr, lit *ast.FuncLit, h *handle, pos
 	argWants, args := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
 	e.unframeLast(sig, x.Ellipsis.IsValid(), args) // the task outlives this frame
 	wants, values = append(wants, argWants...), append(values, args...)
-	k := e.tasks
-	e.tasks++
-	name := lower.SpawnTask(k) + "_fn"
+	stem := e.spawnStem()
+	name := lower.SpawnTask(stem) + "_fn"
 	e.nclosure++
 	e.writeBody(name, e.within+".func"+strconv.Itoa(e.nclosure), lifted, params, nil, nil, lit.Body, pos)
-	e.spawnCall(k, name, lifted, wants, values, h, pos)
+	e.spawnCall(stem, name, lifted, wants, values, h, pos)
 }
 
 // spawnCall writes the block of a task's values, the trampoline that
@@ -203,7 +200,7 @@ func (e *Emitter) spawnClosure(x *ast.CallExpr, lit *ast.FuncLit, h *handle, pos
 // statement discards it; with a handle the block also holds the task's
 // channel handle and the result, which the trampoline sends after the
 // call, or the panic that ended it.
-func (e *Emitter) spawnCall(k int, name string, sig *types.Signature, wants []types.Type, values []value, h *handle, pos token.Pos) {
+func (e *Emitter) spawnCall(stem string, name string, sig *types.Signature, wants []types.Type, values []value, h *handle, pos token.Pos) {
 	parts := make([]string, len(values), len(values)+2)
 	for i, v := range values {
 		parts[i] = v.typ
@@ -228,12 +225,12 @@ func (e *Emitter) spawnCall(k int, name string, sig *types.Signature, wants []ty
 	}
 
 	if h == nil {
-		e.helper(lower.SpawnEntry(k), "void", []string{"ptr %p"}, func() {
+		e.helper(lower.SpawnEntry(stem), "void", []string{"ptr %p"}, func() {
 			e.discard(call(), results, pos)
 			e.endEntry()
 		})
 	} else {
-		e.caughtEntry(k, st, call, results, h.elem, len(values), pos)
+		e.caughtEntry(stem, st, call, results, h.elem, len(values), pos)
 	}
 
 	block := value{"ptr", e.slot(st)} // in the spawning function's frame: the runtime copies it into the task's record
@@ -246,8 +243,8 @@ func (e *Emitter) spawnCall(k int, name string, sig *types.Signature, wants []ty
 		e.store(h.done, e.gep(st, block.s, len(values)))                                                                                                                            // the task's handle, which sn_chan_handle counted
 	}
 
-	bound := e.op("load volatile i32, ptr getelementptr inbounds (i32, ptr @"+lower.StackBounds+", i64 "+strconv.Itoa(k)+")", "i32")
-	args := "ptr @" + lower.SpawnEntry(k) + ", " + block.typed() + ", i64 " + strconv.FormatInt(e.structSize(fields), 10) + ", " + bound.typed()
+	bound := e.op("load volatile i32, ptr @"+e.spawnBound(stem), "i32") // the bound the analysis of the linked program writes, read as it stands
+	args := "ptr @" + lower.SpawnEntry(stem) + ", " + block.typed() + ", i64 " + strconv.FormatInt(e.structSize(fields), 10) + ", " + bound.typed()
 	if h == nil {
 		e.declare("sn_spawn", "declare void @sn_spawn(ptr, ptr, i64, i32)")
 		e.inst("call void @sn_spawn(" + args + ")")
@@ -264,8 +261,8 @@ func (e *Emitter) spawnCall(k int, name string, sig *types.Signature, wants []ty
 // the entry, which offers the handle Ok with the result or Err with
 // the panic, drops the value when the handle was dropped before, gives
 // the task's channel handle up and frees the block.
-func (e *Emitter) caughtEntry(k int, st string, call func() value, results, elem types.Type, n int, pos token.Pos) {
-	e.helper(lower.SpawnBody(k), "void", []string{"ptr %p"}, func() {
+func (e *Emitter) caughtEntry(stem string, st string, call func() value, results, elem types.Type, n int, pos token.Pos) {
+	e.helper(lower.SpawnBody(stem), "void", []string{"ptr %p"}, func() {
 		r := call()
 		if results != types.Unit {
 			e.store(r, e.gep(st, "%p", n+1))
@@ -275,11 +272,11 @@ func (e *Emitter) caughtEntry(k int, st string, call func() value, results, elem
 		e.fn.terminated = true
 	})
 
-	e.helper(lower.SpawnEntry(k), "void", []string{"ptr %p"}, func() {
+	e.helper(lower.SpawnEntry(stem), "void", []string{"ptr %p"}, func() {
 		str := e.irType(types.Typ[types.String], pos)
 		msg := e.slot(str)
 		e.store(value{str, "zeroinitializer"}, msg)
-		caught := e.rt("sn_catch", "i1", value{"ptr", "@" + lower.SpawnBody(k)}, value{"ptr", "%p"}, value{"ptr", msg}, value{"i1", "true"})
+		caught := e.rt("sn_catch", "i1", value{"ptr", "@" + lower.SpawnBody(stem)}, value{"ptr", "%p"}, value{"ptr", msg}, value{"i1", "true"})
 		r := e.slot(e.irType(elem, pos))
 		failed, returned, send := e.block("task.failed"), e.block("task.returned"), e.block("task.send")
 		e.branch(caught.s, failed, returned)
@@ -539,14 +536,32 @@ func receiveOf(comm ast.Stmt) *ast.UnaryExpr {
 	return x.(*ast.UnaryExpr)
 }
 
-// stackBounds writes the table of the stack each spawn's task can use,
-// lower.StackBounds, every entry lower.Unbounded until the analysis of
-// the linked program writes the bounds it proves; each spawn loads its
-// entry volatile, so that no optimizer reads it as the constant it
-// starts as. A program with no spawn has a table of one entry.
-func (e *Emitter) stackBounds(out *bytes.Buffer) {
-	n := max(e.tasks, 1)
-	unbounded := uint32(lower.Unbounded)
-	entries := strings.Repeat("i32 "+strconv.Itoa(int(int32(unbounded)))+", ", n) // the IR writes an i32 signed
-	put(out, "@", lower.StackBounds, " = global [", strconv.Itoa(n), " x i32] [", strings.TrimSuffix(entries, ", "), "]\n\n")
+// spawnStem returns the stem of the next spawn of the function being
+// written, its symbol and the spawn's count in it, sn_main$spawn1, from
+// which the spawn's task and bound are named (lower.SpawnTask), so that
+// no module's spawns are named as another's.
+func (e *Emitter) spawnStem() string {
+	e.nspawn++
+	return e.symbol + symbolPart + "spawn" + strconv.Itoa(e.nspawn)
+}
+
+// spawnBound returns the name of the variable of the bound of the stack
+// of the spawn of stem's task, written once with the linkage of the
+// task's own functions, lower.Unbounded until the analysis of the linked
+// program writes the bound it proves over it, by its name. It is
+// externally initialized, a value the optimizer may not assume, and
+// kept by its name (keptByName): an optimizer that merged the variables
+// one function reads into one block, as arm64's code generation does,
+// would leave the analysis no name to find a bound by.
+func (e *Emitter) spawnBound(stem string) string {
+	name := lower.SpawnBound(stem)
+	if !e.state[name] {
+		e.state[name] = true
+		link := e.helperLinkage()
+		unbounded := uint32(lower.Unbounded)
+		put(&e.globalDefs, "@", name, " = ", link, "externally_initialized global i32 ", strconv.Itoa(int(int32(unbounded))), e.group(name, link, true), "\n") // the IR writes an i32 signed
+		e.keptByName = append(e.keptByName, name)
+	}
+
+	return name
 }

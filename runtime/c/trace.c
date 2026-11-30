@@ -48,8 +48,14 @@ static _Thread_local int nframes;
 static const sn_trace_anchor *anchors(void) { return (const sn_trace_anchor *)(sn_trace_parts + sn_trace.anchors); }
 static const sn_trace_row *rows(void) { return (const sn_trace_row *)(sn_trace_parts + sn_trace.rows); }
 static const sn_trace_frame *frames_of(void) { return (const sn_trace_frame *)(sn_trace_parts + sn_trace.frames); }
+static const sn_trace_function *functions(void) {
+    return (const sn_trace_function *)(sn_trace_parts + sn_trace.functions);
+}
+SN_HELD_STATIC static const char *string_at(int32_t offset) {
+    return (const char *)sn_trace_parts + sn_trace.strings + offset;
+}
 SN_HELD_STATIC static const char *named(int64_t offsets, int32_t i) {
-    return (const char *)sn_trace_parts + sn_trace.strings + ((const int32_t *)(sn_trace_parts + offsets))[i];
+    return string_at(((const int32_t *)(sn_trace_parts + offsets))[i]);
 }
 
 // slide is what the loader moved the program by from the addresses it
@@ -210,28 +216,6 @@ SN_HELD_STATIC static const sn_trace_row *row_at(const sn_trace_anchor *a, int64
     return hi > a->first ? &rows()[hi - 1] : NULL;
 }
 
-// name_of finds the name the program gives a function's symbol, among
-// the names in order of symbol, or NULL for a function of the
-// runtime's own, which the trace does not show.
-SN_HELD_STATIC static const char *name_of(const char *symbol) {
-    int64_t lo = 0, hi = sn_trace_names_count;
-    while (lo < hi) {
-        int64_t mid = lo + (hi - lo) / 2;
-        int c = strcmp(sn_trace_names[mid].symbol, symbol);
-        if (c == 0) {
-            return sn_trace_names[mid].name;
-        }
-
-        if (c < 0) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-
-    return NULL;
-}
-
 // sn_trace_each gives each of the n frames of a walk to line, in turn,
 // innermost first: for each, the chain of its row, a frame of a Snello
 // function at a time, and nothing for a frame of the runtime's.
@@ -247,10 +231,7 @@ SN_HELD void sn_trace_each(const uintptr_t *walked, int n,
         const sn_trace_row *r = row_at(a, offset);
         for (int32_t k = r != NULL ? r->frame : SN_TRACE_NONE; k != SN_TRACE_NONE; k = frames_of()[k].caller) {
             const sn_trace_frame *f = &frames_of()[k];
-            const char *name = name_of(named(sn_trace.symbols, f->function));
-            if (name != NULL) {
-                line(ctx, name, named(sn_trace.files, f->file), f->line);
-            }
+            line(ctx, string_at(functions()[f->function].name), named(sn_trace.files, f->file), f->line);
         }
     }
 }

@@ -40,6 +40,10 @@ func TestFileSet(t *testing.T) {
 		t.Errorf("a file on its own starts at 1 and holds its size: %d", lone.Pos(0))
 	}
 
+	if a.Size() != 10 || len(a.Lines()) != 2 || a.Lines()[1] != 4 {
+		t.Errorf("a's size and line starts = %d %v, want 10 [0 4]", a.Size(), a.Lines())
+	}
+
 	for _, p := range []Pos{a.Pos(0), b.Pos(5) + 1} {
 		if got := b.Position(p); got.IsValid() || got.Filename != "b.snello" {
 			t.Errorf("b.Position(%d), a position b does not hold, = %+v, want b's name and no line", p, got)

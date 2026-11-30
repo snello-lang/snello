@@ -5,28 +5,26 @@
 package backendtest
 
 import (
+	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/snello-lang/snello/compiler/stack"
 )
 
 func TestUnexpected(t *testing.T) {
-	pointer := functionValue + " in sn_task_2_run"
+	pointer := functionValue + " in sn_task_sn_main$spawn2_run"
 	recursion := "a recursion through walk"
 	for _, c := range []struct {
 		name    string
 		reasons []string
 		want    string
 	}{
-		{"any", []string{stack.Removed}, ""},
-		{"any", []string{pointer}, "spawn 0: " + pointer},
+		{"any", []string{pointer}, "task0: " + pointer},
 		{"sync", []string{pointer}, ""},
-		{"sync", []string{recursion, pointer}, "spawn 0: " + recursion},
+		{"sync", []string{recursion, pointer}, "task0: " + recursion},
 	} {
-		lost := make([]int, len(c.reasons))
+		lost := make([]string, len(c.reasons))
 		for i := range lost {
-			lost[i] = i
+			lost[i] = "task" + strconv.Itoa(i)
 		}
 
 		if got := strings.Join(unexpected(c.name, lost, c.reasons), "\n"); got != c.want {

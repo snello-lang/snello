@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/internal/measure"
 )
 
@@ -139,13 +140,44 @@ func main() {
 }
 `
 
-// TestTasks writes one entry function for each spawn. The corpus's
-// tasks program runs spawns, sends, receives and selects.
+// TestTasks writes one entry function for each spawn, named after the
+// function the spawn is written in. The corpus's tasks program runs
+// spawns, sends, receives and selects.
 func TestTasks(t *testing.T) {
 	ir := emitSource(t, tasks)
-	for _, fn := range []string{"sn_task_0_run", "sn_task_1_run"} {
+	for _, fn := range []string{lower.SpawnEntry("sn__numbers$spawn1"), lower.SpawnEntry("sn_main$spawn1")} {
 		if !strings.Contains(ir, " @"+fn+"(ptr %p)") {
 			t.Errorf("no entry @%s", fn)
 		}
+	}
+}
+
+// TestSpawnBounds names each spawn's task and bound after the function
+// the spawn is written in, and keeps every bound by its name: an
+// externally initialized variable of the unbounded value, listed in
+// llvm.compiler.used, so that no optimizer merges the bounds one
+// function reads, as arm64's code generation does, or assumes their
+// value.
+func TestSpawnBounds(t *testing.T) {
+	out := emitSource(t, `package main
+func work(n int) int { return n }
+func main() {
+	a := spawn work(1)
+	b := spawn work(2)
+	print(a.Join() ?? 0, b.Join() ?? 0)
+}`)
+	for _, stem := range []string{"sn_main$spawn1", "sn_main$spawn2"} {
+		bound := lower.SpawnBound(stem)
+		if !strings.Contains(out, "@"+bound+" = internal externally_initialized global i32 -1") {
+			t.Errorf("no externally initialized bound @%s:\n%s", bound, out)
+		}
+
+		if !strings.Contains(out, "define internal void @"+lower.SpawnEntry(stem)+"(") || !strings.Contains(out, "load volatile i32, ptr @"+bound) {
+			t.Errorf("the spawn of %s does not run its task's entry and read its bound", stem)
+		}
+	}
+
+	if !strings.Contains(out, "@llvm.compiler.used = appending global [2 x ptr] [ptr @"+lower.SpawnBound("sn_main$spawn1")+", ptr @"+lower.SpawnBound("sn_main$spawn2")+"]") {
+		t.Errorf("the bounds are not kept by their names:\n%s", out)
 	}
 }

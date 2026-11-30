@@ -50,6 +50,14 @@ const (
 	gcSections   = "-Wl,--gc-sections"
 	unreferenced = "-Wl,/opt:ref"
 
+	// keepDebugger and includeDebugger make the runtime's table of a
+	// debug build, sn_debugger, which a debugger alone reads, a root of
+	// the link's leaving out on ELF and on COFF, where the attribute
+	// used keeps it from the compiler alone; on Mach-O the attribute
+	// keeps it from the linker too.
+	keepDebugger    = "-Wl,--undefined=sn_debugger"
+	includeDebugger = "-Wl,/include:sn_debugger"
+
 	// leafFramePointer frees the frame pointer in a function that calls
 	// none, which a debug build's bound C keeps instead: gdb finds where a
 	// function gcc compiled for x86-64 starts after its prologue by the
@@ -101,11 +109,13 @@ const (
 
 	// keptObject, keptObjects, firstLink, tableObject and reservedObject
 	// name the files a link writes into the build's directory: the object
-	// a partial link wrote, the objects the link-time optimizer wrote, one
-	// for each module, the first link's binary, the trace's table and the
-	// room reserved for it, each with a dot in its stem, which the name of
-	// no runtime file's object has, since the runtime's objects share the
-	// directory when the cache is off, and its trace.c is trace.o.
+	// a partial link wrote, the directory, made new for each link, of the
+	// objects the link-time optimizer wrote, one for each module, and the
+	// stem of their names in it, the first link's binary, the trace's
+	// table and the room reserved for it, each with a dot in its stem,
+	// which the name of no runtime file's object has, since the runtime's
+	// objects share the directory when the cache is off, and its trace.c
+	// is trace.o.
 	keptObject     = "linked.lto.o"
 	keptObjects    = "linked.lto"
 	firstLink      = "linked.first"
@@ -326,6 +336,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	var cmd []string
 	var out []byte
 	var err error
+	var keptDir string                 // where the first link's optimizer writes its objects: a directory of this link's own, so that it holds this link's objects and no other's
 	native := objs                     // what the final link links, and the table is read from: the objects, or the ones the optimizer wrote
 	whole := !debug && !IsGCC(cc)      // the first link makes the binary, over the runtime's own empty tables
 	own := whole && distributed(cc, t) // the build runs ThinLTO's compiles itself, and the objects are native before any link
@@ -338,10 +349,10 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	}
 
 	reserved, reservePath := 0, filepath.Join(dir, reservedObject) // the bytes the first link reserves for the table, none when it reserves none
-	reserves := whole && !own && (t.OS == platform.Darwin || t.OS == platform.Linux)
+	reserves := (debug || whole && !own) && (t.OS == platform.Darwin || t.OS == platform.Linux)
 	lastParts, hadParts := 0, false // the size of the parts the last build's table had
 	if reserves {
-		lastParts, hadParts = lastTable(bin, t)
+		lastParts, hadParts = lastTable(bin, t, debug)
 		if hadParts {
 			room := trace.Reserve(lastParts + lastParts/tableSlack)
 			if object, err := trace.Object(room, t); err == nil && os.WriteFile(reservePath, object, 0o644) == nil {
@@ -350,19 +361,30 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 		}
 	}
 
-	finalFlags := func(cmd []string) []string { // what a release build's binary is linked with past the objects
+	strips := debug || whole                    // what nothing reaches is left out, a standard package's functions first of all, which its object holds whole
+	finalFlags := func(cmd []string) []string { // what a binary, and the first link the table is read from, is linked with past the objects
 		switch {
-		case debug:
 		case t.OS == platform.Linux:
-			cmd = append(cmd, stripDebug)
-			if whole {
+			if !debug {
+				cmd = append(cmd, stripDebug)
+			}
+
+			if strips {
 				cmd = append(cmd, gcSections)
 			}
+
+			if debug {
+				cmd = append(cmd, keepDebugger)
+			}
 		case t.OS == platform.Windows:
-			if whole {
+			if strips {
 				cmd = append(cmd, unreferenced)
 			}
-		case whole:
+
+			if debug {
+				cmd = append(cmd, includeDebugger)
+			}
+		case strips:
 			cmd = append(cmd, deadStrip)
 		}
 
@@ -382,18 +404,25 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 		}
 
 		cmd = append(append(append([]string{}, from...), outputFlag, first), native...)
-		cmd = append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), keepDwarf, noCRTDebug)
+		cmd = finalFlags(append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), keepDwarf, noCRTDebug)) // the functions the image leaves out have no place in the table
 		if whole && !own {
 			cmd = append(cmd, keepLTOObject)
 			native = []string{first + ltoObject}
 		}
-	case debug, own:
+	case own:
+	case debug:
+		cmd = append(append(append([]string{}, plain...), outputFlag, first), native...)
+		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
+		if reserved > 0 { // the binary itself, its table written into it after the link
+			cmd = append(cmd, reservePath)
+		}
+
+		cmd = finalFlags(cmd)
 	case !whole:
 		cmd = append(append(append([]string{}, args...), "-r", outputFlag, kept, "-flinker-output=nolto-rel"), objs...)
 		native = []string{kept}
 	case t.OS == platform.Darwin:
-		keptDir := filepath.Join(dir, keptObjects)
-		if err := os.MkdirAll(keptDir, 0o755); err != nil { // the linker writes into it and makes none
+		if keptDir, err = os.MkdirTemp(dir, keptObjects+"-*"); err != nil { // the link's own, which the linker writes into and does not make
 			return nil, err
 		}
 
@@ -401,16 +430,24 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
 		cmd = append(append(append(cmd, linkerArg, "-object_path_lto", linkerArg, keptDir), ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
 		if reserved > 0 { // the binary itself, its table written into it after the link
-			cmd = finalFlags(append(cmd, reservePath))
+			cmd = append(cmd, reservePath)
 		}
+
+		cmd = finalFlags(cmd) // what the binary holds, which the table is read against
 	default:
+		if keptDir, err = os.MkdirTemp(dir, keptObjects+"-*"); err != nil { // the link's own
+			return nil, err
+		}
+
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(dir, keptObjects), "-Wl,-plugin-opt=-function-sections", "-Wl,-plugin-opt=-data-sections") // a section for each function and datum, which the final link drops when nothing reaches it
+		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(keptDir, keptObjects), "-Wl,-plugin-opt=-function-sections", "-Wl,-plugin-opt=-data-sections") // a section for each function and datum, which the final link drops when nothing reaches it
 		cmd = append(append(cmd, ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
 		if reserved > 0 {
-			cmd = finalFlags(append(cmd, reservePath))
+			cmd = append(cmd, reservePath)
 		}
+
+		cmd = finalFlags(cmd)
 	}
 
 	if cmd != nil {
@@ -422,7 +459,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	}
 
 	if whole && !own && t.OS != platform.Windows { // the optimizer's objects, one for each module
-		if native, err = ltoObjects(dir, t); err != nil {
+		if native, err = ltoObjects(keptDir); err != nil {
 			return output, err
 		}
 	}
@@ -438,7 +475,12 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	if t.OS == platform.Windows { // the first image's functions that the objects define
 		table, layout, err = trace.ImageTable(first, traced...)
 	} else {
-		table, layout, err = trace.Table(traced...)
+		linked := "" // the first link's binary, which holds the functions the table describes
+		if debug || whole && !own {
+			linked = first
+		}
+
+		table, layout, err = trace.Table(linked, traced...)
 	}
 
 	if err != nil {
@@ -447,7 +489,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 
 	parts := trace.Parts(table)
 	if reserves && (!hadParts || parts != lastParts) {
-		keepTable(bin, t, parts)
+		keepTable(bin, t, debug, parts)
 	}
 
 	if reserved > 0 && lastParts <= parts {
@@ -507,10 +549,11 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 }
 
 // lastTable is the bytes of parts the trace's table of the program bin
-// links, for the target t, took the last build that kept them, and
-// whether one did; with the cache off, none is kept.
-func lastTable(bin string, t platform.Target) (int, bool) {
-	path, ok := tablePath(bin, t)
+// links, for the target t and a debug build or a release one, took the
+// last build that kept them, and whether one did; with the cache off,
+// none is kept.
+func lastTable(bin string, t platform.Target, debug bool) (int, bool) {
+	path, ok := tablePath(bin, t, debug)
 	if !ok {
 		return 0, false
 	}
@@ -526,20 +569,25 @@ func lastTable(bin string, t platform.Target) (int, bool) {
 }
 
 // keepTable keeps parts, the bytes of the parts of the program bin's
-// table, for the next build of it for t to reserve.
-func keepTable(bin string, t platform.Target, parts int) {
-	if path, ok := tablePath(bin, t); ok && parts >= 0 {
+// table, for the next build of it for t, at the same level, to reserve.
+func keepTable(bin string, t platform.Target, debug bool, parts int) {
+	if path, ok := tablePath(bin, t, debug); ok && parts >= 0 {
 		KeepFile(path, []byte(strconv.Itoa(parts)))
-		trim(filepath.Dir(path))
+		Trim(filepath.Dir(path))
 	}
 }
 
 // tablePath is where the size of the program bin's table for t is kept,
-// under its name and target, the binary being linked in a directory of
+// under its name, target and level, the binary being linked in a directory of
 // its own each build. Two programs of one name share the size, a hint:
 // Link reads a room larger than the program's own as one to link again.
-func tablePath(bin string, t platform.Target) (string, bool) {
-	return cacheRecord(tableDir, filepath.Base(bin)+" "+t.String())
+func tablePath(bin string, t platform.Target, debug bool) (string, bool) {
+	key := filepath.Base(bin) + " " + t.String()
+	if debug {
+		key += " debug" // a debug build's table, of the program's code unoptimized, is another size
+	}
+
+	return cacheRecord(tableDir, key)
 }
 
 // writeNatvis writes the visualizers of a Windows debug build's values

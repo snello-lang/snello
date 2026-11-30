@@ -91,6 +91,61 @@ var (
 	appleDeveloperDirs = []string{"/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"}
 )
 
+var (
+	fillsMu sync.Mutex
+	fills   = make(map[string]*runtimeFill)
+)
+
+// testHookBeforeRename, when set, runs before a made entry is renamed
+// into place, for a test to make the entry first, as another build
+// would.
+var testHookBeforeRename func(work, entry string)
+
+// compilerEnvVars are the environment variables a C compiler reads that
+// change what it compiles: where it looks for headers, and on Apple
+// systems which SDK it compiles against and for which release.
+var compilerEnvVars = []string{"CPATH", "C_INCLUDE_PATH", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"}
+
+var (
+	runtimeSumOnce sync.Once
+	runtimeSumVal  []byte
+)
+
+var compilerIDs sync.Map // the version of each compiler, by its path, size and time
+
+var selfID = sync.OnceValues(func() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+
+	stamp, err := fileStamp(path)
+	if err != nil {
+		return "", err
+	}
+
+	return path + "\n" + stamp, nil
+})
+
+// A runtimeFill is one making of an entry, which the builds of this
+// process that miss the same key wait for.
+type runtimeFill struct {
+	done   chan struct{}
+	objs   []string
+	output []byte
+	err    error
+}
+
+// A cacheError is a failure of the cache itself, a directory that
+// cannot be made or a dependency file that cannot be read, as against
+// the compiler failing to compile the runtime: a build meeting one
+// compiles the runtime beside the program, as before the cache.
+type cacheError struct{ err error }
+
 // CacheDir returns the directory Snello keeps what it need not make
 // twice in: SNELLO_CACHE when it names one, else snello/ in the user's
 // cache directory. SNELLO_CACHE=off, or no cache directory at all,
@@ -128,33 +183,8 @@ func cacheRoot() (string, bool) {
 	return filepath.Join(dir, "runtime"), true
 }
 
-// A runtimeFill is one making of an entry, which the builds of this
-// process that miss the same key wait for.
-type runtimeFill struct {
-	done   chan struct{}
-	objs   []string
-	output []byte
-	err    error
-}
-
-// A cacheError is a failure of the cache itself, a directory that
-// cannot be made or a dependency file that cannot be read, as against
-// the compiler failing to compile the runtime: a build meeting one
-// compiles the runtime beside the program, as before the cache.
-type cacheError struct{ err error }
-
 func (e cacheError) Error() string { return "runtime cache: " + e.err.Error() }
 func (e cacheError) Unwrap() error { return e.err }
-
-var (
-	fillsMu sync.Mutex
-	fills   = make(map[string]*runtimeFill)
-)
-
-// testHookBeforeRename, when set, runs before a made entry is renamed
-// into place, for a test to make the entry first, as another build
-// would.
-var testHookBeforeRename func(work, entry string)
 
 // RuntimeObjects returns the objects of the runtime's files compiled by
 // cc with args, and the compiler's output when it ran: from the cache,
@@ -259,11 +289,6 @@ func runtimeKey(cc string, args []string) (string, error) {
 	return keyOf(runtimeSum(), id, args, compilerEnv()), nil
 }
 
-// compilerEnvVars are the environment variables a C compiler reads that
-// change what it compiles: where it looks for headers, and on Apple
-// systems which SDK it compiles against and for which release.
-var compilerEnvVars = []string{"CPATH", "C_INCLUDE_PATH", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"}
-
 // compilerEnv returns the values of the variables the compiler reads,
 // each named, for the key.
 func compilerEnv() []string {
@@ -292,11 +317,6 @@ func keyOf(sum []byte, compiler string, args, env []string) string {
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-var (
-	runtimeSumOnce sync.Once
-	runtimeSumVal  []byte
-)
-
 // runtimeSum returns the hash of the runtime's sources and headers, by
 // name, made once.
 func runtimeSum() []byte {
@@ -319,8 +339,6 @@ func runtimeSum() []byte {
 
 	return runtimeSumVal
 }
-
-var compilerIDs sync.Map // the version of each compiler, by its path, size and time
 
 // IsGCC reports whether the compiler cc is gcc, by what it says its
 // version is: gcc's flags are gcc's alone.
@@ -384,12 +402,21 @@ func CompilerID(cc string) (string, error) {
 		}
 
 		KeepFile(kept, record)
-		trim(filepath.Dir(kept))
+		Trim(filepath.Dir(kept))
 	}
 
 	id := stamp + "\n" + string(version)
 	compilerIDs.Store(stamp, id)
 	return id, nil
+}
+
+// SelfID identifies the running compiler: the path of its executable
+// and the file's size and time, which a compiler built or installed
+// anew changes. The code the compiler writes and the standard library
+// it embeds are its own, so that what it made of them, kept under this,
+// is never taken for another compiler's.
+func SelfID() (string, error) {
+	return selfID()
 }
 
 // KeepFile writes data to path whole, through a file of its own renamed
@@ -411,6 +438,29 @@ func KeepFile(path string, data []byte) {
 	cerr := f.Close()
 	if werr != nil || cerr != nil || os.Rename(f.Name(), path) != nil {
 		os.Remove(f.Name())
+	}
+}
+
+// Trim removes the entries under root unused for five days, and the
+// directories left being made or set aside by builds that stopped.
+func Trim(root string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+
+	for _, e := range entries {
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+
+		age := time.Since(fi.ModTime())
+		name := e.Name()
+		leftover := strings.HasPrefix(name, "tmp-") || strings.Contains(name, ".stale-")
+		if leftover && age > leftoverAge || age > trimAfter {
+			os.RemoveAll(filepath.Join(root, name)) // another build may be removing it too
+		}
 	}
 }
 
@@ -571,21 +621,21 @@ func lookup(entry string) ([]string, bool) {
 	data, err := os.ReadFile(filepath.Join(entry, manifestName))
 	if err != nil {
 		if _, statErr := os.Stat(entry); statErr == nil {
-			setAside(entry) // a directory with no manifest: left by a removal that stopped, or damaged
+			SetAside(entry) // a directory with no manifest: left by a removal that stopped, or damaged
 		}
 
 		return nil, false
 	}
 
 	if !headersUnchanged(data) {
-		setAside(entry)
+		SetAside(entry)
 		return nil, false
 	}
 
 	objs := runtimeObjectPaths(entry)
 	for _, obj := range objs {
 		if _, err := os.Stat(obj); err != nil {
-			setAside(entry)
+			SetAside(entry)
 			return nil, false
 		}
 	}
@@ -626,12 +676,12 @@ func headersUnchanged(manifest []byte) bool {
 	return true
 }
 
-// setAside renames a stale entry out of the way, so that it can be made
+// SetAside renames a stale entry out of the way, so that it can be made
 // anew under its name; the trim removes it later. A build that looked
 // the entry up just before, and has not yet read its objects, fails
 // its link once, and succeeds when run again: this happens only when a
-// system header changes while builds run.
-func setAside(entry string) {
+// system header changes while builds run, or an entry lost a file.
+func SetAside(entry string) {
 	stale := entry + ".stale-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if os.Rename(entry, stale) == nil { // another build may have done it first
 		now := time.Now()
@@ -696,7 +746,7 @@ func fill(root, entry, cc string, args []string) ([]string, []byte, error) {
 		}
 	}
 
-	trim(root)
+	Trim(root)
 	return runtimeObjectPaths(entry), output, nil
 }
 
@@ -801,29 +851,6 @@ func tidy(dir string) {
 	for _, e := range entries {
 		if name := e.Name(); name != manifestName && !strings.HasSuffix(name, ".o") {
 			os.Remove(filepath.Join(dir, name))
-		}
-	}
-}
-
-// trim removes the entries under root unused for five days, and the
-// directories left being made or set aside by builds that stopped.
-func trim(root string) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
-	}
-
-	for _, e := range entries {
-		fi, err := e.Info()
-		if err != nil {
-			continue
-		}
-
-		age := time.Since(fi.ModTime())
-		name := e.Name()
-		leftover := strings.HasPrefix(name, "tmp-") || strings.Contains(name, ".stale-")
-		if leftover && age > leftoverAge || age > trimAfter {
-			os.RemoveAll(filepath.Join(root, name)) // another build may be removing it too
 		}
 	}
 }

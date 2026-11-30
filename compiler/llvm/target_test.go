@@ -284,9 +284,9 @@ func TestSenderFitsSmallestStack(t *testing.T) {
 		t.Fatalf("the bounds of %s: %v, %v", bin, table, err)
 	}
 
-	for spawn, bound := range table {
+	for task, bound := range table {
 		if bound > smallestStack {
-			t.Errorf("spawn %d: a task that sends on a channel is bounded at %d bytes, past the smallest stack, %d", spawn, bound, smallestStack)
+			t.Errorf("%s: a task that sends on a channel is bounded at %d bytes, past the smallest stack, %d", task, bound, smallestStack)
 		}
 	}
 }

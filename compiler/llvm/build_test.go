@@ -396,3 +396,66 @@ func main() {
 		t.Errorf("%v: %s, want %s", err, out, want)
 	}
 }
+
+// TestPackageSetLinked gives a link the objects of the packages it
+// links, in their order, and refuses a package it has no object of,
+// named by another's object and not loaded, where an empty path would
+// reach the linker.
+func TestPackageSetLinked(t *testing.T) {
+	set := &packageSet{objects: map[string]string{"fmt": "fmt.o", "io": "io.o", "unicode/utf8": "utf8.o"}, links: []string{"fmt", "unicode/utf8"}}
+	got, err := set.linked()
+	if err != nil || len(got) != 2 || got[0] != "fmt.o" || got[1] != "utf8.o" {
+		t.Errorf("linked() = %q, %v, want fmt.o and utf8.o", got, err)
+	}
+
+	set.links = append(set.links, "strconv")
+	if got, err := set.linked(); err == nil {
+		t.Errorf("linked() with no object of strconv = %q, want an error", got)
+	}
+}
+
+// TestPackageEntryRepaired reads an entry that lost a file as missing,
+// sets it aside, and puts the package's entry made again in its place,
+// whichever file it lost, so that no build links an object that is not
+// there and none keeps compiling a package whose entry stays broken.
+func TestPackageEntryRepaired(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "p.ll")
+	if err := os.WriteFile(src, []byte("define i32 @p_answer() {\n  ret i32 42\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, lost := range []string{packageObject, packageExports, packageRefs} {
+		cache := t.TempDir()
+		entry := filepath.Join(cache, "entry")
+		if err := os.Mkdir(entry, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, name := range []string{packageObject, packageExports, packageRefs} {
+			if name != lost {
+				if err := os.WriteFile(filepath.Join(entry, name), []byte("p_answer\tdeclare i32 @p_answer()\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		set := &packageSet{objects: map[string]string{}, named: NamedOf(nil)}
+		if set.cached(entry, "p") {
+			t.Fatalf("an entry without %s was read", lost)
+		}
+
+		p := pendingPackage{path: "p", src: src, obj: src + ".o", entry: entry, exports: []byte("p_answer\tdeclare i32 @p_answer()\n"), refs: nil}
+		obj, out, err := p.compile(Flags)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+
+		if obj != filepath.Join(entry, packageObject) || !entryWhole(entry) {
+			t.Errorf("without %s: the package's object is %s, and the entry whole: %v", lost, obj, entryWhole(entry))
+		}
+
+		if !set.cached(entry, "p") {
+			t.Errorf("without %s: the entry made again is not read", lost)
+		}
+	}
+}

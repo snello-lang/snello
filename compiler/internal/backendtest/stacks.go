@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,12 +53,14 @@ func Bounded(t *testing.T, name, bin string) {
 		return
 	}
 
-	var lost []int
-	for k, b := range table {
+	var lost []string
+	for task, b := range table {
 		if b == lower.Unbounded {
-			lost = append(lost, k)
+			lost = append(lost, task)
 		}
 	}
+
+	slices.Sort(lost)
 
 	if len(lost) == 0 {
 		return
@@ -71,8 +73,8 @@ func Bounded(t *testing.T, name, bin string) {
 	}
 
 	var reasons []string
-	for _, k := range lost {
-		reasons = append(reasons, bounds[k].Reason)
+	for _, task := range lost {
+		reasons = append(reasons, bounds[task].Reason)
 	}
 
 	if why := unexpected(name, lost, reasons); len(why) > 0 {
@@ -91,15 +93,15 @@ func linkMapOf(bin string) string {
 	return path
 }
 
-// unexpected returns, of the spawns lost of program name with the
-// analysis's reasons, those a change lost: not removed by the linker,
-// nor a call of a function value in one of the FunctionValues.
-func unexpected(name string, lost []int, reasons []string) []string {
+// unexpected returns, of the spawns' tasks lost of program name, by the
+// names of their functions, with the analysis's reasons, those a change
+// lost: not a call of a function value in one of the FunctionValues.
+func unexpected(name string, lost []string, reasons []string) []string {
 	_, calls := FunctionValues[name]
 	var why []string
-	for i, k := range lost {
-		if reasons[i] != stack.Removed && !(calls && strings.HasPrefix(reasons[i], functionValue)) {
-			why = append(why, "spawn "+strconv.Itoa(k)+": "+reasons[i])
+	for i, task := range lost {
+		if !(calls && strings.HasPrefix(reasons[i], functionValue)) {
+			why = append(why, task+": "+reasons[i])
 		}
 	}
 

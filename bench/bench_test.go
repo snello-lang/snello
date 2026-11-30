@@ -4,7 +4,9 @@
 
 // Package bench holds the programs behind the performance table of
 // _docs/design/01-language-design.md, each written in Snello and in
-// Go, and the tests that build and time them. The timing runs only
+// Go, and the tests that build and time them, each Snello program built
+// as snello build builds it, so that the table is of what a developer
+// ships. The timing runs only
 // when asked, SNELLO_BENCH=1 go test ./bench -v, since it takes
 // minutes and its numbers are for the design document, not for a
 // pass or fail; without the variable the tests check that every Snello
@@ -30,7 +32,6 @@ import (
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
-	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/measure"
@@ -311,23 +312,17 @@ func buildSnello(t *testing.T, dir, name string) string {
 	return buildSnelloSource(t, dir, name, src)
 }
 
-// buildSnelloSource builds src, as the program name, into dir.
+// buildSnelloSource builds src, as the program name, into dir, as
+// snello build builds a program: its own module, linked with the
+// objects of the standard packages its code calls, read from the cache
+// a build keeps them in. The suite times what a developer ships.
 func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
 	t.Helper()
-	f, file, err := parser.ParseFile(name+".snello", src)
+	info := &types.Info{}
+	load := importer.Load{Names: []string{name + ".snello"}, Srcs: [][]byte{src}, Standalone: true, Exports: llvm.StdExports(platform.Host())}
+	imp, prog, err := importer.LoadProgramFrom(load, info)
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	info := &types.Info{}
-	imp := importer.NewImporter(info)
-	if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
-		t.Fatal(err)
-	}
-
-	var libs []lower.Library
-	for _, p := range imp.Packages() {
-		libs = append(libs, lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std})
 	}
 
 	out := filepath.Join(dir, "snello")
@@ -335,12 +330,8 @@ func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
 		t.Fatal(err)
 	}
 
-	module, err := llvm.Emit(llvm.Config{}, file, f, info, libs...)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	bin, log, err := llvm.Build(out, name, module, platform.Host(), false)
+	program := llvm.Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: lower.Libraries(imp.Packages())}
+	bin, log, err := llvm.BuildProgram(out, name, program, platform.Host(), false)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", name, err, log)
 	}

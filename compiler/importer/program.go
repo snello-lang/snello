@@ -126,6 +126,7 @@ type Load struct {
 	Parsed     func(file *token.File, syntax *ast.File)
 	At         Place
 	Recovered  bool
+	Exports    ExportCache // the standard packages' export data, as Importer.Exports
 }
 
 // LoadProgramFrom loads a program from its sources, as LoadProgram
@@ -142,6 +143,7 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 	imp.Parsed = l.Parsed
 	imp.At = l.At
 	imp.Recovered = l.Recovered
+	imp.Exports = l.Exports
 	if l.Srcs == nil {
 		l.Srcs = make([][]byte, len(l.Names))
 		for i, name := range l.Names {

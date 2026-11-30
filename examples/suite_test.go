@@ -54,33 +54,28 @@ func programs(t testing.TB) []string {
 	return paths
 }
 
-// compile parses, checks and emits a program with the library packages
-// it imports, returning the module or the first error.
-func compile(path string) ([]byte, []byte, []lower.Binding, error) {
+// compile parses and checks a program with the library packages it
+// imports, returning it as a build takes it or the first error.
+func compile(path string) (llvm.Program, []lower.Binding, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, nil, err
+		return llvm.Program{}, nil, err
 	}
 
 	f, file, err := parser.ParseFile(path, src)
 	if err != nil {
-		return nil, nil, nil, err
+		return llvm.Program{}, nil, err
 	}
 
 	info := &types.Info{}
 	imp := importer.NewImporter(info)
 	if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
-		return nil, nil, nil, err
+		return llvm.Program{}, nil, err
 	}
 
-	pkgs := imp.Packages()
-	libs := make([]lower.Library, len(pkgs))
-	for i, p := range pkgs {
-		libs[i] = lower.Library{Path: p.Path, File: p.File, Syntax: p.Syntax, CFiles: p.CFiles, Links: p.Links, Std: p.Std}
-	}
+	libs := lower.Libraries(imp.Packages())
 
-	out, library, err := llvm.EmitSplit(llvm.Config{}, []*token.File{file}, []*ast.File{f}, info, libs...)
-	return out, library, lower.Bindings(info, libs), err
+	return llvm.Program{Files: []*token.File{file}, Syntax: []*ast.File{f}, Info: info, Libraries: libs}, lower.Bindings(info, libs), nil
 }
 
 // pendingExamples are the programs without an expected output yet, and
@@ -131,7 +126,7 @@ func TestExamples(t *testing.T) {
 		green++
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			src, library, bindings, err := compile(path)
+			prog, bindings, err := compile(path)
 			if err != nil {
 				t.Fatalf("%s does not compile: %v", path, err)
 			}
@@ -140,7 +135,7 @@ func TestExamples(t *testing.T) {
 			for _, debug := range []bool{false, true} {
 				start = time.Now()
 				dir := t.TempDir()
-				bin, out, err := llvm.BuildSplit(dir, name, src, library, platform.Host(), debug, bindings...)
+				bin, out, err := llvm.BuildProgram(dir, name, prog, platform.Host(), debug, bindings...)
 				if err != nil {
 					t.Fatalf("debug %v: %v\n%s", debug, err, out)
 				}
@@ -160,7 +155,7 @@ func TestExamples(t *testing.T) {
 	}
 
 	t.Logf("%d examples green, %d pending: %s", green, len(pending), strings.Join(pending, ", "))
-	t.Logf("compile time: %v in the compiler, %v in clang and cc for two builds of each", front.Round(time.Millisecond), back.Round(time.Millisecond))
+	t.Logf("compile time: %v loading and checking, %v emitting and building, two builds of each", front.Round(time.Millisecond), back.Round(time.Millisecond))
 }
 
 // run runs the binary bin in dir and returns what it printed on
@@ -216,7 +211,12 @@ func BenchmarkExamples(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		for _, path := range paths {
-			if _, _, _, err := compile(path); err != nil {
+			prog, _, err := compile(path)
+			if err == nil {
+				_, err = llvm.EmitFiles(llvm.Config{}, prog.Files, prog.Syntax, prog.Info, prog.Libraries...)
+			}
+
+			if err != nil {
 				b.Fatal(err)
 			}
 		}

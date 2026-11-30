@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"syscall"
 
@@ -21,11 +20,6 @@ import (
 )
 
 const (
-	// Removed is the reason of the bound of a spawn whose task's
-	// function the linker left out of the binary, since no path of the
-	// program reaches the spawn: a task that never runs.
-	Removed = "the linker removed the spawn's task, which nothing reaches"
-
 	// taskBase is the runtime's function a task's stack begins in: the
 	// first switch to a task returns into it, and it calls the task's
 	// function through a pointer.
@@ -62,7 +56,7 @@ const (
 	// a map type's key hash, key equality or element drop.
 	mapPrefix = "sn_map_"
 
-	// boundBytes is the size of an entry of the table of bounds, an
+	// boundBytes is the size of the variable of a task's bound, an
 	// unsigned 32-bit integer in the processor's order, little-endian
 	// on both.
 	boundBytes = 4
@@ -99,31 +93,27 @@ const (
 // through.
 var contextTop = map[arch]int64{arm64: 0, amd64: returnAddress}
 
-// A table is where the program's table of bounds is in its file, and
-// how many spawns the program has, one past the greatest index of the
-// function of a spawn's task in its symbols: a Mach-O symbol carries no
-// size, and its table may be followed by padding.
-type table struct {
-	offset  uint64 // of the first entry
-	entries int    // that the table's bytes hold
-	spawns  int
-}
+// A places is where the bound of each spawn's task is in the program's
+// file, by the name of the function the task runs (lower.SpawnEntry):
+// the offset of its variable (lower.SpawnBound).
+type places map[string]uint64
 
 // Patch bounds the stack of each task of the Snello program linked at
-// path and writes every bound it proves into the program's table of
-// bounds, lower.StackBounds, so that the runtime gives the task a small
-// stack. It returns the bound of each spawn, by its index, for a
-// report. The binary's bytes are given when the caller patched them
-// already, the trace's table, and read otherwise; the binary is
-// written anew beside itself, signed again on macOS, and renamed over
-// itself, once for both patches; on an error of the analysis it is
-// left with every task unbounded, which is always safe. A program with
-// no spawn is not read past its symbols. linkMap is the linker's map of
-// a Windows link, which names the library each function of the binary
-// came from: a function of Microsoft's C runtime, linked into the
-// program, is counted at its measured stack, and with no map, "", every
-// function's code is walked, as it is on Linux and macOS.
-func Patch(path string, data []byte, linkMap string) ([]Bound, error) {
+// path and writes every bound it proves into the variable of the task's
+// bound, lower.SpawnBound, so that the runtime gives the task a small
+// stack. It returns the bound of each spawn's task, by the name of the
+// function the task runs, for a report. The binary's bytes are given
+// when the caller patched them already, the trace's table, and read
+// otherwise; the binary is written anew beside itself, signed again on
+// macOS, and renamed over itself, once for both patches; on an error of
+// the analysis it is left with every task unbounded, which is always
+// safe. A program with no spawn is not read past its symbols. linkMap
+// is the linker's map of a Windows link, which names the library each
+// function of the binary came from: a function of Microsoft's C
+// runtime, linked into the program, is counted at its measured stack,
+// and with no map, "", every function's code is walked, as it is on
+// Linux and macOS.
+func Patch(path string, data []byte, linkMap string) (map[string]Bound, error) {
 	given := data != nil
 	bounds, data, wrote, err := bound(path, data, linkMap)
 	if wrote || given {
@@ -139,9 +129,9 @@ func Patch(path string, data []byte, linkMap string) ([]Bound, error) {
 // path when none are given, with Patch's linkMap, and reports the
 // bounds, the bytes, and whether any bound was written; on an error the
 // bytes are as given.
-func bound(path string, data []byte, linkMap string) ([]Bound, []byte, bool, error) {
-	tab, read, err := read(path, data)
-	if err != nil || tab.spawns == 0 {
+func bound(path string, data []byte, linkMap string) (map[string]Bound, []byte, bool, error) {
+	at, read, err := read(path, data)
+	if err != nil || len(at) == 0 {
 		return nil, data, false, err
 	}
 
@@ -157,22 +147,14 @@ func bound(path string, data []byte, linkMap string) ([]Bound, []byte, bool, err
 		}
 	}
 
-	bounds := make([]Bound, tab.spawns)
-	for k := range bounds {
-		bounds[k] = Bound{Reason: Removed}
-	}
-
 	opts := img.runtimeOptions()
-	for _, name := range img.Functions() {
-		if k, ok := lower.SpawnIndex(name); ok && k < len(bounds) {
-			bounds[k] = img.Bound(name, taskBase, contextTop[img.arch], opts)
-		}
-	}
-
+	bounds := make(map[string]Bound, len(at))
 	wrote := false
-	for k, b := range bounds {
+	for entry, offset := range at {
+		b := img.Bound(entry, taskBase, contextTop[img.arch], opts)
+		bounds[entry] = b
 		if b.Known() && b.Bytes < lower.Unbounded {
-			binary.LittleEndian.PutUint32(data[tab.offset+uint64(k*boundBytes):], uint32(b.Bytes))
+			binary.LittleEndian.PutUint32(data[offset:], uint32(b.Bytes))
 			wrote = true
 		}
 	}
@@ -181,44 +163,46 @@ func bound(path string, data []byte, linkMap string) ([]Bound, []byte, bool, err
 }
 
 // Table returns the bound of the stack of each spawn's task of the
-// program linked at path, by the spawn's index, from the program's
-// table of bounds as Patch left it: lower.Unbounded for a task with no
-// bound. It reads no more than the binary's symbols and the table.
-func Table(path string) ([]uint32, error) {
-	tab, data, err := read(path, nil)
+// program linked at path, by the name of the function the task runs,
+// from the variables of the bounds as Patch left them: lower.Unbounded
+// for a task with no bound. It reads no more than the binary's symbols
+// and the bounds.
+func Table(path string) (map[string]uint32, error) {
+	at, data, err := read(path, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	out := make([]uint32, tab.spawns)
-	for k := range out {
-		out[k] = binary.LittleEndian.Uint32(data[tab.offset+uint64(k*boundBytes):])
+	out := make(map[string]uint32, len(at))
+	for entry, offset := range at {
+		out[entry] = binary.LittleEndian.Uint32(data[offset:])
 	}
 
 	return out, nil
 }
 
-// read locates the program's table of bounds and reads the binary,
-// whose bytes hold the table for each spawn the symbols name, unless
-// they are given.
-func read(path string, data []byte) (table, []byte, error) {
-	tab, err := locate(path)
+// read locates the variable of each spawn's bound and reads the
+// binary, whose bytes hold each, unless they are given.
+func read(path string, data []byte) (places, []byte, error) {
+	at, err := locate(path)
 	if err != nil {
-		return table{}, nil, err
+		return nil, nil, err
 	}
 
 	if data == nil {
 		data, err = os.ReadFile(path)
 		if err != nil {
-			return table{}, nil, err
+			return nil, nil, err
 		}
 	}
 
-	if tab.spawns > tab.entries || tab.offset+uint64(tab.spawns*boundBytes) > uint64(len(data)) {
-		return table{}, nil, fmt.Errorf("%s: the table of bounds is shorter than the program's spawns", path)
+	for entry, offset := range at {
+		if offset+boundBytes > uint64(len(data)) {
+			return nil, nil, fmt.Errorf("%s: the bound of %s is past the end of the file", path, entry)
+		}
 	}
 
-	return tab, data, nil
+	return at, data, nil
 }
 
 // mapHelpers are the functions of the runtime's maps not named with
@@ -252,109 +236,113 @@ func (img *Image) runtimeOptions() Options {
 	return Options{Targets: targets, Switches: []string{switchTask, onStack, onBoundedStack, longJump}}
 }
 
-// locate finds the program's table of bounds in its file, and counts
-// the program's spawns by the functions of their tasks in its symbols.
-func locate(path string) (table, error) {
+// locate finds where the variable of each spawn's bound is in the
+// program's file, by the name of the function the spawn's task runs.
+func locate(path string) (places, error) {
 	if m, err := macho.Open(path); err == nil {
 		defer m.Close()
-		return machoTable(m)
+		return machoPlaces(m)
 	}
 
 	if p, err := pe.Open(path); err == nil {
 		defer p.Close()
-		return peTable(p)
+		return pePlaces(p)
 	}
 
 	e, err := elf.Open(path)
 	if err != nil {
-		return table{}, fmt.Errorf("%s: neither Mach-O, ELF nor PE", path)
+		return nil, fmt.Errorf("%s: neither Mach-O, ELF nor PE", path)
 	}
 
 	defer e.Close()
-	return elfTable(e)
+	return elfPlaces(e)
 }
 
-func elfTable(e *elf.File) (table, error) {
+// placesOf pairs each task's function with the variable of its bound,
+// both found among a binary's symbols: entries are the functions of
+// spawns' tasks the symbols name, and offset gives the offset in the
+// file of a variable's bytes by its name, or reports that it has none.
+func placesOf(entries []string, offset func(name string) (uint64, bool)) (places, error) {
+	at := make(places, len(entries))
+	for _, entry := range entries {
+		bound, _ := lower.BoundOf(entry)
+		off, ok := offset(bound)
+		if !ok {
+			return nil, fmt.Errorf("the bound of %s has no bytes in the file", entry)
+		}
+
+		at[entry] = off
+	}
+
+	return at, nil
+}
+
+func elfPlaces(e *elf.File) (places, error) {
 	syms, err := e.Symbols()
 	if err != nil {
-		return table{}, err
+		return nil, err
 	}
 
-	var tab *elf.Symbol
-	spawns := 0
-	for i, s := range syms {
-		if k, ok := lower.SpawnIndex(s.Name); ok && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
-			spawns = max(spawns, k+1)
-		}
-
-		if s.Name == lower.StackBounds {
-			tab = &syms[i]
+	var entries []string
+	data := map[string]elf.Symbol{}
+	for _, s := range syms {
+		if _, ok := lower.BoundOf(s.Name); ok && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
+			entries = append(entries, s.Name)
+		} else if elf.ST_TYPE(s.Info) == elf.STT_OBJECT {
+			data[s.Name] = s
 		}
 	}
 
-	if spawns == 0 {
-		return table{}, nil // the linker removes a table nothing reads
-	}
+	return placesOf(entries, func(name string) (uint64, bool) {
+		s, ok := data[name]
+		if !ok || int(s.Section) >= len(e.Sections) {
+			return 0, false
+		}
 
-	if tab == nil || int(tab.Section) >= len(e.Sections) {
-		return table{}, errors.New("no table of bounds")
-	}
+		sec := e.Sections[s.Section]
+		if sec.Type == elf.SHT_NOBITS || s.Value < sec.Addr {
+			return 0, false
+		}
 
-	sec := e.Sections[tab.Section]
-	if sec.Type == elf.SHT_NOBITS || tab.Value < sec.Addr {
-		return table{}, errors.New("the table of bounds has no bytes in the file")
-	}
-
-	return table{offset: sec.Offset + tab.Value - sec.Addr, entries: int(tab.Size / boundBytes), spawns: spawns}, nil
+		return sec.Offset + s.Value - sec.Addr, true
+	})
 }
 
-// machoTable finds the table in a Mach-O binary, whose symbols carry no
-// size: the table runs to the next symbol of its section, or its end.
-func machoTable(m *macho.File) (table, error) {
+// machoPlaces finds the bounds in a Mach-O binary, whose symbols carry
+// the platform's prefix.
+func machoPlaces(m *macho.File) (places, error) {
 	if m.Symtab == nil {
-		return table{}, errors.New("no symbols")
+		return nil, errors.New("no symbols")
 	}
 
-	var tab *macho.Symbol
-	spawns := 0
-	for i, s := range m.Symtab.Syms {
-		name := strings.TrimPrefix(s.Name, symbolPrefix)
-		if k, ok := lower.SpawnIndex(name); ok && s.Sect != 0 {
-			spawns = max(spawns, k+1)
-		}
-
-		if name == lower.StackBounds {
-			tab = &m.Symtab.Syms[i]
-		}
-	}
-
-	if spawns == 0 {
-		return table{}, nil // the linker removes a table nothing reads
-	}
-
-	if tab == nil || tab.Sect == 0 || int(tab.Sect) > len(m.Sections) {
-		return table{}, errors.New("no table of bounds")
-	}
-
-	sec := m.Sections[tab.Sect-1]
-	if sec.Flags&machoTypeBits == machoZerofill || tab.Value < sec.Addr {
-		return table{}, errors.New("the table of bounds has no bytes in the file")
-	}
-
-	end := sec.Addr + sec.Size
-	var after []uint64
+	var entries []string
+	data := map[string]macho.Symbol{}
 	for _, s := range m.Symtab.Syms {
-		if s.Sect == tab.Sect && s.Value > tab.Value {
-			after = append(after, s.Value)
+		name := strings.TrimPrefix(s.Name, symbolPrefix)
+		if s.Sect == 0 {
+			continue
+		}
+
+		if _, ok := lower.BoundOf(name); ok {
+			entries = append(entries, name)
+		} else {
+			data[name] = s
 		}
 	}
 
-	if len(after) > 0 {
-		sort.Slice(after, func(i, j int) bool { return after[i] < after[j] })
-		end = after[0]
-	}
+	return placesOf(entries, func(name string) (uint64, bool) {
+		s, ok := data[name]
+		if !ok || int(s.Sect) > len(m.Sections) {
+			return 0, false
+		}
 
-	return table{offset: uint64(sec.Offset) + tab.Value - sec.Addr, entries: int((end - tab.Value) / boundBytes), spawns: spawns}, nil
+		sec := m.Sections[s.Sect-1]
+		if sec.Flags&machoTypeBits == machoZerofill || s.Value < sec.Addr {
+			return 0, false
+		}
+
+		return uint64(sec.Offset) + s.Value - sec.Addr, true
+	})
 }
 
 // Replace writes data over the binary at path as replace does, for the
