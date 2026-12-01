@@ -981,7 +981,7 @@ func main() {
 			Out: "0 3 0 3 64 8 16 32 64\n0 2 0 4 64 8 16 32 64\n2 5 8 32 0 8 13 32 61 0\n3 48 9025 4261412865 1311768467463790320 655884233731895160 4\n129 11336 4026531855 1115552785675988040 9223372036854775808\n32 61 64\n",
 		},
 		{
-			Name: "random-numbers", // a generator seeded with 1 and 2 gives the numbers Go's PCG gives for that seed: Int, Int64, Float64, IntN below and above 2^32 and at a power of two, a shuffle of strings and a permutation; a bound with nothing below it gives None and a count below zero none; the package functions give numbers in range
+			Name: "random-numbers", // a generator seeded with 1 and 2 gives the reference PCG-DXSM numbers for that seed: Int, Int64, Float64, IntN below and above 2^32 and at a power of two, a shuffle of strings and a permutation, and from a second one Uint64, Uint32, Float32 and a normal and an exponential number by the ziggurat; a bound with nothing below it gives None and a count below zero none; the package functions give numbers in range
 			Src: `package main
 import (
 	"fmt"
@@ -999,9 +999,12 @@ func main() {
 	p := rand.Perm(5)
 	rand.Shuffle(mut p)
 	fmt.Println(sum, g >= 0 && g < 6, len(p), rand.Float64() < 1.0, rand.Int() >= 0, rand.Int64() >= 0, rand.IntN(0))
+	w := rand.New(1, 2)
+	fmt.Println(w.Uint64(), w.Uint32(), w.Float32(), w.NormFloat64(), w.ExpFloat64())
+	fmt.Println(rand.Float32() < 1.0, rand.NormFloat64() == rand.NormFloat64(), rand.ExpFloat64() > 0.0, rand.Uint64() != rand.Uint64())
 }
 `,
-			Out: "4969059760275911952 2147869220224756844 0.5085473976760264 Some(7) Some(234276272) Some(547831175868) Some(2147104640)\n[e d a b c] [0 5 3 1 4 2] [] [] None None\n3558 true 5 true true true None\n",
+			Out: "4969059760275911952 2147869220224756844 0.5085473976760264 Some(7) Some(234276272) Some(547831175868) Some(2147104640)\n[e d a b c] [0 5 3 1 4 2] [] [] None None\n3558 true 5 true true true None\n14192431797130687760 2647573421 0.8135684 -1.1253144115495104 1.5792300208419903\ntrue false true true\n",
 		},
 		{
 			Name: "mangled-names", // types whose names would read alike are two, each with its own C struct and its own drop: the tuple of A_x and B and the tuple of A and x_B, a struct named unit and the unit type, and a struct named Box_int and the instance Box<int>

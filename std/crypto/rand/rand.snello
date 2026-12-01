@@ -1,0 +1,117 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package rand reads random bytes from the system's secure generator,
+// for keys, tokens and nonces: what it gives cannot be foretold, nor
+// worked out from what it gave before, which math/rand's numbers can.
+//
+//	key := make([]byte, 32)
+//	rand.Read(mut key)?
+//	id := rand.Uint64()?
+//	pick := rand.IntN(len(words))? ?? return Ok(None)
+//
+// The bytes come from the system's own generator, by one call of it:
+// getrandom on Linux, which the kernel serves without a system call
+// where it can; arc4random_buf on macOS; ProcessPrng on Windows. None
+// of them fails on a system Snello runs on once the system has started,
+// but a system broken under the program could, so each function returns
+// a Result: a caller who goes on past an Err goes on with no key, never
+// with a key of zeros.
+//
+// A number below a bound is drawn without the bias a remainder has, by
+// Lemire's multiplication with its rare redraw, and a bound that leaves
+// nothing to draw from gives None.
+package rand
+
+import (
+	"io"
+	"math/bits"
+)
+
+// errInterrupted is the error number of a call a signal interrupted,
+// the same on every system, which is asked again; wordBytes the bytes
+// of a 64-bit number, which Uint64 reads; and readOp and source what a
+// failure says was tried, and on what: read crypto/rand.
+const errInterrupted = 4
+const wordBytes = 8
+const readOp = "read"
+const source = "crypto/rand"
+
+// Read fills buf, lent mut, with random bytes from the system's secure
+// generator, or returns the system's failure, with buf filled in part.
+// It allocates nothing.
+func Read(buf mut []byte) Result<(), io.Error> {
+	done := 0
+	for done < len(buf) {
+		got := 0
+		code := fill(mut buf[done:], mut got)
+		if code == errInterrupted {
+			continue
+		}
+
+		if code != 0 {
+			return Err(io.Errno(readOp, source, code))
+		}
+
+		done += got
+	}
+
+	return Ok(())
+}
+
+// Uint64 returns a random u64 from the system's secure generator, every
+// one as likely as another, or the system's failure.
+func Uint64() Result<u64, io.Error> {
+	var word [wordBytes]byte
+	Read(mut word[:])?
+	x := u64(0)
+	for _, b := range word {
+		x = x<<8 | u64(b)
+	}
+
+	return Ok(x)
+}
+
+// IntN returns a random int from 0 up to, and not including, n, every
+// one as likely as another, from the system's secure generator: None
+// when n is zero or negative and there is no such number, and an Err
+// for the system's failure.
+//
+//	pick := rand.IntN(len(words))? ?? return Ok(None)
+func IntN(n int) Result<int?, io.Error> {
+	if n <= 0 {
+		return Ok(None)
+	}
+
+	return Ok(Some(int(below(u64(n))?)))
+}
+
+// below returns a number from 0 up to, and not including, n, which is
+// not zero, or the system's failure. A power of two keeps the low bits.
+// Any other n takes the high half of the 128-bit product of 64 random
+// bits and n, which is the bits scaled down to n; the low half says
+// when the product fell among the few that would make some numbers
+// likelier than others, and those are drawn again. The test against n
+// first spares the division almost always, since the low half is
+// rarely below n.
+func below(n u64) Result<u64, io.Error> {
+	if n&(n-1) == 0 {
+		return Ok(Uint64()? & (n - 1))
+	}
+
+	hi, lo := bits.Mul64(Uint64()?, n)
+	if lo < n {
+		threshold := (0 - n) % n
+		for lo < threshold {
+			hi, lo = bits.Mul64(Uint64()?, n)
+		}
+	}
+
+	return Ok(hi)
+}
+
+// fill fills buf from the system's generator by one call of it, stores
+// how many bytes it gave in got, and returns the system's error number,
+// zero when it gave them. The runtime provides it.
+func fill(buf mut []byte, got mut int) int

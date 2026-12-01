@@ -76,14 +76,24 @@ SN_SYSTEM_CALL bool sn_cond_wait_ms(sn_cond *c, sn_mutex *m, int64_t ms) {
 // system's other random calls draw from, which never fails once found.
 // Its library has no import library to link it by, so it is looked up
 // in the system's own directory, where no other library of its name
-// can take its place; a seed is drawn once, so the lookup is made at
-// the call.
+// can take its place, once, and kept: crypto/rand calls it at every
+// draw. Two threads that look it up at once find the same function.
 typedef BOOL(WINAPI *sn_process_prng)(PBYTE, SIZE_T);
 
 SN_SYSTEM_CALL bool sn_system_random(void *buf, size_t n) {
-    HMODULE lib = LoadLibraryExW(L"bcryptprimitives.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    sn_process_prng prng = lib == NULL ? NULL : (sn_process_prng)(void *)GetProcAddress(lib, "ProcessPrng");
-    return prng != NULL && prng(buf, n);
+    static _Atomic(sn_process_prng) found;
+    sn_process_prng prng = atomic_load_explicit(&found, memory_order_acquire);
+    if (prng == NULL) {
+        HMODULE lib = LoadLibraryExW(L"bcryptprimitives.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        prng = lib == NULL ? NULL : (sn_process_prng)(void *)GetProcAddress(lib, "ProcessPrng");
+        if (prng == NULL) {
+            return false;
+        }
+
+        atomic_store_explicit(&found, prng, memory_order_release);
+    }
+
+    return prng(buf, n);
 }
 
 // sn_yield gives the processor to another thread ready to run, if any.

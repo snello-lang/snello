@@ -4,7 +4,7 @@
 
 // The random source behind the package functions of math/rand, and the
 // double-width multiply its generator and its bounded numbers are
-// written on.
+// written on; and crypto/rand's one call of the system's generator.
 //
 // The source is ChaCha8rand: ChaCha8, the ChaCha stream cipher at eight
 // rounds, one generator a thread. What it gives cannot be told from
@@ -253,6 +253,36 @@ SN_HELD uint64_t sn_math__rand_random(void) {
     }
 
     return s->buf[s->i++ & (chunk - 1)];
+}
+
+// sn_crypto__rand_fill fills buf from the system's secure generator by
+// one call of it, stores how many bytes it gave in got, and returns the
+// system's error number, zero when it gave them: getrandom on Linux,
+// which glibc serves from the kernel's vDSO where the kernel has one;
+// arc4random_buf on macOS, the system library's generator; ProcessPrng
+// on Windows. The last two fill buf whole and never fail; getrandom may
+// give fewer bytes than a large buffer asks, or stop for a signal,
+// which crypto/rand's Read asks again.
+SN_HELD int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got) {
+    sn_check_slice((sn_slice *)buf);
+#if defined(_WIN32)
+    if (!sn_system_random(buf->ptr, (size_t)buf->len)) {
+        return sn_errno_of(ERROR_GEN_FAILURE);
+    }
+
+    *got = buf->len;
+#elif defined(__APPLE__)
+    arc4random_buf(buf->ptr, (size_t)buf->len);
+    *got = buf->len;
+#else
+    ssize_t filled = getrandom(buf->ptr, (size_t)buf->len, 0);
+    if (filled < 0) {
+        return errno;
+    }
+
+    *got = filled;
+#endif
+    return 0;
 }
 
 #ifdef SN_DEBUG

@@ -687,6 +687,7 @@ float sn_math_Float32frombits(uint32_t b);
 uint64_t sn_math__bits_mul64(uint64_t x, uint64_t y, uint64_t *lo);
 uint64_t sn_math__bits_div64(uint64_t hi, uint64_t lo, uint64_t y, uint64_t *rem);
 uint64_t sn_math__rand_random(void);
+int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got);
 sn_string sn_io_reason(int64_t code);
 int64_t sn_io_kindOf(int64_t code);
 extern sn_slice sn_os_Args; // the command line, as a slice of sn_string

@@ -6,10 +6,16 @@ package rand_test
 
 import (
 	"expect"
+	"math"
 	"math/rand"
 	"sync"
 	"testing"
 )
+
+// The edges of the ziggurats' base layers, past which a normal or an
+// exponential number is in the tail.
+const normalEdge = 3.442619855899
+const exponentialEdge = 7.69711747013104972
 
 // The numbers a generator seeded with 1 and 2 gives are the reference
 // PCG-DXSM sequence for that state, high word 1 and low word 2, in the
@@ -34,6 +40,90 @@ func TestSequence() {
 	r.Shuffle(mut xs) // elements that are not Copy are exchanged, never copied
 	expect.EqualSlice(ref xs, ref []string{"e".Clone(), "f".Clone(), "d".Clone(), "c".Clone(), "a".Clone(), "b".Clone()})
 	expect.Equal(ref r.Int(), ref 5958326403968306401)
+}
+
+// The wider draws give the reference numbers for the same seed, through
+// one sequence, the generator stepping once for each of them here, and
+// the next number is the reference sequence's after them.
+func TestWiderSequence() {
+	r := rand.New(1, 2)
+	expect.Equal(ref r.Uint64(), ref 14192431797130687760)
+	expect.Equal(ref r.Uint64(), ref 11371241257079532652)
+	expect.Equal(ref r.Uint32(), ref 3369092613)
+	expect.Equal(ref r.Uint32(), ref 3421356252)
+	expect.Equal(ref math.Float32bits(r.Float32()), ref 0x3f798798) // 0.97472525
+	expect.Equal(ref math.Float32bits(r.Float32()), ref 0x3f0c6d7f) // 0.5485458
+	expect.Equal(ref r.NormFloat64(), ref 1.932330243076978)
+	expect.Equal(ref r.NormFloat64(), ref 1.726131393719264)
+	expect.Equal(ref r.NormFloat64(), ref -0.11707238034168332)
+	expect.Equal(ref r.NormFloat64(), ref -0.9303318111676635)
+	expect.Equal(ref r.ExpFloat64(), ref 0.892529142200442)
+	expect.Equal(ref r.ExpFloat64(), ref 0.21508763681487764)
+	expect.Equal(ref r.ExpFloat64(), ref 1.0208588200798545)
+	expect.Equal(ref r.ExpFloat64(), ref 0.7650739736831382)
+	expect.Equal(ref r.Uint64(), ref 7311121042813227358)
+}
+
+// A million normal and a million exponential numbers are the reference
+// ones for the same seeds: every one outside the tail, every bit of it,
+// their fingerprint, each number's bits folded into a running product,
+// being the reference fingerprint; and as many fall in the tail as in
+// the reference, so both drew the same bits throughout. A number in the
+// tail is computed with the system's Log, which may round its last bit
+// otherwise on another system; the draws reach every layer of both
+// ziggurats and their edges.
+func TestDistributionsAsGo() {
+	normal := rand.New(3, 4)
+	normalPrint := u64(0)
+	normalTails := 0
+	exponential := rand.New(5, 6)
+	exponentialPrint := u64(0)
+	exponentialTails := 0
+	for i := 0; i < 1000000; i++ {
+		x := normal.NormFloat64()
+		match {
+			math.Abs(x) >= normalEdge => normalTails += 1,
+			_ => normalPrint = normalPrint*31 + math.Float64bits(x),
+		}
+
+		e := exponential.ExpFloat64()
+		match {
+			e >= exponentialEdge => exponentialTails += 1,
+			_ => exponentialPrint = exponentialPrint*31 + math.Float64bits(e),
+		}
+	}
+
+	expect.Equal(ref normalPrint, ref 16501081393398277754)
+	expect.Equal(ref normalTails, ref 622)
+	expect.Equal(ref exponentialPrint, ref 7829398715664800099)
+	expect.Equal(ref exponentialTails, ref 443)
+}
+
+// The package functions' wider draws lie in their ranges, and their
+// normal and exponential numbers have the mean and the variance of
+// their distributions: over 100,000 draws a mean is off by 0.003 or
+// so, a variance by 0.005, and six times that is a broken draw.
+func TestWiderUnseeded() {
+	expect.NotEqual(ref rand.Uint64(), ref rand.Uint64())
+	expect.NotEqual(ref rand.Uint32(), ref rand.Uint32())
+	normalSum := 0.0
+	normalSquares := 0.0
+	exponentialSum := 0.0
+	for i := 0; i < 100000; i++ {
+		f := rand.Float32()
+		expect.True(f >= 0.0 && f < 1.0)
+		x := rand.NormFloat64()
+		normalSum += x
+		normalSquares += x * x
+		e := rand.ExpFloat64()
+		expect.True(e > 0.0)
+		exponentialSum += e
+	}
+
+	mean := normalSum / 100000.0
+	expect.True(math.Abs(mean) < 0.02)
+	expect.True(math.Abs(normalSquares/100000.0-mean*mean-1.0) < 0.03)
+	expect.True(math.Abs(exponentialSum/100000.0-1.0) < 0.02)
 }
 
 // A bound of 2^62 + 1 leaves a quarter of the products among those that
@@ -271,5 +361,23 @@ func BenchmarkUnseeded() {
 	sum := 0
 	for testing.Loop() {
 		sum += rand.Int() & 1
+	}
+}
+
+// A normal number from a seeded generator.
+func BenchmarkNormFloat64() {
+	r := rand.New(1, 2)
+	sum := 0.0
+	for testing.Loop() {
+		sum += r.NormFloat64()
+	}
+}
+
+// An exponential number from a seeded generator.
+func BenchmarkExpFloat64() {
+	r := rand.New(1, 2)
+	sum := 0.0
+	for testing.Loop() {
+		sum += r.ExpFloat64()
 	}
 }
