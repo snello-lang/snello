@@ -158,7 +158,7 @@ func TestSlotWords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := regexp.MustCompile(`#define SN_SLOT_WORDS (\d+)`).FindSubmatch(header)
+	m := regexp.MustCompile(`#define\s+SN_SLOT_WORDS\s+(\d+)`).FindSubmatch(header) // spaced as a formatter lays it out
 	if m == nil {
 		t.Fatal("runtime/c/snello.h does not define SN_SLOT_WORDS")
 	}
