@@ -290,3 +290,32 @@ func TestSenderFitsSmallestStack(t *testing.T) {
 		}
 	}
 }
+
+// addFeature puts a feature first in the target's features, or makes
+// them the list where the target names none.
+func TestAddFeature(t *testing.T) {
+	for _, c := range []struct{ attrs, feature, want string }{
+		{`"target-cpu"="x" "target-features"="+a,+b"`, "+crc", `"target-cpu"="x" "target-features"="+crc,+a,+b"`},
+		{`"target-cpu"="x"`, "+pclmul,+sse4.1", `"target-cpu"="x" "target-features"="+pclmul,+sse4.1"`},
+	} {
+		if got := addFeature(c.attrs, c.feature); got != c.want {
+			t.Errorf("addFeature(%q, %q) = %q, want %q", c.attrs, c.feature, got, c.want)
+		}
+	}
+}
+
+// withFeatures fills every group that holds a feature's mark with the
+// target's attributes and the feature, the attributes every group
+// holds after them, and leaves every other line as it was.
+func TestWithFeatures(t *testing.T) {
+	module := "define void @f() #1 {\n  ret void\n}\n" +
+		"attributes #1 = { \"snello-target\"=\"unset\" " + featureMark + "=\"+crc\" }\n" +
+		"attributes #2 = { \"snello-target\"=\"unset\" " + featureMark + "=\"+sse4.2,+crc32\" }\n"
+	want := "define void @f() #1 {\n  ret void\n}\n" +
+		"attributes #1 = { \"target-cpu\"=\"c\" \"target-features\"=\"+crc,+a\" \"no-jump-tables\"=\"true\" }\n" +
+		"attributes #2 = { \"target-cpu\"=\"c\" \"target-features\"=\"+sse4.2,+crc32,+a\" \"no-jump-tables\"=\"true\" }\n"
+	got := withFeatures([]byte(module), `"target-cpu"="c" "target-features"="+a"`, ` "no-jump-tables"="true"`)
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

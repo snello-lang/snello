@@ -1,0 +1,164 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package crc32 computes the 32-bit cyclic redundancy check of bytes,
+// the checksum files and protocols carry to catch bytes changed by
+// accident: with the IEEE polynomial, Ethernet's, zip's and PNG's, or
+// with Castagnoli's, iSCSI's, SCTP's and ext4's. A CRC catches every
+// burst of errors up to 32 bits long, but no one who changes bytes on
+// purpose: a secret needs a hash of cryptography.
+//
+//	sum := crc32.ChecksumIEEE(data)
+//
+//	d := crc32.New(crc32.Castagnoli)
+//	io.Copy(mut d, mut file)?
+//	check := d.Sum32()
+//
+// The checksum is computed by the processor's own instructions where
+// it has them: arm64's CRC instructions for both polynomials, on x86-64
+// SSE4.2's for Castagnoli's and carry-less multiplication for the
+// IEEE polynomial. Elsewhere it takes eight bytes a step through eight
+// tables, slicing-by-8. Every way gives the same checksum. A Digest is
+// an io.Writer, so a stream is checked as it is read, and the checksum
+// of bytes written in pieces is the checksum of the same bytes written
+// at once.
+package crc32
+
+import "io"
+
+// The lengths of the chains a long buffer is split into, three at a
+// time, where the processor has CRC instructions: three chains side by
+// side run as fast as one, and a chain of 168 bytes or more pays for
+// joining them. A buffer of three long chains, 4032 bytes, takes them;
+// a shorter one of 504 bytes or more, three short ones.
+const shortChain = 168
+const longChain = 1344
+
+// A Polynomial is the divisor a CRC-32 is the remainder by: the IEEE
+// polynomial, 0x04c11db7, or Castagnoli's, 0x1edc6f41, each read from
+// the low bit of a byte, as every format that carries one reads it.
+enum Polynomial {
+	IEEE
+	Castagnoli
+}
+
+// A Digest is the CRC-32 of the bytes written to it so far, by one
+// polynomial. It is a plain value, copied as one: a copy goes on from
+// the bytes written before it was made.
+struct Digest impl io.Writer {
+	polynomial Polynomial
+	crc        u32
+}
+
+// New returns the checksum of no bytes by polynomial, ready to be
+// written to.
+func New(polynomial Polynomial) Digest {
+	return Digest{polynomial: polynomial, crc: 0}
+}
+
+// Checksum returns the CRC-32 of data by polynomial.
+func Checksum(data ref []byte, polynomial Polynomial) u32 {
+	return Update(0, polynomial, data)
+}
+
+// ChecksumIEEE returns the CRC-32 of data by the IEEE polynomial.
+func ChecksumIEEE(data ref []byte) u32 {
+	return updateIEEE(0, data)
+}
+
+// Update returns the CRC-32 by polynomial of the bytes crc is the
+// checksum of followed by data: a checksum computed in pieces.
+func Update(crc u32, polynomial Polynomial, data ref []byte) u32 {
+	return match polynomial {
+		IEEE => updateIEEE(crc, data),
+		Castagnoli => updateCastagnoli(crc, data),
+	}
+}
+
+// Write takes buf into the checksum and returns its length: a checksum
+// takes every byte, so it never fails.
+func (d mut Digest) Write(buf ref []byte) Result<int, io.Error> {
+	d.crc = Update(d.crc, d.polynomial, buf)
+	return Ok(len(buf))
+}
+
+// Sum32 returns the checksum of the bytes written so far, and leaves
+// the digest as it is, to take more.
+func (d ref Digest) Sum32() u32 {
+	return d.crc
+}
+
+// Reset makes the digest the checksum of no bytes again, by the same
+// polynomial.
+func (d mut Digest) Reset() {
+	d.crc = 0
+}
+
+// slicing returns the CRC-32 of the bytes crc is the checksum of
+// followed by data, by the polynomial whose slicing-by-8 tables are
+// tables: eight bytes a step, the four of the CRC exclusive-ored into
+// the first four and each of the eight bytes looked up in the table of
+// its distance from the end of the step, and the last bytes one at a
+// time through the first table.
+func slicing(crc u32, tables ref [2048]u32, data ref []byte) u32 {
+	sum := ^crc
+	at := 0
+	for len(data)-at > 8 {
+		sum ^= u32(data[at]) | u32(data[at+1])<<8 | u32(data[at+2])<<16 | u32(data[at+3])<<24
+		sum = tables[7*256+int(sum&0xff)] ^ tables[6*256+int(sum>>8&0xff)] ^
+			tables[5*256+int(sum>>16&0xff)] ^ tables[4*256+int(sum>>24)] ^
+			tables[3*256+int(data[at+4])] ^ tables[2*256+int(data[at+5])] ^
+			tables[256+int(data[at+6])] ^ tables[int(data[at+7])]
+		at += 8
+	}
+
+	for _, b := range data[at:] {
+		sum = tables[int(u8(sum)^b)] ^ sum>>8
+	}
+
+	return ^sum
+}
+
+// castagnoliByInstructions returns the uninverted Castagnoli CRC of
+// data from the uninverted crc by the CRC instructions, as both
+// processors have them: three long chains side by side while the
+// buffer holds them, then three short ones, and one chain over what is
+// left. Each processor's file declares the loops.
+func castagnoliByInstructions(crc u32, data ref []byte) u32 {
+	sum := crc
+	at := 0
+	for len(data)-at >= 3*longChain {
+		first, second, third := castagnoliThree(sum, 0, 0, data[at:at+3*longChain], longChain)
+		sum = joinThree(first, second, third, ref castagnoliLongJoin)
+		at += 3 * longChain
+	}
+
+	for len(data)-at >= 3*shortChain {
+		first, second, third := castagnoliThree(sum, 0, 0, data[at:at+3*shortChain], shortChain)
+		sum = joinThree(first, second, third, ref castagnoliShortJoin)
+		at += 3 * shortChain
+	}
+
+	return castagnoliInstructions(sum, data[at:])
+}
+
+// joinThree returns the uninverted CRC of three chains one after
+// another, from first, the first chain's CRC from the CRC before it,
+// and second and third, the other two's from zero: first carried past
+// the second chain's bytes and second exclusive-ored in, then that
+// carried past the third's and third exclusive-ored in, by the tables
+// of the CRC of a chain's length of zero bytes.
+func joinThree(first, second, third u32, tables ref [1024]u32) u32 {
+	firstTwo := carry(first, tables) ^ second
+	return carry(firstTwo, tables) ^ third
+}
+
+// carry returns the uninverted CRC of a chain's length of zero bytes
+// from crc: the CRC of the zeros from each of its four bytes in its
+// place, exclusive-ored, as the CRC of exclusive-ored inputs is the
+// exclusive or of their CRCs.
+func carry(crc u32, tables ref [1024]u32) u32 {
+	return tables[3*256+int(crc>>24)] ^ tables[2*256+int(crc>>16&0xff)] ^
+		tables[256+int(crc>>8&0xff)] ^ tables[int(crc&0xff)]
+}

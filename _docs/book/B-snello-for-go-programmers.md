@@ -415,3 +415,17 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 | A `go` line newer than the toolchain downloads that toolchain, under `GOTOOLCHAIN=auto` | A `snello` line newer than the compiler is refused, `this module needs snello 0.9.0; this is snello 0.1.0: upgrade the compiler` |
 | `go version` | `snello version`, which adds the commit and the channel, `stable` for a release and `devel` for a build from source |
 | Each major release is supported until two newer ones are out | The latest two minor releases get fixes, as Go's two do, and a `0.x` minor may break programs, saying how under **Breaking changes** in its notes |
+
+## Chapter 42: Checksums
+
+Unchanged: the checksums themselves, every CRC-32 and FNV-1a value Go's packages give for the same bytes and polynomial.
+
+| In Go | In Snello |
+|---|---|
+| `crc32.MakeTable(crc32.Castagnoli)`, then `crc32.Checksum(data, table)` | `crc32.Checksum(data, crc32.Castagnoli)`: a `Polynomial`, `IEEE` or `Castagnoli`, and no table to make |
+| `crc32.MakeTable(crc32.Koopman)` or any polynomial | IEEE and Castagnoli alone, the two formats carry |
+| `crc32.New(table)` returns a `hash.Hash32` | `crc32.New(polynomial)` returns a `Digest`, a value with `Write`, `Sum32` and `Reset`; no `hash` package and no `Sum(b)` |
+| `fnv.New32a()`, `New64a()`, and FNV-1 as `New32()`, `New64()`, and 128-bit ones | `fnv.New32()` and `fnv.New64()`, which are FNV-1a; no FNV-1 and no 128-bit hash |
+| No one-call FNV function | `fnv.Sum32(data)` and `fnv.Sum64(data)` |
+| `crc32` on arm64 runs one chain of the CRC instructions | three chains side by side from 504 bytes, about three times as fast on an Apple M1 |
+

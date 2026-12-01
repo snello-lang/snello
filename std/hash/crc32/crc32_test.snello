@@ -1,0 +1,159 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package crc32_test
+
+import (
+	"expect"
+	"hash/crc32"
+	"io"
+	"strings"
+	"testing"
+)
+
+// The polynomials of the bit-by-bit reference, reversed; the longest
+// buffer the tests sweep every length and alignment of; the length
+// of the long buffer, past every way's threshold; and the size of the
+// pieces a stream is written in.
+const ieeeReversed u32 = 0xedb88320
+const castagnoliReversed u32 = 0x82f63b78
+const sweepLength = 300
+const longLength = 16384
+const pieceLength = 97
+
+// reference returns the CRC-32 of data by the reversed polynomial,
+// bit by bit, the definition itself.
+func reference(data ref []byte, polynomial u32) u32 {
+	crc := ^u32(0)
+	for _, b := range data {
+		crc ^= u32(b)
+		for bit := 0; bit < 8; bit++ {
+			crc = match {
+				crc&1 == 1 => crc>>1 ^ polynomial,
+				_ => crc >> 1,
+			}
+		}
+	}
+
+	return ^crc
+}
+
+// pattern returns n bytes that repeat no short run: each the low byte
+// of its place times a prime plus its place shifted down.
+func pattern(n int) []byte {
+	data := make([]byte, n)
+	for i := 0; i < n; i++ {
+		data[i] = byte(i*131 + i>>3)
+	}
+
+	return data
+}
+
+// The checksums of the reference vectors, by both polynomials, the
+// long ones past every way's threshold.
+func TestVectors() {
+	for _, c := range [](string, u32, u32){
+		("", 0x0, 0x0),
+		("a", 0xe8b7be43, 0xc1d04330),
+		("abc", 0x352441c2, 0x364b3fb7),
+		("abcdefghij", 0x3981703a, 0xe6599437),
+		("Discard medicine more than two years old.", 0x6b9cdfe7, 0xb2cc01fe),
+		(strings.Repeat("01234567", 1024) ?? "", 0x1010dab0, 0x8a11661f),
+		(strings.Repeat("a", 1024+65) ?? "", 0x772d04d7, 0x5a6f5c45),
+	} {
+		text, ieee, castagnoli := c
+		expect.Equal(ref crc32.ChecksumIEEE(text.Bytes()), ref ieee)
+		expect.Equal(ref crc32.Checksum(text.Bytes(), crc32.IEEE), ref ieee)
+		expect.Equal(ref crc32.Checksum(text.Bytes(), crc32.Castagnoli), ref castagnoli)
+	}
+}
+
+// Every length up to 300 bytes, from every alignment up to eight, gives
+// the checksum the definition gives, by both polynomials: the
+// instructions' heads and tails, and the tables' last bytes, all
+// reached.
+func TestEveryLength() {
+	data := pattern(sweepLength + 8)
+	for offset := 0; offset < 8; offset++ {
+		for n := 0; n <= sweepLength; n++ {
+			part := data[offset : offset+n]
+			got := crc32.ChecksumIEEE(part)
+			if got != reference(part, ieeeReversed) {
+				expect.Failf("IEEE of %d bytes at %d: %x", n, offset, got)
+			}
+
+			got = crc32.Checksum(part, crc32.Castagnoli)
+			if got != reference(part, castagnoliReversed) {
+				expect.Failf("Castagnoli of %d bytes at %d: %x", n, offset, got)
+			}
+		}
+	}
+}
+
+// Long buffers give the checksum the definition gives, from every
+// alignment up to eight: lengths either side of three short chains,
+// 504 bytes, and of three long ones, 4032, and past both, so that the
+// joins of both and what is left after them are all reached.
+func TestLong() {
+	data := pattern(longLength + 8)
+	for _, n := range []int{503, 504, 505, 1008 + 13, 4031, 4032, 4032 + 504 + 7, longLength} {
+		for offset := 0; offset < 8; offset++ {
+			part := data[offset : offset+n]
+			expect.Equal(ref crc32.ChecksumIEEE(part), ref reference(part, ieeeReversed))
+			expect.Equal(ref crc32.Checksum(part, crc32.Castagnoli), ref reference(part, castagnoliReversed))
+		}
+	}
+}
+
+// A checksum computed in pieces, through Update or a Digest, is the
+// checksum of the bytes at once; a copy of a digest goes on from where
+// it was made; Reset starts again from no bytes.
+func TestStreaming() {
+	data := pattern(longLength)
+	for _, polynomial := range []crc32.Polynomial{crc32.IEEE, crc32.Castagnoli} {
+		whole := crc32.Checksum(ref data, polynomial)
+		d := crc32.New(polynomial)
+		crc := u32(0)
+		for start := 0; start < longLength; start += pieceLength {
+			piece := data[start:min(start+pieceLength, longLength)]
+			expect.Equal(ref expect.IsOk(d.Write(piece)), ref len(piece))
+			crc = crc32.Update(crc, polynomial, piece)
+		}
+
+		expect.Equal(ref d.Sum32(), ref whole)
+		expect.Equal(ref crc, ref whole)
+		saved := d
+		_ = d.Write("more".Bytes())
+		expect.Equal(ref saved.Sum32(), ref whole)
+		d.Reset()
+		expect.Equal(ref d.Sum32(), ref u32(0))
+	}
+}
+
+// A digest is an io.Writer, so io.Copy fills it from a reader.
+func TestCopy() {
+	text := strings.Repeat("01234567", 1024) ?? ""
+	reader := strings.NewReader(text.Clone())
+	d := crc32.New(crc32.IEEE)
+	expect.Equal(ref expect.IsOk(io.Copy(mut d, mut reader)), ref i64(8192))
+	expect.Equal(ref d.Sum32(), ref u32(0x1010dab0))
+}
+
+// The IEEE checksum of 64 kilobytes. Each checksum's low byte is put
+// back into the block, so that no checksum goes unread and every one
+// is computed.
+func BenchmarkIEEE() {
+	data := make([]byte, 65536)
+	for testing.Loop() {
+		data[0] = byte(crc32.ChecksumIEEE(ref data))
+	}
+}
+
+// Castagnoli's checksum of 64 kilobytes, as BenchmarkIEEE's.
+func BenchmarkCastagnoli() {
+	data := make([]byte, 65536)
+	for testing.Loop() {
+		data[0] = byte(crc32.Checksum(ref data, crc32.Castagnoli))
+	}
+}

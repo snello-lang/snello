@@ -1,0 +1,67 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package crc32
+
+// The shortest buffer the IEEE checksum is folded over, four lanes of
+// 16 bytes, and the bytes a fold takes at a time after them.
+const foldStart = 64
+const foldStep = 16
+
+// updateIEEE returns the CRC-32 by the IEEE polynomial of the bytes crc
+// is the checksum of followed by data: by carry-less multiplication
+// over the multiple of 16 bytes from 64 up, where the processor has
+// it, and the tables over the rest and where it does not. The
+// processor has no instruction for the IEEE polynomial.
+func updateIEEE(crc u32, data ref []byte) u32 {
+	if hasCarrylessMultiply() && len(data) >= foldStart {
+		folded := len(data) - len(data)%foldStep
+		sum := ^ieeeFolding(^crc, data[:folded])
+		return slicing(sum, ref ieeeSlicing, data[folded:])
+	}
+
+	return slicing(crc, ref ieeeSlicing, data)
+}
+
+// updateCastagnoli returns the CRC-32 by Castagnoli's polynomial of the
+// bytes crc is the checksum of followed by data: by SSE4.2's CRC
+// instruction where the processor has it, and the tables where it
+// does not.
+func updateCastagnoli(crc u32, data ref []byte) u32 {
+	return match {
+		hasInstructions() => ^castagnoliByInstructions(^crc, data),
+		_ => slicing(crc, ref castagnoliSlicing, data),
+	}
+}
+
+// castagnoliInstructions returns the uninverted CRC-32 by Castagnoli's
+// polynomial of data from the uninverted crc, by one chain of SSE4.2's
+// CRC instruction: sixteen bytes a step, then eight, four, two and one.
+// The compiler writes it, compiled for SSE4.2, which a processor that
+// lacks it never runs.
+func castagnoliInstructions(crc u32, data ref []byte) u32
+
+// castagnoliThree returns the uninverted Castagnoli CRCs of the three
+// chains of length bytes data holds, one after another, from first,
+// second and third, by three chains of SSE4.2's CRC instruction side by
+// side, which the processor overlaps. The compiler writes it.
+func castagnoliThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
+
+// ieeeFolding returns the uninverted IEEE CRC of data, 64 bytes or
+// more and a multiple of 16, from the uninverted crc: four lanes of 16
+// bytes folded 64 bytes on at a time by carry-less multiplication, then
+// folded into one, which is folded 16 bytes on to the end and reduced
+// to 32 bits by Barrett's method. The compiler writes it, compiled for
+// carry-less multiplication.
+func ieeeFolding(crc u32, data ref []byte) u32
+
+// hasInstructions reports whether the processor has SSE4.2's CRC
+// instruction, which the runtime read at start-up. The runtime provides
+// it.
+func hasInstructions() bool
+
+// hasCarrylessMultiply reports whether the processor has carry-less
+// multiplication and SSE4.1, which the runtime read at start-up. The
+// runtime provides it.
+func hasCarrylessMultiply() bool

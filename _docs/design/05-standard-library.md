@@ -1203,14 +1203,31 @@ The bytes every format is read and written through.
 
 **API.** `hex`: `Encode`, `Decode`, `EncodeToString`, `DecodeString`. `base64`: the standard and URL alphabets with and without padding, `Encode` and `Decode`. `binary`: `LittleEndian` and `BigEndian` with `Uint16` to `Uint64`, their `Put` and `Append` forms, the varints, and `Read` and `Write` of a struct of fixed-size numbers through reflection at compile time, where Go's use reflection at run time.
 
-#### `hash/crc32`, `hash/fnv` (not built yet)
+#### `hash/fnv`
 
-The checksums files and protocols carry, which every reader of one writes.
+The quick hash formats and protocols name for a key, a name or a block: FNV-1a, by Fowler, Noll and Vo.
 
-**API.** Checksums as streaming values, `Write`, `Sum32` or `Sum64` and `Reset`, each an `io.Writer` so `io.Copy` fills it: CRC-32 IEEE and Castagnoli, the latter by the processor's instruction where it has one, and FNV-1a over 32 and 64 bits.
+**API.** `New32` and `New64`, the hash of no bytes, giving a `Hash32` or a `Hash64`, each an `io.Writer` with `Write`, `Sum32` or `Sum64` and `Reset`; `Sum32(data)` and `Sum64(data)` for bytes at hand.
 
-**Design.** The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits. Whether CRC-32 needs the runtime is measured, not assumed.
+**Design.** FNV-1a over 32 and 64 bits: each byte exclusive-ored into the hash, which is multiplied by the prime of its width. A hash is a plain value: a copy goes on from where it was made. The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits, and FNV is no defence against chosen keys, which the package says.
 
+**Measured.** A block of 64 KB in 82.5 µs, Go's in 82.5 µs, on an Apple M1, macOS 27.2.1, Go 1.27.4: each byte waits on the multiply of the one before, four cycles a byte, so neither can be faster on this processor.
+
+#### `hash/crc32`
+
+The checksums files and protocols carry, which every reader of one writes: CRC-32 with the IEEE polynomial, Ethernet's, zip's and PNG's, and with Castagnoli's, iSCSI's, SCTP's and ext4's.
+
+**API.** `enum Polynomial { IEEE, Castagnoli }`; `New(polynomial)` giving a `Digest`, an `io.Writer` with `Write`, `Sum32` and `Reset`; `Checksum(data, polynomial)`, `ChecksumIEEE(data)` and `Update(crc, polynomial, data)`, which goes on from a checksum. No table of another polynomial: the two are what formats carry.
+
+**Design, the processor's instructions first, as Go's and Rust's `crc32fast` compute it.**
+- **Where the processor has CRC instructions,** arm64's for both polynomials and SSE4.2's for Castagnoli on x86-64, a loop takes eight bytes an instruction. On x86-64, Castagnoli's buffer of 504 bytes or more is split in three, CRC'd as three chains side by side, which the processor overlaps, and the three joined by tables of the CRC of a run of zeros, Intel's method for iSCSI with Go's derivation of the join.
+- **IEEE on x86-64 has no instruction:** from 64 bytes, four 128-bit lanes are folded by carry-less multiplication, `PCLMULQDQ`, and reduced to 32 bits by Barrett's method, Intel's paper on generic polynomials with the Linux kernel's constants, which spare a byte reversal; the last bytes and a short buffer take the tables.
+- **Without either,** slicing-by-8: eight tables of 256 words, eight bytes a step, the portable path, which a processor without the instructions takes.
+- **Written by the compiler, chosen at run time.** The loops over instructions are no Snello and no C: `hash/crc32` declares each without a body in a file of its processor, `crc32_arm64.snello` or `crc32_amd64.snello`, and the backend writes it, as it writes `math/bits`' functions, as a function of its own compiled for the instruction's feature, `+crc`, `+sse4.2,+crc32` or `+pclmul,+sse4.1`, beside the target's, so that a processor without the feature never runs it. The runtime reads the processor's features once at start-up, `cpuid` on x86-64, the kernel's capability bits on Linux arm64, `IsProcessorFeaturePresent` on Windows arm64, and every Apple processor has CRC; a native of `hash/crc32` reads the answer. The choice between the paths, the join of three chains and slicing-by-8 are Snello.
+- **Three chains on arm64 too.** Go's arm64 path runs one chain; the CRC instruction waits three cycles on the one before, so three chains, joined as on x86-64, run nearly three times as fast, for both polynomials.
+- **The tables** are `std/hash/crc32/tables.snello`, which `runtime/mkcrc32.go` computes: slicing-by-8's for both polynomials, and the join's for each, the CRC of 168 and 1344 zero bytes from each byte of each of a word's four places.
+
+**Measured** against Go's `hash/crc32`, 64 KB: on an Apple M1, macOS 27.2.1, Go 1.27.4, IEEE and Castagnoli 2.7 µs each against Go's 7.7, and the tables alone 28.8 µs; on Linux arm64 in Docker on the same machine, 2.7 µs. On x86-64, the same machine's darwin/amd64 builds under Rosetta 2, indicative only, IEEE 2.3 µs against Go's 2.5 and Castagnoli 2.8 against 3.1.
 #### `crypto/rand`
 
 Keys, tokens and nonces need the system's secure source, which `math/rand` must never stand in for; a system call, not an algorithm.

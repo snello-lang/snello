@@ -1,0 +1,73 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package crc32
+
+// updateIEEE returns the CRC-32 by the IEEE polynomial of the bytes crc
+// is the checksum of followed by data: by the CRC instructions where
+// the processor has them, and the tables where it does not.
+func updateIEEE(crc u32, data ref []byte) u32 {
+	return match {
+		hasInstructions() => ^ieeeByInstructions(^crc, data),
+		_ => slicing(crc, ref ieeeSlicing, data),
+	}
+}
+
+// updateCastagnoli returns the CRC-32 by Castagnoli's polynomial of the
+// bytes crc is the checksum of followed by data, as updateIEEE does by
+// the IEEE polynomial.
+func updateCastagnoli(crc u32, data ref []byte) u32 {
+	return match {
+		hasInstructions() => ^castagnoliByInstructions(^crc, data),
+		_ => slicing(crc, ref castagnoliSlicing, data),
+	}
+}
+
+// ieeeByInstructions returns the uninverted IEEE CRC of data from the
+// uninverted crc by the CRC instructions: three long chains side by
+// side while the buffer holds them, then three short ones, and one
+// chain over what is left.
+func ieeeByInstructions(crc u32, data ref []byte) u32 {
+	sum := crc
+	at := 0
+	for len(data)-at >= 3*longChain {
+		first, second, third := ieeeThree(sum, 0, 0, data[at:at+3*longChain], longChain)
+		sum = joinThree(first, second, third, ref ieeeLongJoin)
+		at += 3 * longChain
+	}
+
+	for len(data)-at >= 3*shortChain {
+		first, second, third := ieeeThree(sum, 0, 0, data[at:at+3*shortChain], shortChain)
+		sum = joinThree(first, second, third, ref ieeeShortJoin)
+		at += 3 * shortChain
+	}
+
+	return ieeeInstructions(sum, data[at:])
+}
+
+// ieeeInstructions returns the uninverted CRC-32 by the IEEE
+// polynomial of data from the uninverted crc, by one chain of the CRC
+// instructions: sixteen bytes a step, then eight, four, two and one.
+// The compiler writes it, compiled for the instructions, which a
+// processor that lacks them never runs.
+func ieeeInstructions(crc u32, data ref []byte) u32
+
+// castagnoliInstructions is ieeeInstructions by Castagnoli's
+// polynomial. The compiler writes it.
+func castagnoliInstructions(crc u32, data ref []byte) u32
+
+// ieeeThree returns the uninverted IEEE CRCs of the three chains of
+// length bytes data holds, one after another, from first, second and
+// third, by three chains of the CRC instructions side by side, which
+// the processor overlaps. The compiler writes it.
+func ieeeThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
+
+// castagnoliThree is ieeeThree by Castagnoli's polynomial. The compiler
+// writes it.
+func castagnoliThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
+
+// hasInstructions reports whether the processor has the CRC
+// instructions, which the runtime read at start-up. The runtime
+// provides it.
+func hasInstructions() bool

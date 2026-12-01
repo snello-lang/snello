@@ -164,6 +164,12 @@ func CheckPrefixes(libraries []Library) error {
 	return nil
 }
 
+// crcLoops are the keys of the loops of hash/crc32 the backend writes.
+var crcLoops = map[string]bool{
+	"hash/crc32.ieeeInstructions": true, "hash/crc32.castagnoliInstructions": true,
+	"hash/crc32.ieeeThree": true, "hash/crc32.castagnoliThree": true, "hash/crc32.ieeeFolding": true,
+}
+
 // lowered names the library functions the compiler writes, by import
 // path and name: fmt's printing is written by the type of each
 // argument, with the format read at compile time, so the runtime has
@@ -179,7 +185,8 @@ func CheckPrefixes(libraries []Library) error {
 // as C takes one, through an adapter the backend writes.
 // The functions of math/bits are written too, each as an instruction,
 // and BitOp and WideOp read their names; so are the float bits of math,
-// each a copy, which FloatBits reads.
+// each a copy, which FloatBits reads, and the loops of hash/crc32,
+// which CRCLoop reads.
 var lowered = map[string]bool{
 	"fmt.Println": true, "fmt.Printf": true, "fmt.Sprint": true, "fmt.Sprintf": true,
 	"fmt.Fprint": true, "fmt.Fprintln": true, "fmt.Fprintf": true, "os.Exit": true,
@@ -676,6 +683,18 @@ func BitOp(key string) (op string, width int, ok bool) {
 	return "", 0, false
 }
 
+// CRCLoop reports whether key names a loop of hash/crc32 over the
+// processor's CRC instructions or its carry-less multiplication, which
+// the backend writes as a function of its own compiled for the
+// instructions' feature: ieeeInstructions and castagnoliInstructions,
+// one chain of the CRC instructions; ieeeThree and castagnoliThree,
+// three chains side by side; ieeeFolding, four lanes folded by
+// carry-less multiplication.
+// Each is declared in the package's file of the processor it is for.
+func CRCLoop(key string) bool {
+	return crcLoops[key]
+}
+
 // WideOp reads the key of a function of math/bits on two words at once,
 // which the backend writes in place of the call as the processor's
 // instructions, Add64, Sub64 or Mul64, the sum and carry, difference and
@@ -778,7 +797,7 @@ func inPlace(key string) bool {
 	_, _, bit := BitOp(key)
 	_, wide := WideOp(key)
 	_, _, float := FloatBits(key)
-	return bit || wide || float
+	return bit || wide || float || crcLoops[key]
 }
 
 // Links returns the system libraries the bindings link, each once, in

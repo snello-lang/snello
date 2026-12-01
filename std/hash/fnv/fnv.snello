@@ -1,0 +1,125 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package fnv computes the FNV-1a hash of bytes, over 32 or 64 bits: a
+// quick hash of a key, a name or a block, for a table of one's own, a
+// bucket or a check that two blocks differ, which Fowler, Noll and Vo
+// designed and which formats and protocols name. It is no defence
+// against one who chooses the input: maps hash their keys with a keyed
+// hash of their own, and a secret needs a hash of cryptography.
+//
+//	sum := fnv.Sum64("user:42".Bytes())
+//
+//	h := fnv.New32()
+//	io.Copy(mut h, mut file)?
+//	check := h.Sum32()
+//
+// A hash starts from the offset basis and takes each byte in turn: it
+// is exclusive-ored into the hash, which is then multiplied by the FNV
+// prime of its width. A Hash32 or a Hash64 is an io.Writer, so a stream
+// is hashed as it is read, and the hash of the bytes written in pieces
+// is the hash of the same bytes written at once.
+package fnv
+
+import "io"
+
+// The offset basis and the prime of FNV-1a over 32 bits, and over 64.
+const offset32 u32 = 2166136261
+const prime32 u32 = 16777619
+const offset64 u64 = 14695981039346656037
+const prime64 u64 = 1099511628211
+
+// A Hash32 is the FNV-1a hash over 32 bits of the bytes written to it
+// so far. It is a plain value, copied as one: a copy goes on from the
+// bytes written before it was made.
+struct Hash32 impl io.Writer {
+	sum u32
+}
+
+// A Hash64 is the FNV-1a hash over 64 bits of the bytes written to it
+// so far, as a Hash32 is over 32.
+struct Hash64 impl io.Writer {
+	sum u64
+}
+
+// New32 returns the 32-bit hash of no bytes, ready to be written to.
+func New32() Hash32 {
+	return Hash32{sum: offset32}
+}
+
+// New64 returns the 64-bit hash of no bytes, ready to be written to.
+func New64() Hash64 {
+	return Hash64{sum: offset64}
+}
+
+// Sum32 returns the 32-bit FNV-1a hash of data.
+func Sum32(data ref []byte) u32 {
+	h := New32()
+	h.add(data)
+	return h.sum
+}
+
+// Sum64 returns the 64-bit FNV-1a hash of data.
+func Sum64(data ref []byte) u64 {
+	h := New64()
+	h.add(data)
+	return h.sum
+}
+
+// Write takes buf into the hash and returns its length: a hash takes
+// every byte, so it never fails.
+func (h mut Hash32) Write(buf ref []byte) Result<int, io.Error> {
+	h.add(buf)
+	return Ok(len(buf))
+}
+
+// Sum32 returns the hash of the bytes written so far, and leaves the
+// hash as it is, to take more.
+func (h ref Hash32) Sum32() u32 {
+	return h.sum
+}
+
+// Reset makes the hash the hash of no bytes again.
+func (h mut Hash32) Reset() {
+	h.sum = offset32
+}
+
+// Write takes buf into the hash and returns its length: a hash takes
+// every byte, so it never fails.
+func (h mut Hash64) Write(buf ref []byte) Result<int, io.Error> {
+	h.add(buf)
+	return Ok(len(buf))
+}
+
+// Sum64 returns the hash of the bytes written so far, and leaves the
+// hash as it is, to take more.
+func (h ref Hash64) Sum64() u64 {
+	return h.sum
+}
+
+// Reset makes the hash the hash of no bytes again.
+func (h mut Hash64) Reset() {
+	h.sum = offset64
+}
+
+// add takes each byte of data into the hash: an exclusive or, then a
+// multiplication by the prime.
+func (h mut Hash32) add(data ref []byte) {
+	sum := h.sum
+	for _, b := range data {
+		sum = (sum ^ u32(b)) * prime32
+	}
+
+	h.sum = sum
+}
+
+// add takes each byte of data into the hash, as Hash32's does.
+func (h mut Hash64) add(data ref []byte) {
+	sum := h.sum
+	for _, b := range data {
+		sum = (sum ^ u64(b)) * prime64
+	}
+
+	h.sum = sum
+}

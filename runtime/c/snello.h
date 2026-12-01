@@ -558,6 +558,7 @@ void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out);
 void sn_map_free(sn_map *m, const sn_map_type *t);
 int64_t sn_map_next(const sn_map *m, int64_t i);
 void sn_hash_init(void);
+void sn_cpu_init(void); // the processor's features the library chooses its paths by, read once (cpu.c)
 uint64_t sn_hash_bytes(const void *p, size_t n);
 uint64_t sn_hash_mix(uint64_t h, uint64_t v);
 
@@ -688,6 +689,8 @@ uint64_t sn_math__bits_mul64(uint64_t x, uint64_t y, uint64_t *lo);
 uint64_t sn_math__bits_div64(uint64_t hi, uint64_t lo, uint64_t y, uint64_t *rem);
 uint64_t sn_math__rand_random(void);
 int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got);
+bool sn_hash__crc32_hasInstructions(void);
+bool sn_hash__crc32_hasCarrylessMultiply(void);
 sn_string sn_io_reason(int64_t code);
 int64_t sn_io_kindOf(int64_t code);
 extern sn_slice sn_os_Args; // the command line, as a slice of sn_string
