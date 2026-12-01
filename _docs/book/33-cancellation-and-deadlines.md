@@ -1,6 +1,6 @@
 # 33. Cancellation and deadlines
 
-The design is "Cancellation and deadlines" in `../design/06-tasks-and-channels.md`, and the library's side decided 17 of `../design/05-standard-library.md`. The code is `std/task/task.snello`, `runtime/c/scope.c` and the waits of `chan.c`, `timer.c`, `net.c` and `lookup.c`.
+The design is "Cancellation and deadlines" in `../design/06-tasks-and-channels.md`, and the library's side the `task` package of `../design/05-standard-library.md`. The code is `std/task/task.snello`, `runtime/c/scope.c` and the waits of `chan.c`, `timer.c`, `net.c` and `lookup.c`.
 
 A program that talks to the world waits: for a connection, for bytes, for a value on a channel, for a timer. Sooner or later it wants a wait to end for a reason of its own, the request has taken too long, the server is shutting down, another task has failed, and the question is how that reason reaches the wait. Go answers it with `context.Context`, a value handed by hand to every function that may block, and the chapter's last section maps it. Snello attaches the answer to the task: a deadline or a cancel reaches every call the task makes that waits, and every task it starts, with nothing passed and no signature changed.
 
@@ -49,7 +49,8 @@ A cancel lands where a task waits, and each call says it in the form it already 
 | A send, `ch <- v` | drops the value and goes on, as a send with no receiver left does |
 | `select` | one case is taken as if its channel had ended: a receive case with `None`, a send case dropping its value; a `select` with `default` does not wait and is not affected |
 | `time.Sleep` | returns at once |
-| `h.Join()`, `g.Wait()`, `wg.Wait()`, a lock's `Lock` | not affected, below |
+| `sync`'s `Cond.Wait` and `WaitWhile`, `Barrier.Wait`, `Semaphore.Acquire` | `false` from the first two, with the lock taken again; `None` from the others, an arrival at a barrier withdrawn and nothing acquired |
+| `h.Join()`, `g.Wait()`, `wg.Wait()`, a lock's `Lock`, `Lazy.Get` | not affected, below |
 
 A call that need not wait does not look: a send to a channel with room, a receive of a value already there, a `Read` of bytes the system has buffered. A loop that drains a full channel drains it.
 
@@ -71,7 +72,7 @@ There is no channel to select on for the cancel: every wait already wakes, so a 
 
 ## What is waited for, and what is never forced
 
-`Join`, a group's `Wait` and a `WaitGroup`'s `Wait` are not cancelled. They wait for tasks that are cancelled with the waiter, since a task inherits its scope, and return once those tasks have stopped, with their results: returning sooner would leave tasks running with no one to wait for them. A lock is held for a few instructions and is not a place to stop.
+`Join`, a group's `Wait` and a `WaitGroup`'s `Wait` are not cancelled. They wait for tasks that are cancelled with the waiter, since a task inherits its scope, and return once those tasks have stopped, with their results: returning sooner would leave tasks running with no one to wait for them. A lock is held for a few instructions and is not a place to stop, and a `Lazy`'s first `Get` is a lock held while its value is made.
 
 A cancel is asked for and never forced. There is no kill, as a handle has none: a task stopped at an arbitrary instruction would leave a lock's value half changed and its owned values undropped. A task that never waits and never asks `task.Cancelled()` runs to its end, and what waits for it waits that long; `Within` returns `None` when its body returns, and the deadlock report still names a task that waits on nothing that can come.
 

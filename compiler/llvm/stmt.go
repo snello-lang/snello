@@ -1034,8 +1034,7 @@ func (e *Emitter) deferStmt(s *ast.DeferStmt) {
 	})
 
 	e.store(value{"i1", "true"}, rec)
-	e.declare("sn_guard", "declare void @sn_guard(ptr, ptr)")
-	e.inst("call void @sn_guard(ptr " + rec + ", ptr @" + thunk + ")")
+	e.guardAt(rec, "@"+thunk)
 	e.seq++
 	e.fn.defers = append(e.fn.defers, deferred{rec, thunk, e.seq})
 }
@@ -1048,8 +1047,7 @@ func (e *Emitter) runDefer(d deferred) {
 	run, skip := e.block("defer"), e.block("defer.skip")
 	e.branch(set.s, run, skip)
 	e.label(run)
-	e.declare("sn_unguard", "declare void @sn_unguard(ptr)")
-	e.inst("call void @sn_unguard(ptr " + d.rec + ")")
+	e.unguard(d.rec)
 	e.inst("call void @" + d.thunk + "(ptr " + d.rec + ")")
 	e.jump(skip)
 	e.label(skip)

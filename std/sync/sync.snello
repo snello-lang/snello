@@ -14,7 +14,12 @@
 // is dropped, at the end of its scope, so the lock cannot be forgotten
 // and the value cannot be reached without it. A Once runs a function
 // the first time it is asked and never again; a WaitGroup counts tasks
-// and waits for the count to reach zero.
+// and waits for the count to reach zero. A Cond is where tasks wait for
+// a value under a Mutex to change, a Barrier holds tasks back until a
+// number of them have arrived, a Semaphore bounds how many hold its
+// units at once, and a Lazy makes a value the first time it is asked
+// for. Their waits are where a cancel of the task's work lands: each
+// says so in what it returns.
 //
 // Arc<T>, Mutex<T> and RwLock<T> are Send when T is, which is what
 // lets an Arc<Mutex<T>> be cloned into every task that shares the
@@ -157,6 +162,74 @@ struct WaitGroup impl Clone {
 	counter Arc<waitCounter>
 }
 
+// A Cond is where tasks wait for a change to a value a Mutex holds:
+// Wait gives the lock back and waits until Signal or Broadcast wakes
+// the task, then takes the lock again. A wake says only that the value
+// may have changed, so a task waits in a loop that looks again, which
+// WaitWhile is:
+//
+//	g := jobs.Lock()
+//	ready.WaitWhile(mut g, func(q ref []Job) bool { return len(q) == 0 })
+//
+// A Cond is an owned handle, as a WaitGroup is: a task is given its own
+// with Clone, and the queue of waiters is freed with the last handle.
+// A wait ends early when the task's work is cancelled, which Wait and
+// WaitWhile report by returning false.
+struct Cond impl Clone {
+	line Arc<Mutex<waiters>>
+}
+
+// A Barrier holds tasks back until a set number of them have arrived,
+// then lets them all go, and holds the next ones back for the next
+// round. It is an owned handle: each task of the round is given its own
+// with Clone. A task whose work is cancelled while it waits leaves the
+// round, which then waits for another in its place.
+//
+//	start := sync.NewBarrier(workers) ?? return
+//	start.Wait()
+struct Barrier impl Clone {
+	state Arc<Mutex<barrierState>>
+}
+
+// A Semaphore holds a number of units that tasks take and give back,
+// which bounds how many run some work at once: Acquire waits until the
+// units it asks for are free and returns a Permit holding them, which
+// gives them back when it is dropped. Tasks are served in the order
+// they asked, so a large request is not passed over for ever by small
+// ones. It is an owned handle, given to each task with Clone, and a
+// request that waits ends with nothing taken when the task's work is
+// cancelled.
+//
+//	slots := sync.NewSemaphore(4) ?? return
+//	permit := slots.Acquire(1) ?? return
+//	spawn fetch(url, permit) // the slot is given back when fetch drops it
+struct Semaphore impl Clone {
+	state Arc<Mutex<semaphoreState>>
+}
+
+// A Permit holds units of a Semaphore and gives them back when it is
+// dropped. It owns a handle on the Semaphore, so it moves into the task
+// whose work it bounds.
+struct Permit impl Drop {
+	semaphore Semaphore
+	units     int
+}
+
+// A Lazy holds a value computed the first time it is asked for: the
+// first Get runs the function it was made with, in the task that asks,
+// and every Get after lends the value it made, with no lock. It is lent
+// with ref, as a Once is, so a package variable can hold one. Its T is
+// Send, as a Mutex's is, since the value is made in one task and lent
+// to every task after.
+//
+//	var zones = sync.NewLazy(loadZones)
+//	names := zones.Get()
+struct Lazy<T: Send> {
+	ready   Counter   // 1 once the value is made
+	value   Mutex<T?> // held while the function runs, the value once it has
+	compute func() T
+}
+
 // An arcCell is what the handles on one value share: the value, and the
 // count of handles, changed atomically so that handles in different
 // tasks may be cloned and dropped at the same moment.
@@ -178,6 +251,52 @@ struct box<T> {
 // when the last handle on it drops it.
 struct waitCounter impl Drop {
 	lock int
+}
+
+// A waiters is the queue of the tasks waiting on a Cond, a Barrier or
+// a Semaphore, the longest waiting first. Each parks on its own event,
+// the one in its task's record, so the queue keeps none and a woken
+// task takes no lock to give one back. A task waits in one place at a
+// time, so its event names it in the queue too. The waiters are
+// queue[head:]: a wake takes the first by moving head, in constant
+// time, and the slice's front is given back once it is more than half
+// of it, so a queue drained one wake at a time costs time linear in its
+// length.
+struct waiters {
+	head  int // the index of the first waiter
+	queue []waiter
+}
+
+// A waiter is a task in a queue: the units it asks a Semaphore for, and
+// its task's event, which a wake sets once.
+struct waiter impl Copy {
+	units int
+	wake  int
+}
+
+// A barrierState is a Barrier's count: the tasks a round needs, those
+// that have arrived in this one, and the queue of those waiting.
+struct barrierState {
+	parties int
+	arrived int
+	line    waiters
+}
+
+// A semaphoreState is a Semaphore's units: how many it holds, how many
+// are free, and the queue of the tasks waiting for some.
+struct semaphoreState {
+	size int
+	free int
+	line waiters
+}
+
+// An entry is what a task asking a Semaphore for units gets at once:
+// refused, the units taken, or a place in the queue, its event to park
+// on.
+enum entry {
+	Refused
+	Taken
+	Queued(wake int)
 }
 
 // NewArc puts v in a new shared cell and returns the first handle on
@@ -339,13 +458,27 @@ func NewMutex<T: Send>(v T) Mutex<T> {
 // Lock waits until no other task holds the lock, takes it, and returns
 // the Guard that holds it and lends the value for changing; the lock is
 // given back when the Guard is dropped. It blocks, parking the task,
-// while another task holds the lock; a task that calls Lock again while
-// its own Guard lives waits for ever.
+// while another task holds the lock. A task that calls Lock again, through
+// another handle, while its own Guard lives panics with the deadlock
+// instead of waiting for ever; a build with -debug also panics in the
+// last task of a cycle of tasks each waiting for a lock the next holds.
 //
 //	g := m.Lock()
 //	*g.Get() += 1
 func (m ref Mutex<T>) Lock() Guard<T> {
 	return lockBox(rawMut<box<T>, Mutex<T>>(m.box, m))
+}
+
+// TryLock takes the lock when no task holds it and returns the Guard
+// that holds it, as Lock does, and None when a task holds it, this one
+// through another handle among them: it never waits, so it never waits
+// for ever.
+//
+//	if g := m.TryLock() { // held by another task: skipped this time
+//		*g.Get() += 1
+//	}
+func (m ref Mutex<T>) TryLock() Guard<T>? {
+	return tryLockBox(rawMut<box<T>, Mutex<T>>(m.box, m))
 }
 
 // Drop releases the runtime's lock and drops the value with the box.
@@ -393,6 +526,33 @@ func (l ref RwLock<T>) Read() ReadGuard<T> {
 	h := rawMut<box<T>, RwLock<T>>(l.box, l).lock
 	lockShared(h)
 	return ReadGuard<T>{lock: h, value: ref rawMut<box<T>, RwLock<T>>(l.box, l).value} // lent once the lock is held, so that it is the value as the lock keeps it
+}
+
+// TryRead takes the lock for reading when no task holds it for writing
+// or waits to, and returns the ReadGuard that holds it, as Read does,
+// and None otherwise; it never waits.
+//
+//	if r := l.TryRead() {
+//		fmt.Println(len(r.Get()))
+//	}
+func (l ref RwLock<T>) TryRead() ReadGuard<T>? {
+	h := rawMut<box<T>, RwLock<T>>(l.box, l).lock
+	if !tryLockShared(h) {
+		return None
+	}
+
+	return Some(ReadGuard<T>{lock: h, value: ref rawMut<box<T>, RwLock<T>>(l.box, l).value})
+}
+
+// TryWrite takes the lock for writing when no task holds it at all and
+// returns the Guard that holds it, as Write does, and None otherwise;
+// it never waits.
+//
+//	if w := l.TryWrite() {
+//		w.Get().Push(4)
+//	}
+func (l ref RwLock<T>) TryWrite() Guard<T>? {
+	return tryLockBox(rawMut<box<T>, RwLock<T>>(l.box, l))
 }
 
 // Write waits until no task holds the lock at all, takes it for
@@ -493,6 +653,259 @@ func (w ref WaitGroup) Spawn<A: Send>(f func(A), a A) {
 	spawn runCounted(w.Clone(), f, a)
 }
 
+// NewCond returns a Cond that no task waits on yet. A Cond is not tied
+// to one Mutex: each Wait is given the guard of the lock it gives back.
+// It allocates the queue of waiters its handles share, once.
+//
+//	ready := sync.NewCond()
+//	spawn consume(jobs.Clone(), ready.Clone())
+func NewCond() Cond {
+	return Cond{line: NewArc(NewMutex(newWaiters()))}
+}
+
+// Wait gives back the lock that g holds, parks the task until a Signal
+// or a Broadcast wakes it, and takes the lock again before it returns.
+// g is lent mut for the call and holds the lock again after it, so it
+// lends the value again, which another task may have changed meanwhile.
+//
+// The task joins the Cond's queue before it gives the lock back, so a
+// Signal sent by a task that took the lock after cannot be missed. A
+// wake says only that the value may have changed, so Wait is called in
+// a loop that looks at the value again, or WaitWhile is used, which is
+// that loop.
+//
+// It returns true when a Signal or a Broadcast woke the task, and false
+// when the task's work was cancelled while it waited, by a cancel of
+// its scope or a deadline passed: the lock is taken again either way,
+// and false tells the loop to stop, since a cancelled task would be
+// woken again at once.
+//
+//	g := jobs.Lock()
+//	for len(g.Get()) == 0 {
+//		if !ready.Wait(mut g) {
+//			return // cancelled
+//		}
+//	}
+func (c ref Cond) Wait<T>(g mut Guard<T>) bool {
+	return c.await(g.lock)
+}
+
+// WaitWhile waits on the Cond for as long as waiting reports true of the
+// value g lends: it asks waiting first, with the lock held, and calls
+// Wait each time it says true, so it returns at once when the value is
+// already as wanted. waiting is lent the value as ref, and is asked
+// only while the lock is held.
+//
+// It returns true with the lock held and waiting false of the value,
+// and false when the task's work was cancelled first, with the lock
+// held and waiting perhaps still true.
+//
+//	g := jobs.Lock()
+//	if ready.WaitWhile(mut g, func(q ref []Job) bool { return len(q) == 0 }) {
+//		run(g.Get().Pop() ?? return)
+//	}
+func (c ref Cond) WaitWhile<T>(g mut Guard<T>, waiting func(ref T) bool) bool {
+	for waiting(g.Get()) {
+		if !c.await(g.lock) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Signal wakes one task waiting on the Cond, the one that has waited
+// longest, and does nothing when none waits: a Signal is not kept for a
+// task that waits later. The caller may hold the lock or not; changing
+// the value under the lock and then signalling is the usual order. It
+// never waits, beyond the Cond's own lock, held for a few
+// instructions.
+//
+//	g.Get().Push(job)
+//	ready.Signal()
+func (c ref Cond) Signal() {
+	g := c.line.Get().Lock()
+	g.Get().wakeFirst()
+}
+
+// Broadcast wakes every task waiting on the Cond, each of which takes
+// the lock in turn; a task that waits after it is not woken by it. It
+// is for a change every waiter must see, as a queue closing.
+//
+//	*g.Get() = true // closed
+//	ready.Broadcast()
+func (c ref Cond) Broadcast() {
+	g := c.line.Get().Lock()
+	g.Get().wakeAll()
+}
+
+// Clone returns another handle on the same Cond, which a task is given
+// before it is spawned; the queue is freed with the last handle.
+func (c ref Cond) Clone() Cond {
+	return Cond{line: c.line.Clone()}
+}
+
+// NewBarrier returns a Barrier whose rounds each let go once n tasks
+// have called Wait, and None for an n below 1, which no round could
+// reach. It allocates the count its handles share, once.
+//
+//	start := sync.NewBarrier(workers) ?? return
+func NewBarrier(n int) Barrier? {
+	if n < 1 {
+		return None
+	}
+
+	return Some(Barrier{state: NewArc(NewMutex(barrierState{parties: n, arrived: 0, line: newWaiters()}))})
+}
+
+// Wait counts the task in to the current round and parks it until the
+// round's last task arrives, which lets every task of the round go and
+// starts the next round, so the same Barrier holds back the next n.
+//
+// It returns Some(true) for the one task that arrived last, which a
+// program picks to do the round's single piece of work, and
+// Some(false) for the others. It returns None when the task's work was
+// cancelled while it waited: its arrival is then withdrawn, so that the
+// round waits for another task in its place rather than letting the
+// rest go short of one.
+//
+//	if b.Wait() ?? return {
+//		merge(results) // the last task to arrive
+//	}
+func (b ref Barrier) Wait() bool? {
+	wake := b.arrive() ?? return Some(true)
+	if eventWait(wake) {
+		return Some(false)
+	}
+
+	g := b.state.Get().Lock()
+	s := g.Get()
+	if !s.line.withdraw(wake) {
+		return Some(false) // the round was let go as the cancel came
+	}
+
+	s.arrived -= 1
+	return None
+}
+
+// Clone returns another handle on the same Barrier, which each task of
+// a round is given before it is spawned; the count is freed with the
+// last handle.
+func (b ref Barrier) Clone() Barrier {
+	return Barrier{state: b.state.Clone()}
+}
+
+// NewSemaphore returns a Semaphore holding n units, all free, and None
+// for an n below 0. A Semaphore of 0 units gives only requests for 0.
+// It allocates the count its handles share, once.
+//
+//	slots := sync.NewSemaphore(4) ?? return // at most four at once
+func NewSemaphore(n int) Semaphore? {
+	if n < 0 {
+		return None
+	}
+
+	return Some(Semaphore{state: NewArc(NewMutex(semaphoreState{size: n, free: n, line: newWaiters()}))})
+}
+
+// Acquire takes n units and returns the Permit that holds them, which
+// gives them back when it is dropped. It parks the task until n units
+// are free and every task that asked before it has been served: tasks
+// are served in the order they asked, so a request for many units is
+// not passed over for ever by requests for few.
+//
+// It returns None, with nothing taken, for an n below 0 or above the
+// units the Semaphore holds, which could never be given, and when the
+// task's work is cancelled while it waits.
+//
+//	permit := slots.Acquire(1) ?? return
+//	spawn fetch(url, permit) // the unit is given back when fetch ends
+func (s ref Semaphore) Acquire(n int) Permit? {
+	wake := match s.enter(n, true) {
+		Refused => return None,
+		Taken => return Some(Permit{semaphore: s.Clone(), units: n}),
+		Queued(wake) => wake,
+	}
+
+	if eventWait(wake) {
+		return Some(Permit{semaphore: s.Clone(), units: n})
+	}
+
+	g := s.state.Get().Lock()
+	st := g.Get()
+	if !st.line.withdraw(wake) {
+		st.free += n // the units were given as the cancel came: given back
+	}
+
+	st.grant() // a task behind this one may fit now
+	return None
+}
+
+// TryAcquire takes n units and returns the Permit that holds them when
+// they are free now and no task waits for units, and None otherwise; it
+// never waits. It returns None for an n below 0, and, since a waiting
+// task is served first, even for an n of 0 while one waits.
+//
+//	if permit := slots.TryAcquire(1) { // no unit free now: the fetch is skipped
+//		spawn fetch(url, permit)
+//	}
+func (s ref Semaphore) TryAcquire(n int) Permit? {
+	return match s.enter(n, false) {
+		Taken => Some(Permit{semaphore: s.Clone(), units: n}),
+		_ => None,
+	}
+}
+
+// Clone returns another handle on the same Semaphore, which a task is
+// given before it is spawned; the count is freed with the last handle,
+// a Permit's included.
+func (s ref Semaphore) Clone() Semaphore {
+	return Semaphore{state: s.state.Clone()}
+}
+
+// Drop gives the Permit's units back to its Semaphore when the Permit
+// goes out of scope, and wakes, in the order they asked, the waiting
+// tasks the free units now suffice for. The compiler calls it.
+func (p mut Permit) Drop() {
+	g := p.semaphore.state.Get().Lock()
+	st := g.Get()
+	st.free += p.units
+	st.grant()
+}
+
+// NewLazy returns a Lazy whose value compute makes on the first Get;
+// compute is not run until then, and never when no Get comes. compute
+// captures copies alone, as every func value does. It allocates the
+// lock the value will be under, and the word that says it is made.
+//
+//	var names = sync.NewLazy(func() []string { return load("names.txt") })
+func NewLazy<T: Send>(compute func() T) Lazy<T> {
+	return Lazy<T>{ready: NewCounter(0), value: NewMutex<T?>(None), compute: compute}
+}
+
+// Get lends the Lazy's value, for as long as the Lazy is lent. The
+// first Get runs the function the Lazy was made with, in its own task,
+// and keeps what it returns; every Get after lends that value, and
+// costs one atomic read, with no lock.
+//
+// A Get from another task while the function runs waits for it, as a
+// lock waits, and is not where a cancel lands. A panic in the function
+// leaves the value unmade, and the next Get runs the function again.
+//
+//	for _, n := range ref names.Get() { fmt.Println(n) }
+func (l ref Lazy<T>) Get() ref T {
+	for {
+		if l.ready.Load() != 0 {
+			match ref rawMut<box<T?>, Mutex<T?>>(l.value.box, ref l.value).value { // read without the lock: made, it never changes
+				Some(v) => return v,
+				None => {},
+			}
+		}
+
+		l.fill()
+	}
+}
+
 // Drop frees the runtime's lock, when the last WaitGroup handle drops
 // the counter.
 func (c mut waitCounter) Drop() {
@@ -519,6 +932,187 @@ func lockBox<T>(b mut box<T>) Guard<T> {
 	return Guard<T>{lock: b.lock, value: mut b.value}
 }
 
+// tryLockBox takes the lock of b when it is free, and returns the Guard
+// that holds it and lends b's value, None when it is held.
+func tryLockBox<T>(b mut box<T>) Guard<T>? {
+	if !tryLock(b.lock) {
+		return None
+	}
+
+	return Some(Guard<T>{lock: b.lock, value: mut b.value})
+}
+
+// await puts the task in the Cond's queue, gives back the lock h, waits
+// for a wake and takes h again; a woken task takes no other lock. A
+// cancelled one takes the queue's lock after h's, in the order a Signal
+// sent with the lock held takes them. It reports whether a wake ended
+// the wait; a cancelled task that had been woken all the same passes
+// the wake on, so no Signal is lost on a task that stops.
+func (c ref Cond) await(h int) bool {
+	wake := c.join()
+	unlock(h)
+	woken := eventWait(wake)
+	lock(h)
+	if woken {
+		return true
+	}
+
+	g := c.line.Get().Lock()
+	line := g.Get()
+	if !line.withdraw(wake) {
+		line.wakeFirst() // signalled as the cancel came: the Signal passed on, so that none is lost on a task that stops
+	}
+
+	return false
+}
+
+// join puts the task in the Cond's queue and returns its event.
+func (c ref Cond) join() int {
+	g := c.line.Get().Lock()
+	return g.Get().join(0)
+}
+
+// arrive counts the task in to the Barrier's round: None when it is the
+// round's last, which lets the round go, and otherwise its event, in
+// the queue.
+func (b ref Barrier) arrive() int? {
+	g := b.state.Get().Lock()
+	s := g.Get()
+	s.arrived += 1
+	if s.arrived < s.parties {
+		return Some(s.line.join(0))
+	}
+
+	s.arrived = 0
+	s.line.wakeAll()
+	return None
+}
+
+// enter takes n units if they are free and no task waits before, and
+// otherwise puts the task in the queue when queue is true; an n below 0
+// or above what the Semaphore holds is refused.
+func (s ref Semaphore) enter(n int, queue bool) entry {
+	g := s.state.Get().Lock()
+	st := g.Get()
+	if n < 0 || n > st.size {
+		return Refused
+	}
+
+	if st.line.waiting() == 0 && st.free >= n {
+		st.free -= n
+		return Taken
+	}
+
+	if !queue {
+		return Refused
+	}
+
+	return Queued(st.line.join(n))
+}
+
+// grant gives free units to the tasks waiting first, in order, for as
+// long as the first asks no more than are free.
+func (s mut semaphoreState) grant() {
+	for s.line.waiting() > 0 {
+		units := s.line.firstUnits()
+		if units > s.free {
+			return
+		}
+
+		s.free -= units
+		s.line.wakeFirst()
+	}
+}
+
+// fill runs the Lazy's function under the value's lock, unless another
+// Get ran it already, and puts the value there.
+func (l ref Lazy<T>) fill() {
+	g := l.value.Lock()
+	if g.Get().IsSome() {
+		return
+	}
+
+	*g.Get() = Some((l.compute)())
+	l.ready.Store(1)
+}
+
+// newWaiters returns an empty queue.
+func newWaiters() waiters {
+	return waiters{head: 0, queue: []waiter{}}
+}
+
+// join puts the running task in the queue, asking for units, and
+// returns its event.
+func (w mut waiters) join(units int) int {
+	wake := eventSelf()
+	w.queue.Push(waiter{units: units, wake: wake})
+	return wake
+}
+
+// waiting returns how many tasks wait in the queue.
+func (w ref waiters) waiting() int {
+	return len(w.queue) - w.head
+}
+
+// firstUnits returns the units the task that has waited longest asks
+// for; the queue is not empty.
+func (w ref waiters) firstUnits() int {
+	return w.queue[w.head].units
+}
+
+// compact gives back the front of the slice the wakes have moved past
+// once it is more than half the slice, the waiters moved down over it,
+// so that the slice holds at most twice the tasks that wait; an empty
+// queue gives back all of it.
+func (w mut waiters) compact() {
+	if w.head * 2 > len(w.queue) {
+		left := len(w.queue) - w.head
+		w.queue.CopyWithin(w.head, len(w.queue))
+		w.queue.Truncate(left)
+		w.head = 0
+	}
+}
+
+// withdraw takes a task whose wait was cancelled out of the queue, by
+// its event, and reports true; false when a wake took it out first, the
+// wake then taken off its event, set already, so that the task's next
+// wait does not end at once.
+func (w mut waiters) withdraw(wake int) bool {
+	for i := w.head; i < len(w.queue); i++ {
+		if w.queue[i].wake == wake {
+			_ = w.queue.Remove(i)
+			return true
+		}
+	}
+
+	_ = eventWait(wake)
+	return false
+}
+
+// wakeFirst wakes the task that has waited longest, if one waits. The
+// event is set once, by the wake that takes its task out of the queue,
+// and setting it never waits.
+func (w mut waiters) wakeFirst() {
+	if w.waiting() == 0 {
+		return
+	}
+
+	wake := w.queue[w.head].wake
+	w.head += 1
+	w.compact()
+	eventSet(wake)
+}
+
+// wakeAll wakes every task in the queue.
+func (w mut waiters) wakeAll() {
+	for i := w.head; i < len(w.queue); i++ {
+		eventSet(w.queue[i].wake)
+	}
+
+	w.queue.Clear()
+	w.head = 0
+}
+
 // The functions below without a body are written by the compiler, for
 // this package alone: the steps of sharing the language refuses
 // elsewhere, which the count and the lock make safe here.
@@ -538,7 +1132,8 @@ func rawTake<C>(at int) C
 
 // The functions below without a body are the runtime's. A lock is held
 // as an int, as a file is, the runtime's own handle on it, never 0, and
-// freed by the Mutex, RwLock or WaitGroup counter that owns it.
+// freed by the Mutex, RwLock or WaitGroup counter that owns it; an event
+// is a task's, held the same way while the task waits.
 
 // newLock makes a lock held by one task at a time and returns its
 // handle.
@@ -557,9 +1152,18 @@ func lock(h int)
 // unlock gives the lock h back, waking a task that waits for it.
 func unlock(h int)
 
+// tryLock takes the lock h when no task holds it, an RwLock's only when
+// no reader holds it either, and reports whether it did; it never
+// waits.
+func tryLock(h int) bool
+
 // lockShared waits until no writer holds the lock h or waits for it,
 // and takes it for reading.
 func lockShared(h int)
+
+// tryLockShared takes the lock h for reading when no writer holds it or
+// waits for it, and reports whether it did; it never waits.
+func tryLockShared(h int) bool
 
 // unlockShared gives back the lock h held for reading.
 func unlockShared(h int)
@@ -599,3 +1203,14 @@ func cellExchange(h int, v i64) i64
 
 // cellFree frees the word h.
 func cellFree(h int)
+
+// eventSelf returns the running task's event, which its waits park on.
+func eventSelf() int
+
+// eventSet wakes the task parked on e, or keeps the wake for the task
+// about to wait on it.
+func eventSet(e int)
+
+// eventWait takes a kept wake, or parks the task until e is set, and
+// reports true; false when the task's work is cancelled first.
+func eventWait(e int) bool

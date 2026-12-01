@@ -494,8 +494,57 @@ func bound(entries []*Package) string {
 }
 
 // Packages returns the packages loaded so far, each after the ones it
-// imports, for the backend to compile with the program.
-func (imp *Importer) Packages() []*Package { return imp.order }
+// uses, the order of loading kept where their uses leave it free, for
+// the backend to compile with the program, each module given the
+// declarations of the ones before it.
+func (imp *Importer) Packages() []*Package {
+	out := make([]*Package, 0, len(imp.order))
+	placed := make([]bool, len(imp.order)) // by the place of each package's first entry
+	for i := range imp.order {
+		out = imp.placeAfterUses(i, placed, out)
+	}
+
+	return out
+}
+
+// placeAfterUses appends to out the entries of the package of the entry
+// at place i, after the packages it uses, unless they are placed
+// already. The order holds a few dozen entries, so a package's are
+// found by a scan, with nothing allocated.
+func (imp *Importer) placeAfterUses(i int, placed []bool, out []*Package) []*Package {
+	path := imp.order[i].Path
+	first := imp.firstEntry(path)
+	if placed[first] {
+		return out
+	}
+
+	placed[first] = true // before its uses, so that a cycle of uses ends here, in the order of loading
+	for _, use := range imp.order[first].Uses {
+		if at := imp.firstEntry(use); at >= 0 {
+			out = imp.placeAfterUses(at, placed, out)
+		}
+	}
+
+	for _, e := range imp.order[first:] {
+		if e.Path == path {
+			out = append(out, e)
+		}
+	}
+
+	return out
+}
+
+// firstEntry returns the place of the first entry of the package at
+// path in the order, -1 for a package not loaded.
+func (imp *Importer) firstEntry(path string) int {
+	for i, e := range imp.order {
+		if e.Path == path {
+			return i
+		}
+	}
+
+	return -1
+}
 
 // Paths returns the import path of every package in the library,
 // once each: every directory holding the file named after it, as

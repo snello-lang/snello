@@ -254,9 +254,10 @@ type function struct {
 	terminated bool
 	result     string // the slot its returns store the result in, once one has, and exit the block that returns it
 	exit       string
-	file       int  // the node of its subprogram's file, which its variables and blocks are in
-	line       int  // the line of the statement being written
-	artificial bool // a function of the backend's own, all at line zero in a debug build, which a debugger steps through
+	file       int    // the node of its subprogram's file, which its variables and blocks are in
+	line       int    // the line of the statement being written
+	artificial bool   // a function of the backend's own, all at line zero in a debug build, which a debugger steps through
+	self       string // the slot holding the running task for its guards, once one is registered (taskSlot)
 }
 
 // A loop open at this point: the label continue jumps to, the one
@@ -1180,7 +1181,7 @@ func (e *Emitter) end(section *bytes.Buffer, outer *function) {
 	clear(f.pre)
 	f.loops, f.frames, f.temps, f.defers = f.loops[:0], f.frames[:0], f.temps[:0], f.defers[:0]
 	f.captured, f.sig, f.tmp, f.terminated, f.subprogram, f.loc = nil, nil, 0, false, 0, ""
-	f.scope, f.file, f.line, f.artificial, f.result, f.exit = 0, 0, 0, false, "", ""
+	f.scope, f.file, f.line, f.artificial, f.result, f.exit, f.self = 0, 0, 0, false, "", "", ""
 	e.spare = append(e.spare, f)
 	e.fn = outer
 }

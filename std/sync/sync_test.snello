@@ -4,18 +4,86 @@
 
 package sync_test
 
-import ("expect"; "sync"; "testing")
+import ("expect"; "sync"; "task"; "testing"; "time")
 
 // How many adds each task of a test makes to the value the tasks share,
 // so that the total the test expects is the tasks times the adds.
 const counterAdds = 10000
 const mutexAdds = 1000
 
+// How long a test lets a wait run before its task's work is cancelled,
+// long enough for the other tasks of the test to have queued.
+const cutAfter time.Duration = 20 * time.Millisecond
+
+// How many tasks the tests of a Cond, a Barrier and a Semaphore run.
+const taskCount = 4
+
+// The queues the test of a long queue wakes from, a short one and one
+// sixteen times as long; how many tasks it wakes from the front of each,
+// timed, fewer than half the short one's, so that neither queue
+// compacts meanwhile; and the most the long queue's wakes may cost
+// against the short one's. For a queue whose wake takes its first task
+// in constant time they cost about the same, at most 2.2 times on CI's
+// runners, the cost of more tasks alive; for one that shifted every task
+// behind it each wake moves sixteen times as many, so five tells them
+// apart. Each is woken queueRuns times, the fastest kept, since a busy
+// machine only adds time.
+const shortQueue = 2500
+const longQueue = 40000
+const timedWakes = 1000
+const queueGrowthMost = 5
+const queueRuns = 5
+
+// The rounds each task of a race test runs, and the deadline each of its
+// waits is given: a few microseconds, so that a deadline and a wake
+// often come together, which the paths that take back a cancelled wait
+// are written for.
+const raceRounds = 20000
+const raceCut time.Duration = 2 * time.Microsecond
+
+// The rounds of the race tests that start tasks of their own each round,
+// fewer than the rounds of those whose tasks loop.
+const handoffRounds = raceRounds / 10
+
+// How long a task of the cond race test waits on a Semaphore that has
+// nothing to give, to show its next wait is not ended by a wake left
+// from the last.
+const staleCheck time.Duration = 20 * time.Microsecond
+
+// How many times, a millisecond apart, a test looks for a writer to be
+// waiting before it fails: a second in all.
+const writerWaitPolls = 1000
+
 // A Point is a value of more than one word an Atomic holds.
 struct Point impl Eq, Clone {
 	x int
 	y int
 }
+
+// lazyCalls counts the runs of the function lazyName is made with.
+var lazyCalls = sync.NewCounter(0)
+
+// sharedCalls counts the runs of the function of TestLazy's shared Lazy.
+var sharedCalls = sync.NewCounter(0)
+
+// flakyCalls counts the runs of flaky's function, which panics on the
+// first.
+var flakyCalls = sync.NewCounter(0)
+
+// flaky is a Lazy whose function panics the first time it runs.
+var flaky = sync.NewLazy(func() int {
+	if flakyCalls.Add(1) == 1 {
+		panic("first")
+	}
+
+	return 7
+})
+
+// lazyName is a Lazy a package variable holds, as a program holds one.
+var lazyName = sync.NewLazy(func() string {
+	lazyCalls.Add(1)
+	return "made".Clone()
+})
 
 // TestArc shares a value between handles, one of them in another task.
 func TestArc() {
@@ -87,12 +155,11 @@ func TestMutexFromTasks() {
 		w := wg.Clone()
 		wg.Add(1)
 		spawn func() {
+			defer w.Done()
 			for n := 0; n < mutexAdds; n++ {
 				g := t.Get().Lock()
 				*g.Get() += 1
 			}
-
-			w.Done()
 		}()
 	}
 
@@ -115,6 +182,107 @@ func TestRwLockWrite() {
 	w := l.Write()
 	w.Get().Push(4)
 	expect.Equal(ref len(w.Get()), ref 4)
+}
+
+// TestTryLock takes a free lock and is refused a held one, the same
+// task's through another handle among them, where Lock would wait for
+// ever, and another task's; it takes the lock again once the Guard is
+// gone.
+func TestTryLock() {
+	a := sync.NewArc(sync.NewMutex(0))
+	b := a.Clone()
+	{
+		g := expect.IsSome(a.Get().TryLock())
+		*g.Get() += 1
+		expect.IsNone(b.Get().TryLock())
+		held := make(chan bool, 1)
+		out := held.Clone()
+		c := b.Clone()
+		spawn func() {
+			out <- c.Get().TryLock().IsSome()
+		}()
+
+		expect.False(<-held ?? true)
+	}
+
+	g := expect.IsSome(b.Get().TryLock())
+	expect.Equal(ref *g.Get(), ref 1)
+}
+
+// TestTryReadWrite lets readers in together, refuses a writer while a
+// reader is in and a reader or a writer while a writer is, and lets
+// each in once the others have gone.
+func TestTryReadWrite() {
+	a := sync.NewArc(sync.NewRwLock(0))
+	b := a.Clone()
+	{
+		r := expect.IsSome(a.Get().TryRead())
+		r2 := expect.IsSome(b.Get().TryRead())
+		expect.Equal(ref *r.Get(), ref *r2.Get())
+		expect.IsNone(b.Get().TryWrite())
+	}
+
+	{
+		w := expect.IsSome(a.Get().TryWrite())
+		*w.Get() = 7
+		expect.IsNone(b.Get().TryRead())
+		expect.IsNone(b.Get().TryWrite())
+	}
+
+	r := expect.IsSome(b.Get().TryRead())
+	expect.Equal(ref *r.Get(), ref 7)
+}
+
+// relock takes the lock through a and again through b, the same lock:
+// the second Lock is a deadlock, found as the task parks.
+func relock(a sync.Arc<sync.Mutex<int>>, b sync.Arc<sync.Mutex<int>>) int {
+	g := a.Get().Lock()
+	h := b.Get().Lock()
+	return *g.Get() + *h.Get()
+}
+
+// TestDeadlockOwnLock takes a lock a task holds again through a second
+// handle, which panics with the deadlock instead of waiting for ever,
+// and leaves the lock free once the task's guard is dropped.
+func TestDeadlockOwnLock() {
+	a := sync.NewArc(sync.NewMutex(1))
+	match (spawn relock(a.Clone(), a.Clone())).Join() {
+		Ok(_) => expect.True(false),
+		Err(p) => expect.Equal(p.Message(), "deadlock: the task waits for a lock it holds"),
+	}
+
+	expect.IsSome(a.Get().TryLock())
+}
+
+// TestTryReadBehindWriter refuses a reader once a writer waits for the
+// readers already in, as Read would wait behind it, and lets the writer
+// in once they have gone.
+func TestTryReadBehindWriter() {
+	a := sync.NewArc(sync.NewRwLock(0))
+	done := make(chan int, 1)
+	out := done.Clone()
+	{
+		r := expect.IsSome(a.Get().TryRead())
+		w := a.Clone()
+		spawn func() {
+			g := w.Get().Write()
+			*g.Get() = 5
+			out <- *g.Get()
+		}()
+
+		refused := false
+		for i := 0; i < writerWaitPolls && !refused; i++ {
+			refused = a.Get().TryRead().IsNone()
+			if !refused {
+				time.Sleep(time.Millisecond)
+			}
+		}
+
+		expect.True(refused)
+		_ = r
+	}
+
+	expect.Equal(ref (<-done ?? 0), ref 5)
 }
 
 // TestOnce runs the first function given to Do and not the second.
@@ -181,4 +349,487 @@ func TestWaitGroupGo() {
 
 	wg.Wait()
 	expect.Equal(ref hits.Get().Load(), ref 10)
+}
+
+// TestCond hands values from one task to another through a slice under
+// a Mutex, the taker waiting on a Cond while the slice is empty.
+func TestCond() {
+	jobs := sync.NewArc(sync.NewMutex([]int{}))
+	ready := sync.NewCond()
+	sum := make(chan int, 1)
+	{
+		q := jobs.Clone()
+		c := ready.Clone()
+		out := sum.Clone()
+		spawn func() {
+			total := 0
+			for taken := 0; taken < 3; taken++ {
+				g := q.Get().Lock()
+				expect.True(c.WaitWhile(mut g, func(xs ref []int) bool { return len(xs) == 0 }))
+				total += g.Get().Pop() ?? 0
+			}
+
+			out <- total
+		}()
+	}
+
+	for v := 1; v <= 3; v++ {
+		{
+			g := jobs.Get().Lock()
+			g.Get().Push(v)
+		}
+
+		ready.Signal()
+	}
+
+	expect.Equal(ref (<-sum ?? 0), ref 6)
+}
+
+// TestCondBroadcast wakes every task waiting on a Cond at once, each
+// woken by a Wait in its own loop.
+func TestCondBroadcast() {
+	open := sync.NewArc(sync.NewMutex(false))
+	opened := sync.NewCond()
+	wg := sync.NewWaitGroup()
+	for i := 0; i < taskCount; i++ {
+		o := open.Clone()
+		c := opened.Clone()
+		w := wg.Clone()
+		wg.Add(1)
+		spawn func() {
+			defer w.Done()
+			g := o.Get().Lock()
+			for !*g.Get() {
+				expect.True(c.Wait(mut g))
+			}
+		}()
+	}
+
+	{
+		g := open.Get().Lock()
+		*g.Get() = true
+	}
+
+	opened.Broadcast()
+	wg.Wait()
+}
+
+// TestCondCancelled ends a wait no Signal comes for when its task's
+// deadline passes, WaitWhile's and Wait's alike, each reporting false,
+// and leaves the Cond to the next waiter, which a Signal then wakes.
+func TestCondCancelled() {
+	m := sync.NewArc(sync.NewMutex(0)) // 1 once the next waiter is in the queue
+	c := sync.NewCond()
+	cut := make(chan bool, 2)
+	out := cut.Clone()
+	_ = task.Within(cutAfter, func() bool {
+		g := m.Get().Lock()
+		woken := c.WaitWhile(mut g, func(n ref int) bool { return *n == 0 })
+		out <- woken // sent from the body: a result returned after the deadline is dropped, a send is not
+		return woken
+	})
+	_ = task.Within(cutAfter, func() bool {
+		g := m.Get().Lock()
+		woken := c.Wait(mut g)
+		out <- woken
+		return woken
+	})
+	expect.False(<-cut ?? true)
+	expect.False(<-cut ?? true)
+	woke := make(chan bool, 1)
+	{
+		mm := m.Clone()
+		cc := c.Clone()
+		o := woke.Clone()
+		spawn func() {
+			g := mm.Get().Lock()
+			*g.Get() = 1
+			o <- cc.Wait(mut g)
+		}()
+	}
+
+	for {
+		g := m.Get().Lock()
+		if *g.Get() == 1 {
+			break // the waiter set it and joined the queue before it gave the lock back
+		}
+	}
+
+	c.Signal() // reaches the waiter: the waits cut left the queue
+	expect.True(task.Within(time.Second, func() bool { return <-woke ?? false }) ?? false)
+}
+
+// TestBarrier lets two rounds of tasks go, each round once all have
+// arrived, with one leader a round.
+func TestBarrier() {
+	expect.IsNone(sync.NewBarrier(0))
+	b := expect.IsSome(sync.NewBarrier(taskCount))
+	leaders := sync.NewArc(sync.NewCounter(0))
+	arrived := sync.NewArc(sync.NewCounter(0))
+	wg := sync.NewWaitGroup()
+	for i := 0; i < taskCount; i++ {
+		bb := b.Clone()
+		l := leaders.Clone()
+		a := arrived.Clone()
+		w := wg.Clone()
+		wg.Add(1)
+		spawn func() {
+			defer w.Done()
+			for round := 1; round <= 2; round++ {
+				a.Get().Add(1)
+				led := bb.Wait() ?? false
+				expect.True(a.Get().Load() >= round * taskCount) // nobody passes before the round is whole
+				if led {
+					l.Get().Add(1)
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	expect.Equal(ref leaders.Get().Load(), ref 2)
+}
+
+// TestBarrierCancelled withdraws a cancelled task's arrival, so that a
+// round of two still needs two more.
+func TestBarrierCancelled() {
+	b := expect.IsSome(sync.NewBarrier(2))
+	expect.IsNone(task.Within(cutAfter, func() bool? { return b.Wait() }))
+	other := b.Clone()
+	done := make(chan bool, 1)
+	out := done.Clone()
+	spawn func() { out <- other.Wait() ?? false }()
+	led := b.Wait() ?? false
+	expect.True(led != (<-done ?? false)) // one of the two led the round
+}
+
+// TestSemaphore bounds how many tasks hold a unit at once, and refuses
+// what it could never give.
+func TestSemaphore() {
+	expect.IsNone(sync.NewSemaphore(-1))
+	s := expect.IsSome(sync.NewSemaphore(2))
+	expect.IsNone(s.Acquire(3))
+	expect.IsNone(s.Acquire(-1))
+	held := sync.NewArc(sync.NewCounter(0))
+	wg := sync.NewWaitGroup()
+	for i := 0; i < taskCount * 2; i++ {
+		ss := s.Clone()
+		h := held.Clone()
+		w := wg.Clone()
+		wg.Add(1)
+		spawn func() {
+			defer w.Done()
+			permit := expect.IsSome(ss.Acquire(1))
+			expect.True(h.Get().Add(1) <= 2) // no more tasks hold a unit than there are units
+			time.Sleep(time.Millisecond)
+			h.Get().Add(-1)
+			_ = permit
+		}()
+	}
+
+	wg.Wait()
+	_ = expect.IsSome(s.TryAcquire(2)) // every unit given back
+}
+
+// TestSemaphoreOrder serves tasks in the order they asked: a unit given
+// back does not go to a later small request while an earlier large one
+// still waits.
+func TestSemaphoreOrder() {
+	s := expect.IsSome(sync.NewSemaphore(2))
+	first := expect.IsSome(s.TryAcquire(1))
+	second := expect.IsSome(s.TryAcquire(1))
+	got := make(chan int, 1)
+	{
+		ss := s.Clone()
+		out := got.Clone()
+		spawn func() {
+			permit := expect.IsSome(ss.Acquire(2))
+			out <- 2
+			_ = permit
+		}()
+	}
+
+	for s.TryAcquire(0).IsSome() {
+		time.Sleep(time.Millisecond) // until the task waits: no request passes it then
+	}
+
+	_ = first
+	expect.IsNone(s.TryAcquire(1)) // one unit free, but the task asked first
+	_ = second
+	expect.Equal(ref (<-got ?? 0), ref 2)
+}
+
+// TestSemaphoreCancelled gives up a wait when its task's deadline
+// passes, taking nothing.
+func TestSemaphoreCancelled() {
+	s := expect.IsSome(sync.NewSemaphore(1))
+	held := expect.IsSome(s.TryAcquire(1))
+	expect.IsNone(task.Within(cutAfter, func() bool { return s.Acquire(1).IsSome() }))
+	_ = held
+	_ = expect.IsSome(s.TryAcquire(1))
+}
+
+// TestLazy makes a value once, on the first Get, from a package
+// variable, and lends the same value to every Get from every task.
+func TestLazy() {
+	expect.Equal(lazyName.Get(), "made")
+	expect.Equal(lazyName.Get(), "made")
+	expect.Equal(ref lazyCalls.Load(), ref 1)
+	count := sync.NewArc(sync.NewCounter(0))
+	shared := sync.NewArc(sync.NewLazy(func() int {
+		sharedCalls.Add(1)
+		return 7
+	}))
+	wg := sync.NewWaitGroup()
+	for i := 0; i < taskCount; i++ {
+		l := shared.Clone()
+		c := count.Clone()
+		w := wg.Clone()
+		wg.Add(1)
+		spawn func() {
+			c.Get().Add(*l.Get().Get())
+			w.Done()
+		}()
+	}
+
+	wg.Wait()
+	expect.Equal(ref count.Get().Load(), ref (7 * taskCount))
+	expect.Equal(ref sharedCalls.Load(), ref 1) // the tasks' first Gets ran the function once between them
+}
+
+// TestLazyPanic leaves the value unmade when the function panics, and
+// runs the function again on the next Get.
+func TestLazyPanic() {
+	expect.Panics(func() { _ = flaky.Get() })
+	expect.Equal(ref *flaky.Get(), ref 7)
+	expect.Equal(ref flakyCalls.Load(), ref 2)
+}
+
+// TestCondManyWaiters wakes the first tasks of a short and of a long
+// queue one Signal at a time, in the same time: a wake takes the first
+// task whatever waits behind it.
+func TestCondManyWaiters() {
+	short := fastestWakes(shortQueue)
+	long := fastestWakes(longQueue)
+	testing.Logf("waking the first %d of %d tasks took %v, of %d took %v", timedWakes, shortQueue, short, longQueue, long)
+	expect.True(long < short * time.Duration(queueGrowthMost))
+}
+
+// fastestWakes returns the fastest of queueRuns runs of firstWakes over
+// n tasks: the time the wakes take, with as little of what else the
+// machine was doing as the runs saw.
+func fastestWakes(n int) time.Duration {
+	fastest := firstWakes(n)
+	for i := 1; i < queueRuns; i++ {
+		run := firstWakes(n)
+		if run < fastest {
+			fastest = run
+		}
+	}
+
+	return fastest
+}
+
+// firstWakes has n tasks wait on one Cond, wakes the first timedWakes
+// of them with one Signal each, and returns how long those wakes took
+// until each woken task was done; it then wakes the rest, untimed.
+func firstWakes(n int) time.Duration {
+	waiting := sync.NewArc(sync.NewMutex(0))
+	c := sync.NewCond()
+	done := make(chan (), n)
+	for i := 0; i < n; i++ {
+		m := waiting.Clone()
+		cc := c.Clone()
+		out := done.Clone()
+		spawn func() {
+			g := m.Get().Lock()
+			*g.Get() += 1
+			_ = cc.Wait(mut g) // in the queue before the lock is given back
+			out <- ()
+		}()
+	}
+
+	for {
+		g := waiting.Get().Lock()
+		if *g.Get() == n {
+			break // each task joined the queue before it gave the lock back
+		}
+	}
+
+	start := time.Now()
+	for i := 0; i < timedWakes; i++ {
+		c.Signal()
+	}
+
+	for i := 0; i < timedWakes; i++ {
+		_ = <-done
+	}
+
+	took := time.Since(start)
+	c.Broadcast()
+	for i := timedWakes; i < n; i++ {
+		_ = <-done
+	}
+
+	return took
+}
+
+// TestSemaphoreCancelRace has tasks acquire one unit under deadlines a
+// grant often races, and holds the Semaphore to its count: no task holds
+// the unit while another does, and every unit is back at the end. A
+// grant that came as the cancel did is given back and its wake taken,
+// so that the task's next Acquire does not end at once with no unit.
+func TestSemaphoreCancelRace() {
+	s := expect.IsSome(sync.NewSemaphore(1))
+	held := sync.NewArc(sync.NewCounter(0))
+	wg := sync.NewWaitGroup()
+	for t := 0; t < taskCount; t++ {
+		ss := s.Clone()
+		h := held.Clone()
+		w := wg.Clone()
+		wg.Add(1)
+		spawn func() {
+			defer w.Done()
+			for r := 0; r < raceRounds; r++ {
+				_ = task.Within(raceCut, func() bool {
+					permit := ss.Acquire(1) ?? return false // cancelled: nothing taken
+					expect.True(h.Get().Add(1) == 1) // no task holds the unit while another does
+					h.Get().Add(-1)
+					_ = permit
+					return true
+				})
+			}
+		}()
+	}
+
+	wg.Wait()
+	_ = expect.IsSome(s.TryAcquire(1)) // every unit given back: none kept by a grant that met a cancel
+}
+
+// TestCondCancelRace signals a Cond once a round while two tasks wait on
+// it, the first under a deadline the Signal often races: the Signal
+// wakes the first, or the second when the first was cancelled, so that
+// a Signal a cancelled task was sent is passed on and never lost, and
+// the wake it took is not left on the task's event for its next wait.
+func TestCondCancelRace() {
+	m := sync.NewArc(sync.NewMutex(0)) // 1 once the second task is in the queue
+	c := sync.NewCond()
+	for r := 0; r < handoffRounds; r++ {
+		started := sync.NewArc(sync.NewCounter(0))
+		first := make(chan bool, 1)
+		second := make(chan bool, 1)
+		staleOut := make(chan bool, 1)
+		{
+			mm := m.Clone()
+			cc := c.Clone()
+			st := started.Clone()
+			out := first.Clone()
+			stale := staleOut.Clone()
+			spawn func() {
+				st.Get().Store(1)
+				_ = task.Within(raceCut, func() bool {
+					g := mm.Get().Lock()
+					woken := cc.Wait(mut g)
+					out <- woken // sent from the body: a result returned after the deadline is dropped, a send is not
+					return woken
+				})
+
+				stale <- wakeLeft()
+			}()
+		}
+
+		for started.Get().Load() == 0 {
+			time.Sleep(0)
+		}
+
+		{
+			mm := m.Clone()
+			cc := c.Clone()
+			out := second.Clone()
+			spawn func() {
+				g := mm.Get().Lock()
+				*g.Get() = 1
+				out <- cc.Wait(mut g)
+				*g.Get() = 0
+			}()
+		}
+
+		for {
+			g := m.Get().Lock()
+			if *g.Get() == 1 {
+				break // the second task set it and joined the queue before it gave the lock back
+			}
+		}
+
+		c.Signal()
+		if <-first ?? false {
+			c.Signal() // the first took the one Signal: the second needs its own
+		}
+
+		woken := task.Within(time.Second, func() bool { return <-second ?? false }) ?? false
+		expect.True(woken) // woken by a Signal, never left waiting by one a cancelled task lost
+		expect.False(<-staleOut ?? true) // the first task's next wait was not ended by this one's wake
+		if !woken {
+			c.Broadcast() // let the second go, so that the test ends
+			return
+		}
+	}
+}
+
+// TestBarrierCancelRace has two tasks arrive at a Barrier of two each
+// round, the first under a deadline the round's end often races: the
+// second is let go, by the first or, when the first withdrew, by the
+// test arriving in its place, and a round let go as the first's cancel
+// came leaves no wake on its task's event for its next wait.
+func TestBarrierCancelRace() {
+	b := expect.IsSome(sync.NewBarrier(2))
+	for r := 0; r < handoffRounds; r++ {
+		first := make(chan bool, 1)
+		second := make(chan bool, 1)
+		staleOut := make(chan bool, 1)
+		{
+			bb := b.Clone()
+			out := first.Clone()
+			stale := staleOut.Clone()
+			spawn func() {
+				_ = task.Within(raceCut, func() bool {
+					let := bb.Wait().IsSome()
+					out <- let // sent from the body: a result returned after the deadline is dropped, a send is not
+					return let
+				})
+
+				stale <- wakeLeft()
+			}()
+		}
+
+		{
+			bb := b.Clone()
+			out := second.Clone()
+			spawn func() { out <- bb.Wait().IsSome() }()
+		}
+
+		if !(<-first ?? false) {
+			_ = b.Wait() // the first withdrew: the test arrives in its place, and the second is let go
+		}
+
+		let := task.Within(time.Second, func() bool { return <-second ?? false }) ?? false
+		expect.True(let) // let go, never left waiting by a round that lost an arrival
+		expect.False(<-staleOut ?? true)
+		if !let {
+			_ = b.Wait() // let the second go, so that the test ends
+			return
+		}
+	}
+}
+
+// wakeLeft reports whether a wake was left on the running task's event,
+// which would end its next wait at once: it waits on a Semaphore whose
+// one unit it holds, which has nothing to give before staleCheck ends
+// the wait.
+func wakeLeft() bool {
+	empty := expect.IsSome(sync.NewSemaphore(1))
+	unit := expect.IsSome(empty.TryAcquire(1))
+	left := task.Within(staleCheck, func() bool { return empty.Acquire(1).IsSome() }) ?? false
+	_ = unit
+	return left
 }

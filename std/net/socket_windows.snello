@@ -1,0 +1,58 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+// The numbers Windows's socket calls take and give, which differ from one
+// system to the next: the families of an address, the levels and names
+// of the options, and the error numbers the Snello code acts on, as the
+// runtime reports them.
+const afInet6 = 23
+const solSocket = 0xffff
+const soBroadcast = 0x20
+const soKeepAlive = 8
+const soError = 0x1007
+const tcpKeepIdle = 3
+const tcpKeepInterval = 17
+const ipTTL = 4
+const ipMulticastTTL = 10
+const ipMulticastLoop = 11
+const ipv6UnicastHops = 4
+const ipv6MulticastHops = 10
+const ipv6MulticastLoop = 11
+const mcastJoinGroup = 41
+const mcastLeaveGroup = 42
+const ipAddMembership = 12
+const ipDropMembership = 13
+const ipv6JoinGroup = 12
+const ipv6LeaveGroup = 13
+const ipv6V6Only = 27
+const errWouldBlock = 140
+const errConnecting = 140
+const errAlready = 103
+const errIsConnected = 113
+const errMessageSize = 115
+const errConnAborted = 106
+const errNoFamily = 102
+const errNoProtocol = 135
+const errNoAddress = 101
+
+// abstractNames says whether a Unix socket's path that begins with @
+// is a name in the abstract namespace, which no file holds, as on
+// Linux alone.
+const abstractNames = false
+
+// sockaddrLength says whether a sockaddr begins with its length, a
+// byte, and its family in the byte after, as on macOS, or with its
+// family in two bytes of the processor's order and no length.
+const sockaddrLength = false
+
+// unixPathRoom is the room a Unix socket's address has for its path,
+// with the zero byte that ends it.
+const unixPathRoom = 108
+
+// groupOffset is where a group_req's group, its sockaddr, begins: after
+// the interface's index, a u32, and the room the sockaddr's alignment
+// leaves.
+const groupOffset = 8

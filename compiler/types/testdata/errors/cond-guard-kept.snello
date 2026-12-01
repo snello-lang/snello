@@ -1,0 +1,22 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a Cond's Wait takes the lock again before it returns, so the
+// guard it was lent still holds the lock and still lends the value; the
+// lock cannot be taken a second time while the guard lives.
+// Fix: use the guard Wait was given, or end its scope first.
+
+package p
+
+import "sync"
+
+func main() {
+	m := sync.NewMutex(0)
+	c := sync.NewCond()
+	g := m.Lock()
+	_ = c.Wait(mut g)
+	h := m.Lock()                      // ERROR "cannot borrow m as ref: m is already borrowed as mut by g"
+	_ = h
+	_ = g
+}

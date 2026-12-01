@@ -218,7 +218,8 @@ SN_HELD int64_t sn_os_open(sn_string path, int64_t *fd) {
 }
 
 SN_HELD int64_t sn_os_create(sn_string path, int64_t *fd) {
-    int f = sysopen(path, O_RDWR | O_CREAT | O_TRUNC); // read-write: a stat of a write-only file costs the kernel more on macOS
+    int f = sysopen(path, O_RDWR | O_CREAT |
+                              O_TRUNC); // read-write: a stat of a write-only file costs the kernel more on macOS
     if (f < 0) {
         return errno;
     }
@@ -812,8 +813,8 @@ SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
 
 // sn_os_chtimes is os.Chtimes: the time last read and the time last
 // changed, each set when its flag says so and left as it is otherwise.
-SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange,
-                              int64_t msec, int64_t mnsec) {
+SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange, int64_t msec,
+                              int64_t mnsec) {
     char *p = cpath(path);
     if (p == NULL) {
         return errno;

@@ -259,6 +259,34 @@ func BenchmarkLoadExports(b *testing.B) {
 	}
 }
 
+// TestPackagesAfterUses orders every package after each package it
+// uses, with the cache empty and then full: a standard package read on
+// first use joins the order when it is read, and strconv, which time's
+// check loads for the numbers it prints, is read after time was, so the
+// order is settled when the packages are handed out. A backend writes
+// each package's module with the declarations of those before it.
+func TestPackagesAfterUses(t *testing.T) {
+	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"net\"\n\t\"time\"\n)\n\nfunc main() { fmt.Println(net.JoinHostPort(\"::1\", \"80\"), time.Duration(1)) }\n"
+	cache := memoryCache{}
+	for _, run := range []string{"empty", "full"} {
+		at := make(map[string]int)
+		pkgs := loadWith(t, src, cache)
+		for i, p := range pkgs {
+			if _, ok := at[p.Path]; !ok {
+				at[p.Path] = i
+			}
+		}
+
+		for _, p := range pkgs {
+			for _, use := range p.Uses {
+				if u, ok := at[use]; ok && u > at[p.Path] {
+					t.Errorf("cache %s: %s comes before %s, which it uses", run, p.Path, use)
+				}
+			}
+		}
+	}
+}
+
 // loadWith loads the program src through cache and returns the packages
 // loaded.
 func loadWith(tb testing.TB, src string, cache ExportCache) []*Package {

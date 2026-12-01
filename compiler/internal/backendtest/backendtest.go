@@ -2140,6 +2140,59 @@ func main() {
 			Out: "16 16 square SHAPES shapesshapes 1\n",
 		},
 		{
+			Name: "lock-held-again", // a task taking a lock it holds through a second handle panics instead of waiting for ever, in both builds, while another task's timer would keep the whole-program detector quiet
+			Src: `package main
+
+import ("fmt"; "sync"; "time")
+
+func sleeper() {
+	time.Sleep(time.Hour)
+}
+
+func main() {
+	spawn sleeper()
+	a := sync.NewArc(sync.NewMutex(1))
+	b := a.Clone()
+	g := a.Get().Lock()
+	fmt.Println("holding", *g.Get())
+	h := b.Get().Lock()
+	fmt.Println("never", *h.Get())
+}
+`,
+			Out: "holding 1\n", Stderr: "panic: deadlock: the task waits for a lock it holds", Code: 2,
+		},
+		{
+			Name: "lock-cycle", // two tasks each holding one lock and waiting for the other's: the checking build finds the cycle as its last task parks and panics, while a timer would keep the whole-program detector quiet; the release build leaves it to that detector, for its cost
+			Src: `package main
+
+import ("sync"; "time")
+
+func sleeper() {
+	time.Sleep(time.Hour)
+}
+
+func lockBoth(first sync.Arc<sync.Mutex<int>>, second sync.Arc<sync.Mutex<int>>, taken chan<- (), other <-chan ()) {
+	g := first.Get().Lock()
+	taken <- ()
+	_ = <-other
+	h := second.Get().Lock() // the task that closes the cycle panics here; the other takes both once that one's guard is dropped, as the panic ends the program
+	*g.Get() += *h.Get()
+}
+
+func main() {
+	spawn sleeper()
+	x := sync.NewArc(sync.NewMutex(1))
+	y := sync.NewArc(sync.NewMutex(2))
+	xTaken := make(chan (), 1)
+	yTaken := make(chan (), 1)
+	spawn lockBoth(x.Clone(), y.Clone(), xTaken.Clone(), yTaken.Clone())
+	spawn lockBoth(y.Clone(), x.Clone(), yTaken.Clone(), xTaken.Clone())
+	time.Sleep(time.Hour)
+}
+`,
+			Stderr: "panic: deadlock: the task waits for a lock held by a task that waits", Code: 2, DebugOnly: true,
+		},
+		{
 			Name: "atomics", // a Counter in a package variable that two tasks add to as one step each, exact with no lock; an Atomic of a string, a flag and a struct, loaded, stored, swapped and compared from two tasks
 			Src: `package main
 import ("fmt"; "sync")

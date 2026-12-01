@@ -140,12 +140,12 @@ func convertsToTrait(v Type, t *Trait) bool {
 
 // assignable reports whether op can be used where t is wanted. Beyond
 // AssignableTo it knows the rules of borrows at use sites: an owned
-// value or place passed where ref T is wanted is borrowed for the call
-// (05-standard-library.md, section 5); a borrow of an owned pointer
-// reaches the pointed-to value (ref *T is usable as ref T); a borrow of
-// a Copy value is read as the value; a diverging expression fits any
-// type; and an invalid type fits everything, so an error is reported
-// once.
+// value or place passed where ref T is wanted is borrowed for the call,
+// as a receiver is, with no keyword at the call; a borrow of an owned
+// pointer reaches the pointed-to value (ref *T is usable as ref T); a
+// borrow of a Copy value is read as the value; a diverging expression
+// fits any type; and an invalid type fits everything, so an error is
+// reported once.
 func assignable(op operand, t Type) bool {
 	v := op.typ
 	if v == Typ[Invalid] || t == Typ[Invalid] || isNever(v) || isAny(t) {

@@ -1,0 +1,16 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a Lazy's value is made in the task that asks first and lent to
+// every task after, so it is Send, as a Mutex's value is.
+// Fix: make the value of a type that is Send, an Arc in place of an Rc.
+
+package p
+
+import ("rc"; "sync")
+
+func main() {
+	l := sync.NewLazy(func() rc.Rc<int> { return rc.New(1) }) // ERROR "rc.Rc<int> does not implement Send"
+	_ = l
+}

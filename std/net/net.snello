@@ -73,8 +73,8 @@ const cancelled = -5
 const enoent int = 2  // no such file or directory: Kind NotExist
 const einval int = 22 // invalid argument: Kind Other
 
-// The direction setDeadline sets the deadline of: a socket's reads, or
-// its writes.
+// The direction of a socket's deadline and of a wait for it to be
+// ready: its reads, or its writes.
 const deadlineReads = 0
 const deadlineWrites = 1
 
@@ -89,11 +89,6 @@ const maxPort = 65535
 // loopbackIPv4 is the host Dial connects to for an empty host: this
 // machine, on its IPv4 loopback address.
 const loopbackIPv4 = "127.0.0.1"
-
-// ipv6Separator separates the groups of an IPv6 address, and is in no
-// IPv4 address and no name: a host that holds it is an IPv6 address,
-// written in brackets before a port.
-const ipv6Separator = ":"
 
 // minAttemptTimeout is the least time DialTimeout gives each address of
 // a name it tries in turn, unless less than that is left in all.
@@ -117,9 +112,11 @@ struct Listener impl Drop {
 // unless Close closed it first. A Conn is not Copy: it is moved, or
 // lent with ref and mut, and one task reads and writes it at a time.
 struct Conn impl Drop, io.Reader, io.Writer {
-	fd     int
-	local  string // this side's address, "127.0.0.1:50338"
-	remote string // the other side's, "127.0.0.1:8080"
+	fd      int
+	network string // "tcp", or "unix" for a Unix socket's
+	local   string // this side's address, "127.0.0.1:50338", or a Unix socket's path
+	remote  string // the other side's, "127.0.0.1:8080"
+	readsClosed bool // CloseRead ended its reads, which each return 0 since, whatever the system says of them
 }
 
 // Listen opens a TCP socket listening on host at port and returns its
@@ -143,31 +140,16 @@ struct Conn impl Drop, io.Reader, io.Writer {
 // taken already, "listen tcp 127.0.0.1:8080: bind: address already in
 // use".
 func Listen(host ref string, port int) Result<Listener, io.Error> {
-	if port < 0 || port > maxPort {
-		return Err(addressError("listen", "address " + strconv.Itoa(port) + ": invalid port"))
-	}
-
+	checkPort("listen", "tcp", port)?
 	fd := 0
 	got := 0
 	call := ""
 	code := listen(host, port, mut fd, mut got, mut call)
 	if code == notAddress {
-		found := match lookupWithin(host, 0) {
-			Ok(found) => found,
-			Err(e) => return Err(io.NewError("listen", "tcp", e.Error(), e.Kind())),
-		}
-
-		at := 0
-		for i, a := range ref found {
-			if !a.Contains(ipv6Separator) {
-				at = i
-				break
-			}
-		}
-
-		code = listen(ref found[at], port, mut fd, mut got, mut call)
+		ip := resolve("listen", "tcp", host, true)?.String()
+		code = listen(ref ip, port, mut fd, mut got, mut call)
 		if code != 0 {
-			return Err(opError("listen", "tcp " + joinHostPort(ref found[at], port), ref call, code))
+			return Err(opError("listen", "tcp " + joinHostPort(ref ip, port), ref call, code))
 		}
 	}
 
@@ -226,7 +208,7 @@ func (l mut Listener) Accept() Result<Conn, io.Error> {
 //
 //	l.SetDeadline(time.Now().Add(5 * time.Second))?
 func (l mut Listener) SetDeadline(t time.Time) Result<(), io.Error> {
-	return setSocketDeadline(l.fd, deadlineReads, t)
+	return setSocketDeadline(l.fd, "tcp", deadlineReads, t)
 }
 
 // Drop closes the listening socket when the Listener goes out of scope.
@@ -269,10 +251,7 @@ func Dial(host ref string, port int) Result<Conn, io.Error> {
 // time for the next. The connection it returns has no deadline.
 func DialTimeout(host ref string, port int, timeout time.Duration) Result<Conn, io.Error> {
 	h := if host.Len() == 0 { loopbackIPv4.Clone() } else { host.Clone() }
-	if port < 0 || port > maxPort {
-		return Err(addressError("dial", "address " + strconv.Itoa(port) + ": invalid port"))
-	}
-
+	checkPort("dial", "tcp", port)?
 	start := time.Now()
 	fd := 0
 	call := ""
@@ -349,6 +328,10 @@ func LookupHost(host ref string) Result<[]string, io.Error> {
 //
 //	n := c.Read(mut buf)?
 func (c mut Conn) Read(buf mut []byte) Result<int, io.Error> {
+	if c.readsClosed {
+		return Ok(0) // the end, as Linux and macOS read it after a CloseRead, where Windows says the pipe is broken
+	}
+
 	n := 0
 	code := read(c.fd, buf, mut n)
 	if stopped(code) {
@@ -392,8 +375,8 @@ func (c mut Conn) Write(buf ref []byte) Result<int, io.Error> {
 //
 //	c.SetDeadline(time.Now().Add(10 * time.Second))?
 func (c mut Conn) SetDeadline(t time.Time) Result<(), io.Error> {
-	setSocketDeadline(c.fd, deadlineReads, t)?
-	return setSocketDeadline(c.fd, deadlineWrites, t)
+	setSocketDeadline(c.fd, ref c.network, deadlineReads, t)?
+	return setSocketDeadline(c.fd, ref c.network, deadlineWrites, t)
 }
 
 // SetReadDeadline sets the deadline of the connection's reads alone to
@@ -401,14 +384,14 @@ func (c mut Conn) SetDeadline(t time.Time) Result<(), io.Error> {
 // sets one per request, so that a client that stops sending cannot
 // hold its task.
 func (c mut Conn) SetReadDeadline(t time.Time) Result<(), io.Error> {
-	return setSocketDeadline(c.fd, deadlineReads, t)
+	return setSocketDeadline(c.fd, ref c.network, deadlineReads, t)
 }
 
 // SetWriteDeadline sets the deadline of the connection's writes alone
 // to t, as SetDeadline does for both; the zero Time means none. It
 // bounds a write to a peer that stops reading.
 func (c mut Conn) SetWriteDeadline(t time.Time) Result<(), io.Error> {
-	return setSocketDeadline(c.fd, deadlineWrites, t)
+	return setSocketDeadline(c.fd, ref c.network, deadlineWrites, t)
 }
 
 // WriteString writes all of s to the connection, as Write writes a
@@ -465,24 +448,19 @@ func newConn(fd int) Conn {
 	local := ""
 	remote := ""
 	addrs(fd, mut local, mut remote)
-	return Conn{fd: fd, local: local, remote: remote}
+	return Conn{fd: fd, network: "tcp", local: local, remote: remote, readsClosed: false}
 }
 
 // errorPath names the connection in the Errors it reports: the network
 // and both addresses, "tcp 127.0.0.1:50338->127.0.0.1:8080".
 func (c ref Conn) errorPath() string {
-	return "tcp " + c.local + "->" + c.remote
+	return c.network + " " + c.local + "->" + c.remote
 }
 
 // dialError is the Error of a dial of the IP address addr at the port
 // whose call to the runtime failed with code, having called call.
 func dialError(addr ref string, port int, code int, call ref string) io.Error {
-	path := "tcp " + joinHostPort(addr, port)
-	if stopped(code) {
-		return stopError("dial", path, code)
-	}
-
-	return opError("dial", ref path, call, code)
+	return callError("dial", "tcp " + joinHostPort(addr, port), call, code)
 }
 
 // lookupWithin looks the name host up, giving up once timeout has
@@ -527,21 +505,17 @@ func attemptTimeout(left time.Duration, n int) time.Duration {
 // joinHostPort joins a host and a port into an address, an IPv6 host
 // in brackets: "127.0.0.1:80", "[::1]:80", ":80" for no host.
 func joinHostPort(host ref string, port int) string {
-	if host.Contains(ipv6Separator) {
-		return "[" + host + "]:" + strconv.Itoa(port)
-	}
-
-	return host + ":" + strconv.Itoa(port)
+	return JoinHostPort(host, ref strconv.Itoa(port))
 }
 
 // setSocketDeadline sets the deadline of fd's reads or its writes, as
 // direction says, deadlineReads or deadlineWrites, to t, or clears it
-// for the zero Time.
-func setSocketDeadline(fd int, direction int, t time.Time) Result<(), io.Error> {
+// for the zero Time; a failure names the socket's network.
+func setSocketDeadline(fd int, network ref string, direction int, t time.Time) Result<(), io.Error> {
 	set := if t.IsZero() { 0 } else { 1 }
 	code := setDeadline(fd, direction, i64(t.Sub(time.Now())), set)
 	if code != 0 {
-		return Err(io.Errno("set deadline", "tcp", code))
+		return Err(io.Errno("set deadline", network, code))
 	}
 
 	return Ok(())
@@ -556,6 +530,17 @@ func timeoutError(op string, path string) io.Error {
 // stopped reports whether a call's code says it stopped waiting before
 // it was done: its deadline passed, or the task's work was cancelled.
 func stopped(code int) bool { return code == timedOut || code == cancelled }
+
+// callError is the Error of the operation op on path whose call ended
+// with code: the deadline passed or the work cancelled, or the system's
+// error of the call named call.
+func callError(op string, path string, call ref string, code int) io.Error {
+	if stopped(code) {
+		return stopError(op, path, code)
+	}
+
+	return opError(op, ref path, call, code)
+}
 
 // stopError is the Error of an operation stopped as code says: "read
 // tcp 127.0.0.1:50338->127.0.0.1:8080: i/o timeout" for a deadline,
@@ -578,10 +563,11 @@ func opError(op string, path ref string, call ref string, code int) io.Error {
 	return e
 }
 
-// addressError is the Error of an address the operation op cannot use,
-// with the reason msg: "listen tcp: address 70000: invalid port".
-func addressError(op string, msg string) io.Error {
-	e := io.Errno(op, "tcp", einval)
+// addressError is the Error of an address the operation op on the
+// network cannot use, with the reason msg: "listen tcp: address 70000:
+// invalid port".
+func addressError(op string, network string, msg string) io.Error {
+	e := io.Errno(op, network, einval)
 	e.Msg = msg
 	return e
 }

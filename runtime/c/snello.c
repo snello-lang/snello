@@ -256,6 +256,10 @@ DWORD WINAPI sn_thread_entry(void *p) {
 void sn_init(int argc, char **argv) {
     (void)argc;
     (void)argv;
+    ULONG_PTR low = 0;
+    ULONG_PTR high = 0;
+    GetCurrentThreadStackLimits(&low, &high); // the main thread's stack, the main task's
+    sn_main_stack((uintptr_t)low, (uintptr_t)high);
     sn_hash_init(); // before any map hashes a key
     for (int fd = 0; fd <= 2; fd++) {
         (void)_setmode(fd, _O_BINARY);
@@ -279,7 +283,8 @@ void sn_init(int argc, char **argv) {
 }
 #else
 void sn_init(int argc, char **argv) {
-    sn_hash_init(); // before any map hashes a key
+    sn_main_stack(0, (uintptr_t)argv); // the arguments are above every frame of the main thread's stack
+    sn_hash_init();                    // before any map hashes a key
     // A program started with one of the standard streams closed has
     // its descriptor free, and the first file the program opened would
     // take it: read as stdin, or written by every print. So a closed
@@ -416,7 +421,9 @@ SN_HELD sn_waiter *sn_dequeue(sn_waitq *q) {
 }
 
 // sn_finish_wait ends a wait sn_dequeue took and claims its task's
-// wake, under the lock of the queue the waiter was on: it returns the
+// wake, under the lock of the queue the waiter was on, or after it for
+// a queue in the woken task's own record, sync.c's event, which the
+// task may free once woken: it returns the
 // task for the caller to queue with sn_wake_queue once it has let the
 // lock go, or NULL when the task is still running and consumes the wake
 // at its park. Queuing a task takes its worker's slot and may wake a

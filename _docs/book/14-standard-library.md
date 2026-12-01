@@ -50,7 +50,7 @@ A few library functions are not written in Snello: the runtime provides them in 
 | `deque` | `Deque<T>`, a double-ended queue: `PushBack` and `PopFront` make a queue, `PushBack` and `PopBack` a stack, `PushFront`, `Front`, `Back`, `Get`, `GetMut`, `Insert` and `Remove` in the middle, `Rotate`, `Truncate`, `Retain`, `Extend`, `Len`, `IsEmpty`, `Cap`, `Clear`, `Iter`, `IterMut`; `New`, `WithCapacity`, and the functions `Contains` and `Index`. A ring over one buffer, each end constant time and a push amortized, the middle a move of the shorter side; it prints as `deque[a b c]`; chapter 9 |
 | `set` | `Set<T>` of values that are `Eq` and `Hash`: `Insert` reports whether the value was new, `Contains`, `Remove` reports whether it was there, `Len`, `IsEmpty`, `Clear`, `Iter` in insertion order, `Extend`, `Retain`, and the algebra in place by a set used up, `Union`, `Intersection`, `Difference`, `SymmetricDifference`, with `IsSubset`, `IsSuperset`, `IsDisjoint`; `New`, `From`, `FromIter`, and the function `Clone`. A map of the values to nothing; it prints as `set[a b c]`; chapter 9 |
 | `btree` | `Map<K, V>` and `Set<T>` with keys that are `Ord`, kept in order: `Insert` returning the value replaced, `Get`, `GetMut`, `Contains`, `Remove`, `First`, `Last`, `PopFirst`, `PopLast`, `Len`, `IsEmpty`, `Clear`, `Iter` in key order, `Range(from, to)` and `From(key)`; `New`, `NewSet`. A B-tree whose node is one block of up to fifteen keys, each operation `O(log n)` comparisons touching one block a level, one comparison a node for keys arriving in order, and a walk `O(1)` an entry; they print as `map[a:1 b:2]` and `set[1 2]`; chapter 9 |
-| `net` | `Listen` on an address and a port, `Listener` with `Port`, `Addr`, `Accept` and `SetDeadline`, `Dial` and `DialTimeout`, `LookupHost`, `Conn` with `Read`, `Write`, `WriteString`, `Close`, `LocalAddr`, `RemoteAddr` and Go's deadlines, `SetDeadline`, `SetReadDeadline` and `SetWriteDeadline`, an `io.Reader` and `io.Writer`; an operation that would block parks the task, so a task per connection costs no thread. A host is an IPv4 address, an IPv6 one or a name, looked up through the system's resolver while the task parks; addresses print as Go's, `[::1]:8080`. A failure reads as Go's, `dial tcp 127.0.0.1:1: connect: connection refused`, and its `Kind` is `Refused`, `Reset`, `TimedOut` or, for a name with no address, `NotExist`; an empty host is every address to `Listen` and this machine to `Dial` |
+| `net` | TCP's `Listen`, `Dial` and `Conn`, UDP's `ListenUDP`, `DialUDP` and `UDPConn`, Unix sockets' `ListenUnix` and `DialUnix`, addresses as values, `Addr` and `AddrPort`, `LookupHost` and `LookupPort`; an operation that would block parks the task, so a task per connection costs no thread; chapter 41 |
 | `os/exec` | `Command`, `Cmd` with the fields `Path`, `Args`, `Dir`, `Env`, `Stdin`, `Stdout` and `Stderr`, each stream `Inherit`, `Piped` or `Null`, and `Start`, `Run` and `Output`; `Child` with `Stdin`, `Stdout` and `Stderr`, the `Pipe` of each stream piped, `Pid`, `Wait`, `Kill`, `Terminate` and `Detach`, a child dropped before `Wait` killed and collected; `Pipe`, an `io.Reader` and `io.Writer`; `Status` with `Success`, `Code` and `Signal`; `Output`; `LookPath`; chapter 36 |
 | `os/signal` | `Signal`, `Interrupt` and `Terminate`, and `Notify`, a channel the signals asked for arrive on, one slot deep; a signal no channel asked for cancels the program as a deadline cancels a function, and ends it by the signal once `main` returns; chapter 36 |
 | `bufio` | `Writer` with `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Flush`, `Buffered`, `Available`, `Size`, `Reset` and `Get`, `Reader` with `Read`, `ReadByte`, `ReadRune`, `UnreadRune`, `UnreadByte`, `Peek`, `ReadString`, `ReadBytes`, `ReadSlice`, `Discard`, `Buffered`, `Size`, `Reset` and `Get`, `Scanner` with `Scan`, `Bytes`, `Text`, `Err` and `Buffer`, `Split` and the split functions `ScanLines`, `ScanWords`, `ScanRunes` and `ScanBytes`, and `MaxScanTokenSize`; `NewWriter`, `NewWriterSize`, `NewReader`, `NewScanner` for lines, `Words` for words and `NewScannerSplit` for a split function's tokens |
@@ -520,46 +520,7 @@ Passing a buffered writer to `fmt.Fprintln`, which is generic over its writer, i
 
 ## net
 
-A server is a `Listener` and a task per connection. Each connection is written as blocking code, a read that waits for the client's bytes, and runs as event-driven code: a read with nothing to read parks the task, and the runtime's poller wakes it when the bytes come, so ten thousand idle connections are ten thousand parked tasks and no threads. A connection is an `io.Reader` and an `io.Writer`, so `bufio` and `io.Copy` work over it as over a file.
-
-A server must not let a client that stops sending hold its task for ever. A deadline, as in Go, is a point in time after which a read or a write that has not finished fails instead of waiting, with an `io.Error` of Kind `io.TimedOut` that reads as Go's, `read tcp 127.0.0.1:50338->127.0.0.1:8080: i/o timeout`. It holds for every read and write from when it is set until it is moved, so one deadline bounds a whole request however many reads it takes, and a server sets one per request:
-
-```go
-func serve(c net.Conn) {
-	buf := make([]byte, 4096)
-	for {
-		c.SetReadDeadline(time.Now().Add(30 * time.Second)).Expect("deadline")
-		n := match c.Read(mut buf) {
-			Ok(n) => n,
-			Err(e) => {
-				if e.Kind() == io.TimedOut {
-					fmt.Println("idle client dropped")
-				}
-				return
-			},
-		}
-		if n == 0 {
-			return // the client closed its side
-		}
-		c.Write(buf[0:n]).Expect("echo")
-	}
-}
-```
-
-`SetDeadline` sets the reads' and the writes' together, `SetReadDeadline` and `SetWriteDeadline` one of them, and a `Listener`'s `SetDeadline` bounds `Accept`. The zero `Time`, `var none time.Time`, clears a deadline; one that has passed fails every operation at once until it is set again. `DialTimeout(host, port, timeout)` gives up on a connection not made in time. A write whose deadline passes partway, or that a broken connection or a full disk cuts short, has written the first `e.Written()` bytes, the count Go's `Write` returns beside its error.
-
-A host is an IPv4 address, `"127.0.0.1"`, an IPv6 one, `"::1"`, or a name, `"example.com"`. A name is looked up through the system's resolver, the hosts file and then the name servers, and `Dial` tries its addresses in the order the system prefers them until one connects. `LookupHost` gives the addresses themselves:
-
-```go
-match net.LookupHost("localhost") {
-	Ok(addrs) => fmt.Println(addrs), // [::1 127.0.0.1]
-	Err(e) => fmt.Println(e),        // lookup nosuch.invalid: no such host
-}
-```
-
-A name server that does not answer holds a lookup for seconds. The task parks meanwhile, and the lookup runs on a thread of the runtime's that does nothing else, so it holds no worker and stops no other task's sockets; `DialTimeout`'s timeout covers the lookup, `dial tcp: lookup example.com: i/o timeout`. A name with no address is an Error of `Kind` `io.NotExist`. Addresses print as Go prints them, an IPv6 one in brackets: `l.Addr()` is `"[::1]:8080"` for a `Listener` on `"::1"`, and `c.LocalAddr()` and `c.RemoteAddr()` are a connection's two ends. `Listen("", port)` listens on every address of both families, where the system has IPv6, `Listen("0.0.0.0", port)` on every IPv4 address alone, and `Listen("::", port)` on both, an IPv4 client printing as IPv4, `127.0.0.1:50338`.
-
-*For maintainers.* Addresses are read and printed in `runtime/c/lookup.c`, and the names looked up there, by `getaddrinfo`, `GetAddrInfoW` on Windows, on a pool of threads started as lookups need them, up to 500, each ending after ten seconds with nothing to do. The task puts itself in the lookup's record before the lookup is queued and parks; the thread that finishes the lookup, or the timer of a timeout, whichever comes first, takes it out and wakes it through the runtime's handoff, `sn_handoff` in `internal.h`, and the task leaves only once that waker is done with it, since a task woken from a thread that holds no lock of the task's could otherwise end, and be freed, before the wake reads it. On Linux and macOS `runtime/runtime_test.go` replaces `getaddrinfo` with one of its own that blocks, and holds the lookups to running beside the workers and a timeout to firing on time. A lookup the task gave up on still runs to its end, since `getaddrinfo` cannot be stopped, and whichever of the two lets go of the record last frees it. Design note 05, decided 15, has why the threads are the runtime's own and not the poller's.
+`net` is TCP, UDP, Unix sockets and addresses as values: a `Listener` and a task per connection, a read with nothing to read parking its task until the runtime's poller wakes it, so that idle connections cost no threads. A connection is an `io.Reader` and an `io.Writer`, a socket has Go's deadlines, and a failure is an `io.Error` whose `Kind` tells a refused, reset, timed out or cancelled operation apart. Chapter 41, [Networking](41-networking.md), has all of it, with its parts for maintainers.
 
 ## Binding C from a package
 
