@@ -1429,9 +1429,11 @@ sn_event *sn_task_event(sn_task *t) { return &t->event; }
 static uintptr_t main_top;
 static _Atomic uintptr_t main_low;
 
+#if !defined(_WIN32)
 // main_stack_limit caps the main thread's stack where its limit is
 // unlimited, which would reach below every address.
 static const uintptr_t main_stack_limit = (uintptr_t)1 << 30;
+#endif
 
 void sn_main_stack(uintptr_t low, uintptr_t top) {
     main_top = top;
