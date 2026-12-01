@@ -717,10 +717,10 @@ func TestTextUTF8() {
 	expect.Equal(ref expect.IsErr(json.Marshal(ref Latin{n: 1})).Error(), "json: MarshalJSON gave text that is not one JSON value")
 }
 
-// MarshalIndent lays out what Marshal writes, as Go's MarshalIndent
-// does: a line for each element and member, prefix and indent per
-// level, a space after a colon, [] and {} kept, and a string's
-// brackets, commas, colons and escapes untouched.
+// MarshalIndent lays out what Marshal writes: a line for each element
+// and member, prefix and indent per level, a space after a colon, []
+// and {} kept, and a string's brackets, commas, colons and escapes
+// untouched.
 func TestMarshalIndent() {
 	s := Server{Host: "a{b}[c],:".Clone(), Port: 1, Tags: []string{}, Peers: map[string]Point{"p": Point{X: 1, Y: 2}}, At: None, Ratio: 0.5, Small: 2, Debug: true}
 	want := `{
