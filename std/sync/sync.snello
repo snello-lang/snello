@@ -1149,7 +1149,8 @@ func freeLock(h int)
 // lock waits until no other task holds the lock h, and takes it.
 func lock(h int)
 
-// unlock gives the lock h back, waking a task that waits for it.
+// unlock gives the lock h back, waking a task that waits for it, or
+// hands it to a waiter that was woken and beaten to it before.
 func unlock(h int)
 
 // tryLock takes the lock h when no task holds it, an RwLock's only when

@@ -2193,6 +2193,82 @@ func main() {
 			Stderr: "panic: deadlock: the task waits for a lock held by a task that waits", Code: 2, DebugOnly: true,
 		},
 		{
+			Name: "lock-contended", // more tasks than cores on one Mutex, and writers and readers on one RwLock, in both builds: every add counted and readers never see the value go back; the runtime's TestLockHandsOff holds the handoff to happening
+			Src: `package main
+
+import ("fmt"; "sync")
+
+const lockers = 32
+const writers = 8
+const readers = 8
+const takes = 2000
+
+func add(total sync.Arc<sync.Mutex<int>>, done chan<- ()) {
+	for n := 0; n < takes; n++ {
+		g := total.Get().Lock()
+		*g.Get() += 1
+	}
+
+	done <- ()
+}
+
+func write(value sync.Arc<sync.RwLock<int>>, done chan<- ()) {
+	for n := 0; n < takes; n++ {
+		w := value.Get().Write()
+		*w.Get() += 1
+	}
+
+	done <- ()
+}
+
+func read(value sync.Arc<sync.RwLock<int>>, done chan<- bool) {
+	last := 0
+	ordered := true
+	for n := 0; n < takes; n++ {
+		r := value.Get().Read()
+		now := *r.Get()
+		if now < last {
+			ordered = false
+		}
+
+		last = now
+	}
+
+	done <- ordered
+}
+
+func main() {
+	total := sync.NewArc(sync.NewMutex(0))
+	value := sync.NewArc(sync.NewRwLock(0))
+	added := make(chan (), lockers + writers)
+	seen := make(chan bool, readers)
+	for i := 0; i < lockers; i++ {
+		spawn add(total.Clone(), added.Clone())
+	}
+
+	for i := 0; i < writers; i++ {
+		spawn write(value.Clone(), added.Clone())
+	}
+
+	for i := 0; i < readers; i++ {
+		spawn read(value.Clone(), seen.Clone())
+	}
+
+	for i := 0; i < lockers + writers; i++ {
+		_ = <-added
+	}
+
+	ordered := true
+	for i := 0; i < readers; i++ {
+		ordered = (<-seen ?? false) && ordered
+	}
+
+	fmt.Println(*total.Get().Lock().Get(), *value.Get().Read().Get(), ordered)
+}
+`,
+			Out: "64000 16000 true\n",
+		},
+		{
 			Name: "atomics", // a Counter in a package variable that two tasks add to as one step each, exact with no lock; an Atomic of a string, a flag and a struct, loaded, stored, swapped and compared from two tasks
 			Src: `package main
 import ("fmt"; "sync")

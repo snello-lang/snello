@@ -73,18 +73,20 @@
 // RUNNING on a worker; RUNNABLE on a queue or in a slot; PARKING,
 // switched away from but not yet settled by its worker; PARKED,
 // waiting for a wake; DONE; PREEMPTED, taken off its worker by the
-// monitor, and YIELDED, a spawner that stepped aside for the queued
-// tasks it outran, each switched away from and queued again as its worker
-// settles it. WOKEN is a bit over the states of a task not parked: a
-// wake that came while the task was running or parking, kept for its park,
-// so that a wake is never lost between a task deciding to wait and its
-// worker taking it off the stack, and cleared when the task resumes,
-// since the wake that resumed it is the one it waited for. From the
-// time a wake can reach the task until it ends, every change of the
-// word reads and writes it, a wake already kept written over with
-// itself, so that each is ordered with the others and the park that
-// takes a wake sees what its waker wrote before it.
-enum { RUNNING, RUNNABLE, PARKING, PARKED, DONE, PREEMPTED, YIELDED, WOKEN = 8 };
+// monitor, YIELDED, a spawner that stepped aside for the queued tasks
+// it outran, and STEPPED, a task that stepped aside on its own worker
+// for the task it woke into the worker's next slot, each switched
+// away from and queued again as its worker settles it. WOKEN is a bit
+// over the states of a task not parked: a wake that came while the task
+// was running or parking, kept for its park, so that a wake is never
+// lost between a task deciding to wait and its worker taking it off the
+// stack, and cleared when the task resumes, since the wake that resumed
+// it is the one it waited for. From the time a wake can reach the task
+// until it ends, every change of the word reads and writes it, a wake
+// already kept written over with itself, so that each is ordered with
+// the others and the park that takes a wake sees what its waker wrote
+// before it.
+enum { RUNNING, RUNNABLE, PARKING, PARKED, DONE, PREEMPTED, YIELDED, STEPPED, WOKEN = 8 };
 
 // few_guards is the room a task's record holds for its first guards,
 // so that a task holding a channel handle or a value with a Drop
@@ -870,6 +872,7 @@ typedef struct worker {
                                // switched to no task since the monitor's last look is stale
     _Atomic int64_t running;   // the tasks spawned on it less those that ended on it, by its own thread: the sum
                                // over the workers is the tasks running
+    _Atomic int64_t stepped;   // the tasks that stepped aside on it, counted by its own thread, for a test
     // The queue is a ring the worker's own thread alone
     // writes at the tail and takes from at the head, and other workers
     // take half of from the head, each take a compare-and-swap of the
@@ -1723,6 +1726,30 @@ SN_HELD_STATIC static bool push(worker *w, task *t) {
     return overflowed;
 }
 
+// push_here puts the task t on the ring of w, for w itself to run,
+// telling no idle worker: a task that stepped aside on its worker runs
+// after the one it woke there, without a thread woken for it. A full
+// ring takes the way push takes.
+SN_HELD_STATIC static void push_here(worker *w, task *t) {
+    uint32_t h = atomic_load_explicit(&w->qhead, memory_order_acquire);
+    uint32_t tl = atomic_load_explicit(&w->qtail, memory_order_relaxed);
+    if (tl - h < ring_size) {
+        atomic_store_explicit(&w->ring[tl % ring_size], t, memory_order_relaxed);
+        atomic_store_explicit(&w->qtail, tl + 1, memory_order_release); // the slot before a thief sees the count
+        return;
+    }
+
+    (void)push(w, t);
+}
+
+// runnable_again marks the task t, switched away from to be queued
+// again, runnable, a wake kept staying kept.
+SN_HELD_STATIC static void runnable_again(task *t) {
+    int s = atomic_load(&t->state);
+    while (!atomic_compare_exchange_weak(&t->state, &s, RUNNABLE | (s & WOKEN))) {
+    }
+}
+
 // The inject queue holds the tasks woken by a thread that is not a
 // worker, the poller's or the timers', and the tasks the monitor moves
 // out of a runnext slot. Every worker looks at it
@@ -2209,19 +2236,18 @@ SN_HELD_STATIC static void settle(worker *w) {
 
         break;
     }
-    case YIELDED: { // behind the tasks that wait, so that the workers run them before the spawner again
-        int s = atomic_load(&t->state);
-        while (!atomic_compare_exchange_weak(&t->state, &s, RUNNABLE | (s & WOKEN))) { // a wake kept stays kept
-        }
-
+    case YIELDED: // behind the tasks that wait, so that the workers run them before the spawner again
+        runnable_again(t);
         displace(t);
         break;
-    }
+    case STEPPED: // at its own worker's tail, behind the task it woke, with no thread woken
+        runnable_again(t);
+        push_here(w, t);
+        atomic_store_explicit(&w->stepped, atomic_load_explicit(&w->stepped, memory_order_relaxed) + 1,
+                              memory_order_relaxed);
+        break;
     case PREEMPTED: {
-        int s = atomic_load(&t->state);
-        while (!atomic_compare_exchange_weak(&t->state, &s, RUNNABLE | (s & WOKEN))) { // a wake kept stays kept
-        }
-
+        runnable_again(t);
         displace(t);                                  // behind the tasks that waited
         task *woken = take_injected(w, false, false); // what the preemption was for, a task woken from outside,
         if (woken != NULL) {                          // runs next here, as a task a worker wakes itself does
@@ -3244,8 +3270,8 @@ SN_HELD_STATIC static _Noreturn void preempt_restore(task *t) {
     abort();
 }
 
-// leave_worker marks the running task t as state, PREEMPTED or
-// YIELDED, a wake kept staying kept, and switches its thread to the
+// leave_worker marks the running task t as state, PREEMPTED, YIELDED
+// or STEPPED, a wake kept staying kept, and switches its thread to the
 // scheduler, which queues it as it settles it; it returns when a worker
 // runs the task again, on whichever thread that worker's is.
 SN_HELD_STATIC static void leave_worker(task *t, int state) {
@@ -3258,10 +3284,34 @@ SN_HELD_STATIC static void leave_worker(task *t, int state) {
     sn_switch(&t->sp, w->sched_sp);
 }
 
-// step_aside has the spawner t leave its worker, whose spawns have
+// yield_spawner has the spawner t leave its worker, whose spawns have
 // outrun the workers, until a worker runs it again: out of the spawn's
 // own code, which the common spawn runs straight through.
-SN_HELD_STATIC static __attribute__((noinline, cold)) void step_aside(task *t) { leave_worker(t, YIELDED); }
+SN_HELD_STATIC static __attribute__((noinline, cold)) void yield_spawner(task *t) { leave_worker(t, YIELDED); }
+
+// sn_wake_and_step_aside queues the task t a claim returned into the
+// running task's worker's next slot, and has the running task step
+// aside for it, to its own worker's tail: a lock handed to a waiter is
+// then used at once, not held by a task that waits for the waker's turn
+// to end, with no lock of the scheduler's taken and no thread woken,
+// and the lock's memory in the cache of the core both run on. Off a
+// worker it queues t as a wake does; for NULL, a wake the task consumes
+// at its park, it does nothing.
+SN_HELD void sn_wake_and_step_aside(sn_task *t) {
+    if (t == NULL) {
+        return;
+    }
+
+    worker *w = my_worker();
+    task *self = my_task();
+    if (w == NULL || self == NULL) {
+        sn_wake_queue(t);
+        return;
+    }
+
+    put_next(w, t);
+    leave_worker(self, STEPPED);
+}
 
 // preempt_land is where a preempted task's thread lands, on the task's
 // landing stack with the registers saved: the task is marked preempted
@@ -3487,8 +3537,9 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         int n = workers_now();
         int64_t queued = queued_now();
         bool held = atomic_load(&hot.idle) == 0 && n < workers_most; // every worker busy, and room for one more
-        bool tried = true; // and every one asked preempt_tries times to leave its task, to no avail: blocked, not
-                           // computing, which no signal frees
+        bool tried = true;  // and every one asked preempt_tries times to leave its task, to no avail: blocked, not
+                            // computing, which no signal frees
+        bool stuck = false; // some worker held on one task, whose queue no push woke a sleeping worker for
         for (int i = 0; i < n; i++) {
             uint64_t before = switches[i];
             moved = move_next(&workers[i], &switches[i]) || moved;
@@ -3499,6 +3550,7 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
 
             bool on = now - moved_at[i] >= held_limit;
             held = held && on;
+            stuck = stuck || on;
             if (on && queued > 0 && workers[i].preempt_tries < preempt_tries) {
                 preempt_worker(&workers[i]); // leaves its task at a safe point, or not: the next look sees which
                 moved = true;
@@ -3510,6 +3562,11 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         if (held && tried && queued > 0) {
             add_worker();
             moved = true; // the next look comes soon: the new worker takes the queued task and slots may be stale
+        }
+
+        if (stuck && queued > 0 && atomic_load(&hot.idle) > 0) {
+            wake_idle(); // a task queued behind a worker held on one task, a blocked one most of all, is stolen
+            moved = true;
         }
 
         moved = monitor_poll(seen) || moved;
@@ -3870,6 +3927,15 @@ SN_HELD int64_t sn_worker_index(void) { return my_worker() - workers; }
 
 SN_HELD int64_t sn_sched_preempted(void) { return atomic_load_explicit(&preempted, memory_order_relaxed); }
 
+SN_HELD int64_t sn_sched_stepped(void) {
+    int64_t n = 0;
+    for (int i = 0; i < workers_now(); i++) {
+        n += atomic_load_explicit(&workers[i].stepped, memory_order_relaxed);
+    }
+
+    return n;
+}
+
 SN_HELD int64_t sn_sched_queued(void) { return queued_now(); }
 
 SN_HELD int64_t sn_sched_workers(void) { return workers_now(); }
@@ -4014,7 +4080,7 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
         // ring's spawns.
         if (SN_UNLIKELY(push(w, t))) { // the spawning thread's own ring, which its thread alone writes
             while (atomic_load_explicit(&hot.injected, memory_order_relaxed) > (int64_t)ring_size * workers_now()) {
-                step_aside(self);
+                yield_spawner(self);
             }
         }
     } else {

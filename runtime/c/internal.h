@@ -100,10 +100,10 @@ typedef struct {
 
 typedef struct sn_waiter {
     sn_task *t;
-    void *elem; // the value sent, or the place to receive into
+    void *elem; // the value sent, or the place to receive into; a lock's waiter's frame
     sn_wait_state *ws;
     int index;    // the case, for a select
-    bool success; // a value moved; false when a close woke the waiter
+    bool success; // a value moved, or a lock's word handed over; false when a close woke the waiter
     bool queued;
     struct sn_waiter *prev;
     struct sn_waiter *next;
@@ -343,9 +343,15 @@ void sn_sched_start(void);
 int64_t sn_worker_index(void);
 int64_t sn_sched_workers(void);   // how many workers run tasks, settled before the first task runs
 int64_t sn_sched_preempted(void); // how many times a task was taken off its worker, for a test
+int64_t sn_sched_stepped(void);   // how many times a task stepped aside for the task it woke, for a test
 int64_t sn_sched_queued(void);    // how many tasks wait on the queues, for a test
 bool sn_wake_claim(sn_task *t);
 void sn_wake_queue(sn_task *t);
+
+// sn_wake_and_step_aside queues the task t a claim returned into the
+// running task's worker's next slot and has the running task step aside
+// for it, as a lock handed to a waiter needs; sched.c's.
+void sn_wake_and_step_aside(sn_task *t);
 
 // sn_queue_claimed queues the task a claim returned, once the lock the
 // claim was made under is let go, and nothing for NULL, the wake that
@@ -514,14 +520,17 @@ void sn_task_waits(sn_task *t, sn_chan *c, int dir);
 // sched.c.
 void sn_chan_report(sn_chan *c, int dir);
 
-// The queues of waiters: sn_enqueue adds w at the tail of q and
-// sn_remove_waiter takes it out wherever it is; sn_dequeue takes the
+// The queues of waiters: sn_enqueue adds w at the tail of q,
+// sn_enqueue_after right after the waiter at, or at the head for NULL,
+// and sn_remove_waiter takes it out
+// wherever it is; sn_dequeue takes the
 // first waiter whose wait is still open and claims it; sn_finish_wait
 // ends a wait sn_dequeue took and claims its task's wake, returning the
 // task for the caller to queue with sn_wake_queue once it has let the
 // lock go, or NULL when the task consumes the wake at its park;
 // sn_await_wait parks until an operation has finished the wait.
 void sn_enqueue(sn_waitq *q, sn_waiter *w);
+void sn_enqueue_after(sn_waitq *q, sn_waiter *at, sn_waiter *w);
 void sn_remove_waiter(sn_waitq *q, sn_waiter *w);
 sn_waiter *sn_dequeue(sn_waitq *q);
 sn_task *sn_finish_wait(sn_waiter *w, bool success);

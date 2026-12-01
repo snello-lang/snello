@@ -1158,6 +1158,63 @@ int main(int argc, char **argv) {
 	}
 }
 
+// TestLockHandsOff has tasks take and give one sync lock, each holding
+// it through a short sleep now and then, so that the others park on it
+// and the one an unlock wakes finds it taken again by the unlocker:
+// beaten, it marks the word, and the next unlock hands the word to it
+// and steps aside. The probe holds the lock to a count that adds up,
+// and the scheduler to having settled a step aside, on any number of
+// cores; a lost wake leaves a task parked, which the run's deadline
+// turns into a failure.
+func TestLockHandsOff(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <stdlib.h>
+static int64_t lock;
+static int64_t count;
+static _Atomic int64_t done;
+static int rounds;
+static void contend(void *arg) {
+    (void)arg;
+    for (int i = 0; i < rounds; i++) {
+        sn_sync_lock(lock);
+        count++;
+        if (i % 64 == 0) {
+            sn_sleep(1000); // held while the task sleeps: the others park, and the one woken finds it taken
+        }
+
+        sn_sync_unlock(lock);
+    }
+
+    atomic_fetch_add(&done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    int tasks = atoi(argv[1]);
+    rounds = atoi(argv[2]);
+    lock = sn_sync_newLock();
+    for (int i = 0; i < tasks; i++) {
+        sn_spawn(contend, NULL, 0, SN_UNBOUNDED);
+    }
+
+    while (atomic_load(&done) < tasks) {
+        sn_sleep(1000000);
+    }
+
+    printf("count %lld, stepped aside %s\n", (long long)count, sn_sched_stepped() > 0 ? "yes" : "no");
+    sn_sync_freeLock(lock);
+    return sn_finish();
+}
+`
+	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
+	const tasks, rounds = 8, 2000
+	out, err := runProbe(bin, strconv.Itoa(tasks), strconv.Itoa(rounds))
+	want := fmt.Sprintf("count %d, stepped aside yes\n", tasks*rounds)
+	if err != nil || string(out) != want {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 // TestWakeAfterWaitEnds has tasks leave a channel wait and end at once,
 // many times over, while their wakers are still finishing the wake, in
 // a debug build whose runtime stops the program when a wake reaches a
