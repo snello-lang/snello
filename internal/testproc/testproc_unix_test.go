@@ -51,7 +51,7 @@ func TestGuardRestarts(t *testing.T) {
 	}
 
 	_ = syscall.Kill(old, syscall.SIGKILL)
-	for deadline := time.Now().Add(goneWithin); alive(old); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(goneWithin); !collected(old); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the guard %d did not end", old)
 		}
@@ -140,6 +140,17 @@ func alive(pid int) bool {
 	}
 
 	return false
+}
+
+// collected reports whether the child pid has ended, collecting its
+// exit as Command's check of the guard does. A child the system lists
+// as a zombie has not always ended by that check: the main thread of a
+// program of several threads is a zombie while the others still exit,
+// and wait4 reports the program only once they have.
+func collected(pid int) bool {
+	var status syscall.WaitStatus
+	got, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil)
+	return got == pid || err != nil
 }
 
 // kill ends the process pid, which a failing test leaves.
