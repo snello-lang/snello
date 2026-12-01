@@ -64,16 +64,16 @@ snello run .
 
 ### The standard library
 
-Written in Snello, under the rule that no mistake a caller can make panics:
+Written in Snello, under the rule that the library never panics: a mistake a caller can make, a failure of the system and a branch that cannot happen are each a `Result` or an `Option`.
 
 | Area | Packages |
 |---|---|
 | Text and numbers | `fmt` with formats checked at compile time, `strings`, `bytes`, `strconv`, `unicode` with `utf8`, `utf16`, normalization and segmentation, `math`, `math/bits`, `math/rand` |
-| Collections | slices and maps built in, `deque`, `heap`, `set`, `sort`, `iter`, `arena`, `rc` |
-| Systems | `os`, `os/exec`, `os/signal`, `io`, `bufio`, `path`, `path/filepath`, `time`, `net` |
+| Collections | slices and maps built in, with `slices` and `maps` beside them, `deque`, `btree`, `heap`, `set`, `sort`, `iter`, `arena`, `rc` |
+| Systems | `os`, `os/exec`, `os/signal`, `io`, `bufio`, `path`, `path/filepath`, `time`, `net` with TCP, UDP and Unix sockets |
 | Concurrency | `sync`, `task` |
-| Data | `encoding/json` |
-| Testing | `testing`, `expect` |
+| Data | `encoding/json`, `hash/crc32`, `hash/fnv`, `crypto/rand` |
+| Testing | `testing`, `testing/iotest`, `expect` |
 
 ### The `snello` command
 
@@ -81,6 +81,7 @@ One command does the whole job, with nothing else to install:
 
 - **`new`, `init`, `build`, `run`:** start a module and build to a native binary, a file or a directory at a time.
 - **`test`:** tests as plain functions, subtests, parallel tests, benchmarks, examples and golden files.
+- **`fmt`:** every file laid out in the language's one form, in place, or listed or diffed for a script to stop on.
 - **`check`, `doc`, `doc -http`:** the checker's errors without a build, and every package's documentation in a terminal or a browser.
 - **`add`, `remove`, `update`, `deps`, `fetch`:** dependencies by their repository and a release tag, locked in `snello.lock`, fetched once into a module cache.
 - **`debug`:** a debug build under lldb, gdb or cdb, with Snello's values and tasks shown.
@@ -97,6 +98,8 @@ One command does the whole job, with nothing else to install:
 - **Outline and workspace symbols.** A file's declarations as a tree, and every declaration of the module found by a few of its letters.
 - **References and rename.** Every use of a name across the module, and a rename of all of them at once, refused when the program would no longer compile or would mean something else.
 - **Completion.** After a dot, the members of what is before it; on a name, every name visible there; in an import, the packages.
+- **Formatting.** Format Document, and format on save, lay a file out as `snello fmt` does.
+- **Programs and tests to run.** Where each `main`, test, benchmark and example is, with the command that runs it alone, for an editor to put a run button on.
 
 The [VS Code extension](https://github.com/snello-lang/vscode-extension) starts it for you, and [chapter 40](_docs/book/40-the-language-server.md) shows Neovim and Helix, which need only the command.
 

@@ -182,7 +182,7 @@ session := rand.Uint64()?    // 64 random bits
 winner := rand.IntN(len(entries))? ?? return Err(noEntries())
 ```
 
-`Read` fills the slice it is lent, `Uint64` gives 64 bits, and `IntN` a number below a bound, every one as likely as another, `None` for a bound of zero or less. The bytes come from the system's own generator: `getrandom` on Linux, which recent kernels serve without a system call, `arc4random_buf` on macOS and `ProcessPrng` on Windows, the sources Go's `crypto/rand` reads.
+`Read` fills the slice it is lent, `Uint64` gives 64 bits, and `IntN` a number below a bound, every one as likely as another, `None` for a bound of zero or less. The bytes come from the system's own generator: `getrandom` on Linux, which needs no system call on Linux 6.11 with glibc 2.41 or later, `arc4random_buf` on macOS and `ProcessPrng` on Windows, the sources Go's `crypto/rand` reads.
 
 Each returns a `Result`. The system's generator cannot fail on any system Snello runs on once the system has started, but a system broken under a program could, and the library panics on nothing: the failure is an `Err` with the system's reason, `read crypto/rand: ...`. Handle it with `?`, so that a function never goes on with a key it never got.
 

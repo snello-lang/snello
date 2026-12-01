@@ -1205,7 +1205,7 @@ The bytes every format is read and written through.
 
 #### `hash/fnv`
 
-The quick hash formats and protocols name for a key, a name or a block: FNV-1a, by Fowler, Noll and Vo.
+FNV-1a, the hash of Fowler, Noll and Vo: a quick hash of a key, a name or a block, the same on every machine, which formats and protocols name.
 
 **API.** `New32` and `New64`, the hash of no bytes, giving a `Hash32` or a `Hash64`, each an `io.Writer` with `Write`, `Sum32` or `Sum64` and `Reset`; `Sum32(data)` and `Sum64(data)` for bytes at hand.
 
@@ -1215,7 +1215,7 @@ The quick hash formats and protocols name for a key, a name or a block: FNV-1a, 
 
 #### `hash/crc32`
 
-The checksums files and protocols carry, which every reader of one writes: CRC-32 with the IEEE polynomial, Ethernet's, zip's and PNG's, and with Castagnoli's, iSCSI's, SCTP's and ext4's.
+CRC-32, the checksum files and protocols carry, which a program reading one must compute: by the IEEE polynomial, which Ethernet, zip and PNG use, and by Castagnoli's, which iSCSI, SCTP and ext4 use.
 
 **API.** `enum Polynomial { IEEE, Castagnoli }`; `New(polynomial)` giving a `Digest`, an `io.Writer` with `Write`, `Sum32` and `Reset`; `Checksum(data, polynomial)`, `ChecksumIEEE(data)` and `Update(crc, polynomial, data)`, which goes on from a checksum. No table of another polynomial: the two are what formats carry.
 

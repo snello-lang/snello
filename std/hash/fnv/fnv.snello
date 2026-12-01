@@ -2,12 +2,14 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package fnv computes the FNV-1a hash of bytes, over 32 or 64 bits: a
-// quick hash of a key, a name or a block, for a table of one's own, a
-// bucket or a check that two blocks differ, which Fowler, Noll and Vo
-// designed and which formats and protocols name. It is no defence
-// against one who chooses the input: maps hash their keys with a keyed
-// hash of their own, and a secret needs a hash of cryptography.
+// Package fnv computes FNV-1a, the hash of Fowler, Noll and Vo, over 32
+// or 64 bits. It is a quick hash of a key, a name or a block, the same
+// in every program and on every machine: for a bucket in a file, a
+// table of one's own, or a format or protocol that names it.
+//
+// It is no defence against someone who chooses the input. A map hashes
+// its keys with a keyed hash of its own, and a secret needs a hash of
+// cryptography.
 //
 //	sum := fnv.Sum64("user:42".Bytes())
 //

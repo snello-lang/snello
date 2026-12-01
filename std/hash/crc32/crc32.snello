@@ -2,12 +2,14 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package crc32 computes the 32-bit cyclic redundancy check of bytes,
-// the checksum files and protocols carry to catch bytes changed by
-// accident: with the IEEE polynomial, Ethernet's, zip's and PNG's, or
-// with Castagnoli's, iSCSI's, SCTP's and ext4's. A CRC catches every
-// burst of errors up to 32 bits long, but no one who changes bytes on
-// purpose: a secret needs a hash of cryptography.
+// Package crc32 computes CRC-32, the 32-bit cyclic redundancy check
+// that files and protocols carry to catch bytes changed by accident.
+// Two polynomials are in use and both are here: IEEE, which Ethernet,
+// zip and PNG use, and Castagnoli, which iSCSI, SCTP and ext4 use.
+//
+// A CRC catches every run of changed bits up to 32 long, but it is no
+// defence against someone who changes bytes on purpose, since anyone
+// can compute the new checksum: a secret needs a hash of cryptography.
 //
 //	sum := crc32.ChecksumIEEE(data)
 //
