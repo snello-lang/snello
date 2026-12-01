@@ -524,15 +524,15 @@ func writeLockIfChanged(name string, locked map[string]record, byKey map[string]
 		b.WriteString(lineEnd)
 	}
 
-	return replaceFile(name, b.String(), lockFileMode)
+	return ReplaceFile(name, b.String(), lockFileMode)
 }
 
-// replaceFile writes text to the file name through a file renamed into
+// ReplaceFile writes text to the file name through a file renamed into
 // place, so that a reader finds the old file or the new one whole, and
 // a write stopped part way leaves the old one. A link is followed, the
 // file it names replaced and the link kept, and the old file's
 // permissions are kept; a new file has mode.
-func replaceFile(name, text string, mode os.FileMode) error {
+func ReplaceFile(name, text string, mode os.FileMode) error {
 	if target, err := filepath.EvalSymlinks(name); err == nil {
 		name = target
 	}

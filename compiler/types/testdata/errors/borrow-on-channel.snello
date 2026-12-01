@@ -10,6 +10,6 @@ package p
 import "fmt"
 
 func main() {
-    ch := make(chan ref string, 1)        // ERROR "a channel cannot carry a borrow"
-    fmt.Println(cap(ch))
+	ch := make(chan ref string, 1) // ERROR "a channel cannot carry a borrow"
+	fmt.Println(cap(ch))
 }

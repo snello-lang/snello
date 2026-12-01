@@ -16,45 +16,45 @@ package p
 import "fmt"
 
 func printed() {
-    s := "old".Clone()
-    defer fmt.Println(s)
-    s = "new".Clone()                       // ERROR "cannot assign to s: s is borrowed by the deferred call"
+	s := "old".Clone()
+	defer fmt.Println(s)
+	s = "new".Clone() // ERROR "cannot assign to s: s is borrowed by the deferred call"
 }
 
 func builtin() {
-    s := "old".Clone()
-    defer print(s)
-    s = "new".Clone()                       // ERROR "cannot assign to s: s is borrowed by the deferred call"
+	s := "old".Clone()
+	defer print(s)
+	s = "new".Clone() // ERROR "cannot assign to s: s is borrowed by the deferred call"
 }
 
 func inner() {
-    {
-        w := "w".Clone()
-        defer fmt.Println(w)                // ERROR "cannot keep a borrow of w in the deferred call: w is dropped at the end of its block"
-    }
+	{
+		w := "w".Clone()
+		defer fmt.Println(w) // ERROR "cannot keep a borrow of w in the deferred call: w is dropped at the end of its block"
+	}
 }
 
 func copied() {
-    n := 1
-    defer fmt.Println(n)
-    n = 2
+	n := 1
+	defer fmt.Println(n)
+	n = 2
 }
 
 struct Ref {
-    r ref string
-    n int
+	r ref string
+	n int
 }
 
 func heldField() {
-    a := "first".Clone()
-    c := Ref{r: ref a, n: 1}
-    defer fmt.Println(c.r)
-    a = "second".Clone()                    // ERROR "cannot assign to a: a is borrowed by the deferred call"
+	a := "first".Clone()
+	c := Ref{r: ref a, n: 1}
+	defer fmt.Println(c.r)
+	a = "second".Clone() // ERROR "cannot assign to a: a is borrowed by the deferred call"
 }
 
 func heldTuple() {
-    a := "first".Clone()
-    t := (ref a, 2)
-    defer print(t)
-    a = "second".Clone()                    // ERROR "cannot assign to a: a is borrowed by the deferred call"
+	a := "first".Clone()
+	t := (ref a, 2)
+	defer print(t)
+	a = "second".Clone() // ERROR "cannot assign to a: a is borrowed by the deferred call"
 }

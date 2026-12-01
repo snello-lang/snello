@@ -24,9 +24,9 @@ struct Vec2 impl Copy, Eq, Add, Sub, Mul<f64>, Neg {
 
 func (a Vec2) Add(b Vec2) Vec2 { return Vec2{x: a.x + b.x, y: a.y + b.y} }
 func (a Vec2) Sub(b Vec2) Vec2 { return Vec2{x: a.x - b.x, y: a.y - b.y} }
-func (a Vec2) Mul(k f64) Vec2  { return Vec2{x: a.x * k, y: a.y * k} }
-func (a Vec2) Neg() Vec2       { return Vec2{x: -a.x, y: -a.y} }
-func (a Vec2) Dot(b Vec2) f64  { return a.x*b.x + a.y*b.y }
+func (a Vec2) Mul(k f64) Vec2 { return Vec2{x: a.x * k, y: a.y * k} }
+func (a Vec2) Neg() Vec2 { return Vec2{x: -a.x, y: -a.y} }
+func (a Vec2) Dot(b Vec2) f64 { return a.x*b.x + a.y*b.y }
 
 // A type that owns memory moves into the operator, as into any method
 // taking its receiver by value; the sum owns the result.
@@ -76,10 +76,10 @@ struct Ver impl Eq, Ord, Hash, Clone {
 	major, minor int
 }
 
-func (a ref Ver) Eq(o ref Ver) bool      { return a.major == o.major }
+func (a ref Ver) Eq(o ref Ver) bool { return a.major == o.major }
 func (a ref Ver) Cmp(o ref Ver) Ordering { return a.major.Cmp(o.major) }
-func (a ref Ver) Hash() u64              { return u64(a.major) }
-func (a ref Ver) Clone() Ver             { return Ver{major: a.major, minor: 0} }
+func (a ref Ver) Hash() u64 { return u64(a.major) }
+func (a ref Ver) Clone() Ver { return Ver{major: a.major, minor: 0} }
 
 struct Release impl Eq, Ord, Hash, Clone {
 	v    Ver
@@ -98,6 +98,7 @@ func Largest<T: Ord + Clone>(xs ref []T) T? {
 			Some(b) => x.Cmp(b) == Greater,
 			None => true,
 		}
+
 		if better {
 			best = Some(x.Clone())
 		}
@@ -115,14 +116,14 @@ func ScaleAll(vs mut []Vec2, k f64) {
 func main() {
 	a, b := Vec2{x: 1, y: 2}, Vec2{x: 3, y: 4}
 	c := a + b
-	fmt.Println(c, c - a == b, a * 2.0, -a)
-	fmt.Println(a.Dot(b), (a + b).Dot(a - b))
+	fmt.Println(c, c-a == b, a*2.0, -a)
+	fmt.Println(a.Dot(b), (a + b).Dot(a-b))
 	fmt.Println(Sum(ref []int{1, 2, 3}, 0), Sum(ref []Vec2{a, b, c}, Vec2{x: 0, y: 0}))
 	fmt.Println(Scale(a, 10), Scale(1.5, 2.0))
 	vs := []Vec2{a, b}
 	ScaleAll(mut vs, 3)
 	vs[0] *= 2
-	fmt.Println(vs, a * 2)
+	fmt.Println(vs, a*2)
 
 	wallet := Money{cents: 150, currency: "EUR"}
 	tip := Money{cents: 50, currency: "EUR"}

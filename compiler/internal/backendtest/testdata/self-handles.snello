@@ -72,6 +72,7 @@ func main() {
 		Ok(v) => v,
 		Err(_) => Selfish{name: "shared".Clone(), me: None},
 	}
+
 	mine := Selfish{name: alone.name.Clone(), me: Some(keep)} // a value holding a Weak on the cell its value left
 	if me := ref mine.me {
 		fmt.Println(mine.name, "points at a cell whose value is gone:", me.Upgrade().IsNone())

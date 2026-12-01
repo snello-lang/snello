@@ -93,16 +93,19 @@ func main() {
 		time.Sleep(forever)
 		return 5
 	})
+
 	fmt.Println("sleep cut:", cut.IsNone(), "cancelled after:", task.Cancelled(), "within the bound:", time.Since(start) < bound)
 
 	narrowed := task.Within(soon, func() int? {
 		return task.Within(forever, func() int { return sleeps(5) })
 	})
+
 	fmt.Println("narrowed:", narrowed.IsNone())
 
 	inherited := task.Within(soon, func() Result<int, task.Panic> {
 		return (spawn sleeps(5)).Join()
 	})
+
 	fmt.Println("inherited:", inherited.IsNone())
 	fmt.Println("no time:", task.Within(0, func() int { return 5 }).IsNone())
 

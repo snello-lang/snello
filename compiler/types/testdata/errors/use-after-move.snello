@@ -10,8 +10,8 @@ package p
 import "fmt"
 
 func main() {
-    s := "hello"
-    t := s
-    fmt.Println(s)                        // ERROR "use of moved value s"
-    fmt.Println(t)
+	s := "hello"
+	t := s
+	fmt.Println(s) // ERROR "use of moved value s"
+	fmt.Println(t)
 }

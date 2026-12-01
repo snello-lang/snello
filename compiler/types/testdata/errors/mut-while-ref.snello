@@ -11,8 +11,8 @@ package p
 import "fmt"
 
 func main() {
-    xs := []int{1, 2}
-    r := ref xs
-    xs.Push(3)                            // ERROR "cannot borrow xs as mut: xs is borrowed as ref"
-    fmt.Println(r)
+	xs := []int{1, 2}
+	r := ref xs
+	xs.Push(3) // ERROR "cannot borrow xs as mut: xs is borrowed as ref"
+	fmt.Println(r)
 }

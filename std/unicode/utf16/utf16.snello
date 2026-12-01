@@ -77,7 +77,7 @@ func EncodeRune(r rune) (rune, rune) {
 	}
 
 	r -= firstPairedRune
-	return (highSurrogateMin + (r >> 10) & surrogateMask, lowSurrogateMin + r & surrogateMask)
+	return (highSurrogateMin+(r>>10)&surrogateMask, lowSurrogateMin+r&surrogateMask)
 }
 
 // DecodeRune returns the rune the surrogate pair r1, r2 holds, and
@@ -86,7 +86,7 @@ func EncodeRune(r rune) (rune, rune) {
 //	utf16.DecodeRune(0xD83D, 0xDE00) // '😀'
 func DecodeRune(r1 rune, r2 rune) rune {
 	if r1 >= highSurrogateMin && r1 < lowSurrogateMin && r2 >= lowSurrogateMin && r2 < surrogateEnd {
-		return (r1 - highSurrogateMin) << 10 | (r2 - lowSurrogateMin) + firstPairedRune
+		return (r1-highSurrogateMin)<<10 | (r2 - lowSurrogateMin) + firstPairedRune
 	}
 
 	return replacementCharacter
@@ -131,7 +131,7 @@ func EncodeBytes(s ref string, o Order, bom bool) []byte {
 
 	out := []byte{}
 	for _, u := range ref units {
-		hi, lo := byte(u >> 8), byte(u & 0xFF)
+		hi, lo := byte(u>>8), byte(u&0xFF)
 		if o == BigEndian {
 			out.Push(hi)
 			out.Push(lo)
@@ -160,11 +160,11 @@ func DecodeBytes(p ref []byte, o Order) string {
 	}
 
 	units := []u16{}
-	for at + 1 < len(p) {
+	for at+1 < len(p) {
 		if order == BigEndian {
-			units.Push(u16(p[at]) << 8 | u16(p[at + 1]))
+			units.Push(u16(p[at])<<8 | u16(p[at+1]))
 		} else {
-			units.Push(u16(p[at + 1]) << 8 | u16(p[at]))
+			units.Push(u16(p[at+1])<<8 | u16(p[at]))
 		}
 
 		at += 2
@@ -201,8 +201,8 @@ func Decode(s ref []u16) []rune {
 	i := 0
 	for i < len(s) {
 		r := rune(s[i])
-		if r >= highSurrogateMin && r < lowSurrogateMin && i + 1 < len(s) {
-			if d := DecodeRune(r, rune(s[i + 1])); d != replacementCharacter {
+		if r >= highSurrogateMin && r < lowSurrogateMin && i+1 < len(s) {
+			if d := DecodeRune(r, rune(s[i+1])); d != replacementCharacter {
 				out.Push(d)
 				i += 2
 				continue

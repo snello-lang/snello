@@ -118,8 +118,9 @@ func TestCancelledWait() {
 			Err(e) => kind = e.Kind(),
 		}
 	}))
+
 	expect.True(kind == io.TimedOut) // a deadline that passed, as a socket's read reports one
-	expect.True(alive(child.Pid())) // the child ran on
+	expect.True(alive(child.Pid()))  // the child ran on
 	expect.IsOk(child.Kill())
 	expect.EqualText(ref expect.IsOk(child.Wait()).String(), "signal: killed")
 }
@@ -131,6 +132,7 @@ func TestDropInCancelledScope() {
 		pid = child.Pid()
 		expect.IsErr(child.Wait()) // the deadline passed; the drop that follows can wait for nothing
 	}))
+
 	for i := 0; i < 50 && alive(pid); i += 1 { // killed by the drop, and collected by the runtime
 		time.Sleep(settle)
 	}
@@ -144,7 +146,7 @@ func TestBrokenPipe() {
 	child := expect.IsOk(cmd.Start())
 	w := expect.IsSome(take(mut child.Stdin))
 	expect.IsOk(child.Wait())
-	data := make([]byte, 1 << 16)
+	data := make([]byte, 1<<16)
 	e := expect.IsErr(w.Write(ref data))
 	expect.True(e.Kind() == io.BrokenPipe)
 }
@@ -155,8 +157,8 @@ func TestLookPath() {
 	expect.Contains(ref e.Error(), "executable file not found in $PATH")
 	expect.Equal(ref expect.IsOk(exec.LookPath("/bin/sh")), ref "/bin/sh".Clone())
 	expect.True(expect.IsErr(exec.LookPath("./snello-no-such-program")).Kind() == io.NotExist) // the file's own error
-	expect.True(expect.IsErr(exec.LookPath("/etc/passwd")).Kind() == io.Permission)         // a file that may not run
-	expect.True(expect.IsErr(exec.LookPath("/etc")).Kind() == io.Permission)                // a directory
+	expect.True(expect.IsErr(exec.LookPath("/etc/passwd")).Kind() == io.Permission)            // a file that may not run
+	expect.True(expect.IsErr(exec.LookPath("/etc")).Kind() == io.Permission)                   // a directory
 }
 
 // alive reports whether a process with the number pid can be

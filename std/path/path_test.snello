@@ -123,7 +123,7 @@ func TestJoin() {
 	expect.Equal(ref path.Join("a/", "b"), "a/b")
 	expect.Equal(ref path.Join("a/", ""), "a")
 	expect.Equal(ref path.Join("", ""), "")
-	expect.Equal(ref path.Join("a/b", "../../../c"), "../c") // the joined path is cleaned
+	expect.Equal(ref path.Join("a/b", "../../../c"), "../c")           // the joined path is cleaned
 	expect.Equal(ref path.Join(ref path.Join("a", "b"), "c"), "a/b/c") // three, two at a time
 }
 
@@ -226,6 +226,7 @@ func TestMatch() {
 		[]string{"[-]", "-"}, []string{"[x-]", "x"}, []string{"[x-]", "-"}, []string{"[x-]", "z"}, []string{"[-x]", "x"},
 		[]string{"[-x]", "-"}, []string{"[-x]", "a"}, []string{"[z-a]", "a"}, []string{"[z-a]x", "x"},
 	}
+
 	want := []string{
 		"true", "true", "true", "true", "true",
 		"true", "true", "true", "false", "false",
@@ -239,6 +240,7 @@ func TestMatch() {
 		"bad", "bad", "bad", "bad", "bad",
 		"bad", "bad", "false", "false",
 	}
+
 	for i, pair := range ref fits {
 		got := ""
 		match path.Match(ref pair[0], ref pair[1]) {

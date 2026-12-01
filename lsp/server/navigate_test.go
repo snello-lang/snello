@@ -119,7 +119,7 @@ func TestDefinition(t *testing.T) {
 		{"a method through a bound", place{"report.snello", "s.Name(), s.", "Area()"}, place{"shapes/shape.snello", "func (s ref Self) ", "Area()"}},
 		{"a variable", place{"main.snello", "fmt.Println(", "mine.Corners()"}, place{"main.snello", "var ", "mine"}},
 		{"from a test file", place{"shapes/shapes_test.snello", "expect.Equal(ref ", "Describe(c.kind)"}, place{"shapes/area.snello", "func ", "Describe"}},
-		{"a package's name", place{"main.snello", "fmt.Println(", "shapes.Largest"}, place{"main.snello", "\t\"fmt\"\n\t", "\"shapes\""}},
+		{"a package's name", place{"main.snello", "fmt.Println(", "shapes.Largest"}, place{"main.snello", "\t\"fmt\"\n\n\t", "\"shapes\""}},
 	}
 
 	for _, tt := range tests {
@@ -227,7 +227,7 @@ func TestHover(t *testing.T) {
 		{"a literal", place{"main.snello", "Medal{points: ", "7"}, "7", "int", ""},
 		{"a test file's type", place{"shapes/shapes_test.snello", "cases := []", "Case"}, "Case", "struct Case {\n\tname string\n\tkind shapes.Kind\n\twant string\n}", ""},
 		{"a package's name", place{"main.snello", "c := ", "shapes.Circle"}, "shapes", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
-		{"an import's path", place{"main.snello", "\t\"fmt\"\n\t", "\"shapes\""}, "\"shapes\"", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
+		{"an import's path", place{"main.snello", "\t\"fmt\"\n\n\t", "\"shapes\""}, "\"shapes\"", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
 		{"the package clause", place{"shapes/shape.snello", "package ", "shapes"}, "shapes", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
 	}
 

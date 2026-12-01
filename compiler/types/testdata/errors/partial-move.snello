@@ -14,8 +14,8 @@ struct Node { value string; id int }
 func keep(n Node) {}
 
 func main() {
-    n := Node{value: "x", id: 1}
-    v := n.value
-    fmt.Println(v)
-    keep(n)                               // ERROR "use of partially moved value n"
+	n := Node{value: "x", id: 1}
+	v := n.value
+	fmt.Println(v)
+	keep(n) // ERROR "use of partially moved value n"
 }

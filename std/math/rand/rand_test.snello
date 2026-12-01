@@ -20,7 +20,10 @@ func TestSequence() {
 	expect.Equal(ref r.Int(), ref 2147869220224756844)
 	expect.Equal(ref r.Int64(), ref 5246770554000605320)
 	got := []int{}
-	for i := 0; i < 8; i++ { got.Push(r.IntN(10) ?? -1) }
+	for i := 0; i < 8; i++ {
+		got.Push(r.IntN(10) ?? -1)
+	}
+
 	expect.EqualSlice(ref got, ref []int{7, 2, 0, 4, 4, 1, 1, 6})
 	expect.Equal(ref r.IntN(1000000007), ref Some(444788973))
 	expect.Equal(ref r.IntN(1099511627776), ref Some(513911575483)) // a power of two keeps the low bits
@@ -40,7 +43,10 @@ func TestSequence() {
 func TestRedraw() {
 	r := rand.New(7, 7)
 	got := []int{}
-	for i := 0; i < 12; i++ { got.Push(r.IntN(4611686018427387905) ?? -1) }
+	for i := 0; i < 12; i++ {
+		got.Push(r.IntN(4611686018427387905) ?? -1)
+	}
+
 	expect.EqualSlice(ref got, ref []int{
 		4427446930136057200, 89759044314498558, 3500390020061946739, 688931879325644791,
 		1087528441643187924, 1391914115312055587, 896635662835410158, 2599000595625689478,
@@ -60,7 +66,9 @@ func TestSameSeedSameNumbers() {
 	for i := 0; i < 100; i++ {
 		x := a.Int()
 		expect.Equal(ref x, ref b.Int())
-		if x == c.Int() { same += 1 }
+		if x == c.Int() {
+			same += 1
+		}
 	}
 
 	expect.Equal(ref same, ref 0)
@@ -118,9 +126,15 @@ func TestPermTooLarge() {
 // isPermutation reports whether p holds each of 0 to len(p)-1 once.
 func isPermutation(p ref []int) bool {
 	seen := make([]bool, 0, len(p))
-	for i := 0; i < len(p); i++ { seen.Push(false) }
+	for i := 0; i < len(p); i++ {
+		seen.Push(false)
+	}
+
 	for _, v := range p {
-		if v < 0 || v >= len(p) || seen[v] { return false }
+		if v < 0 || v >= len(p) || seen[v] {
+			return false
+		}
+
 		seen[v] = true
 	}
 
@@ -183,7 +197,9 @@ func TestUnseeded() {
 	b := rand.Perm(40)
 	differ := false
 	for i := 0; i < 40; i++ {
-		if a[i] != b[i] { differ = true }
+		if a[i] != b[i] {
+			differ = true
+		}
 	}
 
 	expect.True(differ)
@@ -205,14 +221,17 @@ func TestFromTasks() {
 			mine := []int{0, 0, 0, 0, 0, 0}
 			for n := 0; n < 20000; n++ {
 				mine[rand.IntN(6) ?? 0] += 1
-				if n % 1000 == 0 {
+				if n%1000 == 0 {
 					g := f.Get().Lock() // a lock taken now and then, where the task may move
 					(*g.Get())[0] += 0
 				}
 			}
 
 			g := f.Get().Lock()
-			for face := 0; face < 6; face++ { (*g.Get())[face] += mine[face] }
+			for face := 0; face < 6; face++ {
+				(*g.Get())[face] += mine[face]
+			}
+
 			w.Done()
 		}()
 	}
@@ -233,18 +252,24 @@ func TestFromTasks() {
 func BenchmarkSeeded() {
 	r := rand.New(1, 2)
 	sum := 0
-	for testing.Loop() { sum += r.Int() & 1 }
+	for testing.Loop() {
+		sum += r.Int() & 1
+	}
 }
 
 // IntN of a bound that is no power of two, from a seeded generator.
 func BenchmarkIntN() {
 	r := rand.New(1, 2)
 	sum := 0
-	for testing.Loop() { sum += r.IntN(1000003) ?? 0 }
+	for testing.Loop() {
+		sum += r.IntN(1000003) ?? 0
+	}
 }
 
 // Int from the runtime's source.
 func BenchmarkUnseeded() {
 	sum := 0
-	for testing.Loop() { sum += rand.Int() & 1 }
+	for testing.Loop() {
+		sum += rand.Int() & 1
+	}
 }

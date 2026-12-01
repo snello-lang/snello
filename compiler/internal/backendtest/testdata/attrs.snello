@@ -23,10 +23,10 @@ struct Hidden impl Attribute {}
 const Wide = Limit{lo: 0, hi: 99}
 
 struct Server @Key("srv") {
-	Host string @Key("host")
-	Port int = 8080 @Key("port") @Limit{lo: 1, hi: 65535}
-	Note string @Hidden
-	Load int @Wide
+	Host  string        @Key("host")
+	Port  int    = 8080 @Key("port") @Limit{lo: 1, hi: 65535}
+	Note  string        @Hidden
+	Load  int           @Wide
 	Plain bool
 }
 
@@ -53,7 +53,7 @@ func describe<T>() string {
 					b.WriteString("!")
 				}
 			}
-		}
+		},
 		enum => {
 			b.WriteString(match attr(T, Key) { Some(k) => string(k), None => "-" })
 			for c := range variants(T) {
@@ -63,7 +63,7 @@ func describe<T>() string {
 					b.WriteString("!")
 				}
 			}
-		}
+		},
 		_ => {},
 	}
 

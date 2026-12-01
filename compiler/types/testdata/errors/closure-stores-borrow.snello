@@ -12,12 +12,13 @@ package p
 import "fmt"
 
 func main() {
-    s := "outer".Clone()
-    r := ref s
-    z := "other".Clone()
-    point := func() {
-        r = ref z                         // ERROR "cannot store a borrow in r from inside a closure: r is declared outside it"
-    }
-    point()
-    fmt.Println(*r)
+	s := "outer".Clone()
+	r := ref s
+	z := "other".Clone()
+	point := func() {
+		r = ref z // ERROR "cannot store a borrow in r from inside a closure: r is declared outside it"
+	}
+
+	point()
+	fmt.Println(*r)
 }

@@ -10,5 +10,5 @@ package p
 struct Node { value string }
 
 func value(n ref Node) string {
-    return n.value                        // ERROR "cannot move n.value out of a borrow"
+	return n.value // ERROR "cannot move n.value out of a borrow"
 }

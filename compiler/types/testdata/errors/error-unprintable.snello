@@ -9,7 +9,7 @@
 
 package p
 
-struct Job impl Error {                     // ERROR "Job does not implement Error: field run has type func(), which cannot be printed"
-    name string
-    run  func()
+struct Job impl Error { // ERROR "Job does not implement Error: field run has type func(), which cannot be printed"
+	name string
+	run  func()
 }

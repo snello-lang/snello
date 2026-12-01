@@ -122,7 +122,7 @@ func one(b ref Box) {
 	fmt.Println(b.s)
 }
 
-func (b Picker) Pick(s ref string) (ref string)? {
+func (b Picker) Pick(s ref string) ref string? {
 	return Some(s)
 }
 
@@ -199,7 +199,7 @@ func fromClosure(p ref string) int {
 	return f(p).at
 }
 
-func byValue(s string) (ref string)? {
+func byValue(s string) ref string? {
 	if v := picker().Pick(ref s) {
 		return Some(v) // ERROR "cannot return a borrow of local s"
 	}

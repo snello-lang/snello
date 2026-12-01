@@ -41,7 +41,7 @@ func (c mut Count) Next() int? {
 
 func lentSquare(x ref int) int { return *x * *x }
 
-func even(x ref int) bool { return *x % 2 == 0 }
+func even(x ref int) bool { return *x%2 == 0 }
 
 func square(x int) int { return x * x }
 
@@ -72,7 +72,7 @@ func overDeque() (int, int, int, int, int, time.Duration, time.Duration, time.Du
 	start = time.Now()
 	for r := 0; r < rounds; r++ {
 		for x := range d.Iter() {
-			if *x % 2 == 0 {
+			if *x%2 == 0 {
 				loop += *x * *x
 			}
 		}
@@ -91,7 +91,7 @@ func overDeque() (int, int, int, int, int, time.Duration, time.Duration, time.Du
 	start = time.Now()
 	for r := 0; r < rounds; r++ {
 		for i := 0; i < end; i++ {
-			if i % 2 == 0 {
+			if i%2 == 0 {
 				plain += i * i
 			}
 		}
@@ -120,7 +120,7 @@ func overSlice() (int, int, int, time.Duration, time.Duration, time.Duration) {
 	start = time.Now()
 	for r := 0; r < rounds; r++ {
 		for _, x := range ref xs {
-			if *x % 2 == 0 {
+			if *x%2 == 0 {
 				sliceLoop += *x * *x
 			}
 		}
@@ -149,5 +149,5 @@ func main() {
 	}
 
 	fmt.Println(warm, sliceChain, sliceLoop, rev, counted, plain) // the totals the Go program prints, held equal by the suite
-	fmt.Println("slice chain", sliceChainTime.Nanoseconds() * tenthsPerNanosecond / n, "slice loop", sliceLoopTime.Nanoseconds() * tenthsPerNanosecond / n, "rev chain", revTime.Nanoseconds() * tenthsPerNanosecond / n, "deque chain", chainTime.Nanoseconds() * tenthsPerNanosecond / n, "deque loop", loopTime.Nanoseconds() * tenthsPerNanosecond / n, "count chain", countedTime.Nanoseconds() * tenthsPerNanosecond / n, "count loop", plainTime.Nanoseconds() * tenthsPerNanosecond / n)
+	fmt.Println("slice chain", sliceChainTime.Nanoseconds()*tenthsPerNanosecond/n, "slice loop", sliceLoopTime.Nanoseconds()*tenthsPerNanosecond/n, "rev chain", revTime.Nanoseconds()*tenthsPerNanosecond/n, "deque chain", chainTime.Nanoseconds()*tenthsPerNanosecond/n, "deque loop", loopTime.Nanoseconds()*tenthsPerNanosecond/n, "count chain", countedTime.Nanoseconds()*tenthsPerNanosecond/n, "count loop", plainTime.Nanoseconds()*tenthsPerNanosecond/n)
 }

@@ -15,11 +15,11 @@ import (
 )
 
 enum SyncError impl Error {
-    Read(cause io.Error)
-    Write(cause io.Error)
+	Read(cause io.Error)
+	Write(cause io.Error)
 }
 
 func load(path string) Result<string, SyncError> {
-    text := os.ReadToString(ref path)?     // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, SyncError>: SyncError holds an io.Error in Read and in Write; convert it"
-    return Ok(text)
+	text := os.ReadToString(ref path)? // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, SyncError>: SyncError holds an io.Error in Read and in Write; convert it"
+	return Ok(text)
 }

@@ -75,7 +75,7 @@ func TestSession(t *testing.T) {
 		t.Errorf("the document sync offered: %+v", sync)
 	}
 
-	if caps := result.Capabilities; !caps.HoverProvider || !caps.DefinitionProvider || !caps.ReferencesProvider || !caps.DocumentSymbolProvider || !caps.WorkspaceSymbolProvider || caps.RenameProvider != true || caps.CompletionProvider == nil {
+	if caps := result.Capabilities; !caps.HoverProvider || !caps.DefinitionProvider || !caps.ReferencesProvider || !caps.DocumentSymbolProvider || !caps.WorkspaceSymbolProvider || caps.RenameProvider != true || caps.CompletionProvider == nil || !caps.DocumentFormattingProvider {
 		t.Errorf("hover, definition, references, symbols, rename or completion not offered: %+v", result.Capabilities)
 	}
 

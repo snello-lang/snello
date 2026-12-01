@@ -46,8 +46,16 @@ func TestMaps() {
 	m.Insert("b".Clone(), 2)
 	expect.True(m.Contains("a"))
 	expect.False(m.Contains("z"))
-	if v := m.Get("b") { expect.Equal(v, ref 2) } else { expect.Fail("b is missing") }
-	if v := m.GetMut("b") { *v = 20 }
+	if v := m.Get("b") {
+		expect.Equal(v, ref 2)
+	} else {
+		expect.Fail("b is missing")
+	}
+
+	if v := m.GetMut("b") {
+		*v = 20
+	}
+
 	expect.Equal(ref expect.IsSome(m.Remove("b")), ref 20)
 	expect.IsNone(m.Remove("b"))
 	n := m.Clone()
@@ -85,7 +93,13 @@ func TestStrings() {
 	expect.Equal(ref len("a b  c".Fields()), ref 3)
 	expect.Equal(ref len("l1\nl2\nl3".Lines()), ref 3)
 	expect.Equal(ref len("a,b,,c".Split(",")), ref 4)
-	if (k, v) := "key=value".SplitOnce("=") { expect.Equal(k, "key"); expect.Equal(v, "value") } else { expect.Fail("no =") }
+	if (k, v) := "key=value".SplitOnce("=") {
+		expect.Equal(k, "key")
+		expect.Equal(v, "value")
+	} else {
+		expect.Fail("no =")
+	}
+
 	expect.True("k".SplitOnce("=").IsNone())
 	expect.True("abc".Eq("abc"))
 	expect.True("abc".Cmp("abd") == Less)

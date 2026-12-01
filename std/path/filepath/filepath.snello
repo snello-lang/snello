@@ -29,7 +29,6 @@ const Separator rune = separatorRune
 // the PATH of the environment: a colon, and on Windows a semicolon.
 const ListSeparator rune = listSeparatorRune
 
-
 // Clean returns the shortest path that names what p names, read as
 // written, with no link followed: several separators in a row become
 // one, an element "." is dropped, an element ".." is dropped with the

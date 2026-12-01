@@ -65,6 +65,7 @@ func Box<E>.Kind() string {
 			for f := range fields(E) {
 				n += 1
 			}
+
 			"struct of " + fmt.Sprint(n)
 		},
 		_ => "other",

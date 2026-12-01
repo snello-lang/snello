@@ -13,6 +13,7 @@ package main
 
 import (
 	"fmt"
+
 	"mathx"
 	"sysname"
 	"tally"
@@ -23,6 +24,7 @@ func main() {
 		t := tally.Open(40)
 		fmt.Println(t.Add(2), t.Count(), tally.Live())
 	}
+
 	fmt.Println(tally.Live()) // the Tally dropped at the block's end gave its counter back
 	xs := []byte{1, 2, 3}
 	fmt.Println(tally.Sum(ref xs))
@@ -31,5 +33,5 @@ func main() {
 	var n int
 	fmt.Println(tally.Parse("123", mut n), n, tally.Parse("12x", mut n), n)
 	fmt.Printf("%.3f\n", mathx.Cbrt(27)) // to three decimals: a libm's cbrt may be off in the last bit
-	fmt.Println(sysname.Matches()) // the files for the system the program was built for
+	fmt.Println(sysname.Matches())       // the files for the system the program was built for
 }

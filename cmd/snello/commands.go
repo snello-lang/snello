@@ -29,6 +29,7 @@ const (
 	doctorCommand  = "doctor"
 	emitCommand    = "emit"
 	envCommand     = "env"
+	fmtCommand     = "fmt"
 	helpCommand    = "help"
 	initCommand    = "init"
 	lexCommand     = "lex"
@@ -72,6 +73,8 @@ const (
 	setupFlag    = "setup"
 	stdioFlag    = "stdio"
 	clientFlag   = "clientProcessId"
+	listFlag     = "l"
+	diffFlag     = "d"
 	flagStart    = "-"
 	defaultCount = 1
 
@@ -79,6 +82,7 @@ const (
 	// flagsArg, written before it when the command has flags; anyArgs
 	// is a command's most arguments when it takes any number.
 	pathArg     = "FILE|DIR"
+	fmtArgs     = "FILE|DIR ..."
 	fileArg     = "FILE"
 	dirArg      = "DIR"
 	optionalDir = "[DIR]"
@@ -230,6 +234,7 @@ func commandsFor(start testrun.Command) []*command {
 		{name: emitCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "print the IR that build compiles", declare: declareCompile(emitCommand, false, emit)},
 		{name: envCommand, args: envArgs, minArgs: 0, maxArgs: 1, short: "print what a build reads here, each with where it comes from", declare: declareEnv},
 		{name: fetchCommand, minArgs: 0, maxArgs: 0, short: "fetch every dependency into the module cache, for a build with no network", declare: declareFetch},
+		{name: fmtCommand, args: fmtArgs, minArgs: 1, maxArgs: anyArgs, short: "lay out Snello files in the language's one form, in place", declare: declareFmt},
 		{name: helpCommand, args: commandArg, minArgs: 0, maxArgs: 1, short: "print the commands, or a command's help", declare: declareHelp},
 		{name: initCommand, args: optionalDir, minArgs: 0, maxArgs: 1, short: "start a module, writing its snello.mod", declare: declareInit},
 		{name: lexCommand, args: fileArg, minArgs: 1, maxArgs: 1, short: "print the tokens of a source file", declare: declareLex},

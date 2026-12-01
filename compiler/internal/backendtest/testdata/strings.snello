@@ -31,17 +31,19 @@ func main() {
 		n += 1
 		fmt.Printf("%d ", l.Len())
 	}
+
 	fmt.Println(n, len("".Lines()), len("x\n".Lines()))
 	long := "first line!\r\nsecond\n\nfourth line here, past eight bytes\r\n\nlast\r" // a \r\n across a word boundary; a bare \r ending the text stays
 	for l := range long.Lines() {
 		fmt.Printf("%d ", l.Len())
 	}
+
 	fmt.Println(len(long.Lines()))
 	c := "7 Z"
 	fmt.Println(c[0].IsDigit(), c[1].IsSpace(), c[2].IsLetter(), c[2].IsUpper(), c[2].IsLower(), c[0].IsLetter())
 	fmt.Println(min(3, 1, 2), max(3, 1, 2), min(2.5, 1), max(-1, len(c)))
 	e := ""
-	fmt.Println(len(e.ToUpper()), len(e.ToLower()), len(e + e), len(e.Trim())) // built empty: no block to leak
+	fmt.Println(len(e.ToUpper()), len(e.ToLower()), len(e+e), len(e.Trim())) // built empty: no block to leak
 
 	// The searches for any of a set of runes and for one byte, the
 	// splits that keep the separator, the trims with a cutset and the
@@ -52,6 +54,7 @@ func main() {
 	for piece := range "a,b,c".SplitAfter(",") {
 		fmt.Printf("%q ", piece)
 	}
+
 	fmt.Println(len("a,b,c".SplitAfterN(",", 2)), "a,b,c".SplitAfterN(",", 2)[1], len("abc".SplitAfter("")), len("".SplitAfter(",")), len("x".SplitAfterN(",", 0)))
 	fmt.Println("  --x--  ".TrimLeft(" -"), "|", "  --x--  ".TrimRight(" -"), "|", "  --x--  ".TrimAny(" -"), "|", "xyx".TrimAny("xy") == "", "«quoted»".TrimAny("«»"), "abc".TrimLeft(""))
 	fmt.Println("--flag".CutPrefix("--"), "--flag".CutPrefix("++"), "file.snello".CutSuffix(".snello"), "x".CutPrefix(""), "".CutSuffix(""))

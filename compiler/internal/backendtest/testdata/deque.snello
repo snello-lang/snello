@@ -19,23 +19,36 @@ import (
 struct Box { name string; parts []string }
 
 func main() {
-    d := deque.WithCapacity<string>(4)
-    for i := 0; i < 3; i++ { d.PushBack(fmt.Sprint("s", i)) }
-    _ = d.PopFront()
-    _ = d.PopFront()
-    for i := 3; i < 20; i++ { d.PushBack(fmt.Sprint("s", i)) }
-    d.PushFront("front".Clone())
-    if v := d.GetMut(2) { *v = "changed".Clone() }
-    fmt.Println(d.Len(), d.Cap(), d.Get(0), d.Get(2), d.Back())
-    for i := 0; i < 5; i++ { _ = d.PopBack() }
-    taken := d.PopFront() ?? "none".Clone()
-    fmt.Println(taken, d)
-    d.Clear()
-    d.PushBack("after clear".Clone())
-    boxes := deque.New<Box>()
-    for i := 0; i < 9; i++ {
-        boxes.PushFront(Box{name: fmt.Sprint("b", i), parts: []string{"x".Clone(), fmt.Sprint(i)}})
-    }
-    _ = boxes.PopBack()
-    fmt.Println(boxes.Len(), d) // both dropped at the end with elements left
+	d := deque.WithCapacity<string>(4)
+	for i := 0; i < 3; i++ {
+		d.PushBack(fmt.Sprint("s", i))
+	}
+
+	_ = d.PopFront()
+	_ = d.PopFront()
+	for i := 3; i < 20; i++ {
+		d.PushBack(fmt.Sprint("s", i))
+	}
+
+	d.PushFront("front".Clone())
+	if v := d.GetMut(2) {
+		*v = "changed".Clone()
+	}
+
+	fmt.Println(d.Len(), d.Cap(), d.Get(0), d.Get(2), d.Back())
+	for i := 0; i < 5; i++ {
+		_ = d.PopBack()
+	}
+
+	taken := d.PopFront() ?? "none".Clone()
+	fmt.Println(taken, d)
+	d.Clear()
+	d.PushBack("after clear".Clone())
+	boxes := deque.New<Box>()
+	for i := 0; i < 9; i++ {
+		boxes.PushFront(Box{name: fmt.Sprint("b", i), parts: []string{"x".Clone(), fmt.Sprint(i)}})
+	}
+
+	_ = boxes.PopBack()
+	fmt.Println(boxes.Len(), d) // both dropped at the end with elements left
 }

@@ -184,7 +184,7 @@ func Perm(n int) []int {
 // the new state.
 func (r mut Rand) nextBits() u64 {
 	hi, lo := bits.Mul64(r.lo, pcgMultiplierLow)
-	hi += r.hi * pcgMultiplierLow + r.lo * pcgMultiplierHigh
+	hi += r.hi*pcgMultiplierLow + r.lo*pcgMultiplierHigh
 	sum := lo + pcgIncrementLow
 	if sum < lo { // the carry out of the low half
 		hi += 1
@@ -223,7 +223,7 @@ func drawIntN<S: source>(s mut S, n int) int? {
 // drawFloat64 returns one of the 2^53 values an f64 holds from 0 up to
 // 1 at a step of 2^-53: 53 random bits over 2^53.
 func drawFloat64<S: source>(s mut S) f64 {
-	return f64(s.nextBits() << float64SpareBits >> float64SpareBits) / float64Scale
+	return f64(s.nextBits()<<float64SpareBits>>float64SpareBits) / float64Scale
 }
 
 // drawBelow returns a number from 0 up to, and not including, n, which
@@ -234,7 +234,7 @@ func drawFloat64<S: source>(s mut S) f64 {
 // those are drawn again. The test against n first spares the division
 // almost always, since the low half is rarely below n.
 func drawBelow<S: source>(s mut S, n u64) u64 {
-	if n & (n - 1) == 0 {
+	if n&(n-1) == 0 {
 		return s.nextBits() & (n - 1)
 	}
 
@@ -253,7 +253,7 @@ func drawBelow<S: source>(s mut S, n u64) u64 {
 // exchanged with one drawn from those up to it, itself included.
 func shuffle<S: source, T>(s mut S, xs mut []T) {
 	for i := len(xs) - 1; i > 0; i-- {
-		xs.Swap(i, int(drawBelow(s, u64(i + 1))))
+		xs.Swap(i, int(drawBelow(s, u64(i+1))))
 	}
 }
 
@@ -272,4 +272,3 @@ func permutation<S: source>(s mut S, n int) []int {
 // random returns the next 64 bits of the runtime's source, the running
 // thread's ChaCha8 generator. The runtime provides it.
 func random() u64
-

@@ -42,8 +42,8 @@ const lastReadBytes int = -1
 // without a bound nor moves its bytes on every write.
 struct Buffer impl io.Writer, io.Reader, fmt.Stringer {
 	buf      []byte
-	off      int // the bytes before off have been read
-	lastRead int // what the last call read: lastReadNone, lastReadBytes, or the width of the rune ReadRune read
+	off      int    // the bytes before off have been read
+	lastRead int    // what the last call read: lastReadNone, lastReadBytes, or the width of the rune ReadRune read
 }
 
 // NewBuffer returns a Buffer holding buf, which it takes and owns from

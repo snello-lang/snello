@@ -12,4 +12,4 @@ import "rc"
 
 struct Node { n int }
 
-var shared = rc.New(Node{n: 1})           // ERROR "shared cannot be a package variable: rc.Rc<Node> stays in its task"
+var shared = rc.New(Node{n: 1}) // ERROR "shared cannot be a package variable: rc.Rc<Node> stays in its task"

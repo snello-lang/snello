@@ -70,7 +70,7 @@ func write<T>(v ref T, out mut strings.Builder) {
 			}
 
 			out.WriteByte(']')
-		}
+		},
 		struct => {
 			out.WriteByte('{')
 			for f := range fields(T) {
@@ -81,7 +81,7 @@ func write<T>(v ref T, out mut strings.Builder) {
 			}
 
 			out.WriteByte('}')
-		}
+		},
 		enum => match v {
 			for c := range variants(T) => {
 				out.WriteString(c.name)
@@ -92,7 +92,7 @@ func write<T>(v ref T, out mut strings.Builder) {
 				}
 
 				out.WriteByte(')')
-			}
+			},
 		},
 		_ => out.WriteString("?"),
 	}
@@ -106,7 +106,7 @@ func next(r mut Reader) Result<string, string> {
 	}
 
 	r.at += 1
-	return Ok(r.vals[r.at - 1].Clone())
+	return Ok(r.vals[r.at-1].Clone())
 }
 
 func read<T>(r mut Reader) Result<T, string> {
@@ -114,7 +114,7 @@ func read<T>(r mut Reader) Result<T, string> {
 		int => {
 			s := next(mut r)?
 			return Ok(strconv.Atoi(ref s) ?? 0)
-		}
+		},
 		string => return next(mut r),
 		[]E => {
 			n := read<int>(mut r)?
@@ -124,7 +124,7 @@ func read<T>(r mut Reader) Result<T, string> {
 			}
 
 			return Ok(xs)
-		}
+		},
 		struct => return Ok(T{ for f := range fields(T) { [f]: read<f.type>(mut r)? } }),
 		enum => {
 			name := next(mut r)?
@@ -135,7 +135,7 @@ func read<T>(r mut Reader) Result<T, string> {
 			}
 
 			return Err("no variant " + name)
-		}
+		},
 		_ => return Err("unsupported"),
 	}
 }

@@ -74,7 +74,7 @@ func TestRotateLeft() {
 	expect.Equal(ref bits.RotateLeft8(0x81, 1), ref 0x03)
 	expect.Equal(ref bits.RotateLeft8(0x81, -1), ref 0xc0) // a negative count turns right
 	expect.Equal(ref bits.RotateLeft8(0x81, 0), ref 0x81)
-	expect.Equal(ref bits.RotateLeft8(0x81, 8), ref 0x81)  // the count is taken modulo the width
+	expect.Equal(ref bits.RotateLeft8(0x81, 8), ref 0x81) // the count is taken modulo the width
 	expect.Equal(ref bits.RotateLeft8(0x81, 9), ref 0x03)
 	expect.Equal(ref bits.RotateLeft8(0x81, -1000), ref 0x81)
 	expect.Equal(ref bits.RotateLeft16(0x8001, 4), ref 0x0018)
@@ -238,8 +238,8 @@ func TestMulDiv64() {
 	hi, lo = mul(18446744073709551615, 2)
 	expect.Equal(ref hi, ref u64(1))
 	expect.Equal(ref lo, ref u64(18446744073709551614))
-	expect.IsNone(bits.Div64(1, 0, 0))  // a zero divisor
-	expect.IsNone(bits.Div64(7, 0, 7))  // the quotient would not fit
+	expect.IsNone(bits.Div64(1, 0, 0)) // a zero divisor
+	expect.IsNone(bits.Div64(7, 0, 7)) // the quotient would not fit
 	expect.IsNone(bits.Div64(8, 0, 7))
 }
 
@@ -256,7 +256,7 @@ func BenchmarkMul64() {
 func BenchmarkDiv64() {
 	x := u64(12345)
 	for testing.Loop() {
-		quo, rem := bits.Div64(x & 0xffff, 0xcafef00ddeadbeef, 0x123456789abcdef1) ?? (0, 0)
+		quo, rem := bits.Div64(x&0xffff, 0xcafef00ddeadbeef, 0x123456789abcdef1) ?? (0, 0)
 		x = quo ^ rem
 	}
 }

@@ -16,11 +16,11 @@ func sum(xs ...int) int { return len(xs) }
 func one(x int) {}
 
 func f(xs []int, names []string, zs []int) {
-    one(xs...)                              // ERROR "cannot use ... in a call of one: it has no variadic parameter"
-    print(xs...)                            // ERROR "cannot use ... in a call of print: the built-in print takes its arguments one by one"
-    _ = Some(zs...)                         // ERROR "cannot use ... in a call of Some: Some is a variant, whose fields take one value each"
-    _ = []byte("a"...)                      // ERROR "cannot use ... in a call of []byte: a conversion takes one value"
-    _ = sum(1, xs...)                       // ERROR "wrong number of arguments: have 2 with ..., want 1: the slice alone"
-    _ = sum(names...)                       // ERROR "cannot use names ([]string) as []int in argument"
-    _ = sum(xs)                             // ERROR "cannot use xs ([]int) as int in argument"
+	one(xs...)         // ERROR "cannot use ... in a call of one: it has no variadic parameter"
+	print(xs...)       // ERROR "cannot use ... in a call of print: the built-in print takes its arguments one by one"
+	_ = Some(zs...)    // ERROR "cannot use ... in a call of Some: Some is a variant, whose fields take one value each"
+	_ = []byte("a"...) // ERROR "cannot use ... in a call of []byte: a conversion takes one value"
+	_ = sum(1, xs...)  // ERROR "wrong number of arguments: have 2 with ..., want 1: the slice alone"
+	_ = sum(names...)  // ERROR "cannot use names ([]string) as []int in argument"
+	_ = sum(xs)        // ERROR "cannot use xs ([]int) as int in argument"
 }

@@ -13,8 +13,8 @@ import (
 )
 
 func write(path ref string) Result<(), io.Error> {
-    f := os.Create(path)?
-    f.Close()?
-    f.WriteString("late")?                // ERROR "use of moved value f"
-    return Ok(())
+	f := os.Create(path)?
+	f.Close()?
+	f.WriteString("late")? // ERROR "use of moved value f"
+	return Ok(())
 }

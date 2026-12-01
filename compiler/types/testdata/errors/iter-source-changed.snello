@@ -14,12 +14,12 @@ import (
 	"fmt"
 )
 
-func even(x ref int) bool { return *x % 2 == 0 }
+func even(x ref int) bool { return *x%2 == 0 }
 
 func main() {
-    d := deque.New<int>()
-    d.PushBack(1)
-    evens := d.Iter().Filter(even)
-    d.PushBack(2)                           // ERROR "cannot borrow d as mut: d is borrowed as ref by evens"
-    fmt.Println(evens.Count())
+	d := deque.New<int>()
+	d.PushBack(1)
+	evens := d.Iter().Filter(even)
+	d.PushBack(2) // ERROR "cannot borrow d as mut: d is borrowed as ref by evens"
+	fmt.Println(evens.Count())
 }

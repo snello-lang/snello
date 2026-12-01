@@ -19,16 +19,16 @@ var count = 2
 
 struct Point { x int }
 
-struct A { n int = size() }            // ERROR "size() is not constant"
+struct A { n int = size() } // ERROR "size() is not constant"
 
-struct B { n int = "four" }            // ERROR "cannot use a value of type string as int in field default"
+struct B { n int = "four" } // ERROR "cannot use a value of type string as int in field default"
 
-struct C<T> { item T = 0 }             // ERROR "a field of type T takes no default"
+struct C<T> { item T = 0 } // ERROR "a field of type T takes no default"
 
-struct D { Point = Point{} }           // ERROR "an embedded field takes no default"
+struct D { Point = Point{} } // ERROR "an embedded field takes no default"
 
-struct E { w, h int = 1 }              // ERROR "a default for each field: 2 names but 1 default"
+struct E { w, h int = 1 } // ERROR "a default for each field: 2 names but 1 default"
 
-struct G { n int = count }             // ERROR "count is not constant"
+struct G { n int = count } // ERROR "count is not constant"
 
 trait Named { var name string = "x" } // ERROR "a trait field takes no default"

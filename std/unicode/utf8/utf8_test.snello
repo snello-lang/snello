@@ -19,7 +19,7 @@ func TestRuneLen() {
 	expect.Equal(ref utf8.RuneLen(0x1F600), ref 4)
 	expect.Equal(ref utf8.RuneLen(0xD800), ref -1)
 	expect.Equal(ref utf8.RuneLen(-1), ref -1)
-	expect.Equal(ref utf8.RuneLen(utf8.MaxRune + 1), ref -1)
+	expect.Equal(ref utf8.RuneLen(utf8.MaxRune+1), ref -1)
 }
 
 // Valid refuses a stray byte, a sequence cut short, an encoded
@@ -29,19 +29,19 @@ func TestValid() {
 	expect.True(utf8.ValidString(""))
 	expect.True(utf8.ValidString("\uFFFD")) // the replacement rune itself is valid
 	expect.False(utf8.ValidString("a\xff"))
-	expect.False(utf8.ValidString("\xe4\xb8")) // cut short
+	expect.False(utf8.ValidString("\xe4\xb8"))     // cut short
 	expect.False(utf8.ValidString("\xed\xa0\x80")) // an encoded surrogate
 	expect.True(utf8.Valid(ref []byte{228, 184, 150}))
 	expect.False(utf8.Valid(ref []byte{0xC0, 0x80})) // an overlong encoding
 	expect.True(utf8.ValidRune('a') && utf8.ValidRune(utf8.MaxRune))
-	expect.False(utf8.ValidRune(0xDFFF) || utf8.ValidRune(-1) || utf8.ValidRune(utf8.MaxRune + 1))
+	expect.False(utf8.ValidRune(0xDFFF) || utf8.ValidRune(-1) || utf8.ValidRune(utf8.MaxRune+1))
 }
 
 // RuneSelf is where a rune starts taking two bytes.
 func TestConstants() {
 	expect.Equal(ref utf8.RuneSelf, ref 0x80)
 	expect.Equal(ref utf8.UTFMax, ref 4)
-	expect.Equal(ref utf8.RuneLen(utf8.RuneSelf - 1), ref 1)
+	expect.Equal(ref utf8.RuneLen(utf8.RuneSelf-1), ref 1)
 	expect.Equal(ref utf8.RuneLen(utf8.RuneSelf), ref 2)
 }
 
@@ -59,7 +59,7 @@ func TestFullRune() {
 	expect.True(utf8.FullRuneInString("a") && utf8.FullRuneInString("世"))
 	expect.False(utf8.FullRuneInString("\xe4\xb8")) // more bytes would complete it
 	expect.False(utf8.FullRuneInString(""))
-	expect.True(utf8.FullRuneInString("\xff")) // reads as RuneError whatever follows
+	expect.True(utf8.FullRuneInString("\xff"))  // reads as RuneError whatever follows
 	expect.True(utf8.FullRuneInString("\xe4a")) // cut short by a byte that is no continuation: RuneError already
 	expect.True(utf8.FullRune(ref []byte{240, 159, 152, 128}))
 	expect.False(utf8.FullRune(ref []byte{240, 159, 152}))

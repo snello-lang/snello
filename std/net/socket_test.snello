@@ -153,7 +153,7 @@ func TestUnixSocket() {
 	}
 
 	expect.True(expect.IsErr(os.Stat(ref path)).Kind() == io.NotExist) // the listener's file, removed with it
-	_ = expect.IsErr(net.DialUnix(ref path)) // nothing listens there now
+	_ = expect.IsErr(net.DialUnix(ref path))                           // nothing listens there now
 	long := strings.Repeat("x", 200) ?? ""
 	_ = expect.IsErr(net.ListenUnix(ref (dir + "/" + long))) // too long for a Unix socket's address
 	zero := expect.IsErr(net.ListenUnix(ref (dir + "/a\x00b")))

@@ -74,8 +74,8 @@ func (p Printer) Run(words <-chan string, finished chan<- ()) {
 func main() {
 	jobs := make(chan Job)
 	done := make(chan int, 1)
-	spawn produce(5, jobs.Clone()) // each task gets a handle of its own
-	spawn count(jobs, done.Clone()) // main's last use of jobs: the handle moves
+	spawn produce(5, jobs.Clone())          // each task gets a handle of its own
+	spawn count(jobs, done.Clone())         // main's last use of jobs: the handle moves
 	fmt.Println((<-done).Expect("counted")) // 0+1+2+3+4, plus 3 letters each
 
 	words := make(chan string, 2)
@@ -94,7 +94,9 @@ func main() {
 	fmt.Println(len(tickets), cap(tickets))
 	var left <-chan Ticket = tickets // the one handle keeps its receiving end: no sender remains, and the channel has ended
 	t := (<-left).Expect("a ticket") // owned by main from here, dropped when main ends
-	for range left {} // the rest are dropped as they arrive
+	for range left {
+	} // the rest are dropped as they arrive
+
 	match <-left {
 		Some(late) => fmt.Println("unexpected", late.n),
 		None => fmt.Println("none left"),
@@ -120,6 +122,7 @@ func main() {
 
 		g <- ()
 	}("hi".Clone())
+
 	<-greeted
 	spawn func() string { return "unread".Clone() }()
 	fmt.Println("ticket", t.n, "held")

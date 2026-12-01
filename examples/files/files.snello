@@ -24,14 +24,14 @@ import (
 // Drop when you do not.
 
 func Copy(src ref string, dst ref string) Result<i64, io.Error> {
-    in := os.Open(src)?                     // owned; closed by Drop on every exit path
-    out := os.Create(dst)?
+	in := os.Open(src)? // owned; closed by Drop on every exit path
+	out := os.Create(dst)?
 
-    n := io.Copy(mut out, mut in)?          // both lent mutably for the duration of the copy
+	n := io.Copy(mut out, mut in)? // both lent mutably for the duration of the copy
 
-    out.Sync()?
-    out.Close()?                            // consumes out; using it below is a compile error
-    return Ok(n)                            // in is closed here by Drop
+	out.Sync()?
+	out.Close()? // consumes out; using it below is a compile error
+	return Ok(n) // in is closed here by Drop
 }
 
 // A temp directory that removes itself. Drop runs on normal exit, early
@@ -39,8 +39,8 @@ func Copy(src ref string, dst ref string) Result<i64, io.Error> {
 struct TempDir impl Drop { path string }
 
 func NewTempDir() Result<TempDir, io.Error> {
-    p := os.MkdirTemp("", "snello")?
-    return Ok(TempDir{path: p})
+	p := os.MkdirTemp("", "snello")?
+	return Ok(TempDir{path: p})
 }
 
 func (t mut TempDir) Drop() { os.RemoveAll(ref t.path) }
@@ -48,61 +48,61 @@ func (t mut TempDir) Drop() { os.RemoveAll(ref t.path) }
 // Log adds a line to a file, making it first when it is not there: the
 // flags of OpenFile say how it is opened, and 0600 who may read it.
 func Log(path ref string, line ref string) Result<(), io.Error> {
-    f := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)?
-    f.WriteString(line)?
-    f.WriteString("\n")?
-    return f.Close()
+	f := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)?
+	f.WriteString(line)?
+	f.WriteString("\n")?
+	return f.Close()
 }
 
 // List prints what a directory holds, in the order ReadDir gives, by
 // name: the entry says what kind of file it is, and Stat the rest.
 func List(dir ref string) Result<(), io.Error> {
-    for _, e := range ref os.ReadDir(dir)? {
-        if e.IsDir() {
-            fmt.Printf("  %s/\n", e.Name())
-            continue
-        }
+	for _, e := range ref os.ReadDir(dir)? {
+		if e.IsDir() {
+			fmt.Printf("  %s/\n", e.Name())
+			continue
+		}
 
-        fi := os.Stat(ref filepath.Join(dir, e.Name()))?
-        fmt.Printf("  %s, %d bytes\n", e.Name(), fi.Size())
-    }
+		fi := os.Stat(ref filepath.Join(dir, e.Name()))?
+		fmt.Printf("  %s, %d bytes\n", e.Name(), fi.Size())
+	}
 
-    return Ok(())
+	return Ok(())
 }
 
 // Archive moves the copy into a directory made for it, with every
 // parent it lacks, and logs each step.
 func Archive(root ref string) Result<(), io.Error> {
-    log := filepath.Join(root, "copy.log")
-    Log(ref log, "copied input.txt")?
-    kept := filepath.Join(root, "kept/2026/copies")
-    os.MkdirAll(ref kept, 0o755)?
-    os.Rename(ref filepath.Join(root, "copy.txt"), ref filepath.Join(ref kept, "input.txt"))?
-    Log(ref log, "archived it")?
-    fmt.Println("in the directory:")
-    List(root)?
-    fmt.Println("in kept/2026/copies:")
-    List(ref kept)?
-    fmt.Printf("the log:\n%s", os.ReadToString(ref log)?)
-    fmt.Println("the copy moved:", os.Stat(ref filepath.Join(root, "copy.txt")).IsErr())
-    return Ok(())
+	log := filepath.Join(root, "copy.log")
+	Log(ref log, "copied input.txt")?
+	kept := filepath.Join(root, "kept/2026/copies")
+	os.MkdirAll(ref kept, 0o755)?
+	os.Rename(ref filepath.Join(root, "copy.txt"), ref filepath.Join(ref kept, "input.txt"))?
+	Log(ref log, "archived it")?
+	fmt.Println("in the directory:")
+	List(root)?
+	fmt.Println("in kept/2026/copies:")
+	List(ref kept)?
+	fmt.Printf("the log:\n%s", os.ReadToString(ref log)?)
+	fmt.Println("the copy moved:", os.Stat(ref filepath.Join(root, "copy.txt")).IsErr())
+	return Ok(())
 }
 
 func main() {
-    tmp := NewTempDir().Expect("tempdir")
-    target := tmp.path + "/copy.txt"       // `+` borrows both sides and returns a new string
+	tmp := NewTempDir().Expect("tempdir")
+	target := tmp.path + "/copy.txt" // `+` borrows both sides and returns a new string
 
-    // defer remains for cleanup that is not tied to a value's lifetime.
-    defer fmt.Println("done")
+	// defer remains for cleanup that is not tied to a value's lifetime.
+	defer fmt.Println("done")
 
-    match Copy("input.txt", ref target) {
-        Ok(n)  => fmt.Println("copied", n, "bytes"),
-        Err(e) => fmt.Println("copy failed:", e),
-    }
+	match Copy("input.txt", ref target) {
+		Ok(n) => fmt.Println("copied", n, "bytes"),
+		Err(e) => fmt.Println("copy failed:", e),
+	}
 
-    match Archive(ref tmp.path) {
-        Ok(_)  => {},
-        Err(e) => fmt.Println("archive failed:", e),
-    }
-    // tmp dropped here: directory removed. Then the deferred print runs.
+	match Archive(ref tmp.path) {
+		Ok(_) => {},
+		Err(e) => fmt.Println("archive failed:", e),
+	}
+	// tmp dropped here: directory removed. Then the deferred print runs.
 }

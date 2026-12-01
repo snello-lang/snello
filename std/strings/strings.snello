@@ -116,8 +116,8 @@ struct Builder impl io.Writer {
 //	sc := bufio.NewScanner(mut r)
 struct Reader impl io.Reader, io.Seeker, io.ReaderAt {
 	s             string
-	at            int // the bytes before at have been read; Seek may put it past the end
-	lastRuneWidth int // the width of the rune the last ReadRune returned, which UnreadRune steps back over, or nothingToUnread
+	at            int    // the bytes before at have been read; Seek may put it past the end
+	lastRuneWidth int    // the width of the rune the last ReadRune returned, which UnreadRune steps back over, or nothingToUnread
 }
 
 // A Replacer replaces several old strings by their new ones in one pass
@@ -438,7 +438,7 @@ func (r ref Replacer) Replace(s ref string) string {
 //
 //	strings.Repeat("ab", 3) // Some("ababab")
 func Repeat(s ref string, n int) string? {
-	if n < 0 || s.Len() > 0 && n > math.MaxInt / s.Len() {
+	if n < 0 || s.Len() > 0 && n > math.MaxInt/s.Len() {
 		return None
 	}
 

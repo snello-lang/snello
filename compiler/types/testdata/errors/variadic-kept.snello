@@ -18,16 +18,16 @@ func keepAny<T>(xs ...T) []T { return xs }
 func relay(f func()) []func() { return keep(f) }
 
 func direct() []func() {
-    w := "w".Clone()
-    return keep(func() { print(w) })        // ERROR "closure captures w by borrow and cannot be stored"
+	w := "w".Clone()
+	return keep(func() { print(w) }) // ERROR "closure captures w by borrow and cannot be stored"
 }
 
 func generic() []func() {
-    w := "w".Clone()
-    return keepAny(func() { print(w) })     // ERROR "closure captures w by borrow and cannot be stored"
+	w := "w".Clone()
+	return keepAny(func() { print(w) }) // ERROR "closure captures w by borrow and cannot be stored"
 }
 
 func relayed() []func() {
-    w := "w".Clone()
-    return relay(func() { print(w) })       // ERROR "closure captures w by borrow and cannot be passed to relay, which keeps f"
+	w := "w".Clone()
+	return relay(func() { print(w) }) // ERROR "closure captures w by borrow and cannot be passed to relay, which keeps f"
 }

@@ -87,7 +87,7 @@ func main() {
 	g.cells[1][0] = 7
 	h := g.Clone()
 	h.cells[1][0] = 8
-	fmt.Println(g.cells, h.cells, g.cells[1][0] + h.cells[1][0])
+	fmt.Println(g.cells, h.cells, g.cells[1][0]+h.cells[1][0])
 
 	var nums [4]int
 	copy := nums

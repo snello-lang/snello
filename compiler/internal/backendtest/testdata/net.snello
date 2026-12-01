@@ -76,12 +76,12 @@ func main() {
 	at6 := strconv.Itoa(l6.Port())
 	c6 := net.Dial("::1", l6.Port()).Expect("dial IPv6")
 	a6 := l6.Accept().Expect("accept on IPv6")
-	fmt.Println(l6.Addr() == "[::1]:" + at6, c6.RemoteAddr() == l6.Addr(), c6.LocalAddr() == a6.RemoteAddr(), a6.LocalAddr() == l6.Addr())
+	fmt.Println(l6.Addr() == "[::1]:"+at6, c6.RemoteAddr() == l6.Addr(), c6.LocalAddr() == a6.RemoteAddr(), a6.LocalAddr() == l6.Addr())
 	fmt.Println(message(net.Dial("::1", 1)))
 
-	ln := net.Listen("localhost", 0).Expect("listen on a name") // its first IPv4 address
+	ln := net.Listen("localhost", 0).Expect("listen on a name")  // its first IPv4 address
 	cn := net.Dial("localhost", ln.Port()).Expect("dial a name") // ::1 first where localhost has it, refused, then 127.0.0.1
-	fmt.Println(ln.Addr() == "127.0.0.1:" + strconv.Itoa(ln.Port()), cn.RemoteAddr() == ln.Addr())
+	fmt.Println(ln.Addr() == "127.0.0.1:"+strconv.Itoa(ln.Port()), cn.RemoteAddr() == ln.Addr())
 	found := net.LookupHost("localhost").Expect("lookup")
 	fmt.Println(found.Contains("127.0.0.1") || found.Contains("::1"), net.LookupHost("::1"))
 
@@ -89,7 +89,7 @@ func main() {
 	at := strconv.Itoa(le.Port())
 	ce := net.Dial("127.0.0.1", le.Port()).Expect("dial IPv4 into both families")
 	ae := le.Accept().Expect("accept IPv4")
-	fmt.Println(le.Addr() == "[::]:" + at, ae.LocalAddr() == "127.0.0.1:" + at, ae.RemoteAddr() == ce.LocalAddr())
+	fmt.Println(le.Addr() == "[::]:"+at, ae.LocalAddr() == "127.0.0.1:"+at, ae.RemoteAddr() == ce.LocalAddr())
 }
 
 // message gives what an operation reported: ok, or its Error's message.

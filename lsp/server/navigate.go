@@ -86,6 +86,8 @@ func (s *Server) query(m *jsonrpc.Message) {
 		s.completion(m)
 	case protocol.MethodRunnables:
 		s.runnables(m)
+	case protocol.MethodFormatting:
+		s.formatting(m)
 	}
 }
 

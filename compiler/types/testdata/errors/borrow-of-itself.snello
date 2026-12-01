@@ -10,12 +10,12 @@
 package p
 
 struct V {
-    r   ref []int
-    own []int
+	r   ref []int
+	own []int
 }
 
 func main() {
-    a := []int{7}
-    v := V{r: ref a, own: []int{1}}
-    v.r = ref v.own                 // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
+	a := []int{7}
+	v := V{r: ref a, own: []int{1}}
+	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
 }

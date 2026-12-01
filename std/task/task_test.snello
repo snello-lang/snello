@@ -361,6 +361,7 @@ func TestWithinCutsASleep() {
 		time.Sleep(forever)
 		return sum
 	})
+
 	expect.IsNone(got)
 	expect.True(time.Since(start) < bound)
 	expect.False(task.Cancelled())
@@ -373,6 +374,7 @@ func TestWithinOnlyNarrows() {
 	outer := task.Within(soon, func() int? {
 		return task.Within(forever, func() int { return sleeps(sum) })
 	})
+
 	expect.IsNone(outer)
 	expect.True(time.Since(start) < bound)
 }
@@ -385,6 +387,7 @@ func TestWithinReachesATask() {
 	got := task.Within(soon, func() Result<int, task.Panic> {
 		return (spawn sleeps(sum)).Join()
 	})
+
 	expect.IsNone(got)
 	expect.True(time.Since(start) < bound)
 }

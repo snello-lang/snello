@@ -33,6 +33,7 @@ const (
 	MethodPrepareRename      = "textDocument/prepareRename"
 	MethodRename             = "textDocument/rename"
 	MethodCompletion         = "textDocument/completion"
+	MethodFormatting         = "textDocument/formatting"
 	MethodRunnables          = "snello/runnables"
 
 	// The units a position's character counts in, which the client
@@ -204,6 +205,8 @@ type ServerCapabilities struct {
 	RenameProvider any `json:"renameProvider,omitempty"`
 
 	CompletionProvider *CompletionOptions `json:"completionProvider,omitempty"`
+
+	DocumentFormattingProvider bool `json:"documentFormattingProvider,omitempty"`
 
 	// Experimental announces the server's own requests.
 	Experimental *ExperimentalCapabilities `json:"experimental,omitempty"`
@@ -447,6 +450,13 @@ type TextDocumentEdit struct {
 type OptionalVersionedTextDocumentIdentifier struct {
 	URI     DocumentURI `json:"uri"`
 	Version *int32      `json:"version"`
+}
+
+// DocumentFormattingParams is a document to format. The editor's
+// options, a tab's width and spaces for tabs, are not read: a Snello
+// file has one form.
+type DocumentFormattingParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
 }
 
 // A TextEdit replaces a stretch of a document with text.

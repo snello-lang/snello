@@ -9,8 +9,9 @@
 # written in Go; make test, snello test over the library's and the
 # examples' packages, which make test-std and
 # make test-examples run apart; make check, snello check over the
-# examples; make fmt, gofmt over the Go files and clang-format over
-# the C, run before every commit; make doc, what snello doc prints,
+# examples and snello fmt -l over the Snello files; make fmt, snello
+# fmt over the Snello files, gofmt over the Go files and clang-format
+# over the C, run before every commit; make doc, what snello doc prints,
 # each form and flag once, and make doc-serve, the pages in a browser
 # at http://localhost:6060/ until stopped; make release-prepare
 # VERSION=X.Y.Z, the version into compiler/version/version.go, its
@@ -70,7 +71,7 @@ else
 	docker run --rm -it --user "$$(id -u):$$(id -g)" -p 127.0.0.1:6060:6060 -v "$(CURDIR)":/src -w /src -e HOME=/tmp $(IMAGE) bin/snello doc -http=:6060
 endif
 
-fmt: $(NEEDS)
+fmt: build
 	$(RUN) sh build/fmt.sh
 
 release-prepare:

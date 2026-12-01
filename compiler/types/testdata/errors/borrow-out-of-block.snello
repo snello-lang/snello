@@ -12,13 +12,14 @@ package p
 import "fmt"
 
 func main() {
-    s := "outer".Clone()
-    full := len(s) > 3
-    x := if full {                        // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
-        t := "inner".Clone()
-        ref t
-    } else {
-        ref s
-    }
-    fmt.Println(*x)
+	s := "outer".Clone()
+	full := len(s) > 3
+	x := if full { // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
+		t := "inner".Clone()
+		ref t
+	} else {
+		ref s
+	}
+
+	fmt.Println(*x)
 }

@@ -12,7 +12,7 @@ package main
 import "fmt"
 
 struct Button {
-	label string
+	label   string
 	onClick func(int) int
 }
 
@@ -47,6 +47,7 @@ func main() {
 	each([]int{1, 2}, func(x ref int) {
 		each([]int{10, 20}, func(y ref int) { sum += outer + x + y })
 	})
+
 	fmt.Println(sum)
 
 	words := []string{"pear", "fig", "apple"}
@@ -66,5 +67,4 @@ func main() {
 	snap := func() int { return n }
 	n = 2
 	fmt.Println(snap(), n)
-
 }

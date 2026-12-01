@@ -25,7 +25,7 @@ const batch = 256
 // size is the size of the i'th block: sixteen sizes from 16 to 256
 // bytes, in a stride that visits them all.
 func size(i int) int {
-	return 16 + (i * 7 % 16) * 16
+	return 16 + (i*7%16)*16
 }
 
 // churn is one task: it fills its ring rounds times, dropping the

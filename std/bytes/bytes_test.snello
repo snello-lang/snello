@@ -54,8 +54,8 @@ func TestNext() {
 	b := bytes.NewBuffer([]byte("0123456789"))
 	expect.True(b.Next(3).Equal(ref []byte("012")))
 	expect.True(b.Next(0).Equal(ref []byte{}))
-	expect.True(b.Next(-5).Equal(ref []byte{})) // none for a count below zero
-	expect.True(b.UnreadByte() == false)        // Next of nothing read nothing
+	expect.True(b.Next(-5).Equal(ref []byte{}))           // none for a count below zero
+	expect.True(b.UnreadByte() == false)                  // Next of nothing read nothing
 	expect.True(b.Next(100).Equal(ref []byte("3456789"))) // fewer when fewer are left
 	expect.Equal(ref b.Len(), ref 0)
 }
@@ -224,7 +224,7 @@ func BenchmarkWrite() {
 	p := []byte("a line of bytes\n")
 	for testing.Loop() {
 		_ = b.Write(ref p)
-		if b.Len() > 1 << 20 {
+		if b.Len() > 1<<20 {
 			b.Reset()
 		}
 	}

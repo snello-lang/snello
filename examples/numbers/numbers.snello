@@ -24,28 +24,28 @@ import (
 // angle, in degrees.
 func flight(speed f64, degrees f64) {
 	angle := degrees * math.Pi / 180
-	vx, vy := speed * math.Cos(angle), speed * math.Sin(angle)
+	vx, vy := speed*math.Cos(angle), speed*math.Sin(angle)
 	air := 2 * vy / 9.81
-	fmt.Printf("thrown at %.0f m/s and %.0f degrees: %.6f s in the air, %.6f m away, %.6f m high\n", speed, degrees, air, vx * air, vy * vy / (2 * 9.81))
-	fmt.Printf("  slope at launch %.6f, speed %.6f, angle back %.6f degrees\n", math.Tan(angle), math.Hypot(vx, vy), math.Atan2(vy, vx) * 180 / math.Pi)
+	fmt.Printf("thrown at %.0f m/s and %.0f degrees: %.6f s in the air, %.6f m away, %.6f m high\n", speed, degrees, air, vx*air, vy*vy/(2*9.81))
+	fmt.Printf("  slope at launch %.6f, speed %.6f, angle back %.6f degrees\n", math.Tan(angle), math.Hypot(vx, vy), math.Atan2(vy, vx)*180/math.Pi)
 	fmt.Println("  whole seconds:", math.Floor(air), "to", math.Ceil(air), "nearest", math.Round(air), "without the fraction", math.Trunc(air))
 }
 
 func rounding() {
 	fmt.Println("floor, ceil, round and trunc of -2.5:", math.Floor(-2.5), math.Ceil(-2.5), math.Round(-2.5), math.Trunc(-2.5))
 	fmt.Println("remainders:", math.Mod(7, 3), math.Mod(-7, 3), math.Mod(5.5, 2))
-	fmt.Println("roots:", math.Sqrt(2) * math.Sqrt(2) > 1.99, math.Sqrt(144), math.Abs(-3.5), math.Min(2, 7), math.Max(2, 7))
+	fmt.Println("roots:", math.Sqrt(2)*math.Sqrt(2) > 1.99, math.Sqrt(144), math.Abs(-3.5), math.Min(2, 7), math.Max(2, 7))
 }
 
 func growth() {
 	fmt.Printf("powers: %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n", math.Pow(2, 10), math.Pow(2, -1), math.Exp(0), math.Log(1), math.Log2(1024), math.Log10(0.001), math.Cbrt(27))
-	fmt.Printf("money doubles at 5%% in %.6f years, e is %.6f, ln 2 is %.6f\n", math.Ln2 / math.Log(1.05), math.E, math.Ln2)
+	fmt.Printf("money doubles at 5%% in %.6f years, e is %.6f, ln 2 is %.6f\n", math.Ln2/math.Log(1.05), math.E, math.Ln2)
 	fmt.Printf("arcs: %.6f %.6f %.6f, hyperbolic: %.6f %.6f %.6f\n", math.Asin(1), math.Acos(0), math.Atan(1), math.Sinh(1), math.Cosh(1), math.Tanh(1))
 }
 
 func edges() {
 	inf, nan := math.Inf(1), math.NaN()
-	fmt.Println("infinities:", inf, math.Inf(-1), math.IsInf(inf, 1), math.IsInf(inf, -1), math.IsInf(math.MaxFloat64, 0), math.MaxFloat64 * 2)
+	fmt.Println("infinities:", inf, math.Inf(-1), math.IsInf(inf, 1), math.IsInf(inf, -1), math.IsInf(math.MaxFloat64, 0), math.MaxFloat64*2)
 	fmt.Println("not a number:", nan, nan == nan, math.IsNaN(nan), math.IsNaN(math.Sqrt(-1)), math.IsNaN(math.Log(-1)))
 	below := math.Copysign(0, -1)
 	fmt.Println("signs:", math.Signbit(below), math.Signbit(0), math.Copysign(3, below), math.Copysign(-3, 1))
@@ -63,7 +63,7 @@ func edges() {
 func board() {
 	var pieces u64 = 0x00ff00000000ff00 // the two rows of pawns
 	fmt.Println("pieces on the board:", bits.OnesCount64(pieces))
-	fmt.Println("first square taken:", bits.TrailingZeros64(pieces), "last:", bits.Len64(pieces) - 1, "empty above it:", bits.LeadingZeros64(pieces))
+	fmt.Println("first square taken:", bits.TrailingZeros64(pieces), "last:", bits.Len64(pieces)-1, "empty above it:", bits.LeadingZeros64(pieces))
 	fmt.Println("turned round:", bits.Reverse64(pieces) == pieces, "a row along:", bits.RotateLeft64(pieces, 8), "a row back:", bits.RotateLeft64(pieces, -8))
 	var row u8 = 0b00010110
 	fmt.Println("a row", row, "holds", bits.OnesCount8(row), "pieces, needs", bits.Len8(row), "bits, mirrored is", bits.Reverse8(row), "and turned by three is", bits.RotateLeft8(row, 3))
@@ -91,7 +91,7 @@ func cards() {
 	fmt.Println("the hand:", deck[0], "/", deck[1], "/", deck[2])
 	fmt.Println("seats in order:", r.Perm(6))
 	roll := r.IntN(6) ?? 0
-	fmt.Println("a die:", roll + 1, "a coin:", r.Int() % 2 == 0, "a ticket:", r.Int64() % 1000000)
+	fmt.Println("a die:", roll+1, "a coin:", r.Int()%2 == 0, "a ticket:", r.Int64()%1000000)
 	fmt.Printf("a chance: %.6f\n", r.Float64())
 	fmt.Println("a die with no faces:", r.IntN(0), "and seats for nobody:", r.Perm(0))
 }

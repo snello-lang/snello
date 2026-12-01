@@ -26,11 +26,11 @@ func TestGraphemes() {
 	s := "é🇫🇷👍🏽\r\nक्षि"
 	g := segment.Graphemes(ref s)
 	expect.Equal(ref len(g), ref 5)
-	expect.Equal(g[0], "é")        // a letter and its accent
-	expect.Equal(g[1], "🇫🇷")            // a flag, two regional indicators
-	expect.Equal(g[2], "👍🏽")            // an emoji and its skin tone
-	expect.Equal(g[3], "\r\n")           // a line ending is one
-	expect.Equal(g[4], "क्षि")           // a Devanagari conjunct with its vowel sign
+	expect.Equal(g[0], "é")   // a letter and its accent
+	expect.Equal(g[1], "🇫🇷")   // a flag, two regional indicators
+	expect.Equal(g[2], "👍🏽")   // an emoji and its skin tone
+	expect.Equal(g[3], "\r\n") // a line ending is one
+	expect.Equal(g[4], "क्षि") // a Devanagari conjunct with its vowel sign
 	joined, _ := join(ref g)
 	expect.Equal(ref joined, ref s)
 	expect.Equal(ref len(segment.Graphemes("")), ref 0)

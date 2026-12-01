@@ -13,7 +13,7 @@ import (
 // Each form composes or decomposes, and the compatibility forms replace
 // what the canonical ones keep.
 func TestForms() {
-	composed := "é"     // é, one rune
+	composed := "é"    // é, one rune
 	decomposed := "é" // e and a combining acute accent
 	expect.Equal(ref norm.String(norm.NFC, ref decomposed), ref composed)
 	expect.Equal(ref norm.String(norm.NFD, ref composed), ref decomposed)

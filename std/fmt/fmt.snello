@@ -311,4 +311,3 @@ func runeOffset(s ref string, n int) int {
 
 	return len(s)
 }
-

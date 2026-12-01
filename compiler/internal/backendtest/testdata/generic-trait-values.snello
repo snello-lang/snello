@@ -53,7 +53,7 @@ func (l mut Lengths) Next() int? {
 	}
 
 	l.at += 1
-	return Some(len(l.words[l.at - 1]))
+	return Some(len(l.words[l.at-1]))
 }
 
 struct Doubled<I: Iterator<int>> impl Iterator<int> {
@@ -83,7 +83,7 @@ func (n mut Names) Next() string? {
 	}
 
 	n.at += 1
-	return Some(n.names[n.at - 1].Clone())
+	return Some(n.names[n.at-1].Clone())
 }
 
 struct Source<T> {
@@ -115,6 +115,7 @@ func main() {
 		Doubled<Range>{inner: Range{cur: 1, end: 4}},
 		Single<int>{value: Some(40)},
 	}
+
 	for i := 0; i < len(its); i++ {
 		fmt.Println(sum(mut its[i]))
 	}

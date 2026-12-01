@@ -8,6 +8,6 @@
 package p
 
 func counter() func() int {
-    n := 0
-    return func() int { n += 1; return n }      // ERROR "closure captures n by borrow and cannot be returned"
+	n := 0
+	return func() int { n += 1; return n } // ERROR "closure captures n by borrow and cannot be returned"
 }

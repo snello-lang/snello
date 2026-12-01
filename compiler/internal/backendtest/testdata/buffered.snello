@@ -65,6 +65,7 @@ func main() {
 		for i := 1; i <= 3; i++ {
 			fmt.Fprintf(mut w, "line %d\n", i)
 		}
+
 		w.WriteString("tail without newline").Expect("write")
 		w.Flush().Expect("flush")
 	}
@@ -77,6 +78,7 @@ func main() {
 		n++
 		fmt.Println(n, sc.Text(), len(sc.Bytes()))
 	}
+
 	fmt.Println(sc.Err().IsNone(), sc.Scan(), len(sc.Bytes()))
 
 	// Pieces: a byte, up to a delimiter, into a slice, the rest.
@@ -90,6 +92,7 @@ func main() {
 	for r.ReadByte().Expect("read").IsSome() {
 		rest++
 	}
+
 	fmt.Println(rest, r.ReadString('\n').Expect("read").IsNone(), r.ReadByte().Expect("read").IsNone())
 
 	// The whole file, through a Reader into a Writer.
@@ -110,6 +113,7 @@ func main() {
 	for lines.Scan() {
 		fmt.Printf("[%s]", lines.Text())
 	}
+
 	fmt.Println()
 
 	// An empty file has no lines.
@@ -127,9 +131,11 @@ func main() {
 		for i := 0; i < 5000; i++ {
 			w.WriteByte('x').Expect("write")
 		}
+
 		w.WriteString("\nshort\n").Expect("write")
 		w.Flush().Expect("flush")
 	}
+
 	l := os.Open(long).Expect("open")
 	ls := bufio.NewScanner(mut l)
 	for ls.Scan() {

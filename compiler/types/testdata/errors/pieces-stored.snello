@@ -10,11 +10,12 @@
 package p
 
 func gather(s ref string) int {
-    parts := s.Split(",")
-    {
-        t := "c,d".Clone()
-        more := t.Split(",")
-        parts.Extend(ref more)            // ERROR "cannot keep a borrow of t in parts: t is dropped at the end of its block"
-    }
-    return len(parts)
+	parts := s.Split(",")
+	{
+		t := "c,d".Clone()
+		more := t.Split(",")
+		parts.Extend(ref more) // ERROR "cannot keep a borrow of t in parts: t is dropped at the end of its block"
+	}
+
+	return len(parts)
 }

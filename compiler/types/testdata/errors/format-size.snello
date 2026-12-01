@@ -12,6 +12,6 @@ package p
 import "fmt"
 
 func show(ratio f64, count int) {
-    fmt.Printf("%.4294967293f\n", ratio)    // ERROR "fmt.Printf: fmt takes a width and a precision of 1000000 at most"
-    fmt.Printf("%1000001d\n", count)        // ERROR "fmt.Printf: fmt takes a width and a precision of 1000000 at most"
+	fmt.Printf("%.4294967293f\n", ratio) // ERROR "fmt.Printf: fmt takes a width and a precision of 1000000 at most"
+	fmt.Printf("%1000001d\n", count)     // ERROR "fmt.Printf: fmt takes a width and a precision of 1000000 at most"
 }

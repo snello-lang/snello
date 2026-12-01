@@ -55,7 +55,7 @@ func TestBytes() {
 	expect.EqualSlice(ref utf16.EncodeBytes("a", utf16.LittleEndian, true), ref []byte{0xFF, 0xFE, 97, 0}) // the byte-order mark first
 	expect.Equal(ref utf16.DecodeBytes(ref []byte{0, 97, 0xD8, 0x3D, 0xDE, 0x00}, utf16.BigEndian), "a😀")
 	expect.Equal(ref utf16.DecodeBytes(ref []byte{0xFF, 0xFE, 97, 0}, utf16.BigEndian), "a") // the mark overrides the order given, and is dropped
-	expect.Equal(ref utf16.DecodeBytes(ref []byte{0, 97, 0}, utf16.BigEndian), "a\uFFFD")   // a last byte without its pair
+	expect.Equal(ref utf16.DecodeBytes(ref []byte{0, 97, 0}, utf16.BigEndian), "a\uFFFD")    // a last byte without its pair
 	expect.Equal(ref utf16.DecodeBytes(ref []byte{}, utf16.LittleEndian), "")
 	s := "Snello è veloce, 世界 😀"
 	expect.Equal(ref utf16.DecodeBytes(ref utf16.EncodeBytes(ref s, utf16.LittleEndian, true), utf16.BigEndian), ref s)

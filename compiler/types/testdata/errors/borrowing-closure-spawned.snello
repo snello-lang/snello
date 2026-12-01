@@ -10,7 +10,7 @@
 package p
 
 func main() {
-    names := []string{"a", "b"}
-    show := func() int { return len(names) }
-    spawn show()                          // ERROR "closure show captures names by borrow and cannot be spawned"
+	names := []string{"a", "b"}
+	show := func() int { return len(names) }
+	spawn show() // ERROR "closure show captures names by borrow and cannot be spawned"
 }

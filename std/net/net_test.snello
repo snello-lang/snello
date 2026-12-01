@@ -112,7 +112,7 @@ func TestNoSuchHost() {
 func TestDialName() {
 	l := expect.IsOk(net.Listen("localhost", 0))
 	expect.Equal(l.Addr(), ref ("127.0.0.1:" + strconv.Itoa(l.Port())))
-	c := expect.IsOk(net.DialTimeout("localhost", l.Port(), time.Duration(5) * time.Second)) // ::1 first where localhost has it, refused, then 127.0.0.1
+	c := expect.IsOk(net.DialTimeout("localhost", l.Port(), time.Duration(5)*time.Second)) // ::1 first where localhost has it, refused, then 127.0.0.1
 	expect.Equal(c.RemoteAddr(), l.Addr())
 	first := expect.IsOk(net.LookupHost("localhost"))[0].Clone()
 	at := if first.Contains(":") { "[" + first + "]:1" } else { first + ":1" }
@@ -136,9 +136,16 @@ func TestLookupTimeouts() {
 func BenchmarkDial() {
 	l := expect.IsOk(net.Listen("127.0.0.1", 0))
 	port := l.Port()
-	spawn func(l net.Listener) { for { _ = l.Accept() } }(l)
+	spawn func(l net.Listener) {
+		for {
+			_ = l.Accept()
+		}
+	}(l)
+
 	testing.ResetTimer()
-	for testing.Loop() { _ = net.Dial("127.0.0.1", port) }
+	for testing.Loop() {
+		_ = net.Dial("127.0.0.1", port)
+	}
 }
 
 // serve answers one connection line by line, in upper case, until the
@@ -192,7 +199,7 @@ func accepting(l net.Listener) {
 func race(port int, n int, done chan<- bool) {
 	ok := true
 	for i := 0; i < n; i++ {
-		match net.DialTimeout("localhost", port, time.Duration(i % 40) * time.Duration(25) * time.Microsecond + time.Nanosecond) {
+		match net.DialTimeout("localhost", port, time.Duration(i%40)*time.Duration(25)*time.Microsecond+time.Nanosecond) {
 			Ok(_) => {},
 			Err(e) => ok = ok && (e.Kind() == io.TimedOut || e.Kind() == io.Refused),
 		}
@@ -217,6 +224,7 @@ func TestReadWithin() {
 		kind = expect.IsErr(c.Read(mut buf)).Kind()
 		return 0
 	}))
+
 	expect.True(kind == io.TimedOut)
 	expect.Equal(ref expect.IsOk(peer.Write(ref []byte{1})), ref 1)
 	expect.Equal(ref expect.IsOk(c.Read(mut buf)), ref 1)

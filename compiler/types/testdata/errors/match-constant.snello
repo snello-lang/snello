@@ -13,9 +13,9 @@ const low int = 1
 const high int = 2
 
 func word(x int) string {
-    return match x {
-        low => "low",                       // ERROR "low is a constant, not a pattern: write its value, or a guard, _ if x == low"
-        _ if x == high => "high",
-        _ => "other",
-    }
+	return match x {
+		low => "low", // ERROR "low is a constant, not a pattern: write its value, or a guard, _ if x == low"
+		_ if x == high => "high",
+		_ => "other",
+	}
 }

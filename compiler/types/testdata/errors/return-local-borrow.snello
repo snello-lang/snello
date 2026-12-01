@@ -8,6 +8,6 @@
 package p
 
 func greeting() ref string {
-    s := "hello"
-    return ref s                          // ERROR "cannot return a borrow of local s"
+	s := "hello"
+	return ref s // ERROR "cannot return a borrow of local s"
 }

@@ -28,8 +28,18 @@ func TestQueue() {
 	}
 
 	expect.Equal(ref d.Len(), ref 10)
-	if v := d.Front() { expect.Equal(v, ref 1) } else { expect.Fail("no front") }
-	if v := d.Back() { expect.Equal(v, ref 10) } else { expect.Fail("no back") }
+	if v := d.Front() {
+		expect.Equal(v, ref 1)
+	} else {
+		expect.Fail("no front")
+	}
+
+	if v := d.Back() {
+		expect.Equal(v, ref 10)
+	} else {
+		expect.Fail("no back")
+	}
+
 	for i := 1; i <= 10; i++ {
 		expect.Equal(ref expect.IsSome(d.PopFront()), ref i)
 	}
@@ -42,15 +52,35 @@ func TestQueue() {
 func TestBothEnds() {
 	d := deque.New<string>()
 	d.PushFront("b".Clone()) // on an empty deque: the head wraps to the buffer's last slot
-	if v := d.Front() { expect.Equal(v, "b") } else { expect.Fail("no front") }
-	if v := d.Back() { expect.Equal(v, "b") } else { expect.Fail("no back") }
+	if v := d.Front() {
+		expect.Equal(v, "b")
+	} else {
+		expect.Fail("no front")
+	}
+
+	if v := d.Back() {
+		expect.Equal(v, "b")
+	} else {
+		expect.Fail("no back")
+	}
+
 	d.PushFront("a".Clone())
 	d.PushBack("c".Clone())
 	expect.Equal(ref fmt.Sprint(d), "deque[a b c]")
-	if v := d.Get(1) { expect.Equal(v, "b") } else { expect.Fail("no middle element") }
+	if v := d.Get(1) {
+		expect.Equal(v, "b")
+	} else {
+		expect.Fail("no middle element")
+	}
+
 	expect.True(d.Get(3).IsNone())
 	expect.True(d.Get(-1).IsNone())
-	if v := d.GetMut(1) { *v = "B".Clone() } else { expect.Fail("no middle element") }
+	if v := d.GetMut(1) {
+		*v = "B".Clone()
+	} else {
+		expect.Fail("no middle element")
+	}
+
 	expect.Equal(ref expect.IsSome(d.PopBack()), "c")
 	expect.Equal(ref expect.IsSome(d.PopFront()), "a")
 	expect.Equal(ref expect.IsSome(d.PopFront()), "B")
@@ -78,7 +108,7 @@ func TestWrapAndGrow() {
 	expect.Equal(ref d.Cap(), ref 8)
 	n := 0
 	for v := range d.Iter() { // a full ring, wrapped
-		expect.Equal(v, ref fmt.Sprint("s", n + 1))
+		expect.Equal(v, ref fmt.Sprint("s", n+1))
 		n++
 	}
 
@@ -173,7 +203,7 @@ func TestInsertRemove() {
 	}
 
 	d := deque.New<string>()
-	d.Insert(5, "b".Clone()) // past the back: at the back
+	d.Insert(5, "b".Clone())  // past the back: at the back
 	d.Insert(-5, "a".Clone()) // before the front: at the front
 	d.Insert(1, "x".Clone())
 	expect.Equal(ref fmt.Sprint(d), "deque[a x b]")
@@ -259,7 +289,12 @@ func TestIterMutContains() {
 
 	expect.Equal(ref fmt.Sprint(d), "deque[0 10 20 30 40]")
 	it := d.IterMut()
-	if v := it.Next() { *v = 7 } else { expect.Fail("no first element") }
+	if v := it.Next() {
+		*v = 7
+	} else {
+		expect.Fail("no first element")
+	}
+
 	expect.Equal(ref expect.IsSome(d.PopFront()), ref 7)
 	expect.True(deque.Contains(ref d, ref 30))
 	expect.False(deque.Contains(ref d, ref 7))

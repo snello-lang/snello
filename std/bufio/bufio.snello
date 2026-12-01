@@ -109,8 +109,8 @@ struct Reader<R: io.Reader> impl io.Reader {
 	buf           []byte // what was read and not handed out lies from start up to end
 	start         int
 	end           int
-	lastRuneWidth int // the width of the rune the last ReadRune returned, which UnreadRune can step back over, or nothingToUnread
-	lastByte      int // the last byte read, which UnreadByte puts back, or nothingToUnread
+	lastRuneWidth int    // the width of the rune the last ReadRune returned, which UnreadRune can step back over, or nothingToUnread
+	lastByte      int    // the last byte read, which UnreadByte puts back, or nothingToUnread
 }
 
 // A Scanner reads a reader line by line, word by word, or token by
@@ -126,17 +126,17 @@ struct Reader<R: io.Reader> impl io.Reader {
 //	}
 struct Scanner<R: io.Reader> {
 	reader       mut R
-	buf          []byte // what was read and not scanned lies from start up to end
+	buf          []byte                                   // what was read and not scanned lies from start up to end
 	start        int
 	end          int
-	searched     int // from start up to here holds no newline, or for words no white space
-	tokenStart   int // the line, word or token Scan gave last is buf[tokenStart:tokenEnd]
+	searched     int                                      // from start up to here holds no newline, or for words no white space
+	tokenStart   int                                      // the line, word or token Scan gave last is buf[tokenStart:tokenEnd]
 	tokenEnd     int
 	done         bool
 	err          io.Error?
-	maxTokenSize int // the longest line, its ending included, the longest word, or the longest token
-	mode         int  // scanLines, scanWords or scanSplit
-	badSplit     bool // the split function gave a Split outside its data: the scan ends with the error, which refill builds
+	maxTokenSize int                                      // the longest line, its ending included, the longest word, or the longest token
+	mode         int                                      // scanLines, scanWords or scanSplit
+	badSplit     bool                                     // the split function gave a Split outside its data: the scan ends with the error, which refill builds
 	split        func(data ref []byte, atEOF bool) Split? // the split function of scanSplit
 }
 
@@ -448,7 +448,7 @@ func (r mut Reader<R>) ReadRune() Result<(rune, int)?, io.Error> {
 	r.lastRuneWidth = nothingToUnread
 	for !utf8.FullRune(r.buf[r.start:r.end]) {
 		before := r.end - r.start
-		if !r.fill()? || r.end - r.start == before {
+		if !r.fill()? || r.end-r.start == before {
 			break
 		}
 	}
@@ -539,7 +539,9 @@ func (r mut Reader<R>) Peek(n int) Result<ref []byte, io.Error> {
 		return Err(io.NewError(readerOp, "", bufferFull, io.Other))
 	}
 
-	for r.end-r.start < n && r.fill()? {}
+	for r.end-r.start < n && r.fill()? {
+	}
+
 	return Ok(r.buf[r.start:min(r.start+n, r.end)])
 }
 

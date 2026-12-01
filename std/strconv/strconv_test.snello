@@ -150,8 +150,14 @@ func TestIntRoundTrip() {
 // TestBool checks every text ParseBool reads as true or false, the
 // texts it refuses, and FormatBool.
 func TestBool() {
-	for _, s := range []string{"1", "t", "T", "true", "TRUE", "True"} { expect.True(expect.IsOk(strconv.ParseBool(ref s))) }
-	for _, s := range []string{"0", "f", "F", "false", "FALSE", "False"} { expect.False(expect.IsOk(strconv.ParseBool(ref s))) }
+	for _, s := range []string{"1", "t", "T", "true", "TRUE", "True"} {
+		expect.True(expect.IsOk(strconv.ParseBool(ref s)))
+	}
+
+	for _, s := range []string{"0", "f", "F", "false", "FALSE", "False"} {
+		expect.False(expect.IsOk(strconv.ParseBool(ref s)))
+	}
+
 	for _, s := range []string{"", "yes", "tRUE", "2", " true"} {
 		e := expect.IsErr(strconv.ParseBool(ref s))
 		expect.True(e.Kind() == strconv.Syntax)
@@ -241,7 +247,7 @@ func TestParseFloat32() {
 // after the point, rounded to it, and the infinities and NaN.
 func TestFormatFloatPrecision() {
 	expect.Equal(ref strconv.FormatFloat(2.5, 2), "2.50")
-	expect.Equal(ref strconv.FormatFloat(2.5, 0), "2")  // a tie goes to the even digit
+	expect.Equal(ref strconv.FormatFloat(2.5, 0), "2") // a tie goes to the even digit
 	expect.Equal(ref strconv.FormatFloat(3.5, 0), "4")
 	expect.Equal(ref strconv.FormatFloat(1e21, 0), "1000000000000000000000")
 	expect.Equal(ref strconv.FormatFloat(1e21, -1), "1e+21")
@@ -362,22 +368,30 @@ func BenchmarkAppendQuote() {
 
 // BenchmarkAtoi measures reading a short decimal integer.
 func BenchmarkAtoi() {
-	for testing.Loop() { _ = strconv.Atoi("123456") }
+	for testing.Loop() {
+		_ = strconv.Atoi("123456")
+	}
 }
 
 // BenchmarkParseInt measures reading an integer in base 16.
 func BenchmarkParseInt() {
-	for testing.Loop() { _ = strconv.ParseInt("7fffffff", 16) }
+	for testing.Loop() {
+		_ = strconv.ParseInt("7fffffff", 16)
+	}
 }
 
 // BenchmarkParseFloat measures reading a float with an exponent.
 func BenchmarkParseFloat() {
-	for testing.Loop() { _ = strconv.ParseFloat("123456.789e3") }
+	for testing.Loop() {
+		_ = strconv.ParseFloat("123456.789e3")
+	}
 }
 
 // BenchmarkUnquote measures reading a literal with an escape.
 func BenchmarkUnquote() {
-	for testing.Loop() { _ = strconv.Unquote("\"a quoted\\tline\"") }
+	for testing.Loop() {
+		_ = strconv.Unquote("\"a quoted\\tline\"")
+	}
 }
 
 // The Append functions write after the bytes they are given what the

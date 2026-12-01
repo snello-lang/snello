@@ -94,7 +94,7 @@ func (p ref Panic) Message() ref string { return ref p.message }
 //		Err(p) => fmt.Println("a task failed:", p.Message()),
 //	}
 struct Group {
-	scope   scope          // the runtime's record of the group's scope, which the members are in
+	scope   scope        // the runtime's record of the group's scope, which the members are in
 	members []Handle<()> // the members' handles, joined by Wait in turn
 }
 

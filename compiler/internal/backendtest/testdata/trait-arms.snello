@@ -167,5 +167,6 @@ func main() {
 		Some(t) => fmt.Println(t.c),
 		None => fmt.Println("none"),
 	}
+
 	fmt.Println(make<Plain>(5).IsNone())
 }

@@ -38,7 +38,7 @@ func main() {
 	words := "a b　c d e".Fields()
 	fmt.Println(len(words), words)
 	t := " 　 x y \u0085\t"
-	fmt.Println("[" + t.Trim() + "]", len(t.Trim()))
+	fmt.Println("["+t.Trim()+"]", len(t.Trim()))
 
 	letters := "héllo".Split("")
 	fmt.Println(len(letters), letters)

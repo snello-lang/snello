@@ -11,7 +11,7 @@
 package p
 
 func count(s string) int {
-    parts := s.Split(",")
-    s = "changed".Clone()                 // ERROR "cannot assign to s: s is borrowed by parts"
-    return len(parts)
+	parts := s.Split(",")
+	s = "changed".Clone() // ERROR "cannot assign to s: s is borrowed by parts"
+	return len(parts)
 }

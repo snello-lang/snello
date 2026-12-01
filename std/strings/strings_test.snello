@@ -54,9 +54,9 @@ func TestFullCase() {
 	expect.Equal(ref strings.ToUpper("straße"), "STRASSE") // a rune grows to two
 	expect.Equal(ref strings.ToUpper("ﬁ"), "FI")
 	expect.Equal(ref strings.ToLower("ΟΔΥΣΣΕΥΣ"), "οδυσσευς") // the last sigma is final, the one inside a word is not
-	expect.Equal(ref strings.ToLower("Σ"), "σ") // alone, no cased letter before it
-	expect.Equal(ref strings.ToLower("ΑΣ'"), "ας'") // a case-ignorable apostrophe after it
-	expect.Equal(ref "ß".ToUpper(), "SS") // the string method maps the same
+	expect.Equal(ref strings.ToLower("Σ"), "σ")               // alone, no cased letter before it
+	expect.Equal(ref strings.ToLower("ΑΣ'"), "ας'")           // a case-ignorable apostrophe after it
+	expect.Equal(ref "ß".ToUpper(), "SS")                     // the string method maps the same
 	expect.Equal(ref strings.ToTitle("ǆ ß a"), "ǅ Ss A")
 	expect.Equal(ref strings.ToTitle("straße ﬁx ǆungla"), "Straße Fix ǅungla") // the first cased letter of each word, the rest lowered
 	expect.Equal(ref strings.ToTitle("HELLO wORLD, it's 2026"), "Hello World, It's 2026")
@@ -67,7 +67,7 @@ func TestFullCase() {
 	expect.Equal(ref strings.ToTitle("ΣΣ"), "Σς") // a capital sigma starts the word, the one after it ends it
 	expect.Equal(ref strings.ToTitle("Σa"), "Σa")
 	expect.Equal(ref strings.ToTitle("ΑΣ\u0301 b"), "Ας\u0301 B") // final before a case-ignorable mark
-	expect.Equal(ref strings.ToUpper("snello"), "SNELLO") // ASCII stays byte for byte
+	expect.Equal(ref strings.ToUpper("snello"), "SNELLO")         // ASCII stays byte for byte
 }
 
 // EqualIgnoreCase compares by the full case folding, where ß is ss and
@@ -75,7 +75,7 @@ func TestFullCase() {
 func TestEqualIgnoreCase() {
 	expect.True(strings.EqualIgnoreCase("Straße", "STRASSE"))
 	expect.True(strings.EqualIgnoreCase("Snello", "sNELLO"))
-	expect.True(strings.EqualIgnoreCase("ΣΑΣ", "σας")) // σ and ς fold alike
+	expect.True(strings.EqualIgnoreCase("ΣΑΣ", "σας"))  // σ and ς fold alike
 	expect.True(strings.EqualIgnoreCase("K", "\u212A")) // the Kelvin sign
 	expect.True(strings.EqualIgnoreCase("", ""))
 	expect.False(strings.EqualIgnoreCase("a", "b"))
@@ -92,7 +92,7 @@ func TestValidUTF8() {
 	expect.Equal(ref strings.ToValidUTF8("\xe2\x82", "?"), "?") // a sequence cut short is one run
 	expect.Equal(ref strings.ToValidUTF8("\xe2\x82a", "?"), "?a")
 	expect.Equal(ref strings.ToValidUTF8("a\xed\xa0\x80b", "?"), "a?b") // a surrogate is no UTF-8
-	expect.Equal(ref strings.ToValidUTF8("\xc0\x80", "?"), "?") // nor an overlong form
+	expect.Equal(ref strings.ToValidUTF8("\xc0\x80", "?"), "?")         // nor an overlong form
 	expect.Equal(ref strings.ToValidUTF8("a\xffb", "<bad>"), "a<bad>b") // a replacement longer than its run
 }
 

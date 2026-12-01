@@ -61,15 +61,15 @@ const kindCodeCancelled = 8
 struct Error impl Error, Clone {
 	// Op names the operation that failed, as the system call is
 	// named: open, read, write, close, sync, remove, mkdirtemp.
-	Op      string
+	Op string
 
 	// Path is the path the operation was given, or the name of the
 	// stream it was on, /dev/stdout for the standard output.
-	Path    string
+	Path string
 
 	// Msg is the reason, in lower case: "no such file or directory",
 	// "permission denied".
-	Msg     string
+	Msg string
 
 	kind    Kind
 	hasPath bool // the operation was on a path, empty or not, which the message shows
@@ -219,7 +219,7 @@ enum SeekFrom impl Copy, Clone, Eq {
 // once the LimitedReader is gone.
 struct LimitedReader<R: Reader> impl Reader {
 	reader mut R
-	n      i64 // the bytes left to read
+	n      i64   // the bytes left to read
 }
 
 // A ChainedReader reads two readers it owns one after the other: the

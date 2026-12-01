@@ -766,6 +766,7 @@ func unquoteChar(body ref string, i int, quote byte, out mut []byte) int {
 		'\\' => '\\',
 		_ => rune(0),
 	}
+
 	if short != 0 {
 		out.Push(byte(short))
 		return 2

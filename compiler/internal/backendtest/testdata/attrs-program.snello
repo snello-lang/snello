@@ -25,9 +25,9 @@ struct Range impl Attribute { min int; max int }
 struct Secret impl Attribute {}
 
 struct Options {
-	Port    int = 8080   @Usage("the port to listen on") @Range{min: 1, max: 65535} @json.Name("port")
-	Verbose bool         @Usage("print each request")
-	Token   string       @Secret @json.Skip
+	Port    int    = 8080 @Usage("the port to listen on") @Range{min: 1, max: 65535} @json.Name("port")
+	Verbose bool          @Usage("print each request")
+	Token   string        @Secret @json.Skip
 }
 
 // usage writes a line for each field with a Usage, and marks a secret.
@@ -41,7 +41,7 @@ func usage<T>() string {
 					None => b.WriteString("  -" + f.name + if attr(f, Secret).IsSome() { "  (secret)\n" } else { "\n" }),
 				}
 			}
-		}
+		},
 		_ => {},
 	}
 
@@ -59,13 +59,13 @@ func check<T>(v ref T) string? {
 							if v.[f] < r.min || v.[f] > r.max {
 								return Some(f.name)
 							}
-						}
+						},
 						_ => {},
 					},
 					None => {},
 				}
 			}
-		}
+		},
 		_ => {},
 	}
 

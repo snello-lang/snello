@@ -35,7 +35,7 @@ func first(ss mut []Slot) mut Slot {
 func pick(c bool, a Res, b Res) Res {
 	return match (a, b) {
 		(x, y) if c => { fmt.Println("both", x.name, y.name); x },
-		(x, _)      => x,
+		(x, _) => x,
 	}
 }
 
@@ -44,60 +44,84 @@ func pick(c bool, a Res, b Res) Res {
 func early(xs []string) int {
 	for i, x := range xs {
 		r := Res{name: x.Clone()}
-		if i == 1 { return len(r.name) }
-		if i == 0 { continue }
+		if i == 1 {
+			return len(r.name)
+		}
+
+		if i == 0 {
+			continue
+		}
+
 		fmt.Println("never", r.name)
 	}
+
 	return -1
 }
 
 func main() {
 	s := "a".Clone()
-	if len(s) > 0 { keep(s) } else { fmt.Println(s) }  // moved on one path only
+	if len(s) > 0 {
+		keep(s)
+	} else {
+		fmt.Println(s)
+	} // moved on one path only
 
-	fmt.Println(pick(false, Res{name: "a"}, Res{name: "b"}).name)  // b dies in the match, a after the print
+	fmt.Println(pick(false, Res{name: "a"}, Res{name: "b"}).name) // b dies in the match, a after the print
 	fmt.Println(pick(true, Res{name: "c"}, Res{name: "d"}).name)
 
 	fmt.Println(early([]string{"x".Clone(), "yy".Clone(), "zzz".Clone()}))
 
 	m := map[string]string{"k".Clone(): "v1".Clone()}
-	m.Insert("k".Clone(), "v2".Clone())      // the old value and the duplicate key are freed
+	m.Insert("k".Clone(), "v2".Clone()) // the old value and the duplicate key are freed
 	m["k".Clone()] = "v3".Clone()
-	for k, v := range m { fmt.Println(k, v) }
+	for k, v := range m {
+		fmt.Println(k, v)
+	}
 
 	rs := []Res{Res{name: "p"}}
 	rs.Push(Res{name: "q"})
-	if last := rs.Pop() { fmt.Println("popped", last.name) }  // last dies at the end of the body
+	if last := rs.Pop() {
+		fmt.Println("popped", last.name)
+	} // last dies at the end of the body
+
 	fmt.Println(len(rs))
 
 	t := "t".Clone()
-	g := func() { keep(t) }                   // the closure owns t: it moved it
+	g := func() { keep(t) } // the closure owns t: it moved it
 	g()
 
 	u := "u".Clone()
-	defer keep(u)                             // moved into the deferred call
+	defer keep(u) // moved into the deferred call
 
 	acc := ""
-	for i := 0; i < 3; i += 1 { acc += "x"; if i == 1 { break } }
+	for i := 0; i < 3; i += 1 {
+		acc += "x"
+		if i == 1 {
+			break
+		}
+	}
+
 	fmt.Println(acc)
 
 	words := []string{"w".Clone()}
-	clone := words.Clone()                    // each string copied; both slices own theirs
+	clone := words.Clone() // each string copied; both slices own theirs
 	fmt.Println(clone, words)
 
 	o := Some("o".Clone())
-	if v := o { fmt.Println(v) }
+	if v := o {
+		fmt.Println(v)
+	}
 
 	ss := []Slot{Slot{v: Some("sv".Clone())}}
-	fmt.Println(take(mut first(mut ss).v) ?? "none".Clone())   // first runs once
-	fmt.Println((ref Res{name: "tmp".Clone()}).name)           // a borrow of a temporary: it dies with the statement
+	fmt.Println(take(mut first(mut ss).v) ?? "none".Clone()) // first runs once
+	fmt.Println((ref Res{name: "tmp".Clone()}).name)         // a borrow of a temporary: it dies with the statement
 	d := Res{name: "blank".Clone()}
-	_ = d                                     // dropped here, once: _ = d moves d
+	_ = d // dropped here, once: _ = d moves d
 	e1, e2 := Res{name: "e1".Clone()}, Res{name: "e2".Clone()}
-	_, kept := e1, e2                         // e1 dropped here; kept owns e2
+	_, kept := e1, e2 // e1 dropped here; kept owns e2
 	fmt.Println(kept.name)
 	cs := []Res{Res{name: "c1".Clone()}, Res{name: "c2".Clone()}}
-	cs.Clear()                                // each element dropped, in order
+	cs.Clear() // each element dropped, in order
 	fmt.Println(len(cs))
-	fmt.Println("end")                        // then rs, with p inside, is dropped
+	fmt.Println("end") // then rs, with p inside, is dropped
 }

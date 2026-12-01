@@ -11,6 +11,6 @@ package p
 import "rc"
 
 func main() {
-    ch := make(chan rc.Rc<int>, 1)        // ERROR "a channel cannot carry rc.Rc<int>: rc.Rc<int> stays in its task"
-    print(cap(ch))
+	ch := make(chan rc.Rc<int>, 1) // ERROR "a channel cannot carry rc.Rc<int>: rc.Rc<int> stays in its task"
+	print(cap(ch))
 }

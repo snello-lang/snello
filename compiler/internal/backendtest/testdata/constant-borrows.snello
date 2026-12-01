@@ -43,7 +43,7 @@ func big() ref i64 { return ref math.MaxInt64 }
 
 func clobber(n int) int {
 	a := [32]int{n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n}
-	return a[n % 32]
+	return a[n%32]
 }
 
 func main() {

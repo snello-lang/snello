@@ -17,18 +17,22 @@ func TestClasses() {
 		expect.True(unicode.IsLetter('a') && unicode.IsLetter('Z') && unicode.IsLetter('é') && unicode.IsLetter('Ж') && unicode.IsLetter('世'))
 		expect.False(unicode.IsLetter('9') || unicode.IsLetter(' ') || unicode.IsLetter('!'))
 	})
+
 	testing.Run("digit", func() {
 		expect.True(unicode.IsDigit('0') && unicode.IsDigit('9') && unicode.IsDigit(0x0663)) // ARABIC-INDIC DIGIT THREE
-		expect.False(unicode.IsDigit('a') || unicode.IsDigit(0x00B2))                       // SUPERSCRIPT TWO is a number, No, not a decimal digit
+		expect.False(unicode.IsDigit('a') || unicode.IsDigit(0x00B2))                        // SUPERSCRIPT TWO is a number, No, not a decimal digit
 	})
+
 	testing.Run("space", func() {
 		expect.True(unicode.IsSpace(' ') && unicode.IsSpace('\t') && unicode.IsSpace('\n') && unicode.IsSpace(0x00A0) && unicode.IsSpace(0x3000))
 		expect.False(unicode.IsSpace('a') || unicode.IsSpace(0x200B)) // ZERO WIDTH SPACE has no White_Space
 	})
+
 	testing.Run("case", func() {
 		expect.True(unicode.IsUpper('A') && unicode.IsUpper('Ж') && unicode.IsLower('a') && unicode.IsLower('ж'))
 		expect.False(unicode.IsUpper('a') || unicode.IsLower('A') || unicode.IsUpper('1') || unicode.IsLower('世'))
 	})
+
 	testing.Run("print", func() {
 		expect.True(unicode.IsPrint('a') && unicode.IsPrint(' ') && unicode.IsPrint('€'))
 		expect.False(unicode.IsPrint('\t') || unicode.IsPrint(0x0000) || unicode.IsPrint(0x00A0))
@@ -40,7 +44,7 @@ func TestCategories() {
 	testing.Run("title", func() { expect.True(unicode.IsTitle(0x01C5) && !unicode.IsTitle('A')) }) // ǅ
 	testing.Run("mark", func() { expect.True(unicode.IsMark(0x0301) && unicode.IsMark(0x093E) && !unicode.IsMark('a')) })
 	testing.Run("number", func() { expect.True(unicode.IsNumber('7') && unicode.IsNumber(0x00B2) && unicode.IsNumber(0x216B) && !unicode.IsNumber('a')) }) // ², Ⅻ
-	testing.Run("punct", func() { expect.True(unicode.IsPunct('!') && unicode.IsPunct(0x00BF) && unicode.IsPunct(0x3002) && !unicode.IsPunct('+')) }) // ¿, 。
+	testing.Run("punct", func() { expect.True(unicode.IsPunct('!') && unicode.IsPunct(0x00BF) && unicode.IsPunct(0x3002) && !unicode.IsPunct('+')) })      // ¿, 。
 	testing.Run("symbol", func() { expect.True(unicode.IsSymbol('+') && unicode.IsSymbol('€') && unicode.IsSymbol(0x1F600) && !unicode.IsSymbol('a')) })
 	testing.Run("control", func() { expect.True(unicode.IsControl('\n') && unicode.IsControl(0x007F) && unicode.IsControl(0x0085) && !unicode.IsControl(' ')) })
 	testing.Run("graphic", func() { expect.True(unicode.IsGraphic(' ') && unicode.IsGraphic(0x3000) && unicode.IsGraphic('a') && !unicode.IsGraphic('\t')) })
@@ -55,8 +59,8 @@ func TestCategories() {
 // The derived properties go beyond a category: Ⓐ is upper case and a
 // symbol, a vowel sign is alphabetic and a mark.
 func TestDerived() {
-	expect.True(unicode.IsUpper(0x24B6) && !unicode.IsLetter(0x24B6)) // Ⓐ
-	expect.True(unicode.IsLower(0x00AA))                              // ª
+	expect.True(unicode.IsUpper(0x24B6) && !unicode.IsLetter(0x24B6))      // Ⓐ
+	expect.True(unicode.IsLower(0x00AA))                                   // ª
 	expect.True(unicode.IsAlphabetic(0x093E) && !unicode.IsLetter(0x093E)) // DEVANAGARI VOWEL SIGN AA
 	expect.True(unicode.IsAlphabetic('a') && !unicode.IsAlphabetic('1'))
 	expect.True(unicode.IsEmoji(0x1F600) && unicode.IsEmoji('#') && unicode.IsEmoji('7')) // the keycap bases are Emoji
@@ -77,9 +81,9 @@ func TestValues() {
 	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x216B)), ref 12.0) // Ⅻ
 	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x00BD)), ref 0.5)  // ½
 	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x00B2)), ref 2.0)
-	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x4E94)), ref 5.0)          // 五, its value from Unihan
-	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x5104)), ref 100000000.0)  // 億
-	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x109F7)), ref 2.0 / 12.0) // a Meroitic fraction, 2/12
+	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x4E94)), ref 5.0)         // 五, its value from Unihan
+	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x5104)), ref 100000000.0) // 億
+	expect.Equal(ref expect.IsSome(unicode.NumericValue(0x109F7)), ref 2.0/12.0)   // a Meroitic fraction, 2/12
 	expect.IsNone(unicode.NumericValue('a'))
 }
 

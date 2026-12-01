@@ -11,11 +11,12 @@ package p
 func take(s string) int { return 0 }
 
 func main() {
-    s := "hello"
-    n := 1
-    r := match n {
-        1 if take(s) > 0 => 1,            // ERROR "cannot move s in a match guard: it runs whether or not its arm is taken; lend it with ref"
-        _ => 2,
-    }
-    print(r + len(s))                     // ERROR "use of moved value s"
+	s := "hello"
+	n := 1
+	r := match n {
+		1 if take(s) > 0 => 1, // ERROR "cannot move s in a match guard: it runs whether or not its arm is taken; lend it with ref"
+		_ => 2,
+	}
+
+	print(r + len(s)) // ERROR "use of moved value s"
 }

@@ -19,7 +19,7 @@ func inc(n mut int) int {
 	return 0
 }
 
-func two(a int, b int) int { return a * 10 + b }
+func two(a int, b int) int { return a*10 + b }
 
 func main() {
 	m := map[int]int{0: 1, 1: 2}
@@ -40,10 +40,10 @@ func main() {
 		fmt.Println("slice ran")
 	}
 
-	ok := len(xs) == 0 || m[xs[0] + 1] == 1
+	ok := len(xs) == 0 || m[xs[0]+1] == 1
 	fmt.Println("guards held", ok)
 	i := 0
-	fmt.Println(two(inc(mut i), m[i + 0]))
+	fmt.Println(two(inc(mut i), m[i+0]))
 	j := 0
 	ys := []int{5, 6, 7}
 	fmt.Println(two(inc(mut j), ys[j:][0]))

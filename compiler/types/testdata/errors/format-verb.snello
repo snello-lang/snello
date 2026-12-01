@@ -12,7 +12,7 @@ package p
 import "fmt"
 
 func show(ratio f64, name string) {
-    fmt.Printf("%x\n", ratio)               // ERROR "fmt.Printf format %x takes an integer, a string or a []u8, not f64"
-    fmt.Printf("%c\n", name)                // ERROR "fmt.Printf format %c takes an integer, not string"
-    fmt.Printf("%e\n", 3)                   // ERROR "fmt.Printf format %e takes a float, not int"
+	fmt.Printf("%x\n", ratio) // ERROR "fmt.Printf format %x takes an integer, a string or a []u8, not f64"
+	fmt.Printf("%c\n", name)  // ERROR "fmt.Printf format %c takes an integer, not string"
+	fmt.Printf("%e\n", 3)     // ERROR "fmt.Printf format %e takes a float, not int"
 }

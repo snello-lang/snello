@@ -149,7 +149,7 @@ func TestCalendarByItsRules() {
 	months := []time.Month{time.January, time.February, time.March, time.April, time.May, time.June, time.July, time.August, time.September, time.October, time.November, time.December}
 	days := []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday}
 	sec := i64(-74790000000) // 1 January of year -400, 865,625 days before 1970
-	weekday := 5              // which was a Saturday
+	weekday := 5             // which was a Saturday
 	wrong := 0
 	for year := -400; year < 2800; year++ {
 		leap := year%4 == 0 && (year%100 != 0 || year%400 == 0)
@@ -222,20 +222,20 @@ func TestTruncateAndRound() {
 	expect.True(t.Truncate(time.Minute) == dateTime(2026, time.November, 11, 21, 4, 0, 0))
 	expect.True(t.Truncate(time.Second) == dateTime(2026, time.November, 11, 21, 4, 5, 0))
 	expect.True(t.Truncate(time.Millisecond) == dateTime(2026, time.November, 11, 21, 4, 5, 123000000))
-	expect.True(t.Truncate(24 * time.Hour) == dateTime(2026, time.November, 11, 0, 0, 0, 0))
-	expect.True(t.Truncate(7 * 24 * time.Hour) == dateTime(2026, time.November, 9, 0, 0, 0, 0)) // the Monday the week began
-	expect.True(t.Truncate(7 * 24 * time.Hour).Weekday() == time.Monday)
-	expect.True(t.Truncate(333 * time.Millisecond) == dateTime(2026, time.November, 11, 21, 4, 4, 800000000)) // a span that divides nothing: the long division
+	expect.True(t.Truncate(24*time.Hour) == dateTime(2026, time.November, 11, 0, 0, 0, 0))
+	expect.True(t.Truncate(7*24*time.Hour) == dateTime(2026, time.November, 9, 0, 0, 0, 0)) // the Monday the week began
+	expect.True(t.Truncate(7*24*time.Hour).Weekday() == time.Monday)
+	expect.True(t.Truncate(333*time.Millisecond) == dateTime(2026, time.November, 11, 21, 4, 4, 800000000)) // a span that divides nothing: the long division
 	expect.True(t.Round(time.Hour) == dateTime(2026, time.November, 11, 21, 0, 0, 0))
-	expect.True(t.Round(10 * time.Minute) == dateTime(2026, time.November, 11, 21, 0, 0, 0))
-	expect.True(dateTime(2026, time.November, 11, 21, 5, 0, 0).Round(10 * time.Minute) == dateTime(2026, time.November, 11, 21, 10, 0, 0)) // halfway rounds up
-	expect.True(dateTime(2026, time.November, 11, 21, 4, 59, 999999999).Round(10 * time.Minute) == dateTime(2026, time.November, 11, 21, 0, 0, 0))
+	expect.True(t.Round(10*time.Minute) == dateTime(2026, time.November, 11, 21, 0, 0, 0))
+	expect.True(dateTime(2026, time.November, 11, 21, 5, 0, 0).Round(10*time.Minute) == dateTime(2026, time.November, 11, 21, 10, 0, 0)) // halfway rounds up
+	expect.True(dateTime(2026, time.November, 11, 21, 4, 59, 999999999).Round(10*time.Minute) == dateTime(2026, time.November, 11, 21, 0, 0, 0))
 	expect.True(t.Round(time.Second) == dateTime(2026, time.November, 11, 21, 4, 5, 0))
 	expect.True(t.Truncate(0) == t)
 	expect.True(t.Round(-time.Hour) == t)
 	before := time.Unix(-1, 5) // before 1970, and before year 1 below: rounded down all the same
 	expect.True(before.Truncate(time.Second) == time.Unix(-1, 0))
-	expect.True(time.Unix(-100000000000, 5).Round(7 * time.Second) == time.Unix(-99999999999, 0))
+	expect.True(time.Unix(-100000000000, 5).Round(7*time.Second) == time.Unix(-99999999999, 0))
 	expect.True(time.Now().Truncate(time.Second).Nanosecond() == 0)
 }
 
@@ -256,7 +256,7 @@ func TestFormat() {
 	expect.Equal(ref early.Format("%A %e %j %U %W %V %G %g %I%p %.f"), "Sunday  3 003 01 00 53 2020 20 12AM .500")
 	expect.Equal(ref early.Format("%-d %_d %-H:%-M:%-S %_j %-j %u %w"), "3  3 0:5:9   3 3 7 0")
 	expect.Equal(ref dateTime(2026, time.June, 1, 12, 0, 0, 1000).Format("%I %p %.f %B %b"), "12 PM .000001 June Jun")
-	expect.Equal(ref dateTime(2026, time.June, 1, 13, 0, 0, 0).Format("%I%P|%.f|%.3f"), "01pm||.000") // no fraction, nothing written for %.f
+	expect.Equal(ref dateTime(2026, time.June, 1, 13, 0, 0, 0).Format("%I%P|%.f|%.3f"), "01pm||.000")             // no fraction, nothing written for %.f
 	expect.Equal(ref dateTime(2018, time.December, 31, 0, 0, 0, 0).Format("%G-W%V-%u %U %W"), "2019-W01-1 52 53") // a Monday that is in the next year's first week
 	expect.Equal(ref dateTime(-5, time.March, 1, 0, 0, 0, 0).Format("%Y %y %C %F"), "-0005 95 -01 -0005-03-01")
 	expect.Equal(ref dateTime(12345, time.March, 1, 0, 0, 0, 0).Format("%Y-%m-%d %C"), "12345-03-01 123")
@@ -265,9 +265,9 @@ func TestFormat() {
 	expect.Equal(ref t.Format("no directive, and a 100%% of text"), "no directive, and a 100% of text")
 	expect.Equal(ref t.Format(time.RFC3339), "2026-11-11T21:04:05+00:00")
 	expect.Equal(ref t.Format(time.RFC3339Nano), "2026-11-11T21:04:05.123456789+00:00")
-	expect.Equal(ref t.Add(500*time.Millisecond - time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.500+00:00") // the fraction in three digits
-	expect.Equal(ref t.Add(time.Microsecond - time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.000001+00:00") // in six
-	expect.Equal(ref dateTime(12345, time.March, 1, 2, 3, 4, 7).Format(time.RFC3339Nano), "12345-03-01T02:03:04.000000007+00:00") // a year past four digits: the layout read
+	expect.Equal(ref t.Add(500*time.Millisecond-time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.500+00:00") // the fraction in three digits
+	expect.Equal(ref t.Add(time.Microsecond-time.Duration(t.Nanosecond())).Format(time.RFC3339Nano), "2026-11-11T21:04:05.000001+00:00")  // in six
+	expect.Equal(ref dateTime(12345, time.March, 1, 2, 3, 4, 7).Format(time.RFC3339Nano), "12345-03-01T02:03:04.000000007+00:00")         // a year past four digits: the layout read
 	expect.Equal(ref dateTime(-1, time.March, 1, 2, 3, 4, 0).Format(time.RFC3339Nano), "-0001-03-01T02:03:04+00:00")
 	expect.Equal(ref dateTime(0, time.January, 1, 0, 0, 0, 0).Format(time.RFC3339), "0000-01-01T00:00:00+00:00")
 	expect.Equal(ref t.Format(time.DateTime), "2026-11-11 21:04:05")
@@ -289,23 +289,23 @@ func TestParse() {
 	expect.True(expect.IsOk(time.Parse(time.RFC3339, "2026-11-11T23:04:05+02:00")) == t) // an offset: the moment in UTC
 	expect.True(expect.IsOk(time.Parse(time.RFC3339, "2026-11-11T13:04:05-08:00")) == t)
 	expect.True(expect.IsOk(time.Parse(time.RFC3339, "2026-11-12T02:34:05+05:30")) == t)
-	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.5Z")) == t.Add(500 * time.Millisecond))
+	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.5Z")) == t.Add(500*time.Millisecond))
 	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.123456789Z")) == t.Add(123456789))
-	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05Z")) == t) // no fraction is none
-	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T23:04:05.123+02:00")) == t.Add(123 * time.Millisecond)) // a fraction and an offset
+	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05Z")) == t)                                    // no fraction is none
+	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T23:04:05.123+02:00")) == t.Add(123*time.Millisecond)) // a fraction and an offset
 	expect.True(expect.IsOk(time.Parse(time.RFC3339Nano, "2026-11-11T21:04:05.000001Z")) == t.Add(time.Microsecond))
 	expect.True(expect.IsOk(time.Parse(time.RFC3339, "12345-03-01T02:03:04+00:00")) == dateTime(12345, time.March, 1, 2, 3, 4, 0)) // a year of more than four digits: the layout read
-	expect.True(expect.IsOk(time.Parse(time.RFC3339, "-0001-03-01T02:03:04+00:00")) == dateTime(-1, time.March, 1, 2, 3, 4, 0)) // a year before 0: the layout read
+	expect.True(expect.IsOk(time.Parse(time.RFC3339, "-0001-03-01T02:03:04+00:00")) == dateTime(-1, time.March, 1, 2, 3, 4, 0))    // a year before 0: the layout read
 	expect.True(expect.IsOk(time.Parse("%F %T", "2026-11-11 21:04:05")) == t)
 	expect.True(expect.IsOk(time.Parse("%b %d", "nov 11")) == dateTime(1970, time.November, 11, 0, 0, 0, 0)) // a name's first three letters, in either case
-	expect.True(expect.IsOk(time.Parse("%y", "68")) == dateTime(2068, time.January, 1, 0, 0, 0, 0)) // the two-digit years turn at 69
+	expect.True(expect.IsOk(time.Parse("%y", "68")) == dateTime(2068, time.January, 1, 0, 0, 0, 0))          // the two-digit years turn at 69
 	expect.True(expect.IsOk(time.Parse("%y", "69")) == dateTime(1969, time.January, 1, 0, 0, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.DateTime, "2026-11-11 21:04:05")) == t)
 	expect.True(expect.IsOk(time.Parse(time.DateOnly, "2026-11-11")) == dateTime(2026, time.November, 11, 0, 0, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.DateOnly, "12345-03-01")) == dateTime(12345, time.March, 1, 0, 0, 0, 0)) // a year of more than four digits, as Format writes it
 	expect.True(expect.IsOk(time.Parse(time.DateOnly, "-0005-03-01")) == dateTime(-5, time.March, 1, 0, 0, 0, 0))
 	expect.True(expect.IsOk(time.Parse("%Y-%m-%d %Z", "2026-11-11 utc")) == dateTime(2026, time.November, 11, 0, 0, 0, 0)) // a zone's name in either case
-	expect.True(expect.IsOk(time.Parse(time.TimeOnly, "21:04:05")) == dateTime(1970, time.January, 1, 21, 4, 5, 0)) // no date: 1 January 1970
+	expect.True(expect.IsOk(time.Parse(time.TimeOnly, "21:04:05")) == dateTime(1970, time.January, 1, 21, 4, 5, 0))        // no date: 1 January 1970
 	expect.True(expect.IsOk(time.Parse(time.Kitchen, "9:04PM")) == dateTime(1970, time.January, 1, 21, 4, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.Kitchen, "12:04AM")) == dateTime(1970, time.January, 1, 0, 4, 0, 0))
 	expect.True(expect.IsOk(time.Parse(time.Kitchen, "12:04pm")) == dateTime(1970, time.January, 1, 12, 4, 0, 0)) // the case of AM and PM apart
@@ -416,7 +416,7 @@ func TestParseDuration() {
 	expect.Equal(ref expect.IsOk(time.ParseDuration("3us4ms")), ref 3*time.Microsecond+4*time.Millisecond)
 	expect.Equal(ref expect.IsOk(time.ParseDuration("0")), ref time.Duration(0))
 	expect.Equal(ref expect.IsOk(time.ParseDuration("-0")), ref time.Duration(0))
-	expect.Equal(ref expect.IsOk(time.ParseDuration("2562047h47m16.854775807s")), ref time.Duration(9223372036854775807))  // the longest
+	expect.Equal(ref expect.IsOk(time.ParseDuration("2562047h47m16.854775807s")), ref time.Duration(9223372036854775807)) // the longest
 	expect.Equal(ref expect.IsOk(time.ParseDuration("-2562047h47m16.854775808s")), ref time.Duration(-9223372036854775808))
 	expect.Equal(ref expect.IsOk(time.ParseDuration("0.100000000000000000000h")), ref 6*time.Minute) // more digits than a number holds
 	// What String writes, ParseDuration reads back.
@@ -533,7 +533,9 @@ func BenchmarkParse() {
 
 // BenchmarkNow measures reading the clocks.
 func BenchmarkNow() {
-	for testing.Loop() { _ = time.Now() }
+	for testing.Loop() {
+		_ = time.Now()
+	}
 }
 
 // dateTime returns the Time of a date and a time of day that exist,

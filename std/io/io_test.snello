@@ -123,7 +123,9 @@ func BenchmarkReadAll() {
 }
 
 func BenchmarkNewError() {
-	for testing.Loop() { _ = io.NewError("op".Clone(), "p".Clone(), "m".Clone(), io.Other) }
+	for testing.Loop() {
+		_ = io.NewError("op".Clone(), "p".Clone(), "m".Clone(), io.Other)
+	}
 }
 
 // counting returns n bytes, each its index modulo 251, so that a byte
@@ -148,7 +150,7 @@ func TestLimitReader() {
 	expect.Equal(ref limited.Remaining(), ref i64(0))
 	buf := make([]byte, 4)
 	expect.Equal(ref expect.IsOk(limited.Read(mut buf)), ref 0) // the limit holds
-	rest := expect.IsOk(io.ReadAll(mut src))                  // the reader goes on from the limit
+	rest := expect.IsOk(io.ReadAll(mut src))                    // the reader goes on from the limit
 	expect.Equal(ref string(rest), ", world")
 	none := strings.NewReader("x")
 	empty := io.LimitReader(mut none, 0)

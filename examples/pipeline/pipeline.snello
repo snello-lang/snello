@@ -28,70 +28,76 @@ import (
 )
 
 struct Job {
-    id   int
-    text string
+	id   int
+	text string
 }
 
 struct Result {
-    id    int
-    words int
+	id    int
+	words int
 }
 
 // Stage 1: produce jobs.
 func produce(n int) <-chan Job {
-    out := make(chan Job)
-    w := out.Clone()                            // rule 3: a handle for the task
-    spawn func() {                              // rule 4: `w` is moved into the task, and dropped when the task ends: the channel ends with it
-        for i := 0; i < n; i++ {
-            job := Job{id: i, text: strings.Repeat("snello ", i) ?? ""}
-            w <- job                         // rule 1: job is moved into the channel
-            // job cannot be used here any more; the compiler rejects it
-        }
-    }()
-    return out
+	out := make(chan Job)
+	w := out.Clone() // rule 3: a handle for the task
+	spawn func() {   // rule 4: `w` is moved into the task, and dropped when the task ends: the channel ends with it
+		for i := 0; i < n; i++ {
+			job := Job{id: i, text: strings.Repeat("snello ", i) ?? ""}
+			w <- job // rule 1: job is moved into the channel
+			// job cannot be used here any more; the compiler rejects it
+		}
+	}()
+
+	return out
 }
 
 // Stage 2: count words. Called several times to fan out.
 func count(jobs <-chan Job) <-chan Result {
-    out := make(chan Result)
-    w := out.Clone()
-    spawn func() {
-        for job := range jobs {              // rule 2: this task now owns job
-            w <- Result{id: job.id, words: len(strings.Fields(ref job.text))}
-        }                                    // job dropped here; its string is freed
-    }()
-    return out
+	out := make(chan Result)
+	w := out.Clone()
+	spawn func() {
+		for job := range jobs { // rule 2: this task now owns job
+			w <- Result{id: job.id, words: len(strings.Fields(ref job.text))}
+		} // job dropped here; its string is freed
+	}()
+
+	return out
 }
 
 // Stage 3: merge several result channels into one. The merged channel
 // ends when the last forwarder ends, since each holds a sending handle
 // and the caller gets a receiving one: no task counts the forwarders.
 func merge(inputs []<-chan Result) <-chan Result {
-    out := make(chan Result)
-    for _, in := range inputs {              // ranging over an owned slice moves each element
-        w := out.Clone()
-        spawn func() {                          // rule 4: `in` and `w` are moved into this task
-            for r := range in { w <- r }
-        }()
-    }
-    return out                               // a receiving handle from here on: the forwarders hold the senders
+	out := make(chan Result)
+	for _, in := range inputs { // ranging over an owned slice moves each element
+		w := out.Clone()
+		spawn func() { // rule 4: `in` and `w` are moved into this task
+			for r := range in {
+				w <- r
+			}
+		}()
+	}
+
+	return out // a receiving handle from here on: the forwarders hold the senders
 }
 
 func main() {
-    jobs := produce(10)
+	jobs := produce(10)
 
-    // Fan out: four workers read from the same channel, each on a handle
-    // of its own (rule 3).
-    workers := []<-chan Result{}
-    for i := 0; i < 4; i++ {
-        workers.Push(count(jobs.Clone()))
-    }
+	// Fan out: four workers read from the same channel, each on a handle
+	// of its own (rule 3).
+	workers := []<-chan Result{}
+	for i := 0; i < 4; i++ {
+		workers.Push(count(jobs.Clone()))
+	}
 
-    total := 0
-    for r := range merge(workers) {          // `workers` is moved into merge
-        total += r.words
-    }
-    fmt.Println(total)                       // 0+1+2+...+9 = 45
+	total := 0
+	for r := range merge(workers) { // `workers` is moved into merge
+		total += r.words
+	}
+
+	fmt.Println(total) // 0+1+2+...+9 = 45
 }
 
 // What the compiler rejects, for contrast:

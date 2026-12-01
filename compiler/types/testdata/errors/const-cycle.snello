@@ -9,7 +9,7 @@
 
 package p
 
-const A = B + 1                             // ERROR "initialization cycle: A refers to B, B refers to A"
+const A = B + 1 // ERROR "initialization cycle: A refers to B, B refers to A"
 const B = A * 2
 
-const C = C + 1                             // ERROR "initialization cycle: C refers to itself"
+const C = C + 1 // ERROR "initialization cycle: C refers to itself"

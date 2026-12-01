@@ -18,14 +18,14 @@ struct Res impl Drop { n int }
 func (r mut Res) Drop() {}
 
 func close<T: Drop>(v mut T) {
-    v.Drop()                              // ERROR "cannot call Drop by hand: it runs once, when v goes; to drop it now, write _ = v"
+	v.Drop() // ERROR "cannot call Drop by hand: it runs once, when v goes; to drop it now, write _ = v"
 }
 
 func main() {
-    r := Res{n: 1}
-    r.Drop()                              // ERROR "cannot call Drop by hand: it runs once, when r goes"
-    f := r.Drop                           // ERROR "cannot call Drop by hand"
-    defer r.Drop()                        // ERROR "cannot call Drop by hand"
-    shared := rc.New(1)
-    shared.Drop()                         // ERROR "cannot call Drop by hand: it runs once, when shared goes"
+	r := Res{n: 1}
+	r.Drop()       // ERROR "cannot call Drop by hand: it runs once, when r goes"
+	f := r.Drop    // ERROR "cannot call Drop by hand"
+	defer r.Drop() // ERROR "cannot call Drop by hand"
+	shared := rc.New(1)
+	shared.Drop() // ERROR "cannot call Drop by hand: it runs once, when shared goes"
 }

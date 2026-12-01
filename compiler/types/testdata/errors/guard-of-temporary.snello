@@ -13,7 +13,7 @@ package p
 import "sync"
 
 func main() {
-    m := sync.NewMutex(0)
-    n := m.Lock().Get()                   // ERROR "cannot keep a borrow of a temporary: m.Lock() is dropped when the statement ends"
-    *n += 1
+	m := sync.NewMutex(0)
+	n := m.Lock().Get() // ERROR "cannot keep a borrow of a temporary: m.Lock() is dropped when the statement ends"
+	*n += 1
 }

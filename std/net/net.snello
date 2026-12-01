@@ -112,11 +112,11 @@ struct Listener impl Drop {
 // unless Close closed it first. A Conn is not Copy: it is moved, or
 // lent with ref and mut, and one task reads and writes it at a time.
 struct Conn impl Drop, io.Reader, io.Writer {
-	fd      int
-	network string // "tcp", or "unix" for a Unix socket's
-	local   string // this side's address, "127.0.0.1:50338", or a Unix socket's path
-	remote  string // the other side's, "127.0.0.1:8080"
-	readsClosed bool // CloseRead ended its reads, which each return 0 since, whatever the system says of them
+	fd          int
+	network     string // "tcp", or "unix" for a Unix socket's
+	local       string // this side's address, "127.0.0.1:50338", or a Unix socket's path
+	remote      string // the other side's, "127.0.0.1:8080"
+	readsClosed bool   // CloseRead ended its reads, which each return 0 since, whatever the system says of them
 }
 
 // Listen opens a TCP socket listening on host at port and returns its
@@ -149,12 +149,12 @@ func Listen(host ref string, port int) Result<Listener, io.Error> {
 		ip := resolve("listen", "tcp", host, true)?.String()
 		code = listen(ref ip, port, mut fd, mut got, mut call)
 		if code != 0 {
-			return Err(opError("listen", "tcp " + joinHostPort(ref ip, port), ref call, code))
+			return Err(opError("listen", "tcp "+joinHostPort(ref ip, port), ref call, code))
 		}
 	}
 
 	if code != 0 {
-		return Err(opError("listen", "tcp " + joinHostPort(host, port), ref call, code))
+		return Err(opError("listen", "tcp "+joinHostPort(host, port), ref call, code))
 	}
 
 	local := ""
@@ -190,11 +190,11 @@ func (l mut Listener) Accept() Result<Conn, io.Error> {
 	fd := 0
 	code := accept(l.fd, mut fd)
 	if stopped(code) {
-		return Err(stopError("accept", "tcp " + l.addr, code))
+		return Err(stopError("accept", "tcp "+l.addr, code))
 	}
 
 	if code != 0 {
-		return Err(opError("accept", "tcp " + l.addr, "accept", code))
+		return Err(opError("accept", "tcp "+l.addr, "accept", code))
 	}
 
 	return Ok(newConn(fd))
@@ -269,17 +269,17 @@ func DialTimeout(host ref string, port int, timeout time.Duration) Result<Conn, 
 		Err(e) => return Err(io.NewError("dial", "tcp", e.Error(), e.Kind())),
 	}
 
-	first := io.NewError("dial", "tcp", "lookup " + h + ": no such host", io.NotExist) // the Error of a name with no address, replaced by the first address's
+	first := io.NewError("dial", "tcp", "lookup "+h+": no such host", io.NotExist) // the Error of a name with no address, replaced by the first address's
 	failed := false
 	for i, a := range ref found {
 		var limit time.Duration = 0
 		if timeout > 0 {
 			left := timeout - time.Since(start)
 			if left <= 0 {
-				return Err(if failed { first } else { timeoutError("dial", "tcp " + joinHostPort(ref a, port)) })
+				return Err(if failed { first } else { timeoutError("dial", "tcp "+joinHostPort(ref a, port)) })
 			}
 
-			limit = attemptTimeout(left, len(found) - i)
+			limit = attemptTimeout(left, len(found)-i)
 		}
 
 		code = dial(ref a, port, i64(limit), mut fd, mut call)
@@ -460,7 +460,7 @@ func (c ref Conn) errorPath() string {
 // dialError is the Error of a dial of the IP address addr at the port
 // whose call to the runtime failed with code, having called call.
 func dialError(addr ref string, port int, code int, call ref string) io.Error {
-	return callError("dial", "tcp " + joinHostPort(addr, port), call, code)
+	return callError("dial", "tcp "+joinHostPort(addr, port), call, code)
 }
 
 // lookupWithin looks the name host up, giving up once timeout has

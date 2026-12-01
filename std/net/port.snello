@@ -83,7 +83,7 @@ func readServices() map[string]int {
 		port := strconv.Atoi(portText).Ok() ?? continue
 		for i := 0; i < len(words); i++ {
 			if i != 1 { // the name and its aliases, around the port
-				table.Insert(protocol.ToLower() + protocolSign + words[i].ToLower(), port)
+				table.Insert(protocol.ToLower()+protocolSign+words[i].ToLower(), port)
 			}
 		}
 	}

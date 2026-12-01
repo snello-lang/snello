@@ -17,21 +17,21 @@ func size() int { return 4 }
 
 var count = 2
 
-const fromCall = size() + 1                 // ERROR "size() is not constant"
-const fromVar = count * 2                   // ERROR "count is not constant"
-const fromLen = len("abc")                  // ERROR "len(...) is not constant"
-const toString = string('A')                // ERROR "constant 65 does not convert to string: a constant conversion keeps a string a string"
-const missing int                           // ERROR "const missing needs a value"
+const fromCall = size() + 1  // ERROR "size() is not constant"
+const fromVar = count * 2    // ERROR "count is not constant"
+const fromLen = len("abc")   // ERROR "len(...) is not constant"
+const toString = string('A') // ERROR "constant 65 does not convert to string: a constant conversion keeps a string a string"
+const missing int            // ERROR "const missing needs a value"
 
 struct Point { x int; y int }
 
 const Origin = Point{x: 0, y: 0}
-const Again = Origin                        // ERROR "Origin is not constant: a struct constant is no part of a constant expression"
-const Pair = [2]int{1, 2}                   // ERROR "a constant is a number, a bool, a string or a struct of them, not a [2]int"
-const List = []int{1, 2}                    // ERROR "a constant is a number, a bool, a string or a struct of them, not a []int"
+const Again = Origin      // ERROR "Origin is not constant: a struct constant is no part of a constant expression"
+const Pair = [2]int{1, 2} // ERROR "a constant is a number, a bool, a string or a struct of them, not a [2]int"
+const List = []int{1, 2}  // ERROR "a constant is a number, a bool, a string or a struct of them, not a []int"
 
 func f() {
-    n := 3
-    const local = n + 1                     // ERROR "n is not constant"
-    print(local)
+	n := 3
+	const local = n + 1 // ERROR "n is not constant"
+	print(local)
 }

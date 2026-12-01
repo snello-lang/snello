@@ -15,11 +15,11 @@ import (
 )
 
 enum ConfigError impl Error {
-    NotFound(path string)
-    Unreadable(path string, cause io.Error)
+	NotFound(path string)
+	Unreadable(path string, cause io.Error)
 }
 
 func load(path string) Result<string, ConfigError> {
-    text := os.ReadToString(ref path)?     // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, ConfigError>: no variant of ConfigError holds an io.Error"
-    return Ok(text)
+	text := os.ReadToString(ref path)? // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, ConfigError>: no variant of ConfigError holds an io.Error"
+	return Ok(text)
 }

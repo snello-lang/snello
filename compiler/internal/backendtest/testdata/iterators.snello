@@ -28,6 +28,7 @@ trait Iterator<T> {
 			v := it.Next() ?? break
 			out.Push(v)
 		}
+
 		return out
 	}
 }
@@ -35,7 +36,10 @@ trait Iterator<T> {
 struct Range impl Iterator<int> { cur int; end int }
 
 func (r mut Range) Next() int? {
-	if r.cur >= r.end { return None }
+	if r.cur >= r.end {
+		return None
+	}
+
 	r.cur += 1
 	return Some(r.cur - 1)
 }
@@ -55,14 +59,16 @@ struct FilterIter<I: Iterator<T>, T> impl Iterator<T> {
 func (f mut FilterIter<I, T>) Next() T? {
 	for {
 		v := f.inner.Next() ?? return None
-		if f.keep(ref v) { return Some(v) }
+		if f.keep(ref v) {
+			return Some(v)
+		}
 	}
 }
 
 func plusTen(x int) int { return x + 10 }
 
 func main() {
-	evens := Range{0, 5}.Map(plusTen).Filter(func(x ref int) bool { return x % 2 == 0 }).Collect()
+	evens := Range{0, 5}.Map(plusTen).Filter(func(x ref int) bool { return x%2 == 0 }).Collect()
 	fmt.Println(evens)
 	words := Range{1, 4}.Map(func(x int) string { return fmt.Sprint("n", x) }).Collect()
 	fmt.Println(words)

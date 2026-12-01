@@ -64,7 +64,7 @@ const abstractSign byte = '@'
 //	c.WriteTo(buf[:n], from)?
 struct UDPConn impl Drop, io.Reader, io.Writer {
 	fd     int
-	family int // the socket's family, which the addresses it sends to are written in
+	family int       // the socket's family, which the addresses it sends to are written in
 	local  AddrPort
 	remote AddrPort? // the peer DialUDP connected it to
 }
@@ -124,7 +124,7 @@ func DialUDP(host ref string, port int) Result<UDPConn, io.Error> {
 	fd := openSocket(family, sockDgram, "dial", ref ("udp " + to.String()))?
 	c := UDPConn{fd: fd, family: family, local: to, remote: None}
 	space := [sockaddrRoom]byte{}
-	n := sockaddrOf(to, family, mut space[:]) ?? return Err(addressError("dial", "udp", "zone " + ip.Zone() + ": no such interface"))
+	n := sockaddrOf(to, family, mut space[:]) ?? return Err(addressError("dial", "udp", "zone "+ip.Zone()+": no such interface"))
 	code := connectTo(c.fd, ref space[:n])
 	if code != 0 {
 		return Err(opError("dial", ref ("udp " + to.String()), "connect", code))
@@ -161,7 +161,7 @@ func (c mut UDPConn) ReadFrom(buf mut []byte) Result<(int, AddrPort), io.Error> 
 //	c.WriteTo("ping".Bytes(), from)?
 func (c mut UDPConn) WriteTo(buf ref []byte, to AddrPort) Result<int, io.Error> {
 	space := [sockaddrRoom]byte{}
-	n := sockaddrOf(to, c.family, mut space[:]) ?? return Err(addressError("write", "udp", "address " + to.String() + ": not of the socket's family"))
+	n := sockaddrOf(to, c.family, mut space[:]) ?? return Err(addressError("write", "udp", "address "+to.String()+": not of the socket's family"))
 	return c.send(buf, ref space[:n])
 }
 
@@ -291,7 +291,7 @@ func ListenUnix(path ref string) Result<UnixListener, io.Error> {
 	space := [sockaddrRoom]byte{}
 	n := match unixSockaddr(path, mut space[:]) {
 		Ok(n) => n,
-		Err(why) => return Err(addressError("listen", "unix", "path " + path + ": " + why)),
+		Err(why) => return Err(addressError("listen", "unix", "path "+path+": "+why)),
 	}
 
 	where := "unix " + path
@@ -318,7 +318,7 @@ func ListenUnix(path ref string) Result<UnixListener, io.Error> {
 func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 	for {
 		if deadlinePassed(l.fd, deadlineReads) {
-			return Err(stopError("accept", "unix " + l.path, timedOut))
+			return Err(stopError("accept", "unix "+l.path, timedOut))
 		}
 
 		fd := 0
@@ -329,7 +329,7 @@ func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 			_ => {
 				code = again(l.fd, deadlineReads, code)
 				if code != 0 {
-					return Err(callError("accept", "unix " + l.path, "accept", code))
+					return Err(callError("accept", "unix "+l.path, "accept", code))
 				}
 			},
 		}
@@ -368,7 +368,7 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 	space := [sockaddrRoom]byte{}
 	n := match unixSockaddr(path, mut space[:]) {
 		Ok(n) => n,
-		Err(why) => return Err(addressError("dial", "unix", "path " + path + ": " + why)),
+		Err(why) => return Err(addressError("dial", "unix", "path "+path+": "+why)),
 	}
 
 	where := "unix " + path
@@ -465,7 +465,7 @@ func bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
 	}
 
 	space := [sockaddrRoom]byte{}
-	n := sockaddrOf(at, family, mut space[:]) ?? return Err(addressError("listen", "udp", "zone " + at.Addr().Zone() + ": no such interface"))
+	n := sockaddrOf(at, family, mut space[:]) ?? return Err(addressError("listen", "udp", "zone "+at.Addr().Zone()+": no such interface"))
 	*code = bindTo(fd, ref space[:n])
 	if *code != 0 {
 		return Err(opError("listen", ref ("udp " + at.String()), "bind", *code))
@@ -501,7 +501,7 @@ func resolve(op string, network string, host ref string, four bool) Result<Addr,
 	}
 
 	if len(found) == 0 {
-		return Err(io.NewError(op, network, "lookup " + host + ": no such host", io.NotExist))
+		return Err(io.NewError(op, network, "lookup "+host+": no such host", io.NotExist))
 	}
 
 	at := 0
@@ -586,7 +586,7 @@ func (c mut UDPConn) familyOption(op string, v4 int, v6 int, v int) Result<(), i
 func (c mut UDPConn) membership(op string, join bool, group Addr, iface ref string) Result<(), io.Error> {
 	index := interfaceIndex(iface)
 	if iface.Len() > 0 && index == 0 {
-		return Err(addressError(op, "udp", "interface " + iface + ": no such interface"))
+		return Err(addressError(op, "udp", "interface "+iface+": no such interface"))
 	}
 
 	family := familyOf(group)
@@ -600,7 +600,7 @@ func (c mut UDPConn) membership(op string, join bool, group Addr, iface ref stri
 			space := [sockaddrRoom]byte{}
 			size = sockaddrOf(AddrPortFrom(group, 0), family, mut space[:]) ?? 0
 			for i := 0; i < size; i++ {
-				req[groupOffset + i] = space[i]
+				req[groupOffset+i] = space[i]
 			}
 
 			size = groupReqLen
@@ -683,7 +683,7 @@ func again(fd int, direction int, code int) int {
 // network: "listen udp: address 70000: invalid port".
 func checkPort(op string, network string, port int) Result<(), io.Error> {
 	if port < 0 || port > maxPort {
-		return Err(addressError(op, network, "address " + strconv.Itoa(port) + ": invalid port"))
+		return Err(addressError(op, network, "address "+strconv.Itoa(port)+": invalid port"))
 	}
 
 	return Ok(())
@@ -730,7 +730,7 @@ func sockaddrOf(p AddrPort, family int, out mut []byte) int? {
 		out[2] = byte(p.Port() >> 8)
 		out[3] = byte(p.Port())
 		for i := 0; i < 4; i++ {
-			out[4 + i] = four[i]
+			out[4+i] = four[i]
 		}
 
 		return Some(sockaddr4Len)
@@ -747,7 +747,7 @@ func sockaddrOf(p AddrPort, family int, out mut []byte) int? {
 	out[3] = byte(p.Port())
 	sixteen := ip.As16()
 	for i := 0; i < 16; i++ {
-		out[8 + i] = sixteen[i]
+		out[8+i] = sixteen[i]
 	}
 
 	putU32(out, 24, u32(scope))
@@ -762,8 +762,8 @@ func sockaddrAddrPort(b ref []byte) AddrPort? {
 		return None // the shortest of either family's
 	}
 
-	family := if sockaddrLength { int(b[1]) } else { int(b[0]) | int(b[1]) << 8 }
-	port := u16(b[2]) << 8 | u16(b[3])
+	family := if sockaddrLength { int(b[1]) } else { int(b[0]) | int(b[1])<<8 }
+	port := u16(b[2])<<8 | u16(b[3])
 	if family == afInet {
 		return Some(AddrPortFrom(AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}), port))
 	}
@@ -774,11 +774,11 @@ func sockaddrAddrPort(b ref []byte) AddrPort? {
 
 	sixteen := [16]byte{}
 	for i := 0; i < 16; i++ {
-		sixteen[i] = b[8 + i]
+		sixteen[i] = b[8+i]
 	}
 
 	ip := AddrFrom16(sixteen)
-	scope := int(b[24]) | int(b[25]) << 8 | int(b[26]) << 16 | int(b[27]) << 24
+	scope := int(b[24]) | int(b[25])<<8 | int(b[26])<<16 | int(b[27])<<24
 	if scope != 0 {
 		name := interfaceName(scope)
 		ip = ip.WithZone(ref (if name.Len() > 0 { name } else { strconv.Itoa(scope) }))
@@ -804,13 +804,13 @@ func unixSockaddr(path ref string, out mut []byte) Result<int, string> {
 	size := unixPathAt + path.Len() + if named { 0 } else { 1 }
 	putFamily(out, afUnix, size)
 	for i := 0; i < path.Len(); i++ {
-		out[unixPathAt + i] = path[i]
+		out[unixPathAt+i] = path[i]
 	}
 
 	if named {
 		out[unixPathAt] = 0
 	} else {
-		out[unixPathAt + path.Len()] = 0
+		out[unixPathAt+path.Len()] = 0
 	}
 
 	return Ok(size)
@@ -832,9 +832,9 @@ func putFamily(out mut []byte, family int, size int) {
 // endian on every system Snello runs on.
 func putU32(out mut []byte, at int, v u32) {
 	out[at] = byte(v)
-	out[at + 1] = byte(v >> 8)
-	out[at + 2] = byte(v >> 16)
-	out[at + 3] = byte(v >> 24)
+	out[at+1] = byte(v >> 8)
+	out[at+2] = byte(v >> 16)
+	out[at+3] = byte(v >> 24)
 }
 
 // The functions below without a body are the runtime's, each one call

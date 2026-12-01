@@ -16,7 +16,7 @@ func main() {
 	c := sync.NewCond()
 	g := m.Lock()
 	_ = c.Wait(mut g)
-	h := m.Lock()                      // ERROR "cannot borrow m as ref: m is already borrowed as mut by g"
+	h := m.Lock() // ERROR "cannot borrow m as ref: m is already borrowed as mut by g"
 	_ = h
 	_ = g
 }

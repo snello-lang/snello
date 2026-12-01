@@ -14,19 +14,19 @@ package p
 struct F { port int = 80; other int }
 
 func declared() {
-	var f F                            // ERROR "cannot declare f without a value: F declares defaults, which a zero value would skip; write f := F{}"
+	var f F // ERROR "cannot declare f without a value: F declares defaults, which a zero value would skip; write f := F{}"
 	print(f)
 }
 
 func made() {
-	fs := make([]F, 2)                 // ERROR "make cannot fill a []F"
+	fs := make([]F, 2) // ERROR "make cannot fill a []F"
 	print(fs)
 }
 
 func read(m map[string]F) {
-	print(m["a"])                      // ERROR "for a key the map does not hold; use m.Get"
+	print(m["a"]) // ERROR "for a key the map does not hold; use m.Get"
 }
 
 func positional() {
-	print(F{1})                        // ERROR "a positional struct literal gives every field but the last ones that declare a default: F has 2 fields, not 1"
+	print(F{1}) // ERROR "a positional struct literal gives every field but the last ones that declare a default: F has 2 fields, not 1"
 }

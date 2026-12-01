@@ -49,8 +49,8 @@ struct Slashed {
 }
 
 struct Server {
-	Host  string = "localhost"
-	Port  int = 8080
+	Host  string           = "localhost"
+	Port  int              = 8080
 	Tags  []string
 	Peers map[string]Point
 	At    Point?
@@ -82,17 +82,17 @@ struct Node {
 // Attributes: keys renamed, empty fields left out and read back as
 // empty, a field never written or read, and variants renamed.
 struct Conf {
-	Host   string = "localhost" @json.Name("host")
-	Port   int = 8080 @json.Name("port")
-	Tags   []string @json.OmitEmpty
-	Note   string? @json.OmitEmpty @json.Name("note")
-	Label  string @json.OmitEmpty
-	Secret string = "hidden" @json.Skip
+	Host   string   = "localhost" @json.Name("host")
+	Port   int      = 8080        @json.Name("port")
+	Tags   []string               @json.OmitEmpty
+	Note   string?                @json.OmitEmpty @json.Name("note")
+	Label  string                 @json.OmitEmpty
+	Secret string   = "hidden"    @json.Skip
 }
 
 enum Kind {
-	Plain @json.Name("plain")
-	Sized(n int) @json.Name("sized")
+	Plain                                  @json.Name("plain")
+	Sized(n int)                           @json.Name("sized")
 	Duo(a int, b int @json.Name("second"))
 }
 
@@ -109,7 +109,7 @@ func Celsius.UnmarshalJSON(text ref string) Result<Celsius, json.Error> {
 		return Err(json.Error.At(0, "a temperature is a string like \"21C\""))
 	}
 
-	n := strconv.Atoi(text[1:len(text) - 2]) ?? return Err(json.Error.At(1, "a temperature is a whole number"))
+	n := strconv.Atoi(text[1 : len(text)-2]) ?? return Err(json.Error.At(1, "a temperature is a whole number"))
 	return Ok(Celsius{deg: n})
 }
 
@@ -408,8 +408,8 @@ func TestStrict() {
 	expect.Contains(ref expect.IsErr(json.Unmarshal<map[string]int>(`{"a":1,"a":2}`)).Error(), "key a given twice")
 	deep := (strings.Repeat("[", 129) ?? "") + (strings.Repeat("]", 129) ?? "")
 	expect.Contains(ref expect.IsErr(json.Unmarshal<Point>(ref ("{\"X\":1,\"Y\":2,\"Z\":" + deep + "}"))).Error(), "exceeded max depth") // a key passed over is held to it too
-	expect.Equal(ref expect.IsOk(json.Unmarshal<string>(`"\ud800A\ud800\ud800\udc00"`)), "\ufffdA\ufffd\U00010000") // a half alone is U+FFFD, and the pair after it its rune
-	expect.Equal(ref expect.IsOk(json.Unmarshal<string>(`"\ud83d\ude00\udc00x"`)), "\U0001F600\ufffdx") // a pair first, then a low half alone
+	expect.Equal(ref expect.IsOk(json.Unmarshal<string>(`"\ud800A\ud800\ud800\udc00"`)), "\ufffdA\ufffd\U00010000")                      // a half alone is U+FFFD, and the pair after it its rune
+	expect.Equal(ref expect.IsOk(json.Unmarshal<string>(`"\ud83d\ude00\udc00x"`)), "\U0001F600\ufffdx")                                  // a pair first, then a low half alone
 }
 
 // Floats are written in plain decimals from 1e-6 up to 1e21 and with an
@@ -428,7 +428,7 @@ func TestFloatsAndText() {
 func TestScannedStrings() {
 	for _, special := range []string{`"`, `\`, "\t", "\x01", "é", "\U0001F600"} {
 		for at := 0; at < 20; at++ {
-			s := (strings.Repeat("a", at) ?? "") + special + (strings.Repeat("b", 19 - at) ?? "")
+			s := (strings.Repeat("a", at) ?? "") + special + (strings.Repeat("b", 19-at) ?? "")
 			text := expect.IsOk(json.Marshal(ref s))
 			expect.Equal(ref expect.IsOk(json.Unmarshal<string>(ref text)), ref s)
 			expect.True(expect.IsOk(json.Unmarshal<map[string]int>(ref ("{" + text + ":1}"))).Contains(ref s))
@@ -496,7 +496,7 @@ func TestAttributeEdges() {
 			expect.Equal(ref x, "")
 			expect.Equal(ref y, "")
 			expect.Equal(ref z, ref 3)
-		}
+		},
 	}
 
 	expect.Equal(ref expect.IsOk(json.Marshal(ref V("s".Clone(), "y".Clone(), 4))), `{"V":{"y":"y","Z":4}}`)
@@ -738,6 +738,7 @@ func TestMarshalIndent() {
   "Small": 2,
   "Debug": true
 }`
+
 	text := expect.IsOk(json.MarshalIndent(ref s, "", "  "))
 	expect.Equal(ref text, want)
 	back := expect.IsOk(json.Unmarshal<Server>(ref text)) // read back, it is the same value
@@ -940,7 +941,7 @@ func TestDecoderErrors() {
 	expect.Equal(ref expect.IsErr(dec2.Decode<[]int>()).Error(), "json: read: connection reset at offset 5")
 	expect.Equal(ref readFailure(ref dec2), ref Some(io.Reset))
 	expect.Equal(ref expect.IsErr(dec2.Decode<int>()).Error(), "json: read: connection reset at offset 5") // and again
-	expect.Equal(ref expect.IsErr(dec2.Peek()).Error(), "json: read: connection reset at offset 5") // what is held is not read on
+	expect.Equal(ref expect.IsErr(dec2.Peek()).Error(), "json: read: connection reset at offset 5")        // what is held is not read on
 	expect.Equal(ref expect.IsErr(dec2.BeginArray()).Error(), "json: read: connection reset at offset 5")
 	expect.Equal(ref dec2.Offset(), ref 2)
 	paused := Trickle{text: "[1,2] 9".Clone(), at: 0, step: 8, pause: 3, fail: false}
@@ -1010,7 +1011,7 @@ func TestDecoderPieces() {
 		at := dec.Offset()
 		e := expect.IsErr(dec.Decode<int>())
 		expect.Contains(ref e.Error(), "expected a value")
-		expect.True(dec.Offset() <= at + 1) // the comma at most, never the bracket
+		expect.True(dec.Offset() <= at+1) // the comma at most, never the bracket
 		if text == `[] 7` {
 			expect.IsOk(dec.EndArray())
 			expect.Equal(ref expect.IsSome(expect.IsOk(dec.Decode<int>())), ref 7)
@@ -1024,11 +1025,12 @@ func TestDecoderPieces() {
 		`{"a":1 "b":2}`, "json: expected , or } at offset 7",
 		`{1:2}`, "json: expected a key at offset 1",
 	}
+
 	for i := 0; i < len(refusals); i += 2 {
 		r := trickle(ref refusals[i], 2)
 		dec := json.NewDecoder(mut r)
 		e := walk(mut dec)
-		expect.Equal(ref expect.IsSome(e).Error(), ref refusals[i + 1])
+		expect.Equal(ref expect.IsSome(e).Error(), ref refusals[i+1])
 	}
 
 	missing := trickle(`[1 2]`, 1)
@@ -1065,7 +1067,7 @@ func walk<R: io.Reader>(dec mut json.Decoder<R>) json.Error? {
 	match dec.Peek() {
 		Err(e) => return Some(e),
 		Ok(None) => return None,
-		Ok(Some(json.ArrayKind)) => {
+		Ok(Some(json.ArrayKind())) => {
 			if e := dec.BeginArray().Err() {
 				return Some(e)
 			}
@@ -1078,13 +1080,13 @@ func walk<R: io.Reader>(dec mut json.Decoder<R>) json.Error? {
 						if e := walk(mut dec) {
 							return Some(e)
 						}
-					}
+					},
 				}
 			}
 
 			return dec.EndArray().Err()
-		}
-		Ok(Some(json.ObjectKind)) => {
+		},
+		Ok(Some(json.ObjectKind())) => {
 			if e := dec.BeginObject().Err() {
 				return Some(e)
 			}
@@ -1101,12 +1103,12 @@ func walk<R: io.Reader>(dec mut json.Decoder<R>) json.Error? {
 						if e := walk(mut dec) {
 							return Some(e)
 						}
-					}
+					},
 				}
 			}
 
 			return dec.EndObject().Err()
-		}
+		},
 		Ok(Some(_)) => return dec.Decode<json.Value>().Err(),
 	}
 }
@@ -1177,7 +1179,10 @@ func TestDecoderLimitPieces() {
 	b := strings.Builder{}
 	b.WriteByte('[')
 	for i := 0; i < 1000; i++ {
-		if i > 0 { b.WriteByte(',') }
+		if i > 0 {
+			b.WriteByte(',')
+		}
+
 		b.WriteString(strconv.Itoa(i))
 	}
 
@@ -1202,12 +1207,12 @@ func TestDecoderLimitEndless() {
 	r := Endless{sent: 0}
 	dec := json.NewDecoder(mut r)
 	dec.SetLimit(smallLimit)
-	expect.Contains(ref expect.IsErr(dec.Decode<string>()).Error(), "value longer than " + strconv.Itoa(smallLimit) + " bytes")
-	expect.True(len(dec.Buffered()) <= smallLimit + block)
+	expect.Contains(ref expect.IsErr(dec.Decode<string>()).Error(), "value longer than "+strconv.Itoa(smallLimit)+" bytes")
+	expect.True(len(dec.Buffered()) <= smallLimit+block)
 	byDefault := Endless{sent: 0} // the limit a Decoder starts with, 64 MiB
 	dec2 := json.NewDecoder(mut byDefault)
-	expect.Contains(ref expect.IsErr(dec2.Decode<string>()).Error(), "value longer than " + strconv.Itoa(defaultLimit) + " bytes")
-	expect.True(len(dec2.Buffered()) <= defaultLimit + block)
+	expect.Contains(ref expect.IsErr(dec2.Decode<string>()).Error(), "value longer than "+strconv.Itoa(defaultLimit)+" bytes")
+	expect.True(len(dec2.Buffered()) <= defaultLimit+block)
 }
 
 // A limit as large as an int holds lets a value outgrow the first
@@ -1330,7 +1335,7 @@ func TestDecoderManyPauses() {
 	start := time.Now()
 	for {
 		if v := dec.Decode<[]int>().Ok() {
-			expect.Equal(ref len(expect.IsSome(v)), ref pausedSize / 2 + 1)
+			expect.Equal(ref len(expect.IsSome(v)), ref pausedSize/2+1)
 			break
 		}
 	}

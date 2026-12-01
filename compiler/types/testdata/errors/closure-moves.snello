@@ -12,8 +12,8 @@ import "fmt"
 func keep(s string) {}
 
 func main() {
-    s := "hello"
-    f := func() { keep(s) }
-    fmt.Println(s)                        // ERROR "use of moved value s"
-    f()
+	s := "hello"
+	f := func() { keep(s) }
+	fmt.Println(s) // ERROR "use of moved value s"
+	f()
 }

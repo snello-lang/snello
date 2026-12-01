@@ -14,16 +14,16 @@ import "fmt"
 const past = 9
 
 func main() {
-    var a [4]int
-    fmt.Println(a[1:7])                   // ERROR "index 7 out of bounds for [4]int"
+	var a [4]int
+	fmt.Println(a[1:7]) // ERROR "index 7 out of bounds for [4]int"
 }
 
 func named() {
-    var a [4]int
-    fmt.Println(a[past:])                 // ERROR "index 9 out of bounds for [4]int"
+	var a [4]int
+	fmt.Println(a[past:]) // ERROR "index 9 out of bounds for [4]int"
 }
 
 func below() {
-    var a [4]int
-    fmt.Println(a[-1:2])                  // ERROR "index -1 out of bounds for [4]int"
+	var a [4]int
+	fmt.Println(a[-1:2]) // ERROR "index -1 out of bounds for [4]int"
 }

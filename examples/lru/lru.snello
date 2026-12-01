@@ -22,22 +22,22 @@ import (
 )
 
 struct entry<K, V> {
-    key  K
-    val  V
-    prev arena.Index<entry<K, V>>?
-    next arena.Index<entry<K, V>>?
+	key  K
+	val  V
+	prev arena.Index<entry<K, V>>?
+	next arena.Index<entry<K, V>>?
 }
 
 struct Cache<K: Hash + Eq + Clone, V> {
-    cap   int
-    index map[K]arena.Index<entry<K, V>>
-    slots arena.Arena<entry<K, V>>
-    head  arena.Index<entry<K, V>>?          // most recently used
-    tail  arena.Index<entry<K, V>>?          // least recently used
+	cap   int
+	index map[K]arena.Index<entry<K, V>>
+	slots arena.Arena<entry<K, V>>
+	head  arena.Index<entry<K, V>>?      // most recently used
+	tail  arena.Index<entry<K, V>>?      // least recently used
 }
 
 func New<K: Hash + Eq + Clone, V>(cap int) Cache<K, V> {
-    return Cache{cap: cap, index: map[K]arena.Index<entry<K, V>>{}, slots: arena.New(), head: None, tail: None}
+	return Cache{cap: cap, index: map[K]arena.Index<entry<K, V>>{}, slots: arena.New(), head: None, tail: None}
 }
 
 // Rejected form, for contrast:
@@ -47,61 +47,70 @@ func New<K: Hash + Eq + Clone, V>(cap int) Cache<K, V> {
 //
 // Accepted form: read the two links out as plain values, then write.
 func (c mut Cache<K, V>) unlink(s arena.Index<entry<K, V>>) {
-    e := c.slots.Get(s).Expect("live")
-    prev, next := e.prev, e.next                    // Index is Copy; the borrow of e ends here
-    match prev {
-        Some(p) => c.slots.GetMut(p).Expect("live").next = next,
-        None    => c.head = next,
-    }
-    match next {
-        Some(n) => c.slots.GetMut(n).Expect("live").prev = prev,
-        None    => c.tail = prev,
-    }
+	e := c.slots.Get(s).Expect("live")
+	prev, next := e.prev, e.next // Index is Copy; the borrow of e ends here
+	match prev {
+		Some(p) => c.slots.GetMut(p).Expect("live").next = next,
+		None => c.head = next,
+	}
+
+	match next {
+		Some(n) => c.slots.GetMut(n).Expect("live").prev = prev,
+		None => c.tail = prev,
+	}
 }
 
 func (c mut Cache<K, V>) pushFront(s arena.Index<entry<K, V>>) {
-    old := c.head
-    {
-        e := c.slots.GetMut(s).Expect("live")
-        e.prev = None
-        e.next = old
-    }                                               // borrow of e ends
-    if h := old { c.slots.GetMut(h).Expect("live").prev = Some(s) }
-    c.head = Some(s)
-    if c.tail == None { c.tail = Some(s) }
+	old := c.head
+	{
+		e := c.slots.GetMut(s).Expect("live")
+		e.prev = None
+		e.next = old
+	} // borrow of e ends
+
+	if h := old {
+		c.slots.GetMut(h).Expect("live").prev = Some(s)
+	}
+
+	c.head = Some(s)
+	if c.tail == None {
+		c.tail = Some(s)
+	}
 }
 
 func (c mut Cache<K, V>) Get(k ref K) ref V? {
-    s := *(c.index.Get(k) ?? return None)              // Index is Copy: the borrow of the map ends here
-    c.unlink(s)
-    c.pushFront(s)
-    return Some(ref c.slots.Get(s).Expect("live").val)
+	s := *(c.index.Get(k) ?? return None) // Index is Copy: the borrow of the map ends here
+	c.unlink(s)
+	c.pushFront(s)
+	return Some(ref c.slots.Get(s).Expect("live").val)
 }
 
 func (c mut Cache<K, V>) Put(k K, v V) {
-    if found := c.index.Get(ref k) {
-        s := *found                                  // copied out; the map is free again
-        c.slots.GetMut(s).Expect("live").val = v
-        c.unlink(s)
-        c.pushFront(s)
-        return
-    }
-    if len(c.index) == c.cap {
-        old := c.tail.Expect("non-empty cache has a tail")
-        c.unlink(old)
-        evicted := c.slots.Remove(old).Expect("live")   // entry moved out; slot freed
-        c.index.Remove(ref evicted.key)
-    }
-    s := c.slots.Insert(entry{key: k.Clone(), val: v, prev: None, next: None})
-    c.index[k] = s
-    c.pushFront(s)
+	if found := c.index.Get(ref k) {
+		s := *found // copied out; the map is free again
+		c.slots.GetMut(s).Expect("live").val = v
+		c.unlink(s)
+		c.pushFront(s)
+		return
+	}
+
+	if len(c.index) == c.cap {
+		old := c.tail.Expect("non-empty cache has a tail")
+		c.unlink(old)
+		evicted := c.slots.Remove(old).Expect("live") // entry moved out; slot freed
+		c.index.Remove(ref evicted.key)
+	}
+
+	s := c.slots.Insert(entry{key: k.Clone(), val: v, prev: None, next: None})
+	c.index[k] = s
+	c.pushFront(s)
 }
 
 func main() {
-    c := New<string, int>(2)
-    c.Put("a", 1)
-    c.Put("b", 2)
-    fmt.Println(c.Get(ref "a"))      // Some(1)
-    c.Put("c", 3)                    // evicts "b"
-    fmt.Println(c.Get(ref "b"))      // None
+	c := New<string, int>(2)
+	c.Put("a", 1)
+	c.Put("b", 2)
+	fmt.Println(c.Get(ref "a")) // Some(1)
+	c.Put("c", 3)               // evicts "b"
+	fmt.Println(c.Get(ref "b")) // None
 }

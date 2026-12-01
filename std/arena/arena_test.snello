@@ -18,8 +18,18 @@ func TestInsertGetRemove() {
 	i := a.Insert("one".Clone())
 	j := a.Insert("two".Clone())
 	expect.Equal(ref a.Len(), ref 2)
-	if v := a.Get(i) { expect.Equal(v, "one") } else { expect.Fail("one is missing") }
-	if v := a.Get(j) { expect.Equal(v, "two") } else { expect.Fail("two is missing") }
+	if v := a.Get(i) {
+		expect.Equal(v, "one")
+	} else {
+		expect.Fail("one is missing")
+	}
+
+	if v := a.Get(j) {
+		expect.Equal(v, "two")
+	} else {
+		expect.Fail("two is missing")
+	}
+
 	expect.True(i != j)
 	expect.Equal(ref expect.IsSome(a.Remove(i)), "one")
 	expect.True(a.Get(i).IsNone())
@@ -36,7 +46,12 @@ func TestGetMut() {
 		*v += 41
 	}
 
-	if v := a.Get(i) { expect.Equal(v, ref 42) } else { expect.Fail("the slot is empty") }
+	if v := a.Get(i) {
+		expect.Equal(v, ref 42)
+	} else {
+		expect.Fail("the slot is empty")
+	}
+
 	expect.Equal(ref fmt.Sprint(a), "arena[42]")
 	expect.Equal(ref a.String(), "arena[42]")
 }
@@ -88,5 +103,9 @@ func TestIter() {
 	}
 
 	expect.True(a.Get(j).IsNone())
-	if v := a.Get(l) { expect.Equal(v, "four") } else { expect.Fail("four is missing") }
+	if v := a.Get(l) {
+		expect.Equal(v, "four")
+	} else {
+		expect.Fail("four is missing")
+	}
 }

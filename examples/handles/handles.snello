@@ -95,6 +95,7 @@ func main() {
 		spawn summarize(2, [3]int{1, 2, 3}, 4),
 		spawn summarize(3, [3]int{7, 0, 0}, 1),
 	}
+
 	collector := spawn collect(batches)
 	match collector.Join() {
 		Ok(n) => fmt.Println(n, "batch failed, and the program went on"),

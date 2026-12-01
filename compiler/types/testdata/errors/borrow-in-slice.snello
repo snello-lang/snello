@@ -10,7 +10,7 @@ package p
 import "fmt"
 
 func main() {
-    s := "a"
-    xs := []ref string{}                  // ERROR "a slice cannot hold a borrow"
-    fmt.Println(len(xs), s)
+	s := "a"
+	xs := []ref string{} // ERROR "a slice cannot hold a borrow"
+	fmt.Println(len(xs), s)
 }

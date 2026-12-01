@@ -189,7 +189,7 @@ func decimalInto(buf mut [mostDigits]byte, u u64, neg bool) int {
 func writeQuad(buf mut [mostDigits]byte, at int, q u32) {
 	high := int(q/u32(twoDigits)) * 2
 	low := int(q%u32(twoDigits)) * 2
-	quad := mut buf[at:at+4]
+	quad := mut buf[at : at+4]
 	quad[0] = pairs[high]
 	quad[1] = pairs[high+1]
 	quad[2] = pairs[low]
@@ -587,7 +587,7 @@ func f64Parts(f f64) (u64, int) {
 		},
 	}
 
-	return (mant, exp + f64Bias - f64MantBits)
+	return (mant, exp+f64Bias-f64MantBits)
 }
 
 // f32Parts is f64Parts for an f32.
@@ -605,5 +605,5 @@ func f32Parts(f f32) (u64, int) {
 		},
 	}
 
-	return (mant, exp + f32Bias - f32MantBits)
+	return (mant, exp+f32Bias-f32MantBits)
 }

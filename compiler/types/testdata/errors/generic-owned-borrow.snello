@@ -12,16 +12,16 @@ package p
 import "fmt"
 
 struct View {
-    s ref string
+	s ref string
 }
 
 struct Keyed<T> {
-    m map[int]T
+	m map[int]T
 }
 
 func keyed<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }
 
 func main() {
-    s := "a".Clone()
-    fmt.Println(keyed(View{s: ref s}))      // ERROR "a map cannot hold View: it holds a borrow"
+	s := "a".Clone()
+	fmt.Println(keyed(View{s: ref s})) // ERROR "a map cannot hold View: it holds a borrow"
 }

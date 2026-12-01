@@ -12,17 +12,17 @@
 package p
 
 func level(b u8) bool {
-    return b == 256                       // ERROR "256 overflows u8"
+	return b == 256 // ERROR "256 overflows u8"
 }
 
 func lowest() i8 {
-    return -129                           // ERROR "-129 overflows i8"
+	return -129 // ERROR "-129 overflows i8"
 }
 
 func mask(b u8) u8 {
-    return b | 0x100                      // ERROR "0x100 overflows u8"
+	return b | 0x100 // ERROR "0x100 overflows u8"
 }
 
 func letter() byte {
-    return 'é' + '世'                      // ERROR "'世' overflows byte"
+	return 'é' + '世' // ERROR "'世' overflows byte"
 }
