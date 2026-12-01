@@ -370,8 +370,9 @@ SN_HELD int64_t sn_write_fd(int fd, const uint8_t *p, int64_t len) {
 }
 
 // The queues a task waits on for a channel or a lock, whose waiters
-// internal.h lays out. sn_enqueue adds w at the tail of q, and
-// sn_remove_waiter takes it out from wherever it is.
+// internal.h lays out. sn_enqueue adds w at the tail of q,
+// sn_enqueue_after right after the waiter at, or at its head for NULL,
+// and sn_remove_waiter takes it out from wherever it is.
 SN_HELD void sn_enqueue(sn_waitq *q, sn_waiter *w) {
     w->next = NULL;
     w->prev = q->tail;
@@ -382,6 +383,24 @@ SN_HELD void sn_enqueue(sn_waitq *q, sn_waiter *w) {
     }
 
     q->tail = w;
+    w->queued = true;
+}
+
+SN_HELD void sn_enqueue_after(sn_waitq *q, sn_waiter *at, sn_waiter *w) {
+    w->prev = at;
+    w->next = at != NULL ? at->next : q->head;
+    if (w->next != NULL) {
+        w->next->prev = w;
+    } else {
+        q->tail = w;
+    }
+
+    if (at != NULL) {
+        at->next = w;
+    } else {
+        q->head = w;
+    }
+
     w->queued = true;
 }
 
