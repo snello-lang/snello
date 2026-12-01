@@ -2165,7 +2165,7 @@ func main() {
 			Name: "lock-cycle", // two tasks each holding one lock and waiting for the other's: the checking build finds the cycle as its last task parks and panics, while a timer would keep the whole-program detector quiet; the release build leaves it to that detector, for its cost
 			Src: `package main
 
-import ("fmt"; "sync"; "time")
+import ("sync"; "time")
 
 func sleeper() {
 	time.Sleep(time.Hour)
@@ -2175,8 +2175,8 @@ func lockBoth(first sync.Arc<sync.Mutex<int>>, second sync.Arc<sync.Mutex<int>>,
 	g := first.Get().Lock()
 	taken <- ()
 	_ = <-other
-	h := second.Get().Lock()
-	fmt.Println("never", *g.Get() + *h.Get())
+	h := second.Get().Lock() // the task that closes the cycle panics here; the other takes both once that one's guard is dropped, as the panic ends the program
+	*g.Get() += *h.Get()
 }
 
 func main() {
