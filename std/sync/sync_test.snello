@@ -18,15 +18,19 @@ const cutAfter time.Duration = 20 * time.Millisecond
 // How many tasks the tests of a Cond, a Barrier and a Semaphore run.
 const taskCount = 4
 
-// The queues the test of a long queue wakes, a short one and one four
-// times as long, and the most the long one's wakes may cost against the
-// short one's: four times, for a queue whose wake takes its first task
-// in constant time, and sixteen for one that shifted every task behind
-// it, so eight tells them apart on any machine; and how many times each
-// is woken, the fastest kept, since a busy machine only adds time.
+// The queues the test of a long queue wakes from, a short one and one
+// four times as long; how many tasks it wakes from the front of each,
+// timed, fewer than half the short one's, so that neither queue
+// compacts meanwhile; and the most the long queue's wakes may cost
+// against the short one's: the same, for a queue whose wake takes its
+// first task in constant time, and four times for one that shifted every
+// task behind it, so twice tells them apart whatever a machine's caches
+// make of a long queue's tasks. Each is woken queueRuns times, the
+// fastest kept, since a busy machine only adds time.
 const shortQueue = 10000
 const longQueue = 40000
-const queueGrowthMost = 8
+const timedWakes = 1000
+const queueGrowthMost = 2
 const queueRuns = 5
 
 // The rounds each task of a race test runs, and the deadline each of its
@@ -600,22 +604,23 @@ func TestLazyPanic() {
 	expect.Equal(ref flakyCalls.Load(), ref 2)
 }
 
-// TestCondManyWaiters wakes a short and a long queue of tasks one
-// Signal at a time, in time linear in their number.
+// TestCondManyWaiters wakes the first tasks of a short and of a long
+// queue one Signal at a time, in the same time: a wake takes the first
+// task whatever waits behind it.
 func TestCondManyWaiters() {
-	short := fastestWake(shortQueue)
-	long := fastestWake(longQueue)
-	testing.Logf("waking %d tasks took %v, %d took %v", shortQueue, short, longQueue, long)
+	short := fastestWakes(shortQueue)
+	long := fastestWakes(longQueue)
+	testing.Logf("waking the first %d of %d tasks took %v, of %d took %v", timedWakes, shortQueue, short, longQueue, long)
 	expect.True(long < short * time.Duration(queueGrowthMost))
 }
 
-// fastestWake returns the fastest of queueRuns runs of wakeQueue over n
-// tasks: the time the wakes take, with as little of what else the
+// fastestWakes returns the fastest of queueRuns runs of firstWakes over
+// n tasks: the time the wakes take, with as little of what else the
 // machine was doing as the runs saw.
-func fastestWake(n int) time.Duration {
-	fastest := wakeQueue(n)
+func fastestWakes(n int) time.Duration {
+	fastest := firstWakes(n)
 	for i := 1; i < queueRuns; i++ {
-		run := wakeQueue(n)
+		run := firstWakes(n)
 		if run < fastest {
 			fastest = run
 		}
@@ -624,23 +629,22 @@ func fastestWake(n int) time.Duration {
 	return fastest
 }
 
-// wakeQueue has n tasks wait on one Cond, then wakes them with one
-// Signal each, and returns how long the wakes took until the last task
-// was done.
-func wakeQueue(n int) time.Duration {
+// firstWakes has n tasks wait on one Cond, wakes the first timedWakes
+// of them with one Signal each, and returns how long those wakes took
+// until each woken task was done; it then wakes the rest, untimed.
+func firstWakes(n int) time.Duration {
 	waiting := sync.NewArc(sync.NewMutex(0))
 	c := sync.NewCond()
-	wg := sync.NewWaitGroup()
+	done := make(chan (), n)
 	for i := 0; i < n; i++ {
 		m := waiting.Clone()
 		cc := c.Clone()
-		w := wg.Clone()
-		wg.Add(1)
+		out := done.Clone()
 		spawn func() {
 			g := m.Get().Lock()
 			*g.Get() += 1
 			_ = cc.Wait(mut g) // in the queue before the lock is given back
-			w.Done()
+			out <- ()
 		}()
 	}
 
@@ -652,12 +656,21 @@ func wakeQueue(n int) time.Duration {
 	}
 
 	start := time.Now()
-	for i := 0; i < n; i++ {
+	for i := 0; i < timedWakes; i++ {
 		c.Signal()
 	}
 
-	wg.Wait()
-	return time.Since(start)
+	for i := 0; i < timedWakes; i++ {
+		_ = <-done
+	}
+
+	took := time.Since(start)
+	c.Broadcast()
+	for i := timedWakes; i < n; i++ {
+		_ = <-done
+	}
+
+	return took
 }
 
 // TestSemaphoreCancelRace has tasks acquire one unit under deadlines a
