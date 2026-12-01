@@ -19,18 +19,19 @@ const cutAfter time.Duration = 20 * time.Millisecond
 const taskCount = 4
 
 // The queues the test of a long queue wakes from, a short one and one
-// four times as long; how many tasks it wakes from the front of each,
+// sixteen times as long; how many tasks it wakes from the front of each,
 // timed, fewer than half the short one's, so that neither queue
 // compacts meanwhile; and the most the long queue's wakes may cost
-// against the short one's: the same, for a queue whose wake takes its
-// first task in constant time, and four times for one that shifted every
-// task behind it, so twice tells them apart whatever a machine's caches
-// make of a long queue's tasks. Each is woken queueRuns times, the
-// fastest kept, since a busy machine only adds time.
-const shortQueue = 10000
+// against the short one's. For a queue whose wake takes its first task
+// in constant time they cost about the same, at most 2.2 times on CI's
+// runners, the cost of more tasks alive; for one that shifted every task
+// behind it each wake moves sixteen times as many, so five tells them
+// apart. Each is woken queueRuns times, the fastest kept, since a busy
+// machine only adds time.
+const shortQueue = 2500
 const longQueue = 40000
 const timedWakes = 1000
-const queueGrowthMost = 2
+const queueGrowthMost = 5
 const queueRuns = 5
 
 // The rounds each task of a race test runs, and the deadline each of its
