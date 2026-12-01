@@ -10,8 +10,8 @@
 package p
 
 func main() {
-    names := []string{"a", "b"}
-    ch := make(chan []string, 1)
-    ch <- names
-    names.Push("c")                       // ERROR "use of moved value names"
+	names := []string{"a", "b"}
+	ch := make(chan []string, 1)
+	ch <- names
+	names.Push("c") // ERROR "use of moved value names"
 }

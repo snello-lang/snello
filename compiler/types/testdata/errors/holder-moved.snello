@@ -13,8 +13,8 @@
 package p
 
 struct H {
-    r mut string
-    n int
+	r mut string
+	n int
 }
 
 func eat(s mut string) {}
@@ -22,55 +22,55 @@ func eat(s mut string) {}
 func eatH(h H) {}
 
 func spoil(xs mut []string) {
-    xs.Push("filler".Clone())
+	xs.Push("filler".Clone())
 }
 
 func given() {
-    xs := []string{"first".Clone()}
-    p := mut xs[0]
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by p"
-    q := p
-    eat(q)
+	xs := []string{"first".Clone()}
+	p := mut xs[0]
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by p"
+	q := p
+	eat(q)
 }
 
 func bound() {
-    xs := []string{"first".Clone()}
-    o := Some(mut xs[0])
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
-    if s := o {
-        eat(s)
-    }
+	xs := []string{"first".Clone()}
+	o := Some(mut xs[0])
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
+	if s := o {
+		eat(s)
+	}
 }
 
 func matched() {
-    xs := []string{"first".Clone()}
-    o := Some(mut xs[0])
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
-    match o {
-        Some(s) => eat(s),
-        None => {},
-    }
+	xs := []string{"first".Clone()}
+	o := Some(mut xs[0])
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
+	match o {
+		Some(s) => eat(s),
+		None => {},
+	}
 }
 
 func expected() {
-    xs := []string{"first".Clone()}
-    o := Some(mut xs[0])
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
-    eat(o.Expect("there"))
+	xs := []string{"first".Clone()}
+	o := Some(mut xs[0])
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by o"
+	eat(o.Expect("there"))
 }
 
 func byValue() {
-    xs := []string{"first".Clone()}
-    h := H{r: mut xs[0], n: 1}
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by h"
-    eatH(h)
+	xs := []string{"first".Clone()}
+	h := H{r: mut xs[0], n: 1}
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by h"
+	eatH(h)
 }
 
 func apart() {
-    xs := []string{"first".Clone()}
-    t := (mut xs[0], 1)
-    spoil(mut xs)                           // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by t"
-    s, n := t
-    eat(s)
-    print(n)
+	xs := []string{"first".Clone()}
+	t := (mut xs[0], 1)
+	spoil(mut xs) // ERROR "cannot borrow xs as mut: xs is already borrowed as mut by t"
+	s, n := t
+	eat(s)
+	print(n)
 }

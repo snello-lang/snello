@@ -13,11 +13,11 @@ package p
 import "fmt"
 
 func main() {
-    s := "first".Clone()
-    r := ref s
-    for i := 0; i < 3; i++ {
-        fmt.Println(*r)
-        t := "pass".Clone()
-        r = ref t                         // ERROR "cannot keep a borrow of t in r: t is dropped at the end of its block at 22:5, used in the next pass of the loop"
-    }
+	s := "first".Clone()
+	r := ref s
+	for i := 0; i < 3; i++ {
+		fmt.Println(*r)
+		t := "pass".Clone()
+		r = ref t // ERROR "cannot keep a borrow of t in r: t is dropped at the end of its block at 22:2, used in the next pass of the loop"
+	}
 }

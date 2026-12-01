@@ -15,7 +15,7 @@ import "fmt"
 
 struct Count {
 	word string
-	n int
+	n    int
 }
 
 func tally(words []string) map[string]int {
@@ -109,6 +109,7 @@ func main() {
 		*age += 1
 		return *age >= 18
 	})
+
 	fmt.Println(ages, len(ages))
 	ages.Insert("eve", 22)
 	ages.Retain(func(name ref string, age mut int) bool { return name.HasPrefix("e") })

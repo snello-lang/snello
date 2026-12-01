@@ -120,10 +120,10 @@ func main() {
 	}
 
 	inner := os.MkdirTemp(ref dir, "pre-*-suf").Expect("inner")
-	base := inner[dir.Len() + 1:]
+	base := inner[dir.Len()+1:]
 	fmt.Println(base.HasPrefix("pre-"), base.HasSuffix("-suf"), base.Contains("*"), base.Len() > 8)
 	plain := os.MkdirTemp(ref dir, "plain").Expect("plain")
-	fmt.Println(plain[dir.Len() + 1:].HasPrefix("plain"), plain.Len() > dir.Len() + 6)
+	fmt.Println(plain[dir.Len()+1:].HasPrefix("plain"), plain.Len() > dir.Len()+6)
 	fmt.Println(os.MkdirTemp(ref dir, "a/b*"))
 	match os.Remove(ref dir) {
 		Ok(_) => fmt.Println("removed a full directory"),

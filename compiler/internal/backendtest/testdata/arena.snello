@@ -48,6 +48,7 @@ func main() {
 	if s := a.GetMut(y) {
 		*s = s.Clone() + "!"
 	}
+
 	fmt.Println(a.Get(y))
 
 	// Removing y: its Index is stale, and so is every copy of it.
@@ -66,6 +67,7 @@ func main() {
 		churn.Remove(k)
 		k = churn.Insert(n)
 	}
+
 	fmt.Println(k, churn.Len(), churn.Get(k))
 
 	// The zero Index names nothing, in an empty Arena or a full one.

@@ -46,7 +46,7 @@ func ValidRune(r rune) bool {
 // a continuation byte, 10xxxxxx. Stepping back over the bytes for which
 // it is false finds the start of the rune a byte is in.
 func RuneStart(b byte) bool {
-	return b & 0xC0 != 0x80
+	return b&0xC0 != 0x80
 }
 
 // Valid reports whether p is UTF-8 throughout: every rune encoded in
@@ -178,17 +178,17 @@ func EncodeRune(p mut []byte, r rune) int {
 	if n == 1 {
 		p[0] = byte(c)
 	} else if n == 2 {
-		p[0] = byte(0xC0 | c >> 6)
-		p[1] = byte(0x80 | c & 0x3F)
+		p[0] = byte(0xC0 | c>>6)
+		p[1] = byte(0x80 | c&0x3F)
 	} else if n == 3 {
-		p[0] = byte(0xE0 | c >> 12)
-		p[1] = byte(0x80 | c >> 6 & 0x3F)
-		p[2] = byte(0x80 | c & 0x3F)
+		p[0] = byte(0xE0 | c>>12)
+		p[1] = byte(0x80 | c>>6&0x3F)
+		p[2] = byte(0x80 | c&0x3F)
 	} else {
-		p[0] = byte(0xF0 | c >> 18)
-		p[1] = byte(0x80 | c >> 12 & 0x3F)
-		p[2] = byte(0x80 | c >> 6 & 0x3F)
-		p[3] = byte(0x80 | c & 0x3F)
+		p[0] = byte(0xF0 | c>>18)
+		p[1] = byte(0x80 | c>>12&0x3F)
+		p[2] = byte(0x80 | c>>6&0x3F)
+		p[3] = byte(0x80 | c&0x3F)
 	}
 
 	return n
@@ -213,17 +213,17 @@ func AppendRune(p mut []byte, r rune) {
 	// and the rune's high bits; each continuation byte, tagged 10,
 	// holds six more bits.
 	if n == 2 {
-		p.Push(byte(0xC0 | c >> 6))
+		p.Push(byte(0xC0 | c>>6))
 	} else if n == 3 {
-		p.Push(byte(0xE0 | c >> 12))
-		p.Push(byte(0x80 | c >> 6 & 0x3F))
+		p.Push(byte(0xE0 | c>>12))
+		p.Push(byte(0x80 | c>>6&0x3F))
 	} else {
-		p.Push(byte(0xF0 | c >> 18))
-		p.Push(byte(0x80 | c >> 12 & 0x3F))
-		p.Push(byte(0x80 | c >> 6 & 0x3F))
+		p.Push(byte(0xF0 | c>>18))
+		p.Push(byte(0x80 | c>>12&0x3F))
+		p.Push(byte(0x80 | c>>6&0x3F))
 	}
 
-	p.Push(byte(0x80 | c & 0x3F))
+	p.Push(byte(0x80 | c&0x3F))
 }
 
 // decode reads the first rune of p into r and returns its width, zero

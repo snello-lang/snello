@@ -263,7 +263,7 @@ struct waitCounter impl Drop {
 // of it, so a queue drained one wake at a time costs time linear in its
 // length.
 struct waiters {
-	head  int // the index of the first waiter
+	head  int      // the index of the first waiter
 	queue []waiter
 }
 
@@ -1065,7 +1065,7 @@ func (w ref waiters) firstUnits() int {
 // so that the slice holds at most twice the tasks that wait; an empty
 // queue gives back all of it.
 func (w mut waiters) compact() {
-	if w.head * 2 > len(w.queue) {
+	if w.head*2 > len(w.queue) {
 		left := len(w.queue) - w.head
 		w.queue.CopyWithin(w.head, len(w.queue))
 		w.queue.Truncate(left)

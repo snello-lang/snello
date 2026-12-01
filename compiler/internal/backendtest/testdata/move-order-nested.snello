@@ -46,7 +46,6 @@ func first() {
 	fmt.Println(tb(len(q.s), q))
 }
 
-
 func give(s string) string { return s + "!" }
 func pair(a string, b Box) (string, Box) { return (a, b) }
 
@@ -64,10 +63,12 @@ func second() {
 	if n := len(d) + len(give(d)); n > 0 {
 		fmt.Println(n)
 	}
+
 	e := "e5".Clone()
 	match (len(e), Box{s: e}) {
 		(n, bx) => fmt.Println(n, bx.s),
 	}
+
 	f := "f6".Clone()
 	xs := [](string, Box){(f.Clone(), Box{s: f})}
 	fmt.Println(len(xs))
@@ -77,7 +78,7 @@ func second() {
 	h := "h8".Clone()
 	ch := make(chan (int, Box), 1)
 	ch <- (len(h), Box{s: h})
-	k, kb := (<-ch)?? (0, Box{s: ""})
+	k, kb := (<-ch) ?? (0, Box{s: ""})
 	fmt.Println(k, kb.s)
 	i := "i9".Clone()
 	fmt.Println(ret(i))
@@ -86,6 +87,7 @@ func second() {
 func ret(i string) (int, Box) { return (len(i), Box{s: i}) }
 
 func both(a string, b string) string { return a + "+" + b }
+
 func third() {
 	w := "w2".Clone()
 	g := func() int { return len(w) }

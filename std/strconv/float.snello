@@ -648,7 +648,7 @@ func hexBits(t floatLayout, mant u64, exp int, neg bool, trunc bool, over mut bo
 	}
 
 	encoded := mant & ((u64(1) << mantBits) - 1)
-	encoded |= u64((exp-t.bias)&((1 << t.expBits)-1)) << mantBits
+	encoded |= u64((exp-t.bias)&((1<<t.expBits)-1)) << mantBits
 	if neg {
 		encoded |= u64(1) << mantBits << u64(t.expBits)
 	}
@@ -686,14 +686,14 @@ func exactBits(s ref string, t floatLayout, over mut bool) u64 {
 				exp -= n
 			}
 
-			exp-- // the digits lie in [0.5, 1), a float's mantissa in [1, 2)
+			exp--               // the digits lie in [0.5, 1), a float's mantissa in [1, 2)
 			if exp < t.bias+1 { // below the least exponent: a subnormal
 				n := t.bias + 1 - exp
 				d.shift(-n)
 				exp += n
 			}
 
-			if exp-t.bias >= (1 << t.expBits)-1 {
+			if exp-t.bias >= (1<<t.expBits)-1 {
 				past = true
 			} else {
 				d.shift(1 + t.mantBits)
@@ -701,7 +701,7 @@ func exactBits(s ref string, t floatLayout, over mut bool) u64 {
 				if mant == u64(2)<<u64(t.mantBits) { // rounding added a bit
 					mant >>= 1
 					exp++
-					past = exp-t.bias >= (1 << t.expBits)-1
+					past = exp-t.bias >= (1<<t.expBits)-1
 				}
 
 				if !past && mant&(u64(1)<<u64(t.mantBits)) == 0 {
@@ -718,7 +718,7 @@ func exactBits(s ref string, t floatLayout, over mut bool) u64 {
 	}
 
 	encoded := mant & ((u64(1) << u64(t.mantBits)) - 1)
-	encoded |= u64((exp-t.bias)&((1 << t.expBits)-1)) << u64(t.mantBits)
+	encoded |= u64((exp-t.bias)&((1<<t.expBits)-1)) << u64(t.mantBits)
 	if d.neg {
 		encoded |= u64(1) << u64(t.mantBits) << u64(t.expBits)
 	}

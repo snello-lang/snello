@@ -11,8 +11,8 @@ package p
 struct Entry { prev int; next int }
 
 func relink(xs mut []Entry, i int, j int) {
-    a := mut xs[i]
-    b := mut xs[j]                        // ERROR "cannot borrow xs[j] as mut: xs is already borrowed as mut"
-    a.next = j
-    b.prev = i
+	a := mut xs[i]
+	b := mut xs[j] // ERROR "cannot borrow xs[j] as mut: xs is already borrowed as mut"
+	a.next = j
+	b.prev = i
 }

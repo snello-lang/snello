@@ -7,7 +7,7 @@
 package p
 
 func main() {
-    count := 0
-    handlers := []func(){}
-    handlers.Push(func() { count += 1 })        // ERROR "closure captures count by borrow and cannot be stored"
+	count := 0
+	handlers := []func(){}
+	handlers.Push(func() { count += 1 }) // ERROR "closure captures count by borrow and cannot be stored"
 }

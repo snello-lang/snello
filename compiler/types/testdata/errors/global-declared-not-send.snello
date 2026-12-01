@@ -17,6 +17,6 @@ struct Node { n int }
 
 struct Holder { r rc.Rc<Node> }
 
-var held Holder = Holder{r: rc.New(Node{n: 1})}   // ERROR "held cannot be a package variable: rc.Rc<Node> stays in its task"
+var held Holder = Holder{r: rc.New(Node{n: 1})} // ERROR "held cannot be a package variable: rc.Rc<Node> stays in its task"
 
-var empty Holder?                                 // ERROR "empty cannot be a package variable: rc.Rc<Node> stays in its task"
+var empty Holder? // ERROR "empty cannot be a package variable: rc.Rc<Node> stays in its task"

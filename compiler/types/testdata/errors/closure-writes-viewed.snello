@@ -11,11 +11,12 @@
 package p
 
 func f() {
-    s := "hello".Clone()
-    t := s.Trim()
-    g := func() {                         // ERROR "cannot borrow s as mut: s is borrowed as ref by t"
-        s = "changed".Clone()
-        print(t)
-    }
-    g()
+	s := "hello".Clone()
+	t := s.Trim()
+	g := func() { // ERROR "cannot borrow s as mut: s is borrowed as ref by t"
+		s = "changed".Clone()
+		print(t)
+	}
+
+	g()
 }

@@ -90,6 +90,6 @@ func TestStop() {
 
 // send sends this program the signal, by name, through kill.
 func send(name ref string) {
-	expect.IsOk(exec.Command("kill", "-".Clone() + name, strconv.Itoa(os.Getpid())).Run())
+	expect.IsOk(exec.Command("kill", "-".Clone()+name, strconv.Itoa(os.Getpid())).Run())
 	time.Sleep(settle)
 }

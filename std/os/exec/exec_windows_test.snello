@@ -98,6 +98,7 @@ func TestCancelledWait() {
 			Err(e) => kind = e.Kind(),
 		}
 	}))
+
 	expect.True(kind == io.TimedOut)
 	expect.True(alive(child.Pid())) // the child ran on
 	expect.IsOk(child.Kill())
@@ -110,7 +111,7 @@ func TestBrokenPipe() {
 	child := expect.IsOk(cmd.Start())
 	w := expect.IsSome(take(mut child.Stdin))
 	expect.IsOk(child.Wait())
-	data := make([]byte, 1 << 16)
+	data := make([]byte, 1<<16)
 	e := expect.IsErr(w.Write(ref data))
 	expect.True(e.Kind() == io.BrokenPipe)
 }
@@ -137,6 +138,6 @@ func TestBatchFile() {
 // alive reports whether a process with the number pid is running, as
 // the task list has it.
 func alive(pid int) bool {
-	out := expect.IsOk(exec.Command("tasklist", "/FI", "PID eq ".Clone() + strconv.Itoa(pid), "/NH").Output())
+	out := expect.IsOk(exec.Command("tasklist", "/FI", "PID eq ".Clone()+strconv.Itoa(pid), "/NH").Output())
 	return string(out.Stdout).Contains(strconv.Itoa(pid))
 }

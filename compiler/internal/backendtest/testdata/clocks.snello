@@ -58,6 +58,7 @@ func main() {
 		{time.Minute + 30*time.Second, 2 * time.Minute}, {-time.Minute - 30*time.Second, 2 * time.Minute},
 		{time.Minute, 2 * time.Minute}, {-time.Minute, 2 * time.Minute}, {longest, time.Second}, {shortest, time.Second},
 	}
+
 	for _, r := range rounds {
 		fmt.Println(r[0].Round(r[1]), r[0].Truncate(r[1]))
 	}
@@ -68,6 +69,7 @@ func main() {
 	stamps := [][]i64{
 		{0, 0}, {1700000000, 500}, {946684800, 0}, {-1, 0}, {951782400, 123456789}, {10413792000, 0}, {-62135596800, 0}, {253402300799, 999999999}, {-2208988800, 0}, {1709164800, 0}, {4107542400, 1},
 	}
+
 	for _, s := range stamps {
 		fmt.Println(time.Unix(s[0], s[1]))
 	}

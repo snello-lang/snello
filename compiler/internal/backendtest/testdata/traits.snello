@@ -50,8 +50,9 @@ struct Rect impl Solid, Named {
 	w, h f64
 }
 
-func (r ref Rect) Area() f64           { return r.w * r.h }
+func (r ref Rect) Area() f64 { return r.w * r.h }
 func (r ref Rect) Volume(h f64) f64 { return r.Area() * h }
+
 func (r ref Rect) Describe() string {
 	d := super.Describe()
 	return "a rectangle, " + d
@@ -61,7 +62,7 @@ struct Square impl Shape, Loud {
 	s f64
 }
 
-func (q ref Square) Area() f64    { return q.s * q.s }
+func (q ref Square) Area() f64 { return q.s * q.s }
 func (q ref Square) Name() string { return "square" }
 
 // A mut receiver calling a ref default through super: the receiver is
@@ -103,7 +104,7 @@ struct Scaled<T: Shape> impl Shape {
 	k     f64
 }
 
-func (s ref Scaled<T>) Area() f64    { return s.inner.Area() * s.k * s.k }
+func (s ref Scaled<T>) Area() f64 { return s.inner.Area() * s.k * s.k }
 func (s ref Scaled<T>) Name() string { return "scaled " + s.inner.Name() }
 
 // A trait with a default of type parameters of its own, which a trait
@@ -170,9 +171,9 @@ struct Clicker impl Bumper, Drop {
 	n int
 }
 
-func (t mut Clicker) Bump()   { t.n += 1 }
-func (t Clicker) Final() int  { return t.n * 10 }
-func (t mut Clicker) Drop()   { fmt.Println("drop clicker", t.n) }
+func (t mut Clicker) Bump() { t.n += 1 }
+func (t Clicker) Final() int { return t.n * 10 }
+func (t mut Clicker) Drop() { fmt.Println("drop clicker", t.n) }
 
 func BumpTwice(b mut Bumper) {
 	b.Bump()
@@ -237,7 +238,7 @@ struct Initial impl Hash {
 }
 
 func (k ref Initial) Eq(o ref Initial) bool { return k.s[0] == o.s[0] }
-func (k ref Initial) Hash() u64            { return u64(k.s[0]) }
+func (k ref Initial) Hash() u64 { return u64(k.s[0]) }
 
 struct Pt impl Copy, Eq, Hash {
 	x, y int

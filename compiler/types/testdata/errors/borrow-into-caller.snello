@@ -11,10 +11,10 @@
 package p
 
 struct Label {
-    text ref string
-    size int
+	text ref string
+	size int
 }
 
 func rename(l mut Label, name ref string) {
-    l.text = name                         // ERROR "cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name"
+	l.text = name // ERROR "cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name"
 }

@@ -115,5 +115,5 @@ func TestGlobWindows() {
 	expect.IsOk(os.WriteString(ref dir.Join("a.txt"), "."))
 	expect.IsOk(os.WriteString(ref dir.Join("b.log"), "."))
 	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("*.txt"))), ref []string{filepath.FromSlash(ref dir.Join("a.txt"))}) // the system's form, as Glob gives it
-	expect.True(filepath.VolumeName(ref expect.IsOk(os.Glob(ref dir.Join("*.txt")))[0]).Len() > 0) // the drive stays in front
+	expect.True(filepath.VolumeName(ref expect.IsOk(os.Glob(ref dir.Join("*.txt")))[0]).Len() > 0)                              // the drive stays in front
 }

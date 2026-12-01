@@ -2,7 +2,7 @@
 
 The design of the module file and its `snello` line is decision 6 of `../design/08-packages.md`. The command is `cmd/snello/`, its checks of the system `compiler/toolchain/`, and its version `compiler/version/`.
 
-`snello` is one program that does everything: it starts a module, changes and shows its dependencies, builds, runs and tests a program, checks your system, and says what it is. `snello help` lists the commands, each with a line, and `snello help COMMAND`, or `-h` after a command, prints one command's usage and flags:
+`snello` is one program that does everything: it starts a module, changes and shows its dependencies, builds, runs, tests and formats a program, checks your system, and says what it is. `snello help` lists the commands, each with a line, and `snello help COMMAND`, or `-h` after a command, prints one command's usage and flags:
 
 ```
 $ snello help
@@ -22,7 +22,9 @@ The commands are:
     doc        print a package's documentation, or a name's
     doctor     check what a build needs, and say how to fix what is missing
     emit       print the IR that build compiles
+    env        print what a build reads here, each with where it comes from
     fetch      fetch every dependency into the module cache, for a build with no network
+    fmt        lay out Snello files in the language's one form, in place
     help       print the commands, or a command's help
     init       start a module, writing its snello.mod
     lex        print the tokens of a source file
@@ -65,6 +67,28 @@ While the program runs, an interrupt or a quit from the terminal, `Ctrl-C` or `C
 ## Reading the documentation
 
 `snello doc` prints the documentation of a package, the comments on its declarations: `snello doc strings` the overview of a standard package, `snello doc strings.Builder` a name with its methods, `snello doc ./geo` or `snello doc` alone a package of the program's own; `-all` prints every name with its comment and `-u` the unexported names too; `snello doc -http` serves the pages to a browser at `http://localhost:6060/`. Chapter 37 has how to write the comments and every form of the command.
+
+## Formatting
+
+`snello fmt FILE|DIR ...` lays each `.snello` file named, or every one in a directory and those below it, out in the language's one form, and writes it back in place: tabs for indentation, one statement a line, operators spaced by their precedence, the fields of a struct and the comments at the ends of lines in columns, the imports in one block grouped as standard, the program's own and required. It changes spaces, line breaks and the order of the imports, and nothing else; it has no options, so a formatted file is the same whoever formatted it.
+
+```
+$ snello fmt .
+$ snello fmt -l std
+std/strings/strings.snello
+$ snello fmt -d main.snello
+--- main.snello
++++ main.snello (formatted)
+@@ -1,5 +1,5 @@
+ package main
+ 
+ func main() {
+-  println(1+2)
++	println(1 + 2)
+ }
+```
+
+`-l` lists the files whose layout differs and changes none, and `-d` prints what would change as a unified diff and changes none, and given both does both; they exit with 1 when a file would change, so a script or a pipeline can stop on it. A file that does not parse is reported with its errors and left as it is, and so is one the formatter would turn into another program: it parses what it printed and compares the two trees, and every comment with the tokens before it, before it writes, and refuses the file over any difference. The design is `../design/19-formatting.md`, with the form of each construct.
 
 ## Checking your system
 
@@ -151,6 +175,8 @@ The commands are one table, `commands()` in `cmd/snello/commands.go`: each entry
 `compile` in `main.go` is the one build path: it loads and checks the program, makes the build's work directory, and has the emitter build into it. The work directory is a `workDir`, `cmd/snello/signals.go`, guarded by one goroutine for the command's life: while the build runs, a signal that would end the command removes the directory and ends the command by that signal, through `raise`; once `run` hands it the program, it passes a termination or a hangup on and leaves an interrupt and a quit to the program, which the terminal sends them to as well. `signalSelf` sends the command its ending signal through its process's `Signal`, which Windows refuses, having no signals to send, so there the command ends by the exit code alone. `run` removes the binary's directory when the program ends, not as it starts, since macOS kills a program whose file goes while it is still loading; and it raises a program's ending signal on itself, the rule M. Cracauer's "Proper handling of SIGINT/SIGQUIT" sets for a program that runs another. Their tests run the test binary as a helper process and signal it.
 
 `compiler/toolchain` is what a build needs from the system: `Clang()` and `CC()` name the compilers through `CLANG` and `CC`, `Checks` runs the doctor's checks, each a probe, a module of opaque-pointer IR compiled with `-x ir`, a program linked with `-flto`, a program compiled with the C compiler, and `Install` names the fix from `runtime.GOOS`, `winget install LLVM.LLVM` on Windows, and, on Linux, the `ID` and `ID_LIKE` of os-release. A compiler that cannot be found or does not run is a `*MissingError`: `native.CompilerID`, which every build calls first and which caches by the compiler's file, returns one for both, so the gate costs a build nothing, and `compile` and `testrun` print it as it stands. The probes replace a version number because Apple numbers its clang its own way: Apple clang 14.0.3 is LLVM 15.
+
+`fmt` is `cmd/snello/fmt.go`, the walk of the paths, which reports a directory it cannot read and goes on, writing in place through a file renamed over the old one, `importer.ReplaceFile`, which the lock file is written with too, so that a write stopped part way leaves the file as it was, its mode and a link to it kept, and `-l` and `-d`; the diff is `compiler/diff`, Myers' algorithm in the linear space of the paper's section 4b, which the language server's formatting answers its edits from too, written with three lines of context. The formatter itself is `compiler/format`: `Source` parses with the comments, prints the tree in `printer.go` and `nodes.go`, beside the source's tokens so that every comment and every line break the author wrote is placed by its position, aligns the columns with `text/tabwriter`, and checks the program in `compare.go`, a walk of both trees by reflection, positions aside, the imports as a set, and each comment placed by the tokens before it, counted from the printer's own scan of the source and a scan of the output. A file whose formatted text is the same, byte for byte, needs no check. `fmt` finds the module file above each directory, as a build does, for the names its `require` lines give, which `imports.go` groups by. `TestRepositoryFormatted` holds every `.snello` file of the repository to the formatter's layout, as `make check` does; `TestForms` holds the form of each construct and formats each again with no change, and `BenchmarkSource` the speed, against Go's formatter as the design records.
 
 `checkGit` runs `git --version`, and `GitInstall` names its install command the way `Install` names clang's, from `gitInstalls`; its check is not `Needed`, so a missing `git` fails no doctor run. The commands that change and show dependencies, `add`, `remove`, `update`, `deps` and `fetch`, are `cmd/snello/deps.go`; their work is the importer's, `SetRequire`, `DropRequire`, `Rewrite`, `ImportsOf`, `ReleaseVersions`, `Dependencies` and `Why`, which chapter 35 describes for maintainers.
 

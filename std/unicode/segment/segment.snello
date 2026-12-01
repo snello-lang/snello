@@ -227,17 +227,17 @@ func graphemeEnd(s ref string, at int) int {
 		p := graphemeBreak(r)
 		incb := indicConjunctBreak(r)
 		join := match {
-			prev == gcbCR && p == gcbLF => true, // GB3
-			prev == gcbControl || prev == gcbCR || prev == gcbLF => false, // GB4
-			p == gcbControl || p == gcbCR || p == gcbLF => false, // GB5
-			prev == gcbL && (p == gcbL || p == gcbV || p == gcbLV || p == gcbLVT) => true, // GB6
-			(prev == gcbLV || prev == gcbV) && (p == gcbV || p == gcbT) => true, // GB7
-			(prev == gcbLVT || prev == gcbT) && p == gcbT => true, // GB8
+			prev == gcbCR && p == gcbLF => true,                                                // GB3
+			prev == gcbControl || prev == gcbCR || prev == gcbLF => false,                      // GB4
+			p == gcbControl || p == gcbCR || p == gcbLF => false,                               // GB5
+			prev == gcbL && (p == gcbL || p == gcbV || p == gcbLV || p == gcbLVT) => true,      // GB6
+			(prev == gcbLV || prev == gcbV) && (p == gcbV || p == gcbT) => true,                // GB7
+			(prev == gcbLVT || prev == gcbT) && p == gcbT => true,                              // GB8
 			p == gcbExtend || p == gcbZWJ || p == gcbSpacingMark || prev == gcbPrepend => true, // GB9, GB9a, GB9b
-			incb == incbConsonant && linked => true, // GB9c
-			prev == gcbZWJ && emoji == afterEmojiZWJ && isExtendedPictographic(r) => true, // GB11
-			prev == gcbRI && p == gcbRI && ri%2 == 1 => true, // GB12, GB13
-			_ => false, // GB999
+			incb == incbConsonant && linked => true,                                            // GB9c
+			prev == gcbZWJ && emoji == afterEmojiZWJ && isExtendedPictographic(r) => true,      // GB11
+			prev == gcbRI && p == gcbRI && ri%2 == 1 => true,                                   // GB12, GB13
+			_ => false,                                                                         // GB999
 		}
 
 		if !join {
@@ -273,12 +273,12 @@ func wordEnd(s ref string, at int) int {
 		r, kWidth := runeAt(s, k)
 		b := wordBreak(r)
 		join := match {
-			a == wbCR && b == wbLF => true, // WB3
+			a == wbCR && b == wbLF => true,                    // WB3
 			a == wbNewline || a == wbCR || a == wbLF => false, // WB3a
 			b == wbNewline || b == wbCR || b == wbLF => false, // WB3b
-			a == wbZWJ && isExtendedPictographic(r) => true, // WB3c
-			a == wbWSegSpace && b == wbWSegSpace => true, // WB3d
-			ignoredWord(b) => true, // WB4
+			a == wbZWJ && isExtendedPictographic(r) => true,   // WB3c
+			a == wbWSegSpace && b == wbWSegSpace => true,      // WB3d
+			ignoredWord(b) => true,                            // WB4
 			_ => wordJoins(s, at, k, b),
 		}
 
@@ -316,22 +316,22 @@ func wordJoins(s ref string, at int, k int, b int) bool {
 	}
 
 	return match {
-		aLetter(prev) && aLetter(b) => true, // WB5
-		aLetter(prev) && (b == wbMidLetter || midNumLetQ(b)) && aLetter(next) => true, // WB6
-		aLetter(pprev) && (prev == wbMidLetter || midNumLetQ(prev)) && aLetter(b) => true, // WB7
-		prev == wbHebrewLetter && b == wbSingleQuote => true, // WB7a
-		prev == wbHebrewLetter && b == wbDoubleQuote && next == wbHebrewLetter => true, // WB7b
-		pprev == wbHebrewLetter && prev == wbDoubleQuote && b == wbHebrewLetter => true, // WB7c
-		prev == wbNumeric && b == wbNumeric => true, // WB8
-		aLetter(prev) && b == wbNumeric => true, // WB9
-		prev == wbNumeric && aLetter(b) => true, // WB10
-		pprev == wbNumeric && (prev == wbMidNum || midNumLetQ(prev)) && b == wbNumeric => true, // WB11
-		prev == wbNumeric && (b == wbMidNum || midNumLetQ(b)) && next == wbNumeric => true, // WB12
-		prev == wbKatakana && b == wbKatakana => true, // WB13
+		aLetter(prev) && aLetter(b) => true,                                                                                 // WB5
+		aLetter(prev) && (b == wbMidLetter || midNumLetQ(b)) && aLetter(next) => true,                                       // WB6
+		aLetter(pprev) && (prev == wbMidLetter || midNumLetQ(prev)) && aLetter(b) => true,                                   // WB7
+		prev == wbHebrewLetter && b == wbSingleQuote => true,                                                                // WB7a
+		prev == wbHebrewLetter && b == wbDoubleQuote && next == wbHebrewLetter => true,                                      // WB7b
+		pprev == wbHebrewLetter && prev == wbDoubleQuote && b == wbHebrewLetter => true,                                     // WB7c
+		prev == wbNumeric && b == wbNumeric => true,                                                                         // WB8
+		aLetter(prev) && b == wbNumeric => true,                                                                             // WB9
+		prev == wbNumeric && aLetter(b) => true,                                                                             // WB10
+		pprev == wbNumeric && (prev == wbMidNum || midNumLetQ(prev)) && b == wbNumeric => true,                              // WB11
+		prev == wbNumeric && (b == wbMidNum || midNumLetQ(b)) && next == wbNumeric => true,                                  // WB12
+		prev == wbKatakana && b == wbKatakana => true,                                                                       // WB13
 		(aLetter(prev) || prev == wbNumeric || prev == wbKatakana || prev == wbExtendNumLet) && b == wbExtendNumLet => true, // WB13a
-		prev == wbExtendNumLet && (aLetter(b) || b == wbNumeric || b == wbKatakana) => true, // WB13b
-		prev == wbRI && b == wbRI && ri%2 == 1 => true, // WB15, WB16
-		_ => false, // WB999
+		prev == wbExtendNumLet && (aLetter(b) || b == wbNumeric || b == wbKatakana) => true,                                 // WB13b
+		prev == wbRI && b == wbRI && ri%2 == 1 => true,                                                                      // WB15, WB16
+		_ => false,                                                                                                          // WB999
 	}
 }
 
@@ -394,16 +394,16 @@ func sentenceEnd(s ref string, at int) int {
 		rk, kWidth := runeAt(s, k)
 		b := sentenceBreak(rk)
 		join := match {
-			a == sbCR && b == sbLF => true, // SB3
-			paraSep(a) => false, // SB4
-			foldedSentence(b) => true, // SB5
-			last == sbATerm && b == sbNumeric => true, // SB6
+			a == sbCR && b == sbLF => true,                                                // SB3
+			paraSep(a) => false,                                                           // SB4
+			foldedSentence(b) => true,                                                     // SB5
+			last == sbATerm && b == sbNumeric => true,                                     // SB6
 			last == sbATerm && b == sbUpper && (pre == sbUpper || pre == sbLower) => true, // SB7
-			term == sbATerm && lowerAhead(s, k, mut stop, mut lower) => true, // SB8
-			term >= 0 && (b == sbSContinue || saTerm(b)) => true, // SB8a
-			term >= 0 && !sp && (b == sbClose || b == sbSp || paraSep(b)) => true, // SB9
-			term >= 0 && (b == sbSp || paraSep(b)) => true, // SB10
-			_ => term < 0, // SB11 breaks after a sentence's end; SB998 joins anything else
+			term == sbATerm && lowerAhead(s, k, mut stop, mut lower) => true,              // SB8
+			term >= 0 && (b == sbSContinue || saTerm(b)) => true,                          // SB8a
+			term >= 0 && !sp && (b == sbClose || b == sbSp || paraSep(b)) => true,         // SB9
+			term >= 0 && (b == sbSp || paraSep(b)) => true,                                // SB10
+			_ => term < 0,                                                                 // SB11 breaks after a sentence's end; SB998 joins anything else
 		}
 
 		if !join {

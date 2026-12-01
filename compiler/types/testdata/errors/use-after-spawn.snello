@@ -11,7 +11,7 @@ package p
 import "fmt"
 
 func main() {
-    s := "hello"
-    spawn func() { fmt.Println(s) }()
-    fmt.Println(s)                        // ERROR "use of moved value s"
+	s := "hello"
+	spawn func() { fmt.Println(s) }()
+	fmt.Println(s) // ERROR "use of moved value s"
 }

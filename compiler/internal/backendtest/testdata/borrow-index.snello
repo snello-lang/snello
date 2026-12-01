@@ -61,9 +61,15 @@ func main() {
 	r.buf[r.at(0)] = Some("a".Clone())
 	r.buf[r.at(1)] = Some("b".Clone())
 	fmt.Println(r.Get(0), r.Get(1), r.Get(2))
-	if v := r.GetMut(1) { *v = "B".Clone() }
+	if v := r.GetMut(1) {
+		*v = "B".Clone()
+	}
+
 	fmt.Println(r.Get(1))
-	if v := ref r.buf[r.at(0)] { fmt.Println("bound", v) }
+	if v := ref r.buf[r.at(0)] {
+		fmt.Println("bound", v)
+	}
+
 	match ref r.buf[r.at(1)] {
 		Some(v) => fmt.Println("matched", v),
 		None => fmt.Println("none"),
@@ -74,17 +80,20 @@ func main() {
 	show(ref xs[next()])
 	s := ref xs[next()]
 	fmt.Println(s, calls.Load())
-	taken := take(mut xs[next() % 3])
+	taken := take(mut xs[next()%3])
 	fmt.Println(taken, xs, calls.Load())
-	old := replace(mut xs[next() % 3], "w".Clone())
+	old := replace(mut xs[next()%3], "w".Clone())
 	fmt.Println(old, xs, calls.Load())
 	fmt.Println(r.Get(0), r.Get(1))
-	match ref mk()[next() % 2] { // an element of a call's result: the result is held for the statement
+	match ref mk()[next()%2] { // an element of a call's result: the result is held for the statement
 		v => fmt.Println("from a call", v),
 	}
 
 	g := Grid{rows: [][]string{[]string{"g00".Clone(), "g01".Clone()}, []string{"g10".Clone()}}}
-	if v := Some(ref g.rows[g.at(0)][g.at(1)]) { fmt.Println("nested", v) }
+	if v := Some(ref g.rows[g.at(0)][g.at(1)]) {
+		fmt.Println("nested", v)
+	}
+
 	match mut g.rows[g.at(1)][g.at(0)] {
 		v => *v = "G10".Clone(),
 	}

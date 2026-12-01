@@ -12,6 +12,6 @@ package p
 import "sync"
 
 func main() {
-    shared := sync.NewArc([]int{})
-    shared.Get().Push(1)                  // ERROR "cannot borrow shared.Get() as mut"
+	shared := sync.NewArc([]int{})
+	shared.Get().Push(1) // ERROR "cannot borrow shared.Get() as mut"
 }

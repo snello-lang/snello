@@ -34,7 +34,7 @@ func (d mut Dropping) Read(buf mut []byte) Result<int, io.Error> {
 		}
 
 		d.at += 1
-		if d.at - 1 != d.skip {
+		if d.at-1 != d.skip {
 			return Ok(1)
 		}
 	}

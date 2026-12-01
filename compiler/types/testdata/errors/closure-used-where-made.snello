@@ -13,12 +13,13 @@ package p
 import "fmt"
 
 func main() {
-    s := "shown".Clone()
-    loud := len(s) > 3
-    show := if loud {
-        func() { fmt.Println(s, "!") }    // ERROR "a closure that borrows cannot be chosen by if or match, or come out of a block"
-    } else {
-        func() { fmt.Println("quiet") }
-    }
-    show()
+	s := "shown".Clone()
+	loud := len(s) > 3
+	show := if loud {
+		func() { fmt.Println(s, "!") } // ERROR "a closure that borrows cannot be chosen by if or match, or come out of a block"
+	} else {
+		func() { fmt.Println("quiet") }
+	}
+
+	show()
 }

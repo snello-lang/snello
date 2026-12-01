@@ -14,7 +14,7 @@ package p
 func show(x ref string) {}
 
 func f(s string) {
-    t := s.Trim()
-    defer show(t)
-    s = "changed".Clone()                 // ERROR "cannot assign to s: s is borrowed by the deferred call"
+	t := s.Trim()
+	defer show(t)
+	s = "changed".Clone() // ERROR "cannot assign to s: s is borrowed by the deferred call"
 }

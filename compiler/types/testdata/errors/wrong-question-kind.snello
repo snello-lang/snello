@@ -11,6 +11,6 @@ package p
 import "os"
 
 func size(path ref string) int? {
-    text := os.ReadToString(path)?        // ERROR "cannot use ? on a Result in a function returning an option"
-    return Some(len(text))
+	text := os.ReadToString(path)? // ERROR "cannot use ? on a Result in a function returning an option"
+	return Some(len(text))
 }

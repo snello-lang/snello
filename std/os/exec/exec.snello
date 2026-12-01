@@ -165,6 +165,7 @@ func (c ref Cmd) Start() Result<Child, io.Error> {
 		Some(e) => e.Clone(),
 		None => []string{},
 	}
+
 	pid := 0
 	handle := 0
 	in := noFd
@@ -176,11 +177,11 @@ func (c ref Cmd) Start() Result<Child, io.Error> {
 	}
 
 	return Ok(Child{
-		Stdin:  pipe(in, "stdin"),
+		Stdin: pipe(in, "stdin"),
 		Stdout: pipe(out, "stdout"),
 		Stderr: pipe(err, "stderr"),
 		handle: handle,
-		pid:    pid,
+		pid: pid,
 	})
 }
 
@@ -220,6 +221,7 @@ func (c ref Cmd) Output() Result<Output, io.Error> {
 		Ok(r) => r,
 		Err(p) => return Err(io.NewError("exec".Clone(), c.Path.Clone(), p.Message().Clone(), io.Other)),
 	}
+
 	status := child.Wait()?
 	return Ok(Output{Status: status, Stdout: stdout?, Stderr: stderr?})
 }

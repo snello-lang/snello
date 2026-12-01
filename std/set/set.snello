@@ -42,7 +42,6 @@ struct Iter<T: Eq + Hash> impl iter.Iterator<ref T> {
 	at int
 }
 
-
 // New returns an empty set of values of type T, the same set as the
 // zero value.
 func New<T: Eq + Hash>() Set<T> {

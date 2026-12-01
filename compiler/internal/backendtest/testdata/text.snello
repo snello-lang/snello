@@ -69,6 +69,7 @@ func main() {
 	for w := range strings.Fields("  one two  three ") {
 		words += w.Len()
 	}
+
 	fmt.Println(words)
 
 	fmt.Println(strconv.Atoi("42"), strconv.Atoi("-7"), strconv.Atoi("+3"))
@@ -116,7 +117,7 @@ func main() {
 func kind(k io.Kind) string {
 	return match k {
 		NotExist => "missing",
-		io.Permission => "refused",
+		io.Permission() => "refused",
 		_ => "other",
 	}
 }

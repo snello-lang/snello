@@ -123,7 +123,10 @@ func TestCounterFromTasks() {
 	done := make(chan (), 2)
 	for i := 0; i < 2; i++ {
 		spawn func(h sync.Arc<sync.Counter>, out chan<- ()) {
-			for n := 0; n < counterAdds; n++ { h.Get().Add(1) }
+			for n := 0; n < counterAdds; n++ {
+				h.Get().Add(1)
+			}
+
 			out <- ()
 		}(hits.Clone(), done.Clone())
 	}
@@ -317,7 +320,9 @@ func TestWaitGroupCount() {
 // touches.
 func BenchmarkCounterAdd() {
 	c := sync.NewCounter(0)
-	for testing.Loop() { c.Add(1) }
+	for testing.Loop() {
+		c.Add(1)
+	}
 }
 
 // BenchmarkMutexLock measures a Lock, a change and the unlock of a
@@ -434,12 +439,14 @@ func TestCondCancelled() {
 		out <- woken // sent from the body: a result returned after the deadline is dropped, a send is not
 		return woken
 	})
+
 	_ = task.Within(cutAfter, func() bool {
 		g := m.Get().Lock()
 		woken := c.Wait(mut g)
 		out <- woken
 		return woken
 	})
+
 	expect.False(<-cut ?? true)
 	expect.False(<-cut ?? true)
 	woke := make(chan bool, 1)
@@ -484,7 +491,7 @@ func TestBarrier() {
 			for round := 1; round <= 2; round++ {
 				a.Get().Add(1)
 				led := bb.Wait() ?? false
-				expect.True(a.Get().Load() >= round * taskCount) // nobody passes before the round is whole
+				expect.True(a.Get().Load() >= round*taskCount) // nobody passes before the round is whole
 				if led {
 					l.Get().Add(1)
 				}
@@ -518,7 +525,7 @@ func TestSemaphore() {
 	expect.IsNone(s.Acquire(-1))
 	held := sync.NewArc(sync.NewCounter(0))
 	wg := sync.NewWaitGroup()
-	for i := 0; i < taskCount * 2; i++ {
+	for i := 0; i < taskCount*2; i++ {
 		ss := s.Clone()
 		h := held.Clone()
 		w := wg.Clone()
@@ -586,6 +593,7 @@ func TestLazy() {
 		sharedCalls.Add(1)
 		return 7
 	}))
+
 	wg := sync.NewWaitGroup()
 	for i := 0; i < taskCount; i++ {
 		l := shared.Clone()
@@ -618,7 +626,7 @@ func TestCondManyWaiters() {
 	short := fastestWakes(shortQueue)
 	long := fastestWakes(longQueue)
 	testing.Logf("waking the first %d of %d tasks took %v, of %d took %v", timedWakes, shortQueue, short, longQueue, long)
-	expect.True(long < short * time.Duration(queueGrowthMost))
+	expect.True(long < short*time.Duration(queueGrowthMost))
 }
 
 // fastestWakes returns the fastest of queueRuns runs of firstWakes over
@@ -699,7 +707,7 @@ func TestSemaphoreCancelRace() {
 			for r := 0; r < raceRounds; r++ {
 				_ = task.Within(raceCut, func() bool {
 					permit := ss.Acquire(1) ?? return false // cancelled: nothing taken
-					expect.True(h.Get().Add(1) == 1) // no task holds the unit while another does
+					expect.True(h.Get().Add(1) == 1)        // no task holds the unit while another does
 					h.Get().Add(-1)
 					_ = permit
 					return true
@@ -773,7 +781,7 @@ func TestCondCancelRace() {
 		}
 
 		woken := task.Within(time.Second, func() bool { return <-second ?? false }) ?? false
-		expect.True(woken) // woken by a Signal, never left waiting by one a cancelled task lost
+		expect.True(woken)               // woken by a Signal, never left waiting by one a cancelled task lost
 		expect.False(<-staleOut ?? true) // the first task's next wait was not ended by this one's wake
 		if !woken {
 			c.Broadcast() // let the second go, so that the test ends

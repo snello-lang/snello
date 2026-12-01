@@ -260,7 +260,7 @@ func (c mut Count) Next() int? {
 
 func upTo(end int) Count { return Count{next: 0, end: end} }
 
-func isEven(x ref int) bool { return *x % 2 == 0 }
+func isEven(x ref int) bool { return *x%2 == 0 }
 
 func square(x int) int { return x * x }
 

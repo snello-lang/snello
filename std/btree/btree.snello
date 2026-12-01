@@ -126,12 +126,12 @@ struct pair<K: Ord> {
 // lend; the common step, the next entry of the same leaf, reads the
 // cursor alone.
 struct cursor {
-	leaf    int // the leaf being given, or noNode once it is done
-	vals    int // the leaf's block of values
-	at      int // the next entry of the leaf
-	count   int // the leaf's entries
+	leaf    int    // the leaf being given, or noNode once it is done
+	vals    int    // the leaf's block of values
+	at      int    // the next entry of the leaf
+	count   int    // the leaf's entries
 	path    []step
-	endNode int // the node of the entry the walk stops at, or noNode
+	endNode int    // the node of the entry the walk stops at, or noNode
 	endAt   int
 }
 
@@ -593,7 +593,7 @@ func (m ref Map<K, V>) search(n int, level int, k ref K) (int, bool) {
 	if level == 0 {
 		match m.leafKey(n, c-1).Cmp(k) {
 			Less => { return (c, false) },
-			Equal => { return (c - 1, true) },
+			Equal => { return (c-1, true) },
 			Greater => {},
 		}
 
@@ -605,12 +605,12 @@ func (m ref Map<K, V>) search(n int, level int, k ref K) (int, bool) {
 			}
 		}
 
-		return (c - 1, false)
+		return (c-1, false)
 	}
 
 	match m.innerKey(n, c-1).Cmp(k) {
 		Less => { return (c, false) },
-		Equal => { return (c - 1, true) },
+		Equal => { return (c-1, true) },
 		Greater => {},
 	}
 
@@ -622,7 +622,7 @@ func (m ref Map<K, V>) search(n int, level int, k ref K) (int, bool) {
 		}
 	}
 
-	return (c - 1, false)
+	return (c-1, false)
 }
 
 // find returns the node and the place of the entry under k, or None

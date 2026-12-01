@@ -24,6 +24,7 @@ func TestDescribe() {
 		Case{name: "round", kind: Round, want: "round"},
 		Case{name: "square", kind: Square, want: "square"},
 	}
+
 	for _, c := range cases {
 		testing.Run(ref c.name, func() { expect.Equal(ref Describe(c.kind), ref c.want) })
 	}

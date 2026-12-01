@@ -288,7 +288,7 @@ func main() {
 	h := Holder(s)
 	fmt.Println(show(h))
 	fmt.Println(s)
-	var o (ref string)? = Some(s)
+	var o ref string? = Some(s)
 	fmt.Println(o ?? "none")
 	k := id(if len(s) > 3 { "long" } else { "short" })
 	fmt.Println(k, chosen(false))

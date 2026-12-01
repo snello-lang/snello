@@ -28,6 +28,7 @@ func TestWindowsClean() {
 		{"\\\\?\\UNC\\srv\\sh\\x", "\\\\?\\UNC\\srv\\sh\\x"},
 		{"\\\\.\\pipe\\name", "\\\\.\\pipe\\name"},
 	}
+
 	for _, c := range cases {
 		expect.Equal(ref filepath.Clean(ref c[0]), ref c[1])
 	}
@@ -87,6 +88,7 @@ func TestWindowsGuards() {
 		{"c:x", "c:x"},
 		{"a:b", "a:b"},
 	}
+
 	for _, c := range cleans {
 		expect.Equal(ref filepath.Clean(ref c[0]), ref c[1])
 	}

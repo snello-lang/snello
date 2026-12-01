@@ -9,5 +9,5 @@
 
 package p
 
-var twice = limit * 2                       // ERROR "limit is used before its type is known: declare limit before this, or with its type"
+var twice = limit * 2 // ERROR "limit is used before its type is known: declare limit before this, or with its type"
 var limit = 3

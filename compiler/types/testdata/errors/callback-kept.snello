@@ -19,11 +19,12 @@ struct Keeper { f func() string }
 func store(k mut Keeper, f func() string) { k.f = f }
 
 func main() {
-    k := Keeper{f: func() string { return "".Clone() }}
-    {
-        s := "hello".Clone()
-        r := ref s
-        store(mut k, func() string { return (*r).Clone() })     // ERROR "closure captures r by borrow and cannot be passed to store, which keeps f: assigned to k.f at"
-    }
-    fmt.Println(k.f())
+	k := Keeper{f: func() string { return "".Clone() }}
+	{
+		s := "hello".Clone()
+		r := ref s
+		store(mut k, func() string { return (*r).Clone() }) // ERROR "closure captures r by borrow and cannot be passed to store, which keeps f: assigned to k.f at"
+	}
+
+	fmt.Println(k.f())
 }

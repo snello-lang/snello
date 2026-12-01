@@ -28,8 +28,8 @@ func assigned(c bool) {
 	var opt string? = None
 	s := "s".Clone()
 	t := "t".Clone()
-	made() = "x".Clone()                   // ERROR "cannot assign to made(): it is no place"
-	opt ?? s = "y".Clone()                 // ERROR "cannot assign to the ??'s value: it is no place"
+	made() = "x".Clone()                  // ERROR "cannot assign to made(): it is no place"
+	opt ?? s = "y".Clone()                // ERROR "cannot assign to the ??'s value: it is no place"
 	(if c { s } else { t }) = "z".Clone() // ERROR "cannot assign to the if's value: it is no place"
 	counter().n++                         // ERROR "cannot assign to counter().n: it is no place"
 	Limit = 4                             // ERROR "cannot assign to Limit: a constant or a literal is no place"

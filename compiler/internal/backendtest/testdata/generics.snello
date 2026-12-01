@@ -18,8 +18,9 @@ struct List<T> {
 	items []T
 }
 
-func (l mut List<T>) Push(v T)         { l.items.Push(v) }
-func (l ref List<T>) Len() int         { return len(l.items) }
+func (l mut List<T>) Push(v T) { l.items.Push(v) }
+func (l ref List<T>) Len() int { return len(l.items) }
+
 func (l ref List<T>) Get(i int) ref T? {
 	if i < len(l.items) {
 		return Some(ref l.items[i])
@@ -104,7 +105,7 @@ func main() {
 	}
 
 	doubled := Map(l, func(x int) int { return x * 2 })
-	evens := Filter(doubled, func(x ref int) bool { return x % 4 == 0 })
+	evens := Filter(doubled, func(x ref int) bool { return x%4 == 0 })
 	fmt.Println(evens.items, evens.Len())
 	if v := evens.Get(1) {
 		fmt.Println(v)
@@ -160,6 +161,6 @@ func exchange<T>(xs mut []T, i int, v T) T {
 }
 
 // nothing returns the unit.
-func nothing() () {
+func nothing() {
 	return ()
 }

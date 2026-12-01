@@ -624,7 +624,7 @@ func selected(name ref string, pattern ref string) bool {
 		return true
 	}
 
-	if !pattern.HasPrefix(anchorStart) || !pattern.HasSuffix(anchorEnd) || pattern.Len() < anchorStart.Len() + anchorEnd.Len() {
+	if !pattern.HasPrefix(anchorStart) || !pattern.HasSuffix(anchorEnd) || pattern.Len() < anchorStart.Len()+anchorEnd.Len() {
 		return name.Contains(pattern)
 	}
 
@@ -650,7 +650,7 @@ func supported(pattern ref string) bool {
 		return true
 	}
 
-	if !pattern.HasPrefix(anchorStart) || !pattern.HasSuffix(anchorEnd) || pattern.Len() < anchorStart.Len() + anchorEnd.Len() {
+	if !pattern.HasPrefix(anchorStart) || !pattern.HasSuffix(anchorEnd) || pattern.Len() < anchorStart.Len()+anchorEnd.Len() {
 		return plain(pattern)
 	}
 
@@ -682,7 +682,7 @@ func refuseUnsupported(pattern ref string) {
 // characters.
 func plain(s ref string) bool {
 	for i := 0; i < patternChars.Len(); i++ {
-		if s.Contains(ref patternChars[i:i+1]) {
+		if s.Contains(ref patternChars[i : i+1]) {
 			return false
 		}
 	}
@@ -802,7 +802,7 @@ func runAndReport(f func()) bool {
 			reportLine(ref (failPrefix + name + " " + took))
 			reportLogged(ref logged)
 			reportLine(ref (logIndent + m))
-			if lines != "" && !lines.HasPrefix(logIndent + logIndent + expectationPrefix) {
+			if lines != "" && !lines.HasPrefix(logIndent+logIndent+expectationPrefix) {
 				reportLine(ref lines)
 			}
 
@@ -884,11 +884,11 @@ func runBenchmark(b ref Test) int {
 		}
 
 		next := benchmarkAim / per
-		if next < i64(n) * minGrowth {
+		if next < i64(n)*minGrowth {
 			next = i64(n) * minGrowth
 		}
 
-		if next > i64(n) * maxGrowth {
+		if next > i64(n)*maxGrowth {
 			next = i64(n) * maxGrowth
 		}
 
@@ -927,7 +927,7 @@ func nextRandom(seed mut i64) i64 {
 // together after them, and returns how many failed.
 func runRound(tests ref []Test, order ref []int, only ref string) int {
 	done := make(chan Outcome, len(tests)) // room for every test's report, so that no task waits to report
-	gate := make(chan (), 0)              // ends once the sequential tests are done, when the runner drops its handle, the one sender: the parallel ones wait at it
+	gate := make(chan (), 0)               // ends once the sequential tests are done, when the runner drops its handle, the one sender: the parallel ones wait at it
 	failures := 0
 	waiting := 0
 	for _, i := range order {

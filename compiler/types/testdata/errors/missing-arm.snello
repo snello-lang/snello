@@ -8,14 +8,14 @@
 package p
 
 enum State {
-    Closed
-    Open(id int)
-    Failed(reason string)
+	Closed
+	Open(id int)
+	Failed(reason string)
 }
 
 func describe(s ref State) string {
-    return match s {                      // ERROR "match is not exhaustive: missing Failed"
-        Closed  => "closed",
-        Open(_) => "open",
-    }
+	return match s { // ERROR "match is not exhaustive: missing Failed"
+		Closed => "closed",
+		Open(_) => "open",
+	}
 }

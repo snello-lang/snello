@@ -57,7 +57,9 @@ func TestWeakOutlives() {
 // BenchmarkClone measures a Clone and the Drop of the handle it made.
 func BenchmarkClone() {
 	r := rc.New(1)
-	for testing.Loop() { _ = r.Clone() }
+	for testing.Loop() {
+		_ = r.Clone()
+	}
 }
 
 // TestTryUnwrapAlone takes the value out of the only handle.

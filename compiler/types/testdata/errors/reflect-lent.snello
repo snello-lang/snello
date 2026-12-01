@@ -16,9 +16,9 @@ func spend<T>(v T) {
 	match T {
 		struct => {
 			for f := range fields(T) {
-				keep(v.[f])            // ERROR "cannot move v.[f] out of v: a field a loop over a type's parts reaches is lent"
+				keep(v.[f]) // ERROR "cannot move v.[f] out of v: a field a loop over a type's parts reaches is lent"
 			}
-		}
+		},
 		_ => {},
 	}
 }

@@ -15,12 +15,12 @@ func walk<T>(v ref T) {
 		struct => {
 			for f := range fields(T) {
 				if f.name == "skip" {
-					continue           // ERROR "continue cannot leave a loop over a type's parts"
+					continue // ERROR "continue cannot leave a loop over a type's parts"
 				}
 
-				defer print(f.name)    // ERROR "defer cannot be inside a loop over a type's parts"
+				defer print(f.name) // ERROR "defer cannot be inside a loop over a type's parts"
 			}
-		}
+		},
 		_ => {},
 	}
 }

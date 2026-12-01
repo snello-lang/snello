@@ -9,5 +9,5 @@ package p
 struct Node { value string }
 
 func rename(n ref Node) {
-    n.value = "x"                         // ERROR "cannot assign to n.value through a ref borrow"
+	n.value = "x" // ERROR "cannot assign to n.value through a ref borrow"
 }

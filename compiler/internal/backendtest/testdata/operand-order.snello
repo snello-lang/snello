@@ -58,12 +58,12 @@ func main() {
 	m := map[int]int{0: 10, 1: 20, 2: 30}
 	fmt.Println(borrowed(ref m), guarded(ref m, ref []int{1}, 5))
 	c := 0
-	fmt.Println(two(tick(mut c), m[c + 0]))
+	fmt.Println(two(tick(mut c), m[c+0]))
 	c = 0
 	fmt.Println(listed(tick(mut c), []int{c, c}))
 	strs := []string{"0", "1", "2"}
 	c = 0
-	fmt.Println(flag(tick(mut c), strs[c] + "y" == "1y"), strs[c] + "y" + "z")
+	fmt.Println(flag(tick(mut c), strs[c]+"y" == "1y"), strs[c]+"y"+"z")
 	c = 0
 	g0, g1 := (tick(mut c), func() int { return c * 10 })
 	fmt.Println(g0, g1())

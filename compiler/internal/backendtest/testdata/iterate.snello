@@ -32,7 +32,7 @@ func (w mut Walk) Next() (int, ref string)? {
 	}
 
 	w.i++
-	return Some((w.i - 1, ref w.b.xs[w.i - 1]))
+	return Some((w.i-1, ref w.b.xs[w.i-1]))
 }
 
 // Count makes what it yields, a string for each pass; it is Copy, so a
@@ -119,6 +119,7 @@ func main() {
 	if (i, k, _) := byName.Entry(-100000000) { // far below 0, which once read before the map's block
 		fmt.Println("far below", i, k)
 	}
+
 	byNumber := map[int]string{7: "seven".Clone()}
 	if (i, k, v) := byNumber.Entry(0) {
 		fmt.Println(i, k, v)

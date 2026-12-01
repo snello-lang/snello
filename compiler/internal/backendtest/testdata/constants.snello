@@ -65,7 +65,7 @@ func main() {
 	const rows = 2
 	const _ = rows + 1
 	var cells [Size]int
-	var wide [2 * Size + 1]byte
+	var wide [2*Size + 1]byte
 	var grid [rows * Size]int
 	grid[5] = 1
 	twice := func() int { return rows * 2 }
@@ -77,6 +77,6 @@ func main() {
 	fmt.Println(Bounds.low, Bounds.high, Bounds.name)
 
 	k, n, two, one, three := 1, -7, 2, 1.0, 3.0
-	fmt.Println(k << 10 == KB, n / two == Quot, n % two == Rem, n >> 1 == Shifted)
-	fmt.Println(one / three == Ratio, f32(one) / f32(three) == Third, math.Signbit(NegZero))
+	fmt.Println(k<<10 == KB, n/two == Quot, n%two == Rem, n>>1 == Shifted)
+	fmt.Println(one/three == Ratio, f32(one)/f32(three) == Third, math.Signbit(NegZero))
 }

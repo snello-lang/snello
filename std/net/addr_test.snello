@@ -48,7 +48,7 @@ func TestParseAddr() {
 		addrCase{in: "1::", want: "1::"},
 		addrCase{in: "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b", want: "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b"},
 		addrCase{in: "2001:0db8:0000:0000:0000:0000:0000:0001", want: "2001:db8::1"},
-		addrCase{in: "2001:db8:0:0:1:0:0:1", want: "2001:db8::1:0:0:1"}, // the first of the longest runs
+		addrCase{in: "2001:db8:0:0:1:0:0:1", want: "2001:db8::1:0:0:1"},    // the first of the longest runs
 		addrCase{in: "2001:db8:0:1:1:1:1:1", want: "2001:db8:0:1:1:1:1:1"}, // one zero group is not a run
 		addrCase{in: "FE80::1%en0", want: "fe80::1%en0"},
 		addrCase{in: "::ffff:192.168.140.255", want: "::ffff:192.168.140.255"},

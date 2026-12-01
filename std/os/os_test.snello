@@ -136,12 +136,12 @@ func TestEnvMany() {
 	before := len(os.Environ())
 	for round := 0; round < envRounds; round++ {
 		for i := 0; i < manyVars; i++ {
-			expect.IsOk(os.Setenv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i), ref fmt.Sprint(i * 7)))
+			expect.IsOk(os.Setenv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i), ref fmt.Sprint(i*7)))
 		}
 
-		expect.Equal(ref len(os.Environ()), ref before + manyVars)
+		expect.Equal(ref len(os.Environ()), ref before+manyVars)
 		for i := 0; i < manyVars; i++ {
-			expect.Equal(ref os.Getenv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i)), ref fmt.Sprint(i * 7))
+			expect.Equal(ref os.Getenv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i)), ref fmt.Sprint(i*7))
 		}
 
 		for i := 0; i < manyVars; i += 2 {
@@ -149,7 +149,7 @@ func TestEnvMany() {
 		}
 
 		for i := 0; i < manyVars; i++ {
-			expect.Equal(ref os.LookupEnv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i)).IsSome(), ref i % 2 == 1)
+			expect.Equal(ref os.LookupEnv(ref fmt.Sprintf("SNELLO_MANY_%d_%d", round, i)).IsSome(), ref i%2 == 1)
 		}
 
 		for i := 1; i < manyVars; i += 2 {
@@ -192,11 +192,11 @@ func TestEnvTasks() {
 
 func TestFileMode() {
 	expect.Equal(ref fmt.Sprint(os.FileMode(0o644)), "-rw-r--r--")
-	expect.Equal(ref fmt.Sprint(os.ModeDir | 0o755), "drwxr-xr-x")
-	expect.Equal(ref fmt.Sprint(os.ModeSymlink | 0o777), "Lrwxrwxrwx")
-	expect.Equal(ref fmt.Sprint(os.ModeDevice | os.ModeCharDevice | 0o620), "Dcrw--w----")
-	expect.Equal(ref fmt.Sprint(os.ModeSetuid | os.ModeSetgid | os.ModeSticky | 0o711), "ugtrwx--x--x")
-	expect.Equal(ref fmt.Sprint(os.ModeNamedPipe | os.ModeSocket | os.ModeIrregular), "pS?---------")
+	expect.Equal(ref fmt.Sprint(os.ModeDir|0o755), "drwxr-xr-x")
+	expect.Equal(ref fmt.Sprint(os.ModeSymlink|0o777), "Lrwxrwxrwx")
+	expect.Equal(ref fmt.Sprint(os.ModeDevice|os.ModeCharDevice|0o620), "Dcrw--w----")
+	expect.Equal(ref fmt.Sprint(os.ModeSetuid|os.ModeSetgid|os.ModeSticky|0o711), "ugtrwx--x--x")
+	expect.Equal(ref fmt.Sprint(os.ModeNamedPipe|os.ModeSocket|os.ModeIrregular), "pS?---------")
 	dir := os.ModeDir | os.ModeSticky | 0o1750 // a bit above the nine is no permission
 	expect.True(dir.IsDir())
 	expect.False(dir.IsRegular())
@@ -287,7 +287,7 @@ func TestMkdirAll() {
 	deep := dir.Join("a/b/c")
 	expect.IsOk(os.MkdirAll(ref deep, 0o755))
 	expect.True(expect.IsOk(os.Stat(ref deep)).IsDir())
-	expect.IsOk(os.MkdirAll(ref deep, 0o755)) // there already
+	expect.IsOk(os.MkdirAll(ref deep, 0o755))           // there already
 	expect.IsOk(os.MkdirAll(ref (deep + "/d/"), 0o755)) // a slash at the end
 	expect.True(expect.IsOk(os.Stat(ref (deep + "/d"))).IsDir())
 	expect.IsOk(os.MkdirAll(ref (deep + "/./e/../f"), 0o755)) // through a dot and two dots
@@ -295,7 +295,7 @@ func TestMkdirAll() {
 	file := dir.Join("file")
 	expect.IsOk(os.WriteString(ref file, "x"))
 	expect.Equal(ref expect.IsErr(os.MkdirAll(ref file, 0o755)).Error(), ref ("mkdir " + file + ": not a directory"))
-	expect.Equal(ref expect.IsErr(os.MkdirAll(ref (file + "/x/y"), 0o755)).Error(), ref ("mkdir " + file + ": not a directory"))
+	expect.Equal(ref expect.IsErr(os.MkdirAll(ref (file+"/x/y"), 0o755)).Error(), ref ("mkdir " + file + ": not a directory"))
 }
 
 func TestRename() {
@@ -334,7 +334,7 @@ func TestGetwdAndChdir() {
 	expect.Equal(ref expect.IsOk(os.Getwd()), dir.Path()) // PWD names it: the path as it was given
 	expect.IsOk(os.Setenv("PWD", "/"))
 	now := expect.IsOk(os.Getwd()) // PWD names another directory: the system's answer
-	expect.True(now != "/" && expect.IsOk(os.Stat(ref (now + "/relative.txt"))).Size() == 4)
+	expect.True(now != "/" && expect.IsOk(os.Stat(ref (now+"/relative.txt"))).Size() == 4)
 	gone := expect.IsErr(os.Chdir(ref dir.Join("gone")))
 	expect.Equal(ref gone.Error(), ref ("chdir " + dir.Join("gone") + ": no such file or directory"))
 	expect.IsOk(os.Chdir(ref was))
@@ -372,8 +372,8 @@ func TestOpenFile() {
 	ro := expect.IsOk(os.OpenFile(ref path, os.O_RDONLY, 0))
 	expect.IsErr(ro.WriteString("x")) // open for reading only
 	wo := expect.IsOk(os.OpenFile(ref path, os.O_WRONLY|os.O_TRUNC, 0))
-	expect.IsErr(wo.Read(mut buf)) // open for writing only
-	expect.Equal(ref expect.IsOk(os.Stat(ref path)).Size(), ref i64(0)) // emptied
+	expect.IsErr(wo.Read(mut buf))                                                         // open for writing only
+	expect.Equal(ref expect.IsOk(os.Stat(ref path)).Size(), ref i64(0))                    // emptied
 	synced := expect.IsOk(os.OpenFile(ref path, os.O_WRONLY|os.O_CREATE|os.O_SYNC, 0o600)) // every write waits for the device
 	expect.IsOk(synced.WriteString("synced"))
 	expect.IsOk(synced.Close())
@@ -396,7 +396,7 @@ func TestOpenOptions() {
 	expect.True(expect.IsOk(os.Stat(ref path)).Mode().Perm()&0o600 == 0o600)
 	expect.True(expect.IsErr(os.OpenOptions{Write: true, Exclusive: true}.Open(ref path)).Kind() == io.Exists)
 	a := expect.IsOk(os.OpenOptions{Append: true, Create: true}.Open(ref path)) // Append implies Write
-	expect.IsOk(a.Seek(io.Start(0))) // an append goes to the end wherever the position is
+	expect.IsOk(a.Seek(io.Start(0)))                                            // an append goes to the end wherever the position is
 	expect.IsOk(a.WriteString("two\n"))
 	expect.IsOk(a.Seek(io.Start(0)))
 	buf := make([]byte, 4)
@@ -452,7 +452,9 @@ func BenchmarkReadToString() {
 	path := dir.Join("bench.txt")
 	expect.IsOk(os.WriteString(ref path, "some text to read back"))
 	testing.ResetTimer()
-	for testing.Loop() { _ = os.ReadToString(ref path) }
+	for testing.Loop() {
+		_ = os.ReadToString(ref path)
+	}
 }
 
 func BenchmarkGetenv() {
@@ -545,7 +547,7 @@ func TestChtimes() {
 	expect.IsOk(os.Chtimes(ref path, None, Some(when)))
 	got := expect.IsOk(os.Stat(ref path)).ModTime()
 	expect.Equal(ref got.Unix(), ref when.Unix())
-	expect.Equal(ref got.Nanosecond()/100, ref 1234567) // to the hundred of nanoseconds Windows keeps; each system's own test checks the rest
+	expect.Equal(ref got.Nanosecond()/100, ref 1234567)       // to the hundred of nanoseconds Windows keeps; each system's own test checks the rest
 	expect.IsOk(os.Chtimes(ref path, Some(time.Now()), None)) // the change time stays
 	expect.Equal(ref expect.IsOk(os.Stat(ref path)).ModTime().Unix(), ref when.Unix())
 	expect.IsOk(os.Chtimes(ref path, None, None)) // nothing to set is nothing done
@@ -611,7 +613,7 @@ func TestSymlink() {
 	absolute := dir.Join("abs")
 	expect.IsOk(os.Symlink(ref path, ref absolute))
 	expect.Equal(ref expect.IsOk(os.Readlink(ref absolute)), ref filepath.FromSlash(ref path)) // the system's form of the path, as the system stored it
-	long := expect.IsSome(strings.Repeat("x", 300)) // past the first block Readlink reads into, which doubles
+	long := expect.IsSome(strings.Repeat("x", 300))                                            // past the first block Readlink reads into, which doubles
 	longLink := dir.Join("long")
 	expect.IsOk(os.Symlink(ref long, ref longLink))
 	expect.Equal(ref expect.IsOk(os.Readlink(ref longLink)), ref long)
@@ -704,7 +706,9 @@ func TestIds() {
 func BenchmarkFileStat() {
 	dir := testing.TempDir()
 	f := expect.IsOk(os.Create(ref dir.Join("bench.txt")))
-	for testing.Loop() { _ = f.Stat() }
+	for testing.Loop() {
+		_ = f.Stat()
+	}
 }
 
 // Readlink of a short link.
@@ -712,7 +716,9 @@ func BenchmarkReadlink() {
 	dir := testing.TempDir()
 	link := dir.Join("link")
 	expect.IsOk(os.Symlink("target", ref link))
-	for testing.Loop() { _ = os.Readlink(ref link) }
+	for testing.Loop() {
+		_ = os.Readlink(ref link)
+	}
 }
 
 // Chmod of a file, alternating two modes.
@@ -729,7 +735,9 @@ func BenchmarkChmod() {
 
 // Executable, read once and lent after.
 func BenchmarkExecutable() {
-	for testing.Loop() { _ = os.Executable() }
+	for testing.Loop() {
+		_ = os.Executable()
+	}
 }
 
 // CreateTemp, Close and Remove of a file.
@@ -780,7 +788,7 @@ func TestEvalSymlinks() {
 	expect.Equal(ref expect.IsOk(os.EvalSymlinks(ref dir.Join("link/clink"))), ref filepath.Join(ref real, "src/pkg/c.txt"))
 	expect.Equal(ref expect.IsOk(os.EvalSymlinks(ref (dir.Path() + "/link/"))), ref filepath.Join(ref real, "src/pkg"))
 	expect.Equal(ref expect.IsOk(os.EvalSymlinks(ref (dir.Path() + "/link/../x.txt"))), ref filepath.Join(ref real, "src/x.txt")) // ".." read after the link, where Join would have cleaned it away first
-	expect.True(expect.IsErr(os.EvalSymlinks(ref (dir.Path() + "/link/../src/./pkg"))).Kind() == io.NotExist)          // src/pkg/../src: no such directory
+	expect.True(expect.IsErr(os.EvalSymlinks(ref (dir.Path() + "/link/../src/./pkg"))).Kind() == io.NotExist)                     // src/pkg/../src: no such directory
 	expect.Equal(ref expect.IsOk(os.EvalSymlinks(ref dir.Join("abs/pkg/clink"))), ref filepath.Join(ref real, "src/pkg/c.txt"))
 	expect.Equal(ref expect.IsOk(os.EvalSymlinks(ref dir.Join("src/pkg/c.txt"))), ref filepath.Join(ref real, "src/pkg/c.txt"))
 	expect.True(expect.IsErr(os.EvalSymlinks(ref dir.Join("gone"))).Kind() == io.NotExist)
@@ -815,6 +823,7 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
+
 	expect.EqualSlice(ref seen, ref native(ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/a/y.txt".Clone(), "/b".Clone(), "/b/deep".Clone(), "/b/deep/z.txt".Clone(), "/b/w.txt".Clone(), "/top.txt".Clone()}))
 	skipped := []string{}
 	expect.IsOk(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
@@ -834,6 +843,7 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
+
 	expect.EqualSlice(ref skipped, ref native(ref []string{"".Clone(), "/a".Clone(), "/a/x.txt".Clone(), "/b".Clone(), "/top.txt".Clone()}))
 	count := 0
 	expect.IsOk(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
@@ -844,10 +854,12 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
+
 	expect.Equal(ref count, ref 3)
 	stopped := expect.IsErr(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
 		return os.Stop(io.NewError("walk", path.Clone(), "stopped", io.Other))
 	}))
+
 	expect.Equal(ref stopped.Error(), ref ("walk " + root + ": stopped"))
 	expect.IsOk(os.Symlink("a", ref filepath.Join(ref root, "la"))) // a link to a directory is given, and not entered
 	expect.IsOk(os.Symlink("top.txt", ref filepath.Join(ref root, "lt")))
@@ -856,6 +868,7 @@ func TestWalkDir() {
 		linked.Push(filepath.Base(path).Clone() + fmt.Sprint(expect.IsOk(found).Type()&os.ModeSymlink != 0))
 		return os.Continue
 	}))
+
 	expect.EqualSlice(ref linked, ref []string{"latrue".Clone()}) // the root itself a link: given once, as the link, not entered
 	names := []string{}
 	expect.IsOk(os.WalkDir(ref root, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
@@ -866,6 +879,7 @@ func TestWalkDir() {
 
 		return os.Continue
 	}))
+
 	expect.EqualSlice(ref names, ref []string{"la".Clone(), "lt".Clone()}) // the links are listed and neither is followed
 	missing := 0
 	expect.IsOk(os.WalkDir(ref dir.Join("gone"), func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
@@ -873,6 +887,7 @@ func TestWalkDir() {
 		expect.True(expect.IsErr(found).Kind() == io.NotExist)
 		return os.Continue
 	}))
+
 	expect.Equal(ref missing, ref 1)
 }
 
@@ -907,7 +922,9 @@ func BenchmarkEvalSymlinks() {
 	expect.IsOk(os.WriteString(ref dir.Join("d/f.txt"), "."))
 	expect.IsOk(os.Symlink("d", ref dir.Join("link")))
 	target := dir.Join("link/f.txt")
-	for testing.Loop() { _ = os.EvalSymlinks(ref target) }
+	for testing.Loop() {
+		_ = os.EvalSymlinks(ref target)
+	}
 }
 
 // WalkDir over a tree of 500 files in 10 directories.
@@ -942,7 +959,9 @@ func BenchmarkGlob() {
 	}
 
 	pattern := dir.Join("d*/f1*.txt")
-	for testing.Loop() { _ = os.Glob(ref pattern) }
+	for testing.Loop() {
+		_ = os.Glob(ref pattern)
+	}
 }
 
 // native is each path in the system's form, the slashes the separator,

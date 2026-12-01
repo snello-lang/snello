@@ -24,19 +24,19 @@ enum E impl Drop { A(name string); B }
 func (e mut E) Drop() {}
 
 func field(s S) string {
-	return s.name                      // ERROR "cannot move s.name out of s: S implements Drop"
+	return s.name // ERROR "cannot move s.name out of s: S implements Drop"
 }
 
 func nested(o Outer) string {
-	return o.inner.name                // ERROR "cannot move o.inner.name out of o.inner: S implements Drop"
+	return o.inner.name // ERROR "cannot move o.inner.name out of o.inner: S implements Drop"
 }
 
 func deeper(d Deep) string {
-	return d.mid.inner.name            // ERROR "cannot move d.mid.inner.name out of d.mid.inner: S implements Drop"
+	return d.mid.inner.name // ERROR "cannot move d.mid.inner.name out of d.mid.inner: S implements Drop"
 }
 
 func bound(s S) string? {
-	if x := s.opt {                    // ERROR "cannot move s.opt out of s: S implements Drop"
+	if x := s.opt { // ERROR "cannot move s.opt out of s: S implements Drop"
 		return Some(x)
 	}
 
@@ -45,7 +45,7 @@ func bound(s S) string? {
 
 func variant(e E) string {
 	return match e {
-		A(n) => n,                     // ERROR "cannot bind n by value out of a value of E, which implements Drop"
+		A(n) => n, // ERROR "cannot bind n by value out of a value of E, which implements Drop"
 		B => "",
 	}
 }

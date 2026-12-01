@@ -13,13 +13,13 @@ package p
 import "fmt"
 
 func four() [4]int {
-    return [4]int{1, 2, 3, 4}
+	return [4]int{1, 2, 3, 4}
 }
 
 func main() {
-    fmt.Println(four()[1:])               // ERROR "cannot slice an array that no variable holds"
+	fmt.Println(four()[1:]) // ERROR "cannot slice an array that no variable holds"
 }
 
 func literal() {
-    fmt.Println([3]int{1, 2, 3}[1:])      // ERROR "cannot slice an array that no variable holds"
+	fmt.Println([3]int{1, 2, 3}[1:]) // ERROR "cannot slice an array that no variable holds"
 }

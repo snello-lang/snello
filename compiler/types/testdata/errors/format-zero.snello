@@ -12,6 +12,6 @@ package p
 import "fmt"
 
 func show(name string, done bool) {
-    fmt.Printf("%08s\n", name)              // ERROR "fmt.Printf: fmt takes the 0 flag on a number only, not with %s"
-    fmt.Printf("%08v\n", done)              // ERROR "fmt.Printf format %v takes the 0 flag on a number, not on bool"
+	fmt.Printf("%08s\n", name) // ERROR "fmt.Printf: fmt takes the 0 flag on a number only, not with %s"
+	fmt.Printf("%08v\n", done) // ERROR "fmt.Printf format %v takes the 0 flag on a number, not on bool"
 }

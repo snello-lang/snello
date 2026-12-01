@@ -9,7 +9,7 @@
 package p
 
 func main() {
-    m := map[string]int{}
-    spawn func() { m["a"] = 1 }()
-    spawn func() { m["b"] = 2 }()         // ERROR "use of moved value m"
+	m := map[string]int{}
+	spawn func() { m["a"] = 1 }()
+	spawn func() { m["b"] = 2 }() // ERROR "use of moved value m"
 }

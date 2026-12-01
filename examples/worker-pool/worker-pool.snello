@@ -32,73 +32,78 @@ struct Done {
 // types synchronize internally and are used through ref, which is how
 // an Arc lends them.
 struct Cancel {
-    stop sync.Mutex<(chan<- ())?>
-    ch   <-chan ()
+	stop sync.Mutex<(chan<- ())?>
+	ch   <-chan ()
 }
 
 func NewCancel() sync.Arc<Cancel> {
-    ch := make(chan ())
-    var stop chan<- () = ch.Clone()        // the sending end, kept until the cancel
-    return sync.NewArc(Cancel{stop: sync.NewMutex(Some(stop)), ch: ch})
+	ch := make(chan ())
+	var stop chan<- () = ch.Clone() // the sending end, kept until the cancel
+	return sync.NewArc(Cancel{stop: sync.NewMutex(Some(stop)), ch: ch})
 }
 
-func (c ref Cancel) Cancel()               { _ = take(mut *c.stop.Lock().Get()) }
-func (c ref Cancel) Done() ref <-chan ()   { return ref c.ch }
+func (c ref Cancel) Cancel() { _ = take(mut *c.stop.Lock().Get()) }
+func (c ref Cancel) Done() ref <-chan () { return ref c.ch }
 
 // A worker runs until the tasks run out or the pool is cancelled, and
 // counts itself out of the group either way. A break inside the select
 // leaves the loop, as it leaves the innermost loop anywhere.
 func worker(tasks <-chan Task, out chan<- Done, cancel sync.Arc<Cancel>, stopped sync.WaitGroup) {
-    for {
-        select {
-        case got := <-tasks:                        // got is Task?; the task is moved out of the channel
-            t := got ?? break                       // None: the channel has ended, no more work
-            time.Sleep(10 * time.Millisecond)       // pretend work
-            out <- Done{id: t.id, size: len(t.payload)}
-        case <-cancel.Get().Done():
-            break
-        }
-    }
+	for {
+		select {
+		case got := <-tasks: // got is Task?; the task is moved out of the channel
+			t := got ?? break                 // None: the channel has ended, no more work
+			time.Sleep(10 * time.Millisecond) // pretend work
+			out <- Done{id: t.id, size: len(t.payload)}
+		case <-cancel.Get().Done():
+			break
+		}
+	}
 
-    stopped.Done()
+	stopped.Done()
 }
 
 func Run(workers int, inputs []Task, deadline time.Duration) []Done {
-    tasks := make(chan Task)
-    out := make(chan Done)
-    cancel := NewCancel()
-    stopped := sync.NewWaitGroup()
-    want := len(inputs)                             // read before inputs is moved
+	tasks := make(chan Task)
+	out := make(chan Done)
+	cancel := NewCancel()
+	stopped := sync.NewWaitGroup()
+	want := len(inputs) // read before inputs is moved
 
-    for i := 0; i < workers; i++ {
-        stopped.Add(1)
-        spawn worker(tasks.Clone(), out.Clone(), cancel.Clone(), stopped.Clone())    // each worker gets its own handles
-    }
+	for i := 0; i < workers; i++ {
+		stopped.Add(1)
+		spawn worker(tasks.Clone(), out.Clone(), cancel.Clone(), stopped.Clone()) // each worker gets its own handles
+	}
 
-    spawn func() {                                     // inputs and tasks moved into this task; tasks ends when it does
-        for _, t := range inputs { tasks <- t }     // each Task moved into the channel
-    }()
+	spawn func() { // inputs and tasks moved into this task; tasks ends when it does
+		for _, t := range inputs {
+			tasks <- t
+		} // each Task moved into the channel
+	}()
 
-    results := []Done{}
-    timer := time.After(deadline)
-    for len(results) < want {
-        select {
-        case d := <-out:
-            results.Push(d ?? break)
-        case <-timer:
-            break
-        }
-    }
+	results := []Done{}
+	timer := time.After(deadline)
+	for len(results) < want {
+		select {
+		case d := <-out:
+			results.Push(d ?? break)
+		case <-timer:
+			break
+		}
+	}
 
-    cancel.Get().Cancel()
-    stopped.Wait()
-    fmt.Println(workers, "workers stopped")
-    return results
+	cancel.Get().Cancel()
+	stopped.Wait()
+	fmt.Println(workers, "workers stopped")
+	return results
 }
 
 func main() {
-    inputs := []Task{}
-    for i := 0; i < 20; i++ { inputs.Push(Task{id: i, payload: make([]byte, i)}) }
-    done := Run(4, inputs, time.Second)
-    fmt.Println(len(done), "finished")
+	inputs := []Task{}
+	for i := 0; i < 20; i++ {
+		inputs.Push(Task{id: i, payload: make([]byte, i)})
+	}
+
+	done := Run(4, inputs, time.Second)
+	fmt.Println(len(done), "finished")
 }

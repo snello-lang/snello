@@ -12,18 +12,18 @@ package p
 import "fmt"
 
 struct Peek impl Drop {
-    src ref string
+	src ref string
 }
 
 func (p mut Peek) Drop() {
-    fmt.Println("dropping", *p.src)
+	fmt.Println("dropping", *p.src)
 }
 
 func main() {
-    s := "outer".Clone()
-    p := Peek{src: ref s}
-    {
-        t := "inner".Clone()
-        p.src = ref t                     // ERROR "cannot keep a borrow of t in p: t is dropped at the end of its block"
-    }
+	s := "outer".Clone()
+	p := Peek{src: ref s}
+	{
+		t := "inner".Clone()
+		p.src = ref t // ERROR "cannot keep a borrow of t in p: t is dropped at the end of its block"
+	}
 }

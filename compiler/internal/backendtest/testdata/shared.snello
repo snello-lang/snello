@@ -39,9 +39,11 @@ func main() {
 		c := b
 		fmt.Println(c.StrongCount())
 	}
+
 	if s := a.GetMut() {
 		*s = s.Clone() + "!"
 	}
+
 	fmt.Println(a.Get(), a.StrongCount())
 
 	// The value lives until its last handle goes.
@@ -52,15 +54,18 @@ func main() {
 		y := x.Clone()
 		fmt.Println("in scope", y.Get().name, y.StrongCount())
 	}
+
 	fmt.Println("one left", x.StrongCount())
 	if up := w.Upgrade() {
 		fmt.Println("upgraded", up.Get().name, up.StrongCount())
 	}
+
 	fmt.Println("before drop")
 	{
 		gone := x
 		fmt.Println("moving", gone.StrongCount())
 	}
+
 	fmt.Println("after drop", w.Upgrade().IsNone())
 
 	// Handles in structs and slices.
@@ -85,10 +90,12 @@ func main() {
 		d := solo.Downgrade()
 		fmt.Println(solo.WeakCount(), d.Upgrade().IsSome(), solo.GetMut().IsNone())
 	}
+
 	fmt.Println(solo.WeakCount(), solo.Get().name)
 	if s := solo.GetMut() {
 		s.name = "solo!"
 	}
+
 	fmt.Println(solo.Get().name)
 
 	// A handle has no zero value: a link that may point at nothing is an
@@ -99,5 +106,6 @@ func main() {
 	if p := ref parent {
 		fmt.Println(p.Upgrade().IsSome(), solo.WeakCount())
 	}
+
 	fmt.Println("end")
 }

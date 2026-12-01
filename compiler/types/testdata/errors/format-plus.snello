@@ -12,5 +12,5 @@ package p
 import "fmt"
 
 func show(n int) {
-    fmt.Printf("%+v\n", n)                  // ERROR "fmt.Printf format %+v takes an error, not int"
+	fmt.Printf("%+v\n", n) // ERROR "fmt.Printf format %+v takes an error, not int"
 }

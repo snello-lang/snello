@@ -12,8 +12,8 @@ package p
 func show(s ref string) {}
 
 func main() {
-    {
-        t := "inner".Clone()
-        defer show(ref t)                 // ERROR "cannot keep a borrow of t in the deferred call: t is dropped at the end of its block"
-    }
+	{
+		t := "inner".Clone()
+		defer show(ref t) // ERROR "cannot keep a borrow of t in the deferred call: t is dropped at the end of its block"
+	}
 }

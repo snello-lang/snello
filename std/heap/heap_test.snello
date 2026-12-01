@@ -33,7 +33,12 @@ func TestPushPop() {
 func TestFromPeekClear() {
 	h := heap.From([]int{4, 2, 9})
 	expect.Equal(ref h.Len(), ref 3)
-	if v := h.Peek() { expect.Equal(v, ref 2) } else { expect.Fail("the heap has no top") }
+	if v := h.Peek() {
+		expect.Equal(v, ref 2)
+	} else {
+		expect.Fail("the heap has no top")
+	}
+
 	h.Clear()
 	expect.True(h.IsEmpty())
 	expect.True(h.Peek().IsNone())
@@ -180,12 +185,22 @@ func TestPeekMut() {
 		expect.Fail("no top")
 	}
 
-	if v := h.Peek() { expect.Equal(v, ref 3) } else { expect.Fail("no top") }
+	if v := h.Peek() {
+		expect.Equal(v, ref 3)
+	} else {
+		expect.Fail("no top")
+	}
+
 	if top := h.PeekMut() {
 		*top.Get() = 0
 	}
 
-	if v := h.Peek() { expect.Equal(v, ref 0) } else { expect.Fail("no top") }
+	if v := h.Peek() {
+		expect.Equal(v, ref 0)
+	} else {
+		expect.Fail("no top")
+	}
+
 	model := []int{0, 5, 7, 8, 6}
 	expectPopsSorted(mut h, mut model)
 	expect.True(h.PeekMut().IsNone())

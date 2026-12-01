@@ -46,14 +46,14 @@ const globMeta = "*?["
 // the file is opened, and the rest are added to it with |. The numbers
 // are Snello's own and the same on every system, where the system's
 // own differ from one to the next.
-const O_RDONLY int = 0   // open for reading only
-const O_WRONLY int = 1   // open for writing only
-const O_RDWR int = 2     // open for reading and writing
-const O_APPEND int = 8   // every write goes to the end of the file
-const O_CREATE int = 64  // make the file when it does not exist
-const O_EXCL int = 128   // with O_CREATE: fail when the file exists
-const O_SYNC int = 256   // every write waits for the device
-const O_TRUNC int = 512  // empty the file when it is opened
+const O_RDONLY int = 0  // open for reading only
+const O_WRONLY int = 1  // open for writing only
+const O_RDWR int = 2    // open for reading and writing
+const O_APPEND int = 8  // every write goes to the end of the file
+const O_CREATE int = 64 // make the file when it does not exist
+const O_EXCL int = 128  // with O_CREATE: fail when the file exists
+const O_SYNC int = 256  // every write waits for the device
+const O_TRUNC int = 512 // empty the file when it is opened
 
 // The bits of a FileMode above its nine of permissions: one for each
 // kind of file that is not a regular one, and three for how a file
@@ -150,8 +150,8 @@ var Args []string
 struct File impl Drop, io.Reader, io.Writer, io.Seeker, io.ReaderAt, io.WriterAt {
 	fd        int
 	name      string
-	stream    bool // one of the three standard streams, which stay open for the program's life
-	appending bool // opened with O_APPEND: every write goes to the end, so no write takes an offset
+	stream    bool   // one of the three standard streams, which stay open for the program's life
+	appending bool   // opened with O_APPEND: every write goes to the end, so no write takes an offset
 }
 
 // A FileMode is a file's kind and its permissions: the permissions in
@@ -178,7 +178,7 @@ struct FileInfo {
 	size    i64
 	mode    FileMode
 	modTime time.Time
-	dev     u64 // the device and the file's number on it, which name the file whatever its path
+	dev     u64       // the device and the file's number on it, which name the file whatever its path
 	ino     u64
 }
 
@@ -202,12 +202,12 @@ struct DirEntry {
 // Append, and Truncate cannot go with Append, so a file opened for
 // reading alone is never made or emptied.
 struct OpenOptions {
-	Read      bool = true      // open for reading
-	Write     bool             // open for writing
-	Append    bool             // every write goes to the end of the file
-	Create    bool             // make the file when it does not exist
-	Truncate  bool             // empty the file when it is opened
-	Exclusive bool             // make the file, failing when it exists
+	Read      bool     = true // open for reading
+	Write     bool     // open for writing
+	Append    bool     // every write goes to the end of the file
+	Create    bool     // make the file when it does not exist
+	Truncate  bool     // empty the file when it is opened
+	Exclusive bool     // make the file, failing when it exists
 	Perm      FileMode = 0o666 // the permissions of a file it makes
 }
 
@@ -573,7 +573,7 @@ func ReadDir(path ref string) Result<[]DirEntry, io.Error> {
 			end++
 		}
 
-		entries.Push(DirEntry{name: string(packed[at+packedModeSize:end]), typ: FileMode(typ)})
+		entries.Push(DirEntry{name: string(packed[at+packedModeSize : end]), typ: FileMode(typ)})
 		at = end + 1
 	}
 
@@ -1480,13 +1480,13 @@ func (f mut File) Drop() {
 // IsDir reports whether m is a directory's mode: whether ModeDir is
 // set.
 func (m FileMode) IsDir() bool {
-	return m & ModeDir != 0
+	return m&ModeDir != 0
 }
 
 // IsRegular reports whether m is a regular file's mode: whether no bit
 // of ModeType, no kind, is set.
 func (m FileMode) IsRegular() bool {
-	return m & ModeType == 0
+	return m&ModeType == 0
 }
 
 // Perm returns the permissions of m, its low nine bits, with the bits
@@ -1510,7 +1510,7 @@ func (m ref FileMode) String() string {
 	bits := u32(*m)
 	buf := []byte{}
 	for i := 0; i < modeLetters.Len(); i++ {
-		if bits & (u32(1) << u32(topModeBit-i)) != 0 {
+		if bits&(u32(1)<<u32(topModeBit-i)) != 0 {
 			buf.Push(modeLetters[i])
 		}
 	}
@@ -1520,7 +1520,7 @@ func (m ref FileMode) String() string {
 	}
 
 	for i := 0; i < permBits; i++ {
-		if bits & (u32(1) << u32(permBits-1-i)) != 0 {
+		if bits&(u32(1)<<u32(permBits-1-i)) != 0 {
 			buf.Push(permLetters[i])
 		} else {
 			buf.Push(noBitLetter)
@@ -1791,7 +1791,7 @@ func tempParts(under ref string, pattern ref string) (string, string) {
 		suffix = pattern[star+1:].Clone()
 	}
 
-	return (prefix + pattern[0:star], suffix)
+	return (prefix+pattern[0:star], suffix)
 }
 
 // tempName is one name to try: the prefix, a random number and the

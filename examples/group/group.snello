@@ -108,7 +108,7 @@ func main() {
 			Ok(n) => {
 				fmt.Println("succeeded on attempt", n)
 				break
-			}
+			},
 			Err(p) => fmt.Println("retrying:", p.Message()),
 		}
 	}

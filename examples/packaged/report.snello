@@ -6,8 +6,9 @@ package main
 
 import (
 	"fmt"
-	"shapes"
 	"sync"
+
+	"shapes"
 )
 
 // reports counts the reports made: a package variable declared in the

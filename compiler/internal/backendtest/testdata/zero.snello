@@ -28,7 +28,7 @@ struct Node {
 
 struct Account {
 	owner string
-	lock sync.Mutex<int>
+	lock  sync.Mutex<int>
 }
 
 func main() {

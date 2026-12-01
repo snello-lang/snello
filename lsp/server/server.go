@@ -184,9 +184,10 @@ func (s *Server) handle(m *jsonrpc.Message) bool {
 	return false
 }
 
-// request answers a request: the handshake, the shutdown, a request
-// about a document, which waits for the check of what changed before
-// it, or the protocol's error for a request before the handshake, after
+// request answers a request: the handshake, the shutdown, a
+// formatting, which reads the text alone and is answered at once, a
+// request about a document, which waits for the check of what changed
+// before it, or the protocol's error for a request before the handshake, after
 // the shutdown, or of a method the server does not have.
 func (s *Server) request(m *jsonrpc.Message) {
 	switch {
@@ -201,6 +202,8 @@ func (s *Server) request(m *jsonrpc.Message) {
 	case m.Method == protocol.MethodShutdown:
 		s.shutdown = true
 		s.reply(m.ID, nil)
+	case m.Method == protocol.MethodFormatting:
+		s.query(m)
 	case isQuery(m.Method):
 		s.queries = append(s.queries, m)
 	default:
@@ -298,16 +301,17 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 	s.initialized = true
 	s.reply(m.ID, protocol.InitializeResult{
 		Capabilities: protocol.ServerCapabilities{
-			PositionEncoding:        s.encoding,
-			TextDocumentSync:        &protocol.TextDocumentSyncOptions{OpenClose: true, Change: protocol.TextDocumentSyncKindIncremental, Save: &protocol.SaveOptions{}},
-			HoverProvider:           true,
-			DefinitionProvider:      true,
-			ReferencesProvider:      true,
-			DocumentSymbolProvider:  true,
-			WorkspaceSymbolProvider: true,
-			RenameProvider:          rename,
-			CompletionProvider:      &protocol.CompletionOptions{TriggerCharacters: []string{dotTrigger, quoteTrigger}},
-			Experimental:            &protocol.ExperimentalCapabilities{Runnables: true},
+			PositionEncoding:           s.encoding,
+			TextDocumentSync:           &protocol.TextDocumentSyncOptions{OpenClose: true, Change: protocol.TextDocumentSyncKindIncremental, Save: &protocol.SaveOptions{}},
+			HoverProvider:              true,
+			DefinitionProvider:         true,
+			ReferencesProvider:         true,
+			DocumentSymbolProvider:     true,
+			WorkspaceSymbolProvider:    true,
+			RenameProvider:             rename,
+			CompletionProvider:         &protocol.CompletionOptions{TriggerCharacters: []string{dotTrigger, quoteTrigger}},
+			DocumentFormattingProvider: true,
+			Experimental:               &protocol.ExperimentalCapabilities{Runnables: true},
 		},
 		ServerInfo: &protocol.ServerInfo{Name: name, Version: version.Current},
 	})

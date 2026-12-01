@@ -100,6 +100,8 @@ The packages, each with its counterpart in Go's toolchain where it has one:
 | `compiler/scanner` | the lexer, with Go's semicolon insertion | `go/scanner` |
 | `compiler/ast` | the syntax tree, and its writing to bytes and reading back for a package's export data (`encode.go`, `decode.go`) | `go/ast` |
 | `compiler/parser` | the parser | `go/parser` |
+| `compiler/diff` | the shortest edit script between two lists of lines, for `snello fmt -d` and the language server's formatting | |
+| `compiler/format` | the formatter `snello fmt` runs: the tree printed beside the source's tokens, the imports grouped, and the formatted text parsed back and compared before it is written | `go/printer`, `go/format` |
 | `compiler/types` | the checker: types, inference, moves, borrows on the flow graph, keeping, closures, `Send`, `fmt` formats; a checked package written as export data and read back (`export.go`, `exportread.go`) | `go/types` |
 | `compiler/importer` | loads packages: the embedded library, from its files or from the export data a build keeps of it, the module's directories, modules by version, the lock file | `go/importer` |
 | `compiler/platform` | the systems and processors, `-target`, the rule that reads a file's name for its platform | Go's `internal/platform` |

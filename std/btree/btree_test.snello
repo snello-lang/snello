@@ -28,13 +28,28 @@ func TestMapBasics() {
 	expect.True(m.Get("kiwi").IsNone())
 	expect.True(m.Contains("apple"))
 	expect.False(m.Contains("banana"))
-	if v := m.GetMut("apple") { *v += 10 }
+	if v := m.GetMut("apple") {
+		*v += 10
+	}
+
 	expect.Equal(ref expect.IsSome(m.Get("apple")), ref 11)
 	expect.Equal(ref expect.IsSome(m.Remove("fig")), ref 20)
 	expect.IsNone(m.Remove("fig"))
 	expect.Equal(ref fmt.Sprint(m), "map[apple:11 pear:3]")
-	if (k, v) := m.First() { expect.Equal(k, "apple"); expect.Equal(v, ref 11) } else { expect.Fail("no first") }
-	if (k, v) := m.Last() { expect.Equal(k, "pear"); expect.Equal(v, ref 3) } else { expect.Fail("no last") }
+	if (k, v) := m.First() {
+		expect.Equal(k, "apple")
+		expect.Equal(v, ref 11)
+	} else {
+		expect.Fail("no first")
+	}
+
+	if (k, v) := m.Last() {
+		expect.Equal(k, "pear")
+		expect.Equal(v, ref 3)
+	} else {
+		expect.Fail("no last")
+	}
+
 	m.Clear()
 	expect.True(m.IsEmpty())
 	expect.True(m.First().IsNone())
@@ -188,8 +203,18 @@ func TestStrings() {
 	expect.Equal(ref m.Len(), ref 300)
 	expect.Equal(ref expect.IsSome(m.Insert("k7".Clone(), "new".Clone())), ref fmt.Sprint("v", 7*73%300))
 	expect.Equal(ref expect.IsSome(m.Get("k7")), "new")
-	if (k, _) := m.First() { expect.Equal(k, "k0") } else { expect.Fail("no first") }
-	if (k, _) := m.Last() { expect.Equal(k, "k99") } else { expect.Fail("no last") }
+	if (k, _) := m.First() {
+		expect.Equal(k, "k0")
+	} else {
+		expect.Fail("no first")
+	}
+
+	if (k, _) := m.Last() {
+		expect.Equal(k, "k99")
+	} else {
+		expect.Fail("no last")
+	}
+
 	for i := 0; i < 300; i += 2 {
 		expect.True(m.Remove(ref fmt.Sprint("k", i)).IsSome())
 	}
@@ -199,6 +224,7 @@ func TestStrings() {
 		k, _ := e
 		return k.Clone()
 	}).Count()
+
 	expect.Equal(ref words, ref 150)
 }
 

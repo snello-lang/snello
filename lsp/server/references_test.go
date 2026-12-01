@@ -152,7 +152,7 @@ func TestRename(t *testing.T) {
 			continue
 		}
 
-		renamed := applyEdits(t, n.texts[file], edits)
+		renamed := applyEdits(t, n.texts[file], edits, protocol.PositionEncodingUTF16)
 		if err := os.WriteFile(n.path(file), renamed, fileMode); err != nil {
 			t.Fatal(err)
 		}
@@ -660,16 +660,17 @@ func (n *navigation) rename(p place, name string) protocol.WorkspaceEdit {
 	return edit
 }
 
-// applyEdits applies the edits of one file to its text, the last first,
-// as an editor applies a list of them at once.
-func applyEdits(t *testing.T, text []byte, edits []protocol.TextEdit) []byte {
+// applyEdits applies the edits of one file to its text, their
+// positions counted in enc, the last first, as an editor applies a list
+// of them at once.
+func applyEdits(t *testing.T, text []byte, edits []protocol.TextEdit, enc string) []byte {
 	t.Helper()
 	slices.SortFunc(edits, func(a, b protocol.TextEdit) int {
 		return cmp.Or(cmp.Compare(b.Range.Start.Line, a.Range.Start.Line), cmp.Compare(b.Range.Start.Character, a.Range.Start.Character))
 	})
 
 	for _, e := range edits {
-		start, end := offsetOf(text, e.Range.Start, protocol.PositionEncodingUTF16), offsetOf(text, e.Range.End, protocol.PositionEncodingUTF16)
+		start, end := offsetOf(text, e.Range.Start, enc), offsetOf(text, e.Range.End, enc)
 		text = slices.Concat(text[:start], []byte(e.NewText), text[end:])
 	}
 

@@ -13,5 +13,5 @@ package p
 var counter int = 0
 
 func work() {
-    counter += 1                          // ERROR "counter is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds"
+	counter += 1 // ERROR "counter is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds"
 }

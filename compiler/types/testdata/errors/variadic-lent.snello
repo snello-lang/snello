@@ -14,14 +14,14 @@
 package p
 
 func first(xs ...ref string) ref string {
-    return xs[0]                            // ERROR "cannot return a borrow of xs: the arguments of a variadic ...ref parameter are lent for the call alone"
+	return xs[0] // ERROR "cannot return a borrow of xs: the arguments of a variadic ...ref parameter are lent for the call alone"
 }
 
 func viaClosure(xs ...ref string) ref string {
-    k := func() ref string { return xs[0] } // ERROR "cannot return a borrow of xs: the arguments of a variadic ...ref parameter are lent for the call alone"
-    return k()
+	k := func() ref string { return xs[0] } // ERROR "cannot return a borrow of xs: the arguments of a variadic ...ref parameter are lent for the call alone"
+	return k()
 }
 
 func pick(d ref string, xs ...ref string) ref string { return d }
 
-func grow(xs ...mut int) {}                 // ERROR "a variadic parameter is ...T or ...ref T, not ...mut T"
+func grow(xs ...mut int) {} // ERROR "a variadic parameter is ...T or ...ref T, not ...mut T"

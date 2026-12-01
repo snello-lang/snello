@@ -12,7 +12,7 @@ package p
 import "fmt"
 
 struct Bag<T> {
-    items []T
+	items []T
 }
 
 func newBag<T>() Bag<T> { return Bag<T>{items: []T{}} }
@@ -20,10 +20,11 @@ func newBag<T>() Bag<T> { return Bag<T>{items: []T{}} }
 func (b mut Bag<T>) Add(x T) { b.items.Push(x) }
 
 func main() {
-    b := newBag<ref string>()
-    {
-        t := "b".Clone()
-        b.Add(ref t)                        // ERROR "cannot keep a borrow of t in b: t is dropped at the end of its block"
-    }
-    fmt.Println(len(b.items))
+	b := newBag<ref string>()
+	{
+		t := "b".Clone()
+		b.Add(ref t) // ERROR "cannot keep a borrow of t in b: t is dropped at the end of its block"
+	}
+
+	fmt.Println(len(b.items))
 }

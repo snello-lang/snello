@@ -164,10 +164,10 @@ func Rewrite(dir, src string) (*Module, error) {
 		return nil, err
 	}
 
-	if err := replaceFile(name, src, modFileMode); err != nil {
+	if err := ReplaceFile(name, src, modFileMode); err != nil {
 		var restoreErr error
 		if lockErr == nil {
-			restoreErr = replaceFile(lockName, string(lock), lockFileMode)
+			restoreErr = ReplaceFile(lockName, string(lock), lockFileMode)
 		} else {
 			restoreErr = removeLock(dir)
 		}

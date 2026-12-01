@@ -14,9 +14,9 @@ package p
 import "iter"
 
 struct Own impl iter.Iterator<ref int> {
-    n int
+	n int
 }
 
 func (o mut Own) Next() ref int? {
-    return Some(ref o.n)                    // ERROR "cannot return a borrow of o.n: o owns it, and Iterator<ref int>.Next returns only what o borrows"
+	return Some(ref o.n) // ERROR "cannot return a borrow of o.n: o owns it, and Iterator<ref int>.Next returns only what o borrows"
 }

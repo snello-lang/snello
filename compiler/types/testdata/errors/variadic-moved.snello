@@ -13,13 +13,13 @@ package p
 func keep(parts ...string) {}
 
 func f() {
-    s := "a".Clone()
-    keep(s, "b".Clone())
-    print(s)                                // ERROR "use of moved value s"
+	s := "a".Clone()
+	keep(s, "b".Clone())
+	print(s) // ERROR "use of moved value s"
 }
 
 func g() {
-    xs := []string{"a".Clone()}
-    keep(xs...)
-    print(xs)                               // ERROR "use of moved value xs"
+	xs := []string{"a".Clone()}
+	keep(xs...)
+	print(xs) // ERROR "use of moved value xs"
 }

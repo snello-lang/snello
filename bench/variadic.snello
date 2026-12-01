@@ -57,5 +57,5 @@ func main() {
 	spread := time.Since(start)
 	n := i64(rounds)
 	fmt.Println(total)
-	fmt.Println("owned", owned.Nanoseconds() * 10 / n, "lent", lent.Nanoseconds() * 10 / n, "spread", spread.Nanoseconds() * 10 / n)
+	fmt.Println("owned", owned.Nanoseconds()*10/n, "lent", lent.Nanoseconds()*10/n, "spread", spread.Nanoseconds()*10/n)
 }

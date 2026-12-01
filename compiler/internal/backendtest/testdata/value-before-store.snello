@@ -43,6 +43,7 @@ func selfAssigned() {
 	a = match 1 {
 		_ => a,
 	}
+
 	a = if len(*a) > 0 { a } else { ref t }
 	fmt.Println("self", *a)
 	h := Holder{src: ref t, n: 1}
@@ -73,6 +74,7 @@ func shadowed() {
 		r := r
 		fmt.Println("shadow", *r)
 	}
+
 	fmt.Println("outer", *r)
 }
 

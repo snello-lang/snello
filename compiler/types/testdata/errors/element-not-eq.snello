@@ -12,5 +12,5 @@ package p
 struct Point { x int; y int }
 
 func has(ps ref []Point, p ref Point) bool {
-    return ps.Contains(p)                 // ERROR "Contains needs the elements to be Eq: Point is not"
+	return ps.Contains(p) // ERROR "Contains needs the elements to be Eq: Point is not"
 }

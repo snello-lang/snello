@@ -10,5 +10,5 @@ package p
 struct Tree { nodes []int }
 
 func (t ref Tree) Add(n int) {
-    t.nodes.Push(n)                       // ERROR "cannot borrow t.nodes as mut through a ref receiver"
+	t.nodes.Push(n) // ERROR "cannot borrow t.nodes as mut through a ref receiver"
 }

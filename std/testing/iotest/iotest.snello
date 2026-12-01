@@ -59,7 +59,7 @@ struct Failing impl io.Reader {
 // TruncateWriter returns.
 struct Truncating<W: io.Writer> impl io.Writer {
 	writer mut W
-	left   i64 // the bytes still written through
+	left   i64   // the bytes still written through
 }
 
 // A ReadLog reads from the reader under it and writes each read's bytes
@@ -100,7 +100,7 @@ func HalfReader<R: io.Reader>(r mut R) Half<R> {
 
 // Read reads at most half of len(buf), rounded up, into buf.
 func (h mut Half<R>) Read(buf mut []byte) Result<int, io.Error> {
-	return h.reader.Read(mut buf[:(len(buf) + 1) / 2])
+	return h.reader.Read(mut buf[:(len(buf)+1)/2])
 }
 
 // TimeoutReader returns a TimingOut over r, which it borrows mut: its
@@ -276,7 +276,7 @@ func difference(got ref []byte, want ref []byte) string? {
 	}
 
 	match {
-		len(got) > len(want) => return Some(fmt.Sprintf("read %d bytes past the content's %d", len(got) - len(want), len(want))),
+		len(got) > len(want) => return Some(fmt.Sprintf("read %d bytes past the content's %d", len(got)-len(want), len(want))),
 		len(got) < len(want) => return Some(fmt.Sprintf("read %d bytes of the content's %d", len(got), len(want))),
 		_ => return None,
 	}

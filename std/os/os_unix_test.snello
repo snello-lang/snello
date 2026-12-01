@@ -44,11 +44,11 @@ func TestLstat() {
 	for _, link := range ref []string{"/tmp".Clone(), "/dev/stdin".Clone(), "/dev/fd".Clone(), "/var/run".Clone(), "/etc/mtab".Clone()} {
 		match os.Lstat(link) {
 			Ok(li) => {
-				if li.Mode() & os.ModeSymlink != 0 {
+				if li.Mode()&os.ModeSymlink != 0 {
 					found = true
 					expect.False(li.IsDir())
 					expect.False(li.Mode().IsRegular())
-					expect.True(expect.IsOk(os.Stat(link)).Mode() & os.ModeSymlink == 0)
+					expect.True(expect.IsOk(os.Stat(link)).Mode()&os.ModeSymlink == 0)
 				}
 			},
 			Err(_) => {},
@@ -69,7 +69,7 @@ func TestModesUnix() {
 	expect.IsOk(os.Mkdir(ref sub, 0o700))
 	expect.Equal(ref fmt.Sprint(expect.IsOk(os.Stat(ref sub)).Mode()), "drwx------")
 	sticky := dir.Join("sticky")
-	expect.IsOk(os.Mkdir(ref sticky, os.ModeSticky | 0o700)) // a bit above the nine, which some systems drop from a new directory's mode
+	expect.IsOk(os.Mkdir(ref sticky, os.ModeSticky|0o700)) // a bit above the nine, which some systems drop from a new directory's mode
 	expect.Equal(ref fmt.Sprint(expect.IsOk(os.Stat(ref sticky)).Mode()), "dtrwx------")
 }
 
@@ -160,6 +160,7 @@ func TestUnreadableDirectory() {
 
 		return os.Continue
 	}))
+
 	expect.EqualSlice(ref visits, ref []string{filepath.Base(dir.Path()).Clone(), "open".Clone(), "x".Clone(), "shut".Clone(), "error shut".Clone()})
 	expect.EqualSlice(ref expect.IsOk(os.Glob(ref dir.Join("*/*"))), ref []string{dir.Join("open/x")}) // the shut directory is skipped
 }

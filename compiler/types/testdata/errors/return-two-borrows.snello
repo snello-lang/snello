@@ -8,7 +8,10 @@
 
 package p
 
-func Longest(a ref string, b ref string) ref string {    // ERROR "Longest returns a borrow but has two borrowed parameters"
-    if len(a) >= len(b) { return a }
-    return b
+func Longest(a ref string, b ref string) ref string { // ERROR "Longest returns a borrow but has two borrowed parameters"
+	if len(a) >= len(b) {
+		return a
+	}
+
+	return b
 }

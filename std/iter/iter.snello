@@ -384,8 +384,8 @@ func Max<I: Iterator<T>, T: Ord>(it mut I) T? {
 // the slice lent while it lives.
 struct Slice<T> impl Iterator<ref T>, DoubleEnded<ref T> {
 	xs  ref []T
-	i   int // the index of the element Next gives
-	end int // one past the index of the element NextBack gives
+	i   int     // the index of the element Next gives
+	end int     // one past the index of the element NextBack gives
 }
 
 // Over returns an iterator over the elements of xs, lending each. A
@@ -512,7 +512,7 @@ func (s mut Skip<I, T>) Next() T? {
 struct TakeWhile<I: Iterator<T>, T> impl Iterator<T> {
 	inner I
 	keep  func(ref T) bool
-	done  bool // an item keep was false of has been met
+	done  bool             // an item keep was false of has been met
 }
 
 // Next gives the wrapped iterator's next item while keep is true of
@@ -537,7 +537,7 @@ func (t mut TakeWhile<I, T>) Next() T? {
 struct SkipWhile<I: Iterator<T>, T> impl Iterator<T> {
 	inner    I
 	skip     func(ref T) bool
-	skipping bool // no item skip was false of has been met yet
+	skipping bool             // no item skip was false of has been met yet
 }
 
 // Next drops the items skip is true of and gives the first it is false
@@ -560,7 +560,7 @@ func (s mut SkipWhile<I, T>) Next() T? {
 struct FlatMap<I: Iterator<T>, T, J: Iterator<U>, U> impl Iterator<U> {
 	inner I
 	f     func(T) J
-	cur   J? // the iterator being given, None before the first and once the wrapped iterator has no more
+	cur   J?        // the iterator being given, None before the first and once the wrapped iterator has no more
 }
 
 // Next gives the next item of the iterator being given; when it is
@@ -594,7 +594,7 @@ struct Enumerate<I: Iterator<T>, T> impl Iterator<(int, T)> {
 func (e mut Enumerate<I, T>) Next() (int, T)? {
 	item := e.inner.Next() ?? return None
 	e.next++
-	return Some((e.next - 1, item))
+	return Some((e.next-1, item))
 }
 
 // A Zip is the iterator Zip returns: the items of two iterators in

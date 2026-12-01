@@ -142,7 +142,10 @@ func show<T: fmt.Formatter>(v ref T) string { return fmt.Sprintf("[%5v]", v) }
 
 // Write keeps the bytes and counts the call.
 func (s mut sink) Write(p ref []byte) Result<int, io.Error> {
-	for _, b := range p { s.text.Push(b) }
+	for _, b := range p {
+		s.text.Push(b)
+	}
+
 	s.writes++
 	return Ok(len(p))
 }
@@ -200,9 +203,9 @@ func TestWideWidth() {
 	fill68 := strings.Repeat(" ", 68) ?? ""
 	fill98 := strings.Repeat(" ", 98) ?? ""
 	fill65 := strings.Repeat(" ", 65) ?? ""
-	expect.Equal(ref fmt.Sprintf("%-70s|", name), "hé" + fill68 + "|")
-	expect.Equal(ref fmt.Sprintf("%70s|", name), fill68 + "hé|")
-	expect.Equal(ref fmt.Sprintf("%100d|%-66v|", 42, 7), fill98 + "42|7" + fill65 + "|")
+	expect.Equal(ref fmt.Sprintf("%-70s|", name), "hé"+fill68+"|")
+	expect.Equal(ref fmt.Sprintf("%70s|", name), fill68+"hé|")
+	expect.Equal(ref fmt.Sprintf("%100d|%-66v|", 42, 7), fill98+"42|7"+fill65+"|")
 	expect.Equal(ref fmt.Sprintf("%2s|%1d", name, 42), "hé|42")
 }
 
@@ -214,7 +217,7 @@ func TestZeroFlag() {
 	expect.Equal(ref fmt.Sprintf("%08.3f %08.3f %010.2e %06v %06v", 3.14159, -3.14159, 1234.5, 7, -2.5), "0003.142 -003.142 001.23e+03 000007 -002.5")
 	expect.Equal(ref fmt.Sprintf("%-05d|%06.3d|%03d", 42, 42, 123456), "42   |   042|123456") // the minus flag and a precision override it
 	zero := 0.0
-	expect.Equal(ref fmt.Sprintf("%06f|%06v", 1/zero, zero/zero), "  +Inf|   NaN")       // nothing to put zeros before
+	expect.Equal(ref fmt.Sprintf("%06f|%06v", 1/zero, zero/zero), "  +Inf|   NaN") // nothing to put zeros before
 }
 
 // The verbs a string takes, %v, %s, %q, %x and %X, print a value as its
@@ -234,10 +237,10 @@ func TestFormatter() {
 	m := Money{cents: 150}
 	expect.Equal(ref fmt.Sprintf("[%8v] [%-8v] [%d] [%08d] [%.3v] [%v] [%s]", m, m, m, m, m, m, m), "[   $1.50] [$1.50   ] [150] [00000150] [$1.] [$1.50] [$1.50]")
 	expect.Equal(ref fmt.Sprintf("[%-6d] [%06d] [%6d] [%d]", Money{cents: -5}, Money{cents: -5}, Money{cents: -5}, Money{cents: -5}), "[-5    ] [-00005] [    -5] [-5]")
-	expect.Equal(ref fmt.Sprintf("[%2v] [%-2v]", m, m), "[$1.50] [$1.50]") // a text already as wide is written whole
-	expect.Equal(ref fmt.Sprintf("[%4v] [%.2v] [%-4.1v]", Word("héé"), Word("héé"), Word("héé")), "[ héé] [hé] [h   ]") // counted in characters, not bytes
+	expect.Equal(ref fmt.Sprintf("[%2v] [%-2v]", m, m), "[$1.50] [$1.50]")                                                 // a text already as wide is written whole
+	expect.Equal(ref fmt.Sprintf("[%4v] [%.2v] [%-4.1v]", Word("héé"), Word("héé"), Word("héé")), "[ héé] [hé] [h   ]")    // counted in characters, not bytes
 	expect.Equal(ref fmt.Sprintf("[%6d] [%06d] [%-6d]", Signed(42), Signed(42), Signed(42)), "[   +42] [+00042] [+42   ]") // a plus sign is a sign too
-	expect.Equal(ref fmt.Sprintf("[%v] [%3v]", Silent{}, Silent{}), "[] []") // a Format that writes nothing prints nothing, under a width too
+	expect.Equal(ref fmt.Sprintf("[%v] [%3v]", Silent{}, Silent{}), "[] []")                                               // a Format that writes nothing prints nothing, under a width too
 }
 
 // The State holds the verb's width, precision and flags, and Format is
@@ -259,7 +262,7 @@ func TestFormatterInside() {
 	m := Money{cents: 150}
 	expect.Equal(ref fmt.Sprint(Some(m), []Money{m, Money{cents: 5}}), "Some(\"$1.50\") [$1.50 $0.05]")
 	expect.Equal(ref fmt.Sprint(Price{item: "tea", cost: m}), "{tea $1.50}") // a field prints through its Format, unquoted in a struct
-	expect.Equal(ref show(ref m), "[$1.50]") // a type parameter bounded by Formatter
+	expect.Equal(ref show(ref m), "[$1.50]")                                 // a type parameter bounded by Formatter
 	var tv fmt.Formatter = Money{cents: 7}
 	expect.Equal(ref fmt.Sprintf("[%6v] %d", tv, tv), "[ $0.07] 7")
 	expect.Equal(ref fmt.Sprint(tv, Some(tv)), "$0.07 Some(\"$0.07\")")
@@ -300,23 +303,31 @@ func TestPrint() {
 
 // Sprintf of a short format with two verbs.
 func BenchmarkSprintf() {
-	for testing.Loop() { _ = fmt.Sprintf("%d:%s", 42, "x") }
+	for testing.Loop() {
+		_ = fmt.Sprintf("%d:%s", 42, "x")
+	}
 }
 
 // Sprintf of a Formatter under a width, its Format padding with Pad.
 func BenchmarkFormatter() {
 	m := Money{cents: 150}
-	for testing.Loop() { _ = fmt.Sprintf("[%8v]", m) }
+	for testing.Loop() {
+		_ = fmt.Sprintf("[%8v]", m)
+	}
 }
 
 // Sprintf of a Formatter as %d, its Format padding with PadNumber.
 func BenchmarkFormatterNumber() {
 	m := Money{cents: 150}
-	for testing.Loop() { _ = fmt.Sprintf("%d", m) }
+	for testing.Loop() {
+		_ = fmt.Sprintf("%d", m)
+	}
 }
 
 // Sprint of a Formatter, its Format given %v with no width.
 func BenchmarkFormatterSprint() {
 	m := Money{cents: 150}
-	for testing.Loop() { _ = fmt.Sprint(m) }
+	for testing.Loop() {
+		_ = fmt.Sprint(m)
+	}
 }

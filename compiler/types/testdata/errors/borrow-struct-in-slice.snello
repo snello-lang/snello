@@ -10,14 +10,14 @@
 package p
 
 struct Lexer {
-    src ref string
-    pos int
+	src ref string
+	pos int
 }
 
-func NewLexer(src ref string) Lexer { return Lexer{src: src, pos: 0} }   // legal: tied to src
+func NewLexer(src ref string) Lexer { return Lexer{src: src, pos: 0} } // legal: tied to src
 
 func main() {
-    a := "1 + 2"
-    lexers := []Lexer{}                   // ERROR "a slice cannot hold Lexer: it holds a borrow"
-    lexers.Push(NewLexer(ref a))
+	a := "1 + 2"
+	lexers := []Lexer{} // ERROR "a slice cannot hold Lexer: it holds a borrow"
+	lexers.Push(NewLexer(ref a))
 }

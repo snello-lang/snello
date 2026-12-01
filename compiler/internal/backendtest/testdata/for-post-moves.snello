@@ -80,7 +80,7 @@ func main() {
 	m["b"] = 0
 	for g := 0; g < 3; m["a"] += 1 {
 		for i := 0; i < 200; i++ {
-			m[strconv.Itoa(g * 1000 + i)] = i
+			m[strconv.Itoa(g*1000+i)] = i
 		}
 
 		g += 1

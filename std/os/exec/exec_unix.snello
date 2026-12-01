@@ -63,7 +63,8 @@ func runs(path ref string) Result<(), io.Error> {
 		Ok(i) => i,
 		Err(e) => return Err(io.NewError("exec".Clone(), path.Clone(), e.Msg.Clone(), e.Kind())),
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() & executableBits == 0 {
+
+	if !info.Mode().IsRegular() || info.Mode().Perm()&executableBits == 0 {
 		return Err(io.NewError("exec".Clone(), path.Clone(), "permission denied".Clone(), io.Permission))
 	}
 

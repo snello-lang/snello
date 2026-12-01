@@ -213,9 +213,9 @@ const unixToYearOne i64 = 62135596800
 // The ways a text is not what a layout says, as parse numbers them, and
 // those Parse finds once it has the date. textMatches is none of them.
 const textMatches int = 0
-const wrongByte int = 1       // the text at at is not the layout's byte at li
-const wrongField int = 2      // the text at at is not what the directive at li reads
-const wrongMonth int = 3      // a field out of its range, this one and the six after it
+const wrongByte int = 1  // the text at at is not the layout's byte at li
+const wrongField int = 2 // the text at at is not what the directive at li reads
+const wrongMonth int = 3 // a field out of its range, this one and the six after it
 const wrongDay int = 4
 const wrongHour int = 5
 const wrongMinute int = 6
@@ -227,8 +227,8 @@ const extraText int = 11      // text is left at at
 const halfDayMissing int = 12 // %I without %p
 const wrongDate int = 13      // the day of the year is not the date's
 const wrongWeekday int = 14
-const wrongYear int = 15      // a year past what a Time holds
-const notInPlace int = 16     // the text has not the shape read in place: the layout reads it
+const wrongYear int = 15  // a year past what a Time holds
+const notInPlace int = 16 // the text has not the shape read in place: the layout reads it
 
 // noWeekday is the weekday parse gives for a text that names none, and
 // unixYear the year a reading starts in, where a text without a date is.
@@ -1511,14 +1511,14 @@ func momentOf(t Time) moment {
 	year, month, day := t.yearMonthDay()
 	clock := t.secondsOfDay()
 	return moment{
-		year:   year,
-		month:  month,
-		day:    day,
-		hour:   clock / secondsPerHour,
+		year: year,
+		month: month,
+		day: day,
+		hour: clock / secondsPerHour,
 		minute: clock % secondsPerHour / secondsPerMinute,
 		second: clock % secondsPerMinute,
-		nsec:   int(t.nsec),
-		t:      t,
+		nsec: int(t.nsec),
+		t: t,
 	}
 }
 
@@ -2248,8 +2248,8 @@ func parseRFC3339(value ref string, nano bool, at mut int, li mut int, r mut rea
 // they lie: the month, the day, the hour, the minute or the second.
 func isTwoDigitField(d byte) bool {
 	match d {
-	'm' | 'd' | 'H' | 'M' | 'S' => return true,
-	_ => return false,
+		'm' | 'd' | 'H' | 'M' | 'S' => return true,
+		_ => return false,
 	}
 }
 
@@ -2316,41 +2316,41 @@ func (r mut reading) readTwoDigits(d byte, value ref string, a int) int {
 // is out of, or None.
 func (r mut reading) setField(d byte, x int) int? {
 	match d {
-	'm' => {
-		if x < 1 || x > monthsPerYear {
-			return Some(wrongMonth)
-		}
+		'm' => {
+			if x < 1 || x > monthsPerYear {
+				return Some(wrongMonth)
+			}
 
-		r.month = x
-	},
-	'd' | 'e' => {
-		if x < 1 || x > daysInLongestMonth {
-			return Some(wrongDay)
-		}
+			r.month = x
+		},
+		'd' | 'e' => {
+			if x < 1 || x > daysInLongestMonth {
+				return Some(wrongDay)
+			}
 
-		r.day = x
-	},
-	'H' => {
-		if x >= hoursPerDay {
-			return Some(wrongHour)
-		}
+			r.day = x
+		},
+		'H' => {
+			if x >= hoursPerDay {
+				return Some(wrongHour)
+			}
 
-		r.hour = x
-	},
-	'M' => {
-		if x >= minutesPerHour {
-			return Some(wrongMinute)
-		}
+			r.hour = x
+		},
+		'M' => {
+			if x >= minutesPerHour {
+				return Some(wrongMinute)
+			}
 
-		r.minute = x
-	},
-	_ => {
-		if x >= secondsPerMinute {
-			return Some(wrongSecond)
-		}
+			r.minute = x
+		},
+		_ => {
+			if x >= secondsPerMinute {
+				return Some(wrongSecond)
+			}
 
-		r.second = x
-	},
+			r.second = x
+		},
 	}
 
 	return None
@@ -2359,8 +2359,8 @@ func (r mut reading) setField(d byte, x int) int? {
 // isNumberDirective says whether the directive d reads a number.
 func isNumberDirective(d byte) bool {
 	match d {
-	'Y' | 'm' | 'd' | 'e' | 'H' | 'M' | 'S' | 'I' | 'j' | 'y' | 'f' => return true,
-	_ => return false,
+		'Y' | 'm' | 'd' | 'e' | 'H' | 'M' | 'S' | 'I' | 'j' | 'y' | 'f' => return true,
+		_ => return false,
 	}
 }
 
@@ -2374,7 +2374,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 
 	if d == 'z' {
 		if a < value.Len() && value[a] == 'Z' {
-			return (textMatches, a + 1)
+			return (textMatches, a+1)
 		}
 
 		w := utcOffset.Len()
@@ -2401,7 +2401,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 			r.offset = -r.offset
 		}
 
-		return (textMatches, a + w)
+		return (textMatches, a+w)
 	}
 
 	if d == 'Z' {
@@ -2409,7 +2409,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 			return (wrongField, a)
 		}
 
-		return (textMatches, a + utcName.Len())
+		return (textMatches, a+utcName.Len())
 	}
 
 	if d == 'B' || d == 'b' || d == 'h' {
@@ -2422,7 +2422,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 
 			if sameWord(value, a, ref name, n) {
 				r.month = k
-				return (textMatches, a + n)
+				return (textMatches, a+n)
 			}
 		}
 
@@ -2439,7 +2439,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 
 			if sameWord(value, a, ref name, n) {
 				r.weekday = k
-				return (textMatches, a + n)
+				return (textMatches, a+n)
 			}
 		}
 
@@ -2453,7 +2453,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 			_ => return (wrongField, a),
 		}
 
-		return (textMatches, a + morningName.Len())
+		return (textMatches, a+morningName.Len())
 	}
 
 	if d == 'n' || d == 't' || d == percentSign {
@@ -2467,7 +2467,7 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 			return (wrongByte, a)
 		}
 
-		return (textMatches, a + 1)
+		return (textMatches, a+1)
 	}
 
 	return (unreadField, a)

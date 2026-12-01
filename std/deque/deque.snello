@@ -63,8 +63,8 @@ struct Deque<T> impl Drop, fmt.Stringer {
 // iter.Iterator wrap it: d.Iter().Filter(keep).Map(f).
 struct Iter<T> impl iter.Iterator<ref T>, iter.DoubleEnded<ref T> {
 	d   ref Deque<T>
-	i   int // the element from the front Next gives
-	end int // one past the element from the front NextBack gives
+	i   int          // the element from the front Next gives
+	end int          // one past the element from the front NextBack gives
 }
 
 // An IterMut walks a deque from front to back, lending each element
@@ -74,7 +74,7 @@ struct Iter<T> impl iter.Iterator<ref T>, iter.DoubleEnded<ref T> {
 // the walk, where the trait's items are free of it.
 struct IterMut<T> {
 	d mut Deque<T>
-	i int // the element from the front Next gives
+	i int          // the element from the front Next gives
 }
 
 // New returns an empty deque of elements of type T. It allocates
@@ -548,7 +548,7 @@ func (d mut Deque<T>) grow() {
 		}
 
 		rawMove<T>(fresh, 0, d.buf, d.head, first)
-		rawMove<T>(fresh, first, d.buf, 0, d.len - first)
+		rawMove<T>(fresh, first, d.buf, 0, d.len-first)
 		rawFree(d.buf)
 	}
 

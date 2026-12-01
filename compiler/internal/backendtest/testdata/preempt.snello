@@ -21,12 +21,17 @@ func spin(seed int) {
 	x := seed
 	for {
 		x = (x*31 + 7) % 1000003
-		if x == -1 { fmt.Println(x) } // never: the loop is kept for its print
+		if x == -1 {
+			fmt.Println(x)
+		} // never: the loop is kept for its print
 	}
 }
 
 func main() {
-	for i := 0; i < 2*os.Cores(); i++ { spawn spin(i) }
+	for i := 0; i < 2*os.Cores(); i++ {
+		spawn spin(i)
+	}
+
 	start := time.Now()
 	time.Sleep(50 * time.Millisecond)
 	fmt.Println("main ran again", time.Since(start) < time.Second)

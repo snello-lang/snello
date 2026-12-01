@@ -81,12 +81,12 @@ func TestOutline(t *testing.T) {
 		got        protocol.DocumentSymbol
 		from, upTo string // the text the stretch begins with and ends with
 	}{
-		"Circle":          {circle, "struct Circle impl Shape, Named, Logged {", "    r f64\n}"},
-		"Circle's r":      {circle.Children[0], "    r f64", "r f64"},
+		"Circle":          {circle, "struct Circle impl Shape, Named, Logged {", "\tr f64\n}"},
+		"Circle's r":      {circle.Children[0], "\tr f64", "r f64"},
 		"Circle's Area":   {circle.Children[1], "func (c ref Circle) Area()", "math.Pi * c.r * c.r }"},
 		"Rect's Describe": {describe, "func (r ref Rect) Describe()", `{ return "a rectangle" }`},
 	} {
-		start := strings.Index(string(src), tt.from) + len(tt.from) - len(strings.TrimLeft(tt.from, " "))
+		start := strings.Index(string(src), tt.from) + len(tt.from) - len(strings.TrimLeft(tt.from, "\t"))
 		end := strings.Index(string(src)[start:], tt.upTo) + start + len(tt.upTo)
 		want := protocol.Range{Start: positionOf(src, start, protocol.PositionEncodingUTF16), End: positionOf(src, end, protocol.PositionEncodingUTF16)}
 		if tt.got.Range != want {

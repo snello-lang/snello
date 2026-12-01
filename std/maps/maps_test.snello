@@ -28,7 +28,7 @@ func TestKeysValues() {
 		seen = seen + k
 	}
 
-	expect.Equal(ref seen, "ann" + "cid" + "dee")
+	expect.Equal(ref seen, "ann"+"cid"+"dee")
 	adults := maps.Values(ref ages).Filter(func(v ref int) bool { return *v >= 18 }).Count()
 	expect.Equal(ref adults, ref 2)
 	empty := map[int]int{}
@@ -44,6 +44,7 @@ func TestExtendFromIter() {
 		i, s := e
 		return (s.Clone(), i)
 	}))
+
 	expect.Equal(ref len(m), ref 2)
 	expect.Equal(ref fmt.Sprint(m), "map[a:2 b:1]")
 	more := []int{7, 8}

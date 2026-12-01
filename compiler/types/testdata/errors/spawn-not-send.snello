@@ -24,10 +24,10 @@ func weak(w rc.Weak<int>) {}
 func shared(a sync.Arc<rc.Rc<int>>) {}
 
 func main() {
-    r := rc.New(1)
-    spawn show(r.Clone())                 // ERROR "cannot spawn with r.Clone(): rc.Rc<int> stays in its task"
-    d := deque.New<rc.Rc<int>>()
-    spawn queue(d)                        // ERROR "cannot spawn with d"
-    spawn weak(r.Downgrade())             // ERROR "cannot spawn with r.Downgrade()"
-    spawn shared(sync.NewArc(r.Clone()))  // ERROR "cannot spawn with sync.NewArc(...): rc.Rc<int> stays in its task"
+	r := rc.New(1)
+	spawn show(r.Clone()) // ERROR "cannot spawn with r.Clone(): rc.Rc<int> stays in its task"
+	d := deque.New<rc.Rc<int>>()
+	spawn queue(d)                       // ERROR "cannot spawn with d"
+	spawn weak(r.Downgrade())            // ERROR "cannot spawn with r.Downgrade()"
+	spawn shared(sync.NewArc(r.Clone())) // ERROR "cannot spawn with sync.NewArc(...): rc.Rc<int> stays in its task"
 }
