@@ -22,10 +22,12 @@ const taskCount = 4
 // times as long, and the most the long one's wakes may cost against the
 // short one's: four times, for a queue whose wake takes its first task
 // in constant time, and sixteen for one that shifted every task behind
-// it, so eight tells them apart on any machine.
+// it, so eight tells them apart on any machine; and how many times each
+// is woken, the fastest kept, since a busy machine only adds time.
 const shortQueue = 10000
 const longQueue = 40000
 const queueGrowthMost = 8
+const queueRuns = 5
 
 // The rounds each task of a race test runs, and the deadline each of its
 // waits is given: a few microseconds, so that a deadline and a wake
@@ -496,17 +498,25 @@ func TestLazyPanic() {
 // TestCondManyWaiters wakes a short and a long queue of tasks one
 // Signal at a time, in time linear in their number.
 func TestCondManyWaiters() {
-	short := medianWake(shortQueue)
-	long := medianWake(longQueue)
+	short := fastestWake(shortQueue)
+	long := fastestWake(longQueue)
+	testing.Logf("waking %d tasks took %v, %d took %v", shortQueue, short, longQueue, long)
 	expect.True(long < short * time.Duration(queueGrowthMost))
 }
 
-// medianWake returns the median of three runs of wakeQueue over n
-// tasks, so that one run a busy machine slows does not decide.
-func medianWake(n int) time.Duration {
-	runs := []time.Duration{wakeQueue(n), wakeQueue(n), wakeQueue(n)}
-	runs.Sort()
-	return runs[1]
+// fastestWake returns the fastest of queueRuns runs of wakeQueue over n
+// tasks: the time the wakes take, with as little of what else the
+// machine was doing as the runs saw.
+func fastestWake(n int) time.Duration {
+	fastest := wakeQueue(n)
+	for i := 1; i < queueRuns; i++ {
+		run := wakeQueue(n)
+		if run < fastest {
+			fastest = run
+		}
+	}
+
+	return fastest
 }
 
 // wakeQueue has n tasks wait on one Cond, then wakes them with one
