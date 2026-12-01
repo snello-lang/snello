@@ -181,6 +181,16 @@ typedef struct {
 // sn_task_event returns the event of the task t; sched.c's.
 sn_event *sn_task_event(sn_task *t);
 
+// sn_task_stack_holds reports whether the address a is on a stack of
+// the task t, its own or the one a panic moved it to, or for the main
+// task the main thread's; sched.c's, for the deadlock check of sync.c.
+bool sn_task_stack_holds(sn_task *t, uintptr_t a);
+
+// sn_main_stack sets the main thread's stack's top, and its least
+// address where the system says it as the program starts, 0 where it
+// is worked out when needed; snello.c's sn_init calls it.
+void sn_main_stack(uintptr_t low, uintptr_t top);
+
 // An sn_once is a setup run once, the first time sn_once_call is called
 // on it, the other callers sleeping on its word until it has run. It is
 // the runtime's own, on the wait on a word, rather than the system's
@@ -411,7 +421,8 @@ void sn_net_pipe_op_free(void *op);
 #endif
 int64_t sn_net_waiting(void);
 int sn_net_poll(sn_task **woke, int *taken);
-int64_t sn_os_readExecutable(sn_string *out); // os.c, os_windows.c: the path of the program's file, for os.Executable's one read
+int64_t sn_os_readExecutable(
+    sn_string *out); // os.c, os_windows.c: the path of the program's file, for os.Executable's one read
 void sn_net_kept(int64_t taken);
 void sn_handoff_wait(sn_handoff *h);
 

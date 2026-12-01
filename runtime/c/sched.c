@@ -48,6 +48,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 #endif
@@ -1420,6 +1421,59 @@ SN_HELD_STATIC static void stack_free(worker *w, void *s, int c) {
 }
 
 sn_event *sn_task_event(sn_task *t) { return &t->event; }
+
+// The main thread's stack, the main task's: its top, set as the program
+// starts, and its least address, worked out the first time a lock's
+// holder is looked for in it, so that a program that never parks the
+// main task on a lock asks the system nothing for it.
+static uintptr_t main_top;
+static _Atomic uintptr_t main_low;
+
+// main_stack_limit caps the main thread's stack where its limit is
+// unlimited, which would reach below every address.
+static const uintptr_t main_stack_limit = (uintptr_t)1 << 30;
+
+void sn_main_stack(uintptr_t low, uintptr_t top) {
+    main_top = top;
+    atomic_store(&main_low, low);
+}
+
+// main_stack_low returns the least address of the main thread's stack:
+// on Windows the one the program started with, and elsewhere its top
+// less the system's limit for it, which no other stack can lie within:
+// Linux places its mappings below a gap of that limit under the stack,
+// or with no limit from a third of the address space up, far below
+// it, and macOS keeps the main thread's stack under 64 MiB. Asking the
+// system for the stack's mapping instead would put its calls, one of
+// them reading /proc/self/maps, on the path of every task that waits
+// for a lock, and their stack in every such task's bound.
+SN_HELD_STATIC static uintptr_t main_stack_low(void) {
+    uintptr_t low = atomic_load(&main_low);
+#if !defined(_WIN32)
+    if (low == 0) {
+        struct rlimit lim;
+        uintptr_t size = getrlimit(RLIMIT_STACK, &lim) == 0 && lim.rlim_cur != RLIM_INFINITY &&
+                                 (uintptr_t)lim.rlim_cur < main_stack_limit
+                             ? (uintptr_t)lim.rlim_cur
+                             : main_stack_limit;
+        low = main_top > size ? main_top - size : 1;
+        atomic_store(&main_low, low);
+    }
+#endif
+    return low;
+}
+
+SN_HELD bool sn_task_stack_holds(sn_task *t, uintptr_t a) {
+    if (t->stack != NULL && a - (uintptr_t)t->stack < class_size(t->stack_class)) {
+        return true;
+    }
+
+    if (t->large != NULL && a - (uintptr_t)t->large < stack_size) {
+        return true;
+    }
+
+    return t == &main_task && main_top != 0 && a < main_top && a >= main_stack_low();
+}
 
 // sn_self returns the running task; on the main thread before any
 // task exists, it makes the main task from the thread itself.

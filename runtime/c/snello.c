@@ -256,6 +256,10 @@ DWORD WINAPI sn_thread_entry(void *p) {
 void sn_init(int argc, char **argv) {
     (void)argc;
     (void)argv;
+    ULONG_PTR low = 0;
+    ULONG_PTR high = 0;
+    GetCurrentThreadStackLimits(&low, &high); // the main thread's stack, the main task's
+    sn_main_stack((uintptr_t)low, (uintptr_t)high);
     sn_hash_init(); // before any map hashes a key
     for (int fd = 0; fd <= 2; fd++) {
         (void)_setmode(fd, _O_BINARY);
@@ -279,7 +283,8 @@ void sn_init(int argc, char **argv) {
 }
 #else
 void sn_init(int argc, char **argv) {
-    sn_hash_init(); // before any map hashes a key
+    sn_main_stack(0, (uintptr_t)argv); // the arguments are above every frame of the main thread's stack
+    sn_hash_init();                    // before any map hashes a key
     // A program started with one of the standard streams closed has
     // its descriptor free, and the first file the program opened would
     // take it: read as stdin, or written by every print. So a closed

@@ -13,12 +13,17 @@
 // handle is the lock's address, never 0, since a handle comes only
 // from the function that makes its lock.
 //
-// The lock held alone is a futex mutex: one word, 0 when free, 1 when
-// held, 2 when held and a task may be waiting. Taking a free lock is
-// one compare-and-swap and giving it back one exchange, with no other
-// memory touched; a task finding it held spins a little, since a lock
-// is usually held briefly, and then parks until the word is no longer
-// 2, and giving back a lock at 2 wakes one of those that wait. It is
+// The lock held alone is a futex mutex: one word, 0 when free, and
+// when held the address of a frame on the stack of the task that holds
+// it, with lock_contended set when a task may be waiting. Taking a free
+// lock is one compare-and-swap of 0 for the taker's frame and giving it
+// back one exchange, with no other memory touched; a task finding it
+// held spins a little, since a lock is usually held briefly, and then
+// parks until the word is no longer marked, and giving back a marked
+// lock wakes one of those that wait. The holder is known from the word,
+// set by the same compare-and-swap that takes the lock, which the
+// deadlock check below reads: no read of the thread is added to the
+// fast path. It is
 // not fair: a task arriving as the lock is given back may take it
 // ahead of one that waited, which keeps the lock busy instead of idle
 // while a woken task is switched in.
@@ -38,7 +43,7 @@ typedef struct {
 } semaphore;
 
 typedef struct {
-    _Atomic int32_t state;     // the futex mutex's word
+    _Atomic uintptr_t state;   // the futex mutex's word: 0, or the holder's frame and lock_contended
     bool rw;                   // an RwLock's, which counts readers
     _Atomic int64_t readers;   // readers in, less max_readers while a writer holds the word
     _Atomic int64_t departing; // readers a writer waits for
@@ -51,6 +56,36 @@ typedef struct {
 } sn_lock;
 
 static const int64_t max_readers = (int64_t)1 << 30;
+
+// lock_contended is the bit of a held lock's word that says a task may
+// be waiting: a frame's address is aligned, so its low bits are free.
+static const uintptr_t lock_contended = 2;
+
+// The panic of a task waiting for a lock it holds through another
+// handle.
+static const char held_already[] = "deadlock: the task waits for a lock it holds";
+
+#ifdef SN_DEBUG
+// The panic of a cycle of tasks each waiting for a lock the next holds,
+// which the checking build finds.
+static const char cycle_of_locks[] =
+    "deadlock: the task waits for a lock held by a task that waits, through a chain of "
+    "tasks waiting for locks, for a lock this task holds";
+
+// A lock wait the cycle check walks: a task parked on a lock's word,
+// listed while it waits, its record on its own stack.
+typedef struct lock_wait {
+    sn_task *t;
+    sn_lock *l;
+    struct lock_wait *prev;
+    struct lock_wait *next;
+} lock_wait;
+
+// The tasks parked on a lock's word, under waits_mu, and how many.
+static sn_qlock waits_mu;
+static lock_wait *lock_waits;
+static int64_t nlock_waits;
+#endif
 
 SN_HELD_STATIC static sn_lock *new_lock(bool rw) {
     sn_lock *l = sn_alloc(sizeof *l);
@@ -75,21 +110,140 @@ SN_HELD void sn_sync_freeLock(int64_t h) {
     sn_free(l);
 }
 
-// park_while parks the task while the word is 2, as a futex wait does:
-// the word is read under the queue's lock, which a waker takes too, so
-// a wake cannot fall between the read and the park.
+// A deadlock of locks is found as it forms. A task about to park on a
+// lock it holds itself, taken again through another handle, finds its
+// own frame in the lock's word and panics, in every build, at no cost
+// to a lock taken or waited for otherwise. In the checking build a task
+// about to park on a lock's word also lists itself, with the lock, and
+// follows the chain: the
+// lock's holder, by the stack that holds the frame in its word; the
+// lock that holder is listed as waiting for; its holder; and so on. A
+// chain that comes back to the task is a cycle no task of it can leave,
+// since each holds what the next waits for, and the task panics instead
+// of parking for ever; a chain that reaches a lock whose holder is not
+// listed ends, since that holder runs and will give the lock back.
+// The holder's word changes only by the compare-and-swap that takes the
+// lock, so a chain never names a task that no longer holds its lock,
+// and a listed task woken for its lock tries it again and parks again
+// while its holder holds it: a cycle found is a deadlock. The list's
+// lock, taken on every park, slowed a lock four tasks contend for by
+// two fifths, so the cycle check is the checking build's alone.
+#ifdef SN_DEBUG
+
+// holder_of returns the listed wait of the task whose stack holds the
+// frame address a, or NULL when the task holding it is not parked on a
+// lock.
+SN_HELD_STATIC static lock_wait *holder_of(uintptr_t a) {
+    for (lock_wait *w = lock_waits; w != NULL; w = w->next) {
+        if (sn_task_stack_holds(w->t, a)) {
+            return w;
+        }
+    }
+
+    return NULL;
+}
+
+// cycle_from follows the chain of holders from me's lock, under
+// waits_mu, and returns how many locks it took to come back to me, 0
+// when it does not.
+SN_HELD_STATIC static int64_t cycle_from(const lock_wait *me) {
+    const sn_lock *l = me->l;
+    for (int64_t steps = 1; steps <= nlock_waits; steps++) {
+        uintptr_t holder = atomic_load(&l->state) & ~lock_contended;
+        if (holder == 0) {
+            return 0;
+        }
+
+        if (sn_task_stack_holds(me->t, holder)) {
+            return steps;
+        }
+
+        const lock_wait *next = holder_of(holder);
+        if (next == NULL) {
+            return 0;
+        }
+
+        l = next->l;
+    }
+
+    return 0;
+}
+
+// unlisted takes the wait w out of the list.
+SN_HELD_STATIC static void unlisted(lock_wait *w) {
+    sn_qlock_take(&waits_mu);
+    if (w->prev != NULL) {
+        w->prev->next = w->next;
+    } else {
+        lock_waits = w->next;
+    }
+
+    if (w->next != NULL) {
+        w->next->prev = w->prev;
+    }
+
+    nlock_waits--;
+    sn_qlock_give(&waits_mu);
+}
+
+// listed puts the wait w in the list and panics if it closes a cycle.
+SN_HELD_STATIC static void listed(lock_wait *w) {
+    sn_qlock_take(&waits_mu);
+    w->prev = NULL;
+    w->next = lock_waits;
+    if (lock_waits != NULL) {
+        lock_waits->prev = w;
+    }
+
+    lock_waits = w;
+    nlock_waits++;
+    int64_t locks = cycle_from(w);
+    sn_qlock_give(&waits_mu);
+    if (locks == 0) {
+        return;
+    }
+
+    unlisted(w);
+    if (locks == 1) {
+        sn_panic(SN_STR(held_already, (int64_t)sizeof held_already - 1));
+    }
+
+    sn_panic(SN_STR(cycle_of_locks, (int64_t)sizeof cycle_of_locks - 1));
+}
+#endif
+
+// park_while parks the task while the word is marked, as a futex wait
+// does: the word is read under the queue's lock, which a waker takes
+// too, so a wake cannot fall between the read and the park. A task that
+// holds the lock itself panics instead; in the checking build it is
+// listed for the cycle check while it may park.
 SN_HELD_STATIC static void park_while(sn_lock *l) {
+    sn_task *t = sn_self();
+#ifdef SN_DEBUG
+    lock_wait me = { t, l, NULL, NULL };
+    listed(&me);
+#else
+    if (sn_task_stack_holds(t, atomic_load(&l->state) & ~lock_contended)) {
+        sn_panic(SN_STR(held_already, (int64_t)sizeof held_already - 1));
+    }
+#endif
     sn_qlock_take(&l->mu);
-    if (atomic_load(&l->state) != 2) {
+    if ((atomic_load(&l->state) & lock_contended) == 0) {
         sn_qlock_give(&l->mu);
+#ifdef SN_DEBUG
+        unlisted(&me);
+#endif
         return;
     }
 
     sn_wait_state ws = { 0 };
-    sn_waiter me = { sn_self(), NULL, &ws, 0, false, false, NULL, NULL };
-    sn_enqueue(&l->lockq, &me);
+    sn_waiter w = { t, NULL, &ws, 0, false, false, NULL, NULL };
+    sn_enqueue(&l->lockq, &w);
     sn_qlock_give(&l->mu);
     sn_await_wait(&ws);
+#ifdef SN_DEBUG
+    unlisted(&me);
+#endif
 }
 
 SN_HELD_STATIC static void wake_one(sn_lock *l) {
@@ -100,11 +254,11 @@ SN_HELD_STATIC static void wake_one(sn_lock *l) {
     sn_queue_claimed(woken); // with the lock let go: queuing may wake a thread
 }
 
-// sync_spin waits a little for a lock held by a running task, and returns
-// the word as it last read it.
-SN_HELD_STATIC static int32_t sync_spin(sn_lock *l) {
-    int32_t s = atomic_load_explicit(&l->state, memory_order_relaxed);
-    for (int i = 0; i < 100 && s == 1; i++) {
+// sync_spin waits a little for a lock held by a running task and not
+// marked, and returns the word as it last read it.
+SN_HELD_STATIC static uintptr_t sync_spin(sn_lock *l) {
+    uintptr_t s = atomic_load_explicit(&l->state, memory_order_relaxed);
+    for (int i = 0; i < 100 && s != 0 && (s & lock_contended) == 0; i++) {
         sn_spin_hint();
         s = atomic_load_explicit(&l->state, memory_order_relaxed);
     }
@@ -112,22 +266,33 @@ SN_HELD_STATIC static int32_t sync_spin(sn_lock *l) {
     return s;
 }
 
-SN_HELD_STATIC static void mutex_lock(sn_lock *l) {
-    int32_t s = 0;
-    if (atomic_compare_exchange_strong_explicit(&l->state, &s, 1, memory_order_acquire, memory_order_relaxed)) {
+// mutex_lock takes the word for the task whose frame is at me.
+SN_HELD_STATIC static void mutex_lock(sn_lock *l, uintptr_t me) {
+    uintptr_t s = 0;
+    if (atomic_compare_exchange_strong_explicit(&l->state, &s, me, memory_order_acquire, memory_order_relaxed)) {
         return;
     }
 
     s = sync_spin(l);
     if (s == 0 &&
-        atomic_compare_exchange_strong_explicit(&l->state, &s, 1, memory_order_acquire, memory_order_relaxed)) {
+        atomic_compare_exchange_strong_explicit(&l->state, &s, me, memory_order_acquire, memory_order_relaxed)) {
         return;
     }
 
     for (;;) {
-        // Marked 2 when taken this way: a task may be waiting still.
-        if (s != 2 && atomic_exchange_explicit(&l->state, 2, memory_order_acquire) == 0) {
-            return;
+        if (s == 0) { // marked when taken this way: a task may be waiting still
+            if (atomic_compare_exchange_weak_explicit(&l->state, &s, me | lock_contended, memory_order_acquire,
+                                                      memory_order_relaxed)) {
+                return;
+            }
+
+            continue;
+        }
+
+        if ((s & lock_contended) == 0 &&
+            !atomic_compare_exchange_weak_explicit(&l->state, &s, s | lock_contended, memory_order_relaxed,
+                                                   memory_order_relaxed)) {
+            continue;
         }
 
         park_while(l);
@@ -136,7 +301,7 @@ SN_HELD_STATIC static void mutex_lock(sn_lock *l) {
 }
 
 SN_HELD_STATIC static void mutex_unlock(sn_lock *l) {
-    if (atomic_exchange_explicit(&l->state, 0, memory_order_release) == 2) {
+    if ((atomic_exchange_explicit(&l->state, 0, memory_order_release) & lock_contended) != 0) {
         wake_one(l);
     }
 }
@@ -201,7 +366,7 @@ SN_HELD_STATIC static void sema_release(sn_lock *l, semaphore *s) {
 // sn_sync_lockSlow takes l the long way: found held, or an RwLock's,
 // whose readers a writer holds back and waits for.
 SN_HELD __attribute__((cold)) void sn_sync_lockSlow(sn_lock *l) {
-    mutex_lock(l);
+    mutex_lock(l, (uintptr_t)__builtin_frame_address(0));
     if (l->rw) { // hold back new readers, and wait for those in to leave
         int64_t r = atomic_fetch_sub(&l->readers, max_readers);
         if (r != 0 && atomic_fetch_add(&l->departing, r) + r != 0) {
@@ -228,18 +393,52 @@ SN_HELD __attribute__((cold)) void sn_sync_unlockSlow(sn_lock *l) {
 
 void sn_sync_lock(int64_t h) {
     sn_lock *l = (sn_lock *)(intptr_t)h;
-    int32_t free = 0;
-    if (l->rw ||
-        !atomic_compare_exchange_strong_explicit(&l->state, &free, 1, memory_order_acquire, memory_order_relaxed)) {
+    uintptr_t free = 0;
+    if (l->rw || !atomic_compare_exchange_strong_explicit(&l->state, &free, (uintptr_t)__builtin_frame_address(0),
+                                                          memory_order_acquire, memory_order_relaxed)) {
         sn_sync_lockSlow(l);
     }
 }
 
 void sn_sync_unlock(int64_t h) {
     sn_lock *l = (sn_lock *)(intptr_t)h;
-    if (l->rw || atomic_exchange_explicit(&l->state, 0, memory_order_release) == 2) {
+    if (l->rw || (atomic_exchange_explicit(&l->state, 0, memory_order_release) & lock_contended) != 0) {
         sn_sync_unlockSlow(l); // an RwLock, or a plain lock given back with a task perhaps waiting
     }
+}
+
+// sn_sync_tryWriteSlow takes the RwLock l for writing when no task
+// holds it at all, and reports whether it did: it takes the word, and
+// then the readers' count from none to a writer's, giving the word back
+// when a reader is in.
+SN_HELD __attribute__((cold)) bool sn_sync_tryWriteSlow(sn_lock *l) {
+    uintptr_t free = 0;
+    if (!atomic_compare_exchange_strong_explicit(&l->state, &free, (uintptr_t)__builtin_frame_address(0),
+                                                 memory_order_acquire, memory_order_relaxed)) {
+        return false;
+    }
+
+    int64_t none = 0;
+    if (atomic_compare_exchange_strong(&l->readers, &none, -max_readers)) {
+        return true;
+    }
+
+    mutex_unlock(l);
+    return false;
+}
+
+// sn_sync_tryLock takes the lock h when it is free, as sn_sync_lock's
+// fast path does, without waiting: one compare-and-swap for a plain
+// lock, written into the program's code; an RwLock's is one cold call.
+bool sn_sync_tryLock(int64_t h) {
+    sn_lock *l = (sn_lock *)(intptr_t)h;
+    if (l->rw) {
+        return sn_sync_tryWriteSlow(l);
+    }
+
+    uintptr_t free = 0;
+    return atomic_compare_exchange_strong_explicit(&l->state, &free, (uintptr_t)__builtin_frame_address(0),
+                                                   memory_order_acquire, memory_order_relaxed);
 }
 
 SN_HELD void sn_sync_lockShared(int64_t h) {
@@ -247,6 +446,21 @@ SN_HELD void sn_sync_lockShared(int64_t h) {
     if (atomic_fetch_add(&l->readers, 1) + 1 < 0) { // a writer holds the lock or waits for it
         sema_acquire(l, &l->reading);
     }
+}
+
+// sn_sync_tryLockShared counts a reader in when no writer holds the
+// lock or waits for it, which the count's sign says, and reports
+// whether it did; a reader never waits here.
+SN_HELD bool sn_sync_tryLockShared(int64_t h) {
+    sn_lock *l = (sn_lock *)(intptr_t)h;
+    int64_t r = atomic_load(&l->readers);
+    while (r >= 0) {
+        if (atomic_compare_exchange_weak(&l->readers, &r, r + 1)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 SN_HELD void sn_sync_unlockShared(int64_t h) {

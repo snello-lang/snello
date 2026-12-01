@@ -45,6 +45,10 @@ const handoffRounds = raceRounds / 10
 // from the last.
 const staleCheck time.Duration = 20 * time.Microsecond
 
+// How many times, a millisecond apart, a test looks for a writer to be
+// waiting before it fails: a second in all.
+const writerWaitPolls = 1000
+
 // A Point is a value of more than one word an Atomic holds.
 struct Point impl Eq, Clone {
 	x int
@@ -173,6 +177,107 @@ func TestRwLockWrite() {
 	w := l.Write()
 	w.Get().Push(4)
 	expect.Equal(ref len(w.Get()), ref 4)
+}
+
+// TestTryLock takes a free lock and is refused a held one, the same
+// task's through another handle among them, where Lock would wait for
+// ever, and another task's; it takes the lock again once the Guard is
+// gone.
+func TestTryLock() {
+	a := sync.NewArc(sync.NewMutex(0))
+	b := a.Clone()
+	{
+		g := expect.IsSome(a.Get().TryLock())
+		*g.Get() += 1
+		expect.IsNone(b.Get().TryLock())
+		held := make(chan bool, 1)
+		out := held.Clone()
+		c := b.Clone()
+		spawn func() {
+			out <- c.Get().TryLock().IsSome()
+		}()
+
+		expect.False(<-held ?? true)
+	}
+
+	g := expect.IsSome(b.Get().TryLock())
+	expect.Equal(ref *g.Get(), ref 1)
+}
+
+// TestTryReadWrite lets readers in together, refuses a writer while a
+// reader is in and a reader or a writer while a writer is, and lets
+// each in once the others have gone.
+func TestTryReadWrite() {
+	a := sync.NewArc(sync.NewRwLock(0))
+	b := a.Clone()
+	{
+		r := expect.IsSome(a.Get().TryRead())
+		r2 := expect.IsSome(b.Get().TryRead())
+		expect.Equal(ref *r.Get(), ref *r2.Get())
+		expect.IsNone(b.Get().TryWrite())
+	}
+
+	{
+		w := expect.IsSome(a.Get().TryWrite())
+		*w.Get() = 7
+		expect.IsNone(b.Get().TryRead())
+		expect.IsNone(b.Get().TryWrite())
+	}
+
+	r := expect.IsSome(b.Get().TryRead())
+	expect.Equal(ref *r.Get(), ref 7)
+}
+
+// relock takes the lock through a and again through b, the same lock:
+// the second Lock is a deadlock, found as the task parks.
+func relock(a sync.Arc<sync.Mutex<int>>, b sync.Arc<sync.Mutex<int>>) int {
+	g := a.Get().Lock()
+	h := b.Get().Lock()
+	return *g.Get() + *h.Get()
+}
+
+// TestDeadlockOwnLock takes a lock a task holds again through a second
+// handle, which panics with the deadlock instead of waiting for ever,
+// and leaves the lock free once the task's guard is dropped.
+func TestDeadlockOwnLock() {
+	a := sync.NewArc(sync.NewMutex(1))
+	match (spawn relock(a.Clone(), a.Clone())).Join() {
+		Ok(_) => expect.True(false),
+		Err(p) => expect.Equal(p.Message(), "deadlock: the task waits for a lock it holds"),
+	}
+
+	expect.IsSome(a.Get().TryLock())
+}
+
+// TestTryReadBehindWriter refuses a reader once a writer waits for the
+// readers already in, as Read would wait behind it, and lets the writer
+// in once they have gone.
+func TestTryReadBehindWriter() {
+	a := sync.NewArc(sync.NewRwLock(0))
+	done := make(chan int, 1)
+	out := done.Clone()
+	{
+		r := expect.IsSome(a.Get().TryRead())
+		w := a.Clone()
+		spawn func() {
+			g := w.Get().Write()
+			*g.Get() = 5
+			out <- *g.Get()
+		}()
+
+		refused := false
+		for i := 0; i < writerWaitPolls && !refused; i++ {
+			refused = a.Get().TryRead().IsNone()
+			if !refused {
+				time.Sleep(time.Millisecond)
+			}
+		}
+
+		expect.True(refused)
+		_ = r
+	}
+
+	expect.Equal(ref (<-done ?? 0), ref 5)
 }
 
 // TestOnce runs the first function given to Do and not the second.

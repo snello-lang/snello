@@ -518,7 +518,7 @@ void *sn_alloc_elems(int64_t n, size_t size);
 // A block of slots may carry SN_SLOT_WORDS words of its holder's before
 // its first slot, which sn_alloc_slots makes and sn_free_slots frees by
 // the first slot's address; sn_slot_word is the i-th word's place.
-#define SN_SLOT_WORDS 4
+#define SN_SLOT_WORDS  4
 #define SN_SLOT_HEADER ((size_t)SN_SLOT_WORDS * sizeof(int64_t))
 void *sn_alloc_slots(int64_t n, size_t size);
 void sn_free_slots(void *p);
@@ -612,8 +612,8 @@ double sn_f64_max(double a, double b);
 bool sn_isprint(int32_t r); // a letter, mark, number, punctuation or symbol, or the ASCII space: printable as
                             // unicode.IsPrint defines it
 
-sn_string sn_bytes_into_string(sn_slice_u8 b); // the owned bytes as the string they are, the buffer moved, not copied; a block of no bytes freed
-
+sn_string sn_bytes_into_string(
+    sn_slice_u8 b); // the owned bytes as the string they are, the buffer moved, not copied; a block of no bytes freed
 
 // The searches, splits and trims a []byte has are the string's, run on
 // the bytes as a string view: sn_bytes_as_string views a byte slice,
@@ -626,7 +626,9 @@ sn_string sn_bytes_into_string(sn_slice_u8 b); // the owned bytes as the string 
 // for each piece's cap, which sn_strings_to_bytes sets to SN_VIEW.
 static inline SN_NODEBUG sn_string sn_bytes_as_string(sn_slice_u8 b) { return (sn_string){ b.ptr, b.len, 0 }; }
 
-static inline SN_NODEBUG sn_slice_u8 sn_bytes_view(sn_string s) { return (sn_slice_u8){ (uint8_t *)s.ptr, s.len, SN_VIEW }; }
+static inline SN_NODEBUG sn_slice_u8 sn_bytes_view(sn_string s) {
+    return (sn_slice_u8){ (uint8_t *)s.ptr, s.len, SN_VIEW };
+}
 
 sn_slice_u8 sn_bytes_owned(sn_string s);
 void sn_strings_to_bytes(sn_slice *pieces);
@@ -753,7 +755,8 @@ int64_t sn_os_setenv(sn_string key, sn_string value);
 void sn_os_Unsetenv(sn_string key);
 sn_string sn_os_TempDir(void);
 void sn_os_environ(void *out); // a []string that holds nothing
-void sn_os_env_free(void);     // the copies kept for the program's life, the environment and its own path, released at the end of a debug build
+void sn_os_env_free(void); // the copies kept for the program's life, the environment and its own path, released at the
+                           // end of a debug build
 int64_t sn_time_now(void);
 void sn_time_Sleep(int64_t d);
 
@@ -769,15 +772,17 @@ typedef struct {
 
 sn_time sn_time_read(void);
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono); // package time's clock
-int64_t sn_time_mono(void);    // the monotonic clock, in nanoseconds, never 0
+int64_t sn_time_mono(void);                                     // the monotonic clock, in nanoseconds, never 0
 void sn_outside(int64_t n);    // wakes promised by a thread that is not a worker; see sched.c
 int64_t sn_sync_newLock(void); // a sync lock's handle is its address; see the lock section of snello.c
 int64_t sn_sync_newRwLock(void);
 void sn_sync_freeLock(int64_t h);
 void sn_sync_lock(int64_t h);
 void sn_sync_unlock(int64_t h);
+bool sn_sync_tryLock(int64_t h);
 void sn_sync_lockShared(int64_t h);
 void sn_sync_unlockShared(int64_t h);
+bool sn_sync_tryLockShared(int64_t h);
 bool sn_sync_count(int64_t h, int64_t n);
 void sn_sync_wait(int64_t h);
 int64_t sn_sync_eventSelf(void);

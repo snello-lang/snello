@@ -458,13 +458,27 @@ func NewMutex<T: Send>(v T) Mutex<T> {
 // Lock waits until no other task holds the lock, takes it, and returns
 // the Guard that holds it and lends the value for changing; the lock is
 // given back when the Guard is dropped. It blocks, parking the task,
-// while another task holds the lock; a task that calls Lock again while
-// its own Guard lives waits for ever.
+// while another task holds the lock. A task that calls Lock again, through
+// another handle, while its own Guard lives panics with the deadlock
+// instead of waiting for ever; a build with -debug also panics in the
+// last task of a cycle of tasks each waiting for a lock the next holds.
 //
 //	g := m.Lock()
 //	*g.Get() += 1
 func (m ref Mutex<T>) Lock() Guard<T> {
 	return lockBox(rawMut<box<T>, Mutex<T>>(m.box, m))
+}
+
+// TryLock takes the lock when no task holds it and returns the Guard
+// that holds it, as Lock does, and None when a task holds it, this one
+// through another handle among them: it never waits, so it never waits
+// for ever.
+//
+//	if g := m.TryLock() { // held by another task: skipped this time
+//		*g.Get() += 1
+//	}
+func (m ref Mutex<T>) TryLock() Guard<T>? {
+	return tryLockBox(rawMut<box<T>, Mutex<T>>(m.box, m))
 }
 
 // Drop releases the runtime's lock and drops the value with the box.
@@ -512,6 +526,33 @@ func (l ref RwLock<T>) Read() ReadGuard<T> {
 	h := rawMut<box<T>, RwLock<T>>(l.box, l).lock
 	lockShared(h)
 	return ReadGuard<T>{lock: h, value: ref rawMut<box<T>, RwLock<T>>(l.box, l).value} // lent once the lock is held, so that it is the value as the lock keeps it
+}
+
+// TryRead takes the lock for reading when no task holds it for writing
+// or waits to, and returns the ReadGuard that holds it, as Read does,
+// and None otherwise; it never waits.
+//
+//	if r := l.TryRead() {
+//		fmt.Println(len(r.Get()))
+//	}
+func (l ref RwLock<T>) TryRead() ReadGuard<T>? {
+	h := rawMut<box<T>, RwLock<T>>(l.box, l).lock
+	if !tryLockShared(h) {
+		return None
+	}
+
+	return Some(ReadGuard<T>{lock: h, value: ref rawMut<box<T>, RwLock<T>>(l.box, l).value})
+}
+
+// TryWrite takes the lock for writing when no task holds it at all and
+// returns the Guard that holds it, as Write does, and None otherwise;
+// it never waits.
+//
+//	if w := l.TryWrite() {
+//		w.Get().Push(4)
+//	}
+func (l ref RwLock<T>) TryWrite() Guard<T>? {
+	return tryLockBox(rawMut<box<T>, RwLock<T>>(l.box, l))
 }
 
 // Write waits until no task holds the lock at all, takes it for
@@ -805,7 +846,9 @@ func (s ref Semaphore) Acquire(n int) Permit? {
 // never waits. It returns None for an n below 0, and, since a waiting
 // task is served first, even for an n of 0 while one waits.
 //
-//	permit := slots.TryAcquire(1) ?? return busy()
+//	if permit := slots.TryAcquire(1) { // no unit free now: the fetch is skipped
+//		spawn fetch(url, permit)
+//	}
 func (s ref Semaphore) TryAcquire(n int) Permit? {
 	return match s.enter(n, false) {
 		Taken => Some(Permit{semaphore: s.Clone(), units: n}),
@@ -887,6 +930,16 @@ func runCounted<A: Send>(done WaitGroup, f func(A), a A) {
 func lockBox<T>(b mut box<T>) Guard<T> {
 	lock(b.lock)
 	return Guard<T>{lock: b.lock, value: mut b.value}
+}
+
+// tryLockBox takes the lock of b when it is free, and returns the Guard
+// that holds it and lends b's value, None when it is held.
+func tryLockBox<T>(b mut box<T>) Guard<T>? {
+	if !tryLock(b.lock) {
+		return None
+	}
+
+	return Some(Guard<T>{lock: b.lock, value: mut b.value})
 }
 
 // await puts the task in the Cond's queue, gives back the lock h, waits
@@ -1099,9 +1152,18 @@ func lock(h int)
 // unlock gives the lock h back, waking a task that waits for it.
 func unlock(h int)
 
+// tryLock takes the lock h when no task holds it, an RwLock's only when
+// no reader holds it either, and reports whether it did; it never
+// waits.
+func tryLock(h int) bool
+
 // lockShared waits until no writer holds the lock h or waits for it,
 // and takes it for reading.
 func lockShared(h int)
+
+// tryLockShared takes the lock h for reading when no writer holds it or
+// waits for it, and reports whether it did; it never waits.
+func tryLockShared(h int) bool
 
 // unlockShared gives back the lock h held for reading.
 func unlockShared(h int)
