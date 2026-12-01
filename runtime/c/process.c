@@ -86,7 +86,7 @@ static int notified, notify_room;
 // interrupted is the signal that cancelled the program, 0 while none
 // has: the first signal no channel takes cancels, the second ends.
 static _Atomic int interrupted;
-static _Atomic int64_t ignored;  // the signals the program ignores, a bit a value of Signal, as Ignore sets them
+static _Atomic int64_t ignored; // the signals the program ignores, a bit a value of Signal, as Ignore sets them
 
 // A child is a program this one started: its process number; on Linux
 // its pidfd, readable once it has ended, and on macOS the poller's

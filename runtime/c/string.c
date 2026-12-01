@@ -307,7 +307,9 @@ sn_string sn_string_from_runes(sn_slice rs) {
 // the tables each: how many runes the full mapping of a kind gives a
 // rune and the entry that holds them, one of those runes, and whether a
 // rune is cased or case-ignorable.
-int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry) { return sn_uc_special_entry((int)kind, r, entry); }
+int64_t sn_strings_caseCount(int64_t kind, int32_t r, int64_t *entry) {
+    return sn_uc_special_entry((int)kind, r, entry);
+}
 
 int32_t sn_strings_caseRune(int64_t kind, int64_t entry, int64_t i) { return sn_uc_special_rune((int)kind, entry, i); }
 
@@ -1316,7 +1318,8 @@ void sn_strings_appendString(sn_slice_u8 *buf, sn_string s) {
         return;
     }
 
-    if (b->len + s.len > b->cap) { // room is the common case: a positive cap is an owned block, so the checks are the slow path's
+    if (b->len + s.len >
+        b->cap) { // room is the common case: a positive cap is an owned block, so the checks are the slow path's
         sn_slice_own(b, "WriteString");
         sn_slice_grow(b, b->len + s.len, 1);
     }

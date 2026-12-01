@@ -1428,7 +1428,8 @@ SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         code = last_errno();
     } else {
-        DWORD want = (mode & mode_write) == 0 ? attrs | FILE_ATTRIBUTE_READONLY : attrs & ~(DWORD)FILE_ATTRIBUTE_READONLY;
+        DWORD want =
+            (mode & mode_write) == 0 ? attrs | FILE_ATTRIBUTE_READONLY : attrs & ~(DWORD)FILE_ATTRIBUTE_READONLY;
         if (want != attrs && !SetFileAttributesW(p, want)) {
             code = last_errno();
         }
@@ -1441,8 +1442,8 @@ SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
 // sn_os_chtimes is os.Chtimes: the time last read and the time last
 // changed, each set when its flag says so and left as it is otherwise,
 // which the system takes as a time of NULL.
-SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange,
-                              int64_t msec, int64_t mnsec) {
+SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange, int64_t msec,
+                              int64_t mnsec) {
     FILETIME access, change;
     if ((setAccess && !file_time(asec, ansec, &access)) || (setChange && !file_time(msec, mnsec, &change))) {
         return EINVAL;
