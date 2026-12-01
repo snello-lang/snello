@@ -14,7 +14,12 @@
 
 package main
 
-import ("deque"; "fmt"; "rc"; "sync")
+import (
+	"deque"
+	"fmt"
+	"rc"
+	"sync"
+)
 
 struct Node {
 	name     string

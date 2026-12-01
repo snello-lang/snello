@@ -8,7 +8,10 @@
 
 package p
 
-import ("deque"; "iter")
+import (
+	"deque"
+	"iter"
+)
 
 func main() {
     d := deque.New<int>()

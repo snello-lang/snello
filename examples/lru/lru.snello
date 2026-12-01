@@ -16,7 +16,10 @@
 
 package lru
 
-import ("arena"; "fmt")
+import (
+	"arena"
+	"fmt"
+)
 
 struct entry<K, V> {
     key  K

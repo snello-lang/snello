@@ -13,7 +13,10 @@
 
 package main
 
-import ("fmt"; "task")
+import (
+	"fmt"
+	"task"
+)
 
 // A Report is what a task computes for one batch of readings.
 struct Report {

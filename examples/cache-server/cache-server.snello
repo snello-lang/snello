@@ -23,7 +23,15 @@
 
 package cache
 
-import ("bufio"; "fmt"; "io"; "net"; "os"; "sync"; "time")
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
 
 struct Entry {
     value   string

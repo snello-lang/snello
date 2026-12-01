@@ -6,7 +6,16 @@
 // error of a program that does not exist.
 package main
 
-import ("bufio"; "fmt"; "io"; "os"; "os/exec"; "strings"; "sync"; "time")
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
 
 // The argument that makes the program the worker.
 const workerArg = "worker"

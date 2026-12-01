@@ -4,7 +4,11 @@
 
 package sort_test
 
-import ("expect"; "sort"; "testing")
+import (
+	"expect"
+	"sort"
+	"testing"
+)
 
 // Sort orders a slice least first, and an empty slice stays empty.
 func TestSort() {

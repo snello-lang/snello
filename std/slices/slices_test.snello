@@ -4,7 +4,12 @@
 
 package slices_test
 
-import ("expect"; "fmt"; "slices"; "testing")
+import (
+	"expect"
+	"fmt"
+	"slices"
+	"testing"
+)
 
 // IndexBy and ContainsBy find an element by a test, Min and Max the
 // least and the greatest, the first of equals, and Equal compares two

@@ -9,7 +9,10 @@
 
 package linalg
 
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 
 // Operators are traits from the standard library: Add, Sub, Mul, and so
 // on. Implementing one is declaring it and writing the method.

@@ -23,7 +23,7 @@ func TestFlowPaths(t *testing.T) {
 		want []string
 	}{
 		// A local dies at the end of its block; a borrow of it held outside may not be used after.
-		{"func f() { s := \"a\"; r := ref s; { t := \"b\".Clone(); r = ref t }; print(r) }", []string{"cannot keep a borrow of t in r: t is dropped at the end of its block at 14:64, used at 14:73"}},
+		{"func f() { s := \"a\"; r := ref s; { t := \"b\".Clone(); r = ref t }; print(r) }", []string{"cannot keep a borrow of t in r: t is dropped at the end of its block at 17:64, used at 17:73"}},
 		{"func f() { s := \"a\"; r := ref s; { t := \"b\".Clone(); r = ref t; print(r) } }", nil},
 		{"func f() { s := \"a\"; r := ref s; { t := \"b\".Clone(); r = ref t; print(r) }; r = ref s; print(r) }", nil}, // given another borrow before its next use
 		{"func f() { s := \"a\"; r := ref s; if cond() { t := \"b\".Clone(); r = ref t }; print(r) }", []string{"cannot keep a borrow of t in r: t is dropped at the end of its block"}},
@@ -43,7 +43,7 @@ func TestFlowPaths(t *testing.T) {
 		{"func g(h mut Holder) { h.n = 2 }", nil},
 		// Branches are exact: an access collides only with what is live on its own path.
 		{"func f() { s := \"a\".Clone(); r := ref s; if cond() { s = \"b\".Clone() } else { print(r) } }", nil},
-		{"func f() { s := \"a\".Clone(); r := ref s; if cond() { s = \"b\".Clone() }; print(r) }", []string{"cannot assign to s: s is borrowed by r at 14:30, used at 14:79"}},
+		{"func f() { s := \"a\".Clone(); r := ref s; if cond() { s = \"b\".Clone() }; print(r) }", []string{"cannot assign to s: s is borrowed by r at 17:30, used at 17:79"}},
 		{"func f() { s := \"a\".Clone(); r := ref s; match cond() { true => keep(s), false => print(r) } }", nil},
 		{"func f(o string?) { s := \"a\".Clone(); r := ref s; x := o ?? { keep(s); return }; print(r); print(x) }", nil}, // the side that leaves never reaches the use
 		// A borrow given another value lets go of the old one; a branch that does not give it one keeps it.
@@ -57,7 +57,7 @@ func TestFlowPaths(t *testing.T) {
 		{"func f() { s := \"a\".Clone(); r := ref s; s = (*r).Clone(); print(s) }", nil},
 		{"func f() { s := \"a\".Clone(); r := ref s; s = \"b\".Clone(); print(r) }", []string{"cannot assign to s: s is borrowed by r"}},
 		// A loop's next pass reaches what its body reads before the borrow is made.
-		{"func f() { s := \"a\"; r := ref s; for i := 0; i < 2; i += 1 { print(r); t := \"b\".Clone(); r = ref t } }", []string{"cannot keep a borrow of t in r: t is dropped at the end of its block at 14:100, used in the next pass of the loop at 14:68"}},
+		{"func f() { s := \"a\"; r := ref s; for i := 0; i < 2; i += 1 { print(r); t := \"b\".Clone(); r = ref t } }", []string{"cannot keep a borrow of t in r: t is dropped at the end of its block at 17:100, used in the next pass of the loop at 17:68"}},
 		{"func f() { s := \"a\"; r := ref s; for i := 0; i < 2; i += 1 { t := \"b\".Clone(); r = ref t; print(r) } }", nil},
 		{"func f() { s := \"a\"; r := ref s; for i := 0; i < 2; i += 1 { r = ref s; print(r); t := \"b\".Clone(); r = ref t } }", nil}, // given another borrow before the read, on every pass
 		{"func f() { s := \"a\"; r := ref s; for i := 0; i < 2; i += 1 { t := \"b\".Clone(); r = ref t; if i == 1 { break } }; print(r) }", []string{"cannot keep a borrow of t in r: t is dropped where its block is left"}},

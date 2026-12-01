@@ -12,7 +12,10 @@
 
 package main
 
-import ("fmt"; "time")
+import (
+	"fmt"
+	"time"
+)
 
 // produce sends n numbers and returns: out is dropped as it returns,
 // and since the caller kept only the receiving end, the channel ends.

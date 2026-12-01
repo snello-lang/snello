@@ -16,7 +16,10 @@ import (
 
 const declsSrc = `package p
 
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 
 const Limit int = 10
 var count int

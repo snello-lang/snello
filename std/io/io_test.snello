@@ -4,7 +4,15 @@
 
 package io_test
 
-import ("bytes"; "expect"; "fmt"; "io"; "os"; "strings"; "testing")
+import (
+	"bytes"
+	"expect"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
 
 // enoent is the error number of a missing file, the same on every
 // system Snello runs on.

@@ -27,7 +27,10 @@ import (
 // use of every keyword and operator it asks about.
 const keywordProgram = `package main
 
-import ("encoding/json"; "fmt")
+import (
+	"encoding/json"
+	"fmt"
+)
 
 trait Shape {
 	func (s ref Self) Area(scale int) f64
@@ -116,7 +119,7 @@ func TestDefinition(t *testing.T) {
 		{"a method through a bound", place{"report.snello", "s.Name(), s.", "Area()"}, place{"shapes/shape.snello", "func (s ref Self) ", "Area()"}},
 		{"a variable", place{"main.snello", "fmt.Println(", "mine.Corners()"}, place{"main.snello", "var ", "mine"}},
 		{"from a test file", place{"shapes/shapes_test.snello", "expect.Equal(ref ", "Describe(c.kind)"}, place{"shapes/area.snello", "func ", "Describe"}},
-		{"a package's name", place{"main.snello", "fmt.Println(", "shapes.Largest"}, place{"main.snello", "import (\"fmt\"; ", "\"shapes\""}},
+		{"a package's name", place{"main.snello", "fmt.Println(", "shapes.Largest"}, place{"main.snello", "\t\"fmt\"\n\t", "\"shapes\""}},
 	}
 
 	for _, tt := range tests {
@@ -224,7 +227,7 @@ func TestHover(t *testing.T) {
 		{"a literal", place{"main.snello", "Medal{points: ", "7"}, "7", "int", ""},
 		{"a test file's type", place{"shapes/shapes_test.snello", "cases := []", "Case"}, "Case", "struct Case {\n\tname string\n\tkind shapes.Kind\n\twant string\n}", ""},
 		{"a package's name", place{"main.snello", "c := ", "shapes.Circle"}, "shapes", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
-		{"an import's path", place{"main.snello", "import (\"fmt\"; ", "\"shapes\""}, "\"shapes\"", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
+		{"an import's path", place{"main.snello", "\t\"fmt\"\n\t", "\"shapes\""}, "\"shapes\"", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
 		{"the package clause", place{"shapes/shape.snello", "package ", "shapes"}, "shapes", "package shapes (\"shapes\")", "Package shapes is a package of the program's own, found through the\nmodule file above it: the trait and the structs are in this file,\nthe enum and the generic functions in area.snello.\n"},
 	}
 
@@ -422,14 +425,14 @@ func TestPackageDocTests(t *testing.T) {
 		"lib/doc.snello":      "// Package lib does one thing.\npackage lib\n",
 		"lib/lib.snello":      "package lib\n\n// F is one.\nfunc F() int { return 1 }\n",
 		"lib/lib_test.snello": "// The tests of lib.\npackage lib\n\nimport \"expect\"\n\nfunc TestF() { expect.Equal(ref F(), ref 1) }\n",
-		"main.snello":         "package main\n\nimport (\"fmt\"; \"lib\")\n\nfunc main() { fmt.Println(1) }\n",
+		"main.snello":         "package main\n\nimport (\n\t\"fmt\"\n\t\"lib\"\n)\n\nfunc main() { fmt.Println(1) }\n",
 	})
 	n := navigateIn(t, protocol.ClientCapabilities{}, dir, "lib/doc.snello", "lib/lib.snello", "lib/lib_test.snello", "main.snello")
 	want := "package lib (\"lib\")\n\nPackage lib does one thing.\n"
 	for name, at := range map[string]place{
 		"the clause of a test file":                  {"lib/lib_test.snello", "package ", "lib"},
 		"the clause of a file that declares nothing": {"lib/doc.snello", "package ", "lib"},
-		"the path of an import never used":           {"main.snello", "\"fmt\"; ", "\"lib\""},
+		"the path of an import never used":           {"main.snello", "\t\"fmt\"\n\t", "\"lib\""},
 	} {
 		if h := n.hover(at); h == nil || h.Contents.Value != want {
 			t.Errorf("%s: %+v, want the package's comment alone", name, h)

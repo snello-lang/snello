@@ -23,7 +23,13 @@
 //	}
 package testing
 
-import ("fmt"; "os"; "sync"; "time")
+import (
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+)
 
 // framing begins each line the runner writes itself under -json, its
 // report of the tests and of the run, so that what converts the output
@@ -41,6 +47,11 @@ const skipPrefix = "--- SKIP: "
 // logIndent sets a logged line, a failure's message and a skip's
 // reason under the result line they belong to.
 const logIndent = "    "
+
+// What Setenv and Chdir fail with in a test that runs in parallel, or
+// on a task that is no test's own: the environment and the working
+// directory are the whole process's.
+const processShared = "the environment and the working directory are the whole process's: a test changes them only on its own task, and not in parallel"
 
 // The prefixes that make a function of a test file a test or a
 // benchmark, and the pattern of -run and -bench that selects every
@@ -151,12 +162,27 @@ struct Dir impl Drop {
 	path string
 }
 
+// An Env is an environment variable a test set with Setenv: its Drop
+// puts back the value the variable had, or unsets it when it had none.
+struct Env impl Drop {
+	key string
+	old string?
+}
+
+// A WorkDir is a working directory a test changed to with Chdir: its
+// Drop changes back to the one before.
+struct WorkDir impl Drop {
+	old string
+}
+
 // A State is one running test's: its name, with its subtests' after a
 // /, the lines it logged, whether it failed, whether Skip ended it and
-// why, whether it runs in parallel, the lines it printed while it did,
-// held until it ends so that parallel tests' lines never mix, and its
-// round's channels, the one it reports on and the gate a parallel test
-// waits at. A task that is no test's has no State, and so no round to
+// why, whether it runs in parallel, whether it changed what the whole
+// process shares, its environment or working directory, which keeps it
+// sequential, the lines it printed while it ran in parallel, held until
+// it ends so that parallel tests' lines never mix, and its round's
+// channels, the one it reports on and the gate a parallel test waits
+// at. A task that is no test's has no State, and so no round to
 // report to.
 struct State {
 	name     string
@@ -165,15 +191,16 @@ struct State {
 	skipped  bool
 	reason   string
 	parallel bool
+	pinned   bool
 	held     string
-	done     chan Result
+	done     chan Outcome
 	gate     <-chan ()
 }
 
-// A Result is what a test's task tells Main as it ends, or as it
+// An Outcome is what a test's task tells Main as it ends, or as it
 // turns parallel: its name, whether it passed, whether it turned
 // parallel, and the lines it held.
-struct Result {
+struct Outcome {
 	name     string
 	passed   bool
 	parallel bool
@@ -227,6 +254,77 @@ func (d mut Dir) Drop() {
 	_ = os.RemoveAll(ref d.path)
 }
 
+// Setenv sets the environment variable key to value, both lent, for
+// as long as the test holds the Env it returns, whose Drop puts back
+// the value the variable had, or unsets it when it had none. The
+// environment is the whole process's, so it fails in a test that runs
+// in parallel and on a task that is no test's own, and a test that set
+// a variable stays sequential: Parallel reports false for it. It fails
+// too where os.Setenv does, for a key that is empty or holds an = or a
+// NUL.
+//
+//	env := expect.IsOk(testing.Setenv("HOME", dir.Path()))
+func Setenv(key ref string, value ref string) Result<Env, io.Error> {
+	if !pin() {
+		return Err(io.NewError("setenv", key.Clone(), processShared, io.Other))
+	}
+
+	old := os.LookupEnv(key)
+	os.Setenv(key, value)?
+	return Ok(Env{key: key.Clone(), old: old})
+}
+
+// Drop puts back the value the variable had before Setenv, or unsets
+// it when it had none. A failure to set it back is not reported, since
+// the value was one the system took before.
+func (e mut Env) Drop() {
+	if old := ref e.old {
+		_ = os.Setenv(ref e.key, old)
+	} else {
+		os.Unsetenv(ref e.key)
+	}
+}
+
+// Chdir changes the working directory to dir, lent, for as long as the
+// test holds the WorkDir it returns, whose Drop changes back to the
+// directory before. The working directory is the whole process's, so
+// it fails in a test that runs in parallel and on a task that is no
+// test's own, and a test that changed it stays sequential: Parallel
+// reports false for it. It fails too where os.Chdir does.
+//
+//	wd := expect.IsOk(testing.Chdir(dir.Path()))
+func Chdir(dir ref string) Result<WorkDir, io.Error> {
+	if !pin() {
+		return Err(io.NewError("chdir", dir.Clone(), processShared, io.Other))
+	}
+
+	old := os.Getwd()?
+	os.Chdir(dir)?
+	return Ok(WorkDir{old: old})
+}
+
+// Drop changes back to the working directory before Chdir. A failure
+// is not reported, since the directory was the process's a moment ago.
+func (w mut WorkDir) Drop() {
+	_ = os.Chdir(ref w.old)
+}
+
+// Helper marks the function that calls it as a test's helper: a
+// failure inside it, and a line it logs, are reported at the line that
+// called the helper, so that a check written once and called from many
+// tests names each test's own line. A helper calling another is
+// reported at the outermost call. The compiler reads the call where it
+// is written, in the function's own body, and holds the place of every
+// call of the function; nothing happens when it runs. A closure that
+// calls it is not marked, since it is called through a value, and a
+// helper called through a function value reports its own lines.
+//
+//	func checkSum(xs ref []int, want int) {
+//		testing.Helper()
+//		expect.Equal(ref sum(xs), ref want)
+//	}
+func Helper() {}
+
 // Short reports whether -short was given, for a test to skip its long
 // part.
 //
@@ -275,8 +373,10 @@ func Skip(why ref string) {
 // held until it ends, so that two tests' lines never mix. It reports
 // whether it did: false, changing nothing, when the test runs in
 // parallel already, since a second notice would stand in for the
-// test's result, or when it is called on a task that is no test's own,
-// one a test spawned or a benchmark's, which has no round to tell.
+// test's result; when the test set a variable with Setenv or changed
+// directory with Chdir, which the whole process shares; or when it is
+// called on a task that is no test's own, one a test spawned or a
+// benchmark's, which has no round to tell.
 //
 //	func TestSlow() {
 //		testing.Parallel()
@@ -286,16 +386,16 @@ func Parallel() bool {
 	// The channels are taken under the registry's lock and used outside
 	// it, since a send or a receive may wait, and nothing waits while
 	// holding the registry.
-	var notice (string, chan Result, <-chan ())?
+	var notice (string, chan Outcome, <-chan ())?
 	runOnState(func(st mut State) {
-		if !st.parallel {
+		if !st.parallel && !st.pinned {
 			st.parallel = true
 			notice = Some((st.name.Clone(), st.done.Clone(), st.gate.Clone()))
 		}
 	})
 
 	if (name, done, gate) := notice {
-		done <- Result{name: name, passed: true, parallel: true, held: ""}
+		done <- Outcome{name: name, passed: true, parallel: true, held: ""}
 		<-gate
 		return true
 	}
@@ -382,31 +482,33 @@ func Main(pkg ref string, tests []Test, examples []Example) {
 	for i := 1; i < len(os.Args); i++ {
 		arg := ref os.Args[i]
 		hasValue := i+1 < len(os.Args)
-		if arg == flagVerbose {
-			flags.verbose = true
-		} else if arg == flagShort {
-			flags.short = true
-		} else if arg == flagUpdate {
-			flags.update = true
-		} else if arg == flagFailFast {
-			flags.failfast = true
-		} else if arg == flagShuffle {
-			shuffle = true
-		} else if arg == flagJSON {
-			flags.json = true
-			flags.verbose = true // every test's start and result, which the events are made of
-		} else if arg == flagRun && hasValue {
-			only = os.Args[i+1].Clone()
-			i += 1
-		} else if arg == flagBench && hasValue {
-			bench = os.Args[i+1].Clone()
-			i += 1
-		} else if arg == flagCount && hasValue {
-			count = parseCount(ref os.Args[i+1], flagCount)
-			i += 1
-		} else if arg == flagTimeout && hasValue {
-			timeout = time.Duration(parseCount(ref os.Args[i+1], flagTimeout)) * time.Second
-			i += 1
+		match {
+			arg == flagVerbose => flags.verbose = true,
+			arg == flagShort => flags.short = true,
+			arg == flagUpdate => flags.update = true,
+			arg == flagFailFast => flags.failfast = true,
+			arg == flagShuffle => shuffle = true,
+			arg == flagJSON => {
+				flags.json = true
+				flags.verbose = true // every test's start and result, which the events are made of
+			},
+			arg == flagRun && hasValue => {
+				only = os.Args[i+1].Clone()
+				i += 1
+			},
+			arg == flagBench && hasValue => {
+				bench = os.Args[i+1].Clone()
+				i += 1
+			},
+			arg == flagCount && hasValue => {
+				count = parseCount(ref os.Args[i+1], flagCount)
+				i += 1
+			},
+			arg == flagTimeout && hasValue => {
+				timeout = time.Duration(parseCount(ref os.Args[i+1], flagTimeout)) * time.Second
+				i += 1
+			},
+			_ => {},
 		}
 	}
 
@@ -485,12 +587,10 @@ func Catch(f func()) string?
 // report prints a line of the runner's own, or several, each framed
 // under -json.
 func report(text ref string) {
-	if !config.Load().json {
-		fmt.Println(text)
-	} else if text.Len() == 0 {
-		fmt.Println(framing) // an empty line of the runner's is framed too
-	} else {
-		fmt.Println(prefixed(text, ref framing))
+	match {
+		!config.Load().json => fmt.Println(text),
+		text.Len() == 0 => fmt.Println(framing), // an empty line of the runner's is framed too
+		_ => fmt.Println(prefixed(text, ref framing)),
 	}
 }
 
@@ -605,6 +705,21 @@ func runOnState(f func(st mut State)) {
 	}
 }
 
+// pin marks the running test as having changed what the whole process
+// shares, which keeps it sequential, and reports whether it may: false
+// when the test runs in parallel, or on a task that is no test's own.
+func pin() bool {
+	pinned := false
+	runOnState(func(st mut State) {
+		if !st.parallel {
+			st.pinned = true
+			pinned = true
+		}
+	})
+
+	return pinned
+}
+
 // reportLine prints a line of the running test's report, or holds it
 // when the test runs in parallel.
 func reportLine(line ref string) { printLine(line, true) }
@@ -709,20 +824,20 @@ func reportLogged(logged ref string) {
 // runTest is a test's task: it registers the test's state, with its
 // round's channels, runs it, and reports the result with the lines
 // held.
-func runTest(t Test, done chan Result, gate <-chan ()) {
+func runTest(t Test, done chan Outcome, gate <-chan ()) {
 	id := task()
 	register(id, ref t.Name, done.Clone(), gate)
 	passed := runAndReport(t.F)
 	held := unregister(id)
-	done <- Result{name: t.Name.Clone(), passed: passed, parallel: false, held: held}
+	done <- Outcome{name: t.Name.Clone(), passed: passed, parallel: false, held: held}
 }
 
 // register keeps the state of the test named name running on the task
 // id, with its round's channels, under the registry's lock.
-func register(id int, name ref string, done chan Result, gate <-chan ()) {
+func register(id int, name ref string, done chan Outcome, gate <-chan ()) {
 	g := registry.Lock()
 	r := g.Get()
-	r.states[id] = State{name: name.Clone(), logged: "", failed: false, skipped: false, reason: "", parallel: false, held: "", done: done, gate: gate}
+	r.states[id] = State{name: name.Clone(), logged: "", failed: false, skipped: false, reason: "", parallel: false, pinned: false, held: "", done: done, gate: gate}
 }
 
 // unregister drops the state of the test running on the task id, under
@@ -811,7 +926,7 @@ func nextRandom(seed mut i64) i64 {
 // its own, the sequential ones one at a time, the parallel ones
 // together after them, and returns how many failed.
 func runRound(tests ref []Test, order ref []int, only ref string) int {
-	done := make(chan Result, len(tests)) // room for every test's report, so that no task waits to report
+	done := make(chan Outcome, len(tests)) // room for every test's report, so that no task waits to report
 	gate := make(chan (), 0)              // ends once the sequential tests are done, when the runner drops its handle, the one sender: the parallel ones wait at it
 	failures := 0
 	waiting := 0
@@ -827,10 +942,10 @@ func runRound(tests ref []Test, order ref []int, only ref string) int {
 
 		spawn runTest(Test{Name: t.Name.Clone(), F: t.F}, done.Clone(), gate.Clone())
 		if r := <-done {
-			if r.parallel {
-				waiting += 1
-			} else if !r.passed {
-				failures += 1
+			match {
+				r.parallel => waiting += 1,
+				!r.passed => failures += 1,
+				_ => {},
 			}
 		}
 	}

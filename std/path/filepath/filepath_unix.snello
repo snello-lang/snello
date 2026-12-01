@@ -6,7 +6,10 @@
 // separator, a slash, is theirs.
 package filepath
 
-import ("io"; "path")
+import (
+	"io"
+	"path"
+)
 
 // listSeparatorRune separates the paths of a list, a colon.
 const listSeparatorRune rune = ':'

@@ -4,7 +4,11 @@
 
 package os_test
 
-import ("expect"; "os"; "testing")
+import (
+	"expect"
+	"os"
+	"testing"
+)
 
 // TestUserDirsLinux checks the configuration and cache directories
 // against the XDG variables: one set to an absolute path is taken, one

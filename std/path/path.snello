@@ -13,7 +13,10 @@
 // whether a name fits a pattern of the shell's kind.
 package path
 
-import ("io"; "unicode/utf8")
+import (
+	"io"
+	"unicode/utf8"
+)
 
 // The bytes a path is made of: the separator between its elements, and
 // the dot that names the current directory alone and its parent

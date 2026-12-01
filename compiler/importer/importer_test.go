@@ -110,23 +110,23 @@ func TestImports(t *testing.T) {
 		{"import \"nosuch\"\nfunc f() { nosuch.New() }", []string{"2:8: package nosuch is not in the standard library"}}, // the use is not reported again
 		{"import \"builtin\"\nfunc f() int { return len(\"x\") }", []string{"2:8: package builtin is not imported: its names are predeclared"}},
 		{"import \"fmt\"\nfunc f() { fmt.Println(1) }", nil}, // the compiler provides fmt
-		{"import (\"io\"; \"os\")\nfunc f(p ref string) Result<i64, io.Error> { in := os.Open(p)?; out := os.Create(p)?; n := io.Copy(mut out, mut in)?; out.Close()?; return Ok(n) }", nil},
+		{"import (\n\t\"io\"\n\t\"os\"\n)\nfunc f(p ref string) Result<i64, io.Error> { in := os.Open(p)?; out := os.Create(p)?; n := io.Copy(mut out, mut in)?; out.Close()?; return Ok(n) }", nil},
 		{"import \"os\"\nfunc f() { os.Stdout().WriteString(\"x\").Expect(\"write\"); print(len(os.Args)); os.Exit(1) }", nil}, // Exit is the compiler's, the rest the package's
 		{"import \"os\"\nfunc f(p ref string) int { fd := 0; return os.open(p, mut fd) }", []string{"3:47: name open not exported by package os"}},
 		{"import \"io\"\nfunc f(e io.Error) io.Kind { return e.Kind() }", nil},
 		{"import \"io\"\nfunc f() io.Error { return io.Error{Op: \"open\", Path: \"p\", Msg: \"m\", kind: Other} }", []string{"3:70: kind of io.Error is not exported", "3:76: undefined: Other"}},
-		{"import (\"io\"; \"os\")\nfunc f(p ref string) Result<string, error> { return Ok(os.ReadToString(p)?) }", []string{"? cannot pass on an error of type io.Error from a function returning Result<string, error>"}},
-		{"import (\"strconv\"; \"strings\")\nfunc f(xs ref []string) Result<int, strconv.Error> { var b strings.Builder; b.WriteString(strings.Join(xs, \",\")); b.WriteByte('!'); return strconv.Atoi(b.String()) }", nil},
-		{"import \"strings\"\nfunc f(s ref string) int { n := 0; for w := range strings.Fields(s) { n += w.Len() }; return n }", nil},                                                                                          // Fields yields borrows into s
-		{"import (\"unicode\"; \"unicode/utf8\")\nfunc f(r rune) bool { p := []byte{}; utf8.AppendRune(mut p, unicode.ToUpper(r)); c, n := utf8.DecodeRune(ref p); return unicode.IsLetter(c) && n == utf8.RuneLen(c) }", nil}, // a package two levels down, named by its last element
+		{"import (\n\t\"io\"\n\t\"os\"\n)\nfunc f(p ref string) Result<string, error> { return Ok(os.ReadToString(p)?) }", []string{"? cannot pass on an error of type io.Error from a function returning Result<string, error>"}},
+		{"import (\n\t\"strconv\"\n\t\"strings\"\n)\nfunc f(xs ref []string) Result<int, strconv.Error> { var b strings.Builder; b.WriteString(strings.Join(xs, \",\")); b.WriteByte('!'); return strconv.Atoi(b.String()) }", nil},
+		{"import \"strings\"\nfunc f(s ref string) int { n := 0; for w := range strings.Fields(s) { n += w.Len() }; return n }", nil},                                                                                                  // Fields yields borrows into s
+		{"import (\n\t\"unicode\"\n\t\"unicode/utf8\"\n)\nfunc f(r rune) bool { p := []byte{}; utf8.AppendRune(mut p, unicode.ToUpper(r)); c, n := utf8.DecodeRune(ref p); return unicode.IsLetter(c) && n == utf8.RuneLen(c) }", nil}, // a package two levels down, named by its last element
 		{"import \"unicode/utf8\"\nfunc f(p ref []byte) int { var r rune = 0; return utf8.decode(p, mut r) }", []string{"name decode not exported by package utf8"}},
 		{"import \"unicode/nosuch\"\nfunc f() {}", []string{"package unicode/nosuch is not in the standard library"}},
 		{"import \"strconv\"\nfunc f(s ref string) int { v := 0.0; return strconv.parseFloat(s, mut v) }", []string{"name parseFloat not exported by package strconv"}},
 		{"import \"strconv\"\nfunc f(e strconv.Error) string { return e.Func.Clone() + e.Error() }", nil},
-		{"import (\"fmt\"; \"os\")\nfunc f(n int) { fmt.Fprintln(mut os.Stderr(), \"n\", n); fmt.Fprintf(mut os.Stdout(), \"%d\\n\", n) }", nil},
-		{"import (\"fmt\"; \"os\")\nfunc f() { fmt.Fprintln(os.Stderr(), 1) }", []string{"3:25: cannot use a value of type os.File as mut os.File in argument"}},
+		{"import (\n\t\"fmt\"\n\t\"os\"\n)\nfunc f(n int) { fmt.Fprintln(mut os.Stderr(), \"n\", n); fmt.Fprintf(mut os.Stdout(), \"%d\\n\", n) }", nil},
+		{"import (\n\t\"fmt\"\n\t\"os\"\n)\nfunc f() { fmt.Fprintln(os.Stderr(), 1) }", []string{"6:25: cannot use a value of type os.File as mut os.File in argument"}},
 		{"import \"fmt\"\nfunc f(n int) { fmt.Fprintln(mut n, 1) }", []string{"3:17: cannot use int as the type parameter W of fmt.Fprintln: int does not implement Writer"}},
-		{"import (\"fmt\"; \"io\")\nfunc f(e mut io.Error) { fmt.Fprintln(mut e, 1) }", []string{"3:26: cannot use io.Error as the type parameter W of fmt.Fprintln: io.Error does not implement Writer"}},
+		{"import (\n\t\"fmt\"\n\t\"io\"\n)\nfunc f(e mut io.Error) { fmt.Fprintln(mut e, 1) }", []string{"6:26: cannot use io.Error as the type parameter W of fmt.Fprintln: io.Error does not implement Writer"}},
 		{"func f(args ...ref any) {}", []string{"2:16: ...ref any is the library's printing functions' alone"}}, // the library's alone
 		{"import \"arena\"\nfunc f() { a := arena.New<string>(); i := a.Insert(\"x\"); if s := a.Get(i) { print(s.Len()) }; if s := a.GetMut(i) { *s = \"y\" }; print(a.Remove(i).IsSome(), a.Len()) }", nil},
 		{"import \"arena\"\nfunc f(i arena.Index<int>) bool { j := i; m := map[arena.Index<int>]int{}; m[i] = 1; return i == j && len(m) == 1 }", nil}, // Index is Copy, Eq and Hash
@@ -138,11 +138,11 @@ func TestImports(t *testing.T) {
 		{"import \"rc\"\nfunc f() int { a := rc.New(1); b := a; return *a.Get() + *b.Get() }", []string{"3:48: use of moved value a; moved at 3:37"}}, // a handle is moved, not copied
 		{"import \"rc\"\nfunc f(r ref rc.Rc<int>) ref int { return r.Get() }", nil},                                                                   // the borrow follows the receiver
 		{"import \"rc\"\nfunc f(r ref rc.Rc<int>) rc.Rc<int> { return rc.Rc<int>{cell: r.cell, cellType: rc.rawMut(r.cell, r)} }", []string{"3:57: cell of rc.Rc<int> is not exported", "3:65: cell of rc.Rc<int> is not exported", "3:71: cellType of rc.Rc<int> is not exported", "3:84: name rawMut not exported by package rc", "3:93: cell of rc.Rc<int> is not exported"}}, // a handle's cell is the package's alone
-		{"import (\"bufio\"; \"fmt\"; \"io\"; \"os\")\nfunc f(src mut os.File) Result<i64, io.Error> { out := os.Stdout(); w := bufio.NewWriter(mut out); fmt.Fprintln(mut w, 1); r := bufio.NewReader(mut src); n := io.Copy(mut w, mut r)?; w.Flush()?; return Ok(n) }", nil},                                                                                                  // a borrow-holding writer passed to the generic functions that only borrow it
-		{"import (\"bufio\"; \"os\")\nfunc f(src mut os.File) int { sc := bufio.NewScanner(mut src); n := 0; for sc.Scan() { n += len(sc.Bytes()) + sc.Text().Len() }; return n }", nil},
-		{"import (\"bufio\"; \"os\")\nfunc f() { w := bufio.NewWriter(os.Stdout()); w.Flush() }", []string{"3:33: cannot use a value of type os.File as mut os.File in argument"}}, // the borrow of the temporary is not reported beside the typing error: the passes run on a body that typed
-		{"import (\"bufio\"; \"os\")\nfunc f(ws mut []bufio.Writer<os.File>) {}", []string{"3:15: a slice cannot hold bufio.Writer<os.File>: it holds a borrow"}},
-		{"import (\"bufio\"; \"os\")\nfunc f(src mut os.File) int { sc := bufio.NewScanner(mut src); sc.Scan(); line := sc.Bytes(); sc.Scan(); return len(line) }", []string{"cannot borrow sc as mut: sc is borrowed as ref"}},
+		{"import (\n\t\"bufio\"\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\nfunc f(src mut os.File) Result<i64, io.Error> { out := os.Stdout(); w := bufio.NewWriter(mut out); fmt.Fprintln(mut w, 1); r := bufio.NewReader(mut src); n := io.Copy(mut w, mut r)?; w.Flush()?; return Ok(n) }", nil},                                                                                      // a borrow-holding writer passed to the generic functions that only borrow it
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(src mut os.File) int { sc := bufio.NewScanner(mut src); n := 0; for sc.Scan() { n += len(sc.Bytes()) + sc.Text().Len() }; return n }", nil},
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f() { w := bufio.NewWriter(os.Stdout()); w.Flush() }", []string{"6:33: cannot use a value of type os.File as mut os.File in argument"}}, // the borrow of the temporary is not reported beside the typing error: the passes run on a body that typed
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(ws mut []bufio.Writer<os.File>) {}", []string{"6:15: a slice cannot hold bufio.Writer<os.File>: it holds a borrow"}},
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(src mut os.File) int { sc := bufio.NewScanner(mut src); sc.Scan(); line := sc.Bytes(); sc.Scan(); return len(line) }", []string{"cannot borrow sc as mut: sc is borrowed as ref"}},
 		{"func f(x any) {}", []string{"2:10: any is only the type of a variadic parameter, ...ref any; a value of any type is a trait value"}},
 		{"import \"encoding/json\"\nfunc f() bool { return json.Marshal(ref map[int]bool{1: true}).IsOk() && json.Unmarshal<map[u8]string>(\"{}\").IsOk() }", nil},                                                        // a map of integer keys is an object
 		{"import \"encoding/json\"\nfunc f() bool { return json.Marshal(ref map[bool]int{true: 1}).IsOk() }", []string{"json.Marshal<map[bool]int>, json.writeValue<map[bool]int>: no arm of the match on K takes bool"}}, // one error, at the map, not one for each helper
@@ -168,12 +168,12 @@ func TestImports(t *testing.T) {
 		{"func Sqrt(x f64) f64\nfunc f() f64 { return Sqrt(2) }", []string{"2:6: missing function body"}},
 		// A borrow a function of another package returns is tied to the
 		// argument it borrows, as one of the program's own is.
-		{"import (\"bufio\"; \"os\")\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); file.WriteString(\"x\").Expect(\"w\"); print(r.ReadByte()) }", []string{"cannot borrow file as mut: file is already borrowed as mut by r"}},
-		{"import (\"bufio\"; \"os\")\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); r.Get().WriteString(\"x\").Expect(\"w\"); print(r.ReadByte()) }", nil}, // through the Reader that holds it
-		{"import (\"bufio\"; \"os\")\nfunc f(file mut os.File) { w := bufio.NewWriter(mut file); w.Get().WriteString(\"x\").Expect(\"w\"); w.Flush().Expect(\"f\") }", nil},
-		{"import (\"bufio\"; \"os\")\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); print(r.ReadByte()); file.WriteString(\"x\").Expect(\"w\") }", nil},                                              // the Reader's last use ends the borrow
-		{"import (\"rc\"; \"sync\")\nfunc f() { m := sync.NewMutex(rc.New(1)); print(m) }", []string{"3:17: cannot use rc.Rc<int> as the type parameter T of sync.NewMutex: rc.Rc<int> does not implement Send"}}, // a lock holds only what may cross to another task
-		{"import (\"rc\"; \"sync\")\nfunc f() { l := sync.NewRwLock(rc.New(1)); print(l) }", []string{"3:17: cannot use rc.Rc<int> as the type parameter T of sync.NewRwLock: rc.Rc<int> does not implement Send"}},
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); file.WriteString(\"x\").Expect(\"w\"); print(r.ReadByte()) }", []string{"cannot borrow file as mut: file is already borrowed as mut by r"}},
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); r.Get().WriteString(\"x\").Expect(\"w\"); print(r.ReadByte()) }", nil}, // through the Reader that holds it
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(file mut os.File) { w := bufio.NewWriter(mut file); w.Get().WriteString(\"x\").Expect(\"w\"); w.Flush().Expect(\"f\") }", nil},
+		{"import (\n\t\"bufio\"\n\t\"os\"\n)\nfunc f(file mut os.File) { r := bufio.NewReader(mut file); print(r.ReadByte()); file.WriteString(\"x\").Expect(\"w\") }", nil},                                              // the Reader's last use ends the borrow
+		{"import (\n\t\"rc\"\n\t\"sync\"\n)\nfunc f() { m := sync.NewMutex(rc.New(1)); print(m) }", []string{"6:17: cannot use rc.Rc<int> as the type parameter T of sync.NewMutex: rc.Rc<int> does not implement Send"}}, // a lock holds only what may cross to another task
+		{"import (\n\t\"rc\"\n\t\"sync\"\n)\nfunc f() { l := sync.NewRwLock(rc.New(1)); print(l) }", []string{"6:17: cannot use rc.Rc<int> as the type parameter T of sync.NewRwLock: rc.Rc<int> does not implement Send"}},
 		{"import \"sync\"\nfunc f() { a := sync.NewArc(sync.NewMutex(make(chan int))); print(a) }", nil}, // a channel handle is Send, and a Mutex of a Send value is
 	}
 	for _, tt := range tests {
@@ -215,7 +215,7 @@ func TestRequiredVersion(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"snello.mod":                 "snello 0.1.0\nrequire later ../later\nrequire bare ../bare\nrequire none ../none\n",
 		"uselater/main.snello":       "package main\n\nimport \"later/pkg\"\n\nfunc main() { pkg.F() }\n",
-		"usebare/main.snello":        "package main\n\nimport (\"bare/pkg\"; \"none/other\")\n\nfunc main() { pkg.F(); other.G() }\n",
+		"usebare/main.snello":        "package main\n\nimport (\n\t\"bare/pkg\"\n\t\"none/other\"\n)\n\nfunc main() { pkg.F(); other.G() }\n",
 		"useneither/main.snello":     "package main\n\nfunc main() {}\n",
 		"../later/snello.mod":        "snello 9.0.0\n",
 		"../later/pkg/pkg.snello":    "package pkg\n\nfunc F() {}\n",

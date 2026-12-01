@@ -4,7 +4,10 @@
 
 package filepath_test
 
-import ("expect"; "path/filepath")
+import (
+	"expect"
+	"path/filepath"
+)
 
 // TestWindowsClean checks Clean on Windows: both separators read, a
 // backslash written, and the volume, a drive's, a share's or a

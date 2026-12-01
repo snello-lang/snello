@@ -13,7 +13,11 @@
 
 package graph
 
-import ("deque"; "fmt"; "heap")
+import (
+	"deque"
+	"fmt"
+	"heap"
+)
 
 type NodeID int
 

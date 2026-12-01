@@ -4,7 +4,11 @@
 
 package exec_test
 
-import ("expect"; "io"; "os/exec")
+import (
+	"expect"
+	"io"
+	"os/exec"
+)
 
 func TestCommand() {
 	cmd := exec.Command("tool", "-v", "x")

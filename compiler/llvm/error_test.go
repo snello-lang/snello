@@ -17,7 +17,10 @@ import (
 // the IR written for it, so that each helper of error.go is seen in
 // the output under its own name.
 const errorSrc = `package main
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 enum AppError impl Error, Clone { Parse(cause strconv.Error); Missing(key string) }
 struct Pair impl Error { key string; n int }
 type Code int impl Error

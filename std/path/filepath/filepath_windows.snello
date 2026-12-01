@@ -9,7 +9,11 @@
 // volume, every separator then written as a backslash.
 package filepath
 
-import ("io"; "path"; "strings")
+import (
+	"io"
+	"path"
+	"strings"
+)
 
 // listSeparatorRune separates the paths of a list, a semicolon, and
 // quote is what a path holding one is wrapped in.

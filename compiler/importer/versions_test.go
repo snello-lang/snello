@@ -195,7 +195,7 @@ func TestResolveSelects(t *testing.T) {
 	}, "1.0.0")
 	prog := writeTree(t, map[string]string{
 		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\nrequire mid " + midURL + " 1.0.0\n",
-		"main.snello": "package main\n\nimport (\"greet\"; \"mid\")\n\nfunc main() { greet.Bye(); mid.Twice() }\n",
+		"main.snello": "package main\n\nimport (\n\t\"greet\"\n\t\"mid\"\n)\n\nfunc main() { greet.Bye(); mid.Twice() }\n",
 	})
 	if err := loadDir(prog); err != nil {
 		t.Fatalf("0.1.0 and 0.1.1 required: %v", err)

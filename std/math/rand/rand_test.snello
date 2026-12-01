@@ -4,7 +4,12 @@
 
 package rand_test
 
-import ("expect"; "math/rand"; "sync"; "testing")
+import (
+	"expect"
+	"math/rand"
+	"sync"
+	"testing"
+)
 
 // The numbers a generator seeded with 1 and 2 gives are the reference
 // PCG-DXSM sequence for that state, high word 1 and low word 2, in the

@@ -13,7 +13,10 @@
 
 package main
 
-import ("arena"; "fmt")
+import (
+	"arena"
+	"fmt"
+)
 
 struct Node {
 	name     string

@@ -9,7 +9,10 @@
 
 package main
 
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 
 enum Light { Red; Green }
 

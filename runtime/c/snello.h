@@ -711,7 +711,10 @@ void sn_testing_captureEnd(int64_t saved);
 void sn_testing_line(sn_string where); // the compiler writes these before a call of testing.Log, Logf, Skip, and of an
                                        // exported function of expect
 void sn_testing_call(sn_string where,
-                     sn_string parts);        // the place of the call, with the parts the compiler found, owned
+                     sn_string parts); // the place of the call, with the parts the compiler found, owned
+void sn_testing_hold(sn_string line,
+                     sn_string where); // and these around a call of a test's helper: its place, held while it runs
+void sn_testing_release(void);
 sn_string sn_testing_where(void);             // testing.where, expect.where and expect.parts read them back
 sn_string sn_testing_trace(sn_string indent); // the trace of the panic a test's Catch caught, a line a frame, each
                                               // after indent, for the runner to print under the failure

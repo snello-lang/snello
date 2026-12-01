@@ -4,7 +4,11 @@
 
 package unicode_test
 
-import ("expect"; "testing"; "unicode")
+import (
+	"expect"
+	"testing"
+	"unicode"
+)
 
 // The classes a rune is in: letters, digits, spaces, case and printable
 // runes, past ASCII too.

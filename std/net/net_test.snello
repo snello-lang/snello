@@ -4,7 +4,16 @@
 
 package net_test
 
-import ("bufio"; "expect"; "io"; "net"; "strconv"; "task"; "testing"; "time")
+import (
+	"bufio"
+	"expect"
+	"io"
+	"net"
+	"strconv"
+	"task"
+	"testing"
+	"time"
+)
 
 // The tasks TestLookupTimeouts races dials with, and the dials each
 // makes.

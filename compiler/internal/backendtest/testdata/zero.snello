@@ -12,7 +12,12 @@
 
 package main
 
-import ("fmt"; "rc"; "strings"; "sync")
+import (
+	"fmt"
+	"rc"
+	"strings"
+	"sync"
+)
 
 struct Point { x, y int }
 

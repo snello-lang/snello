@@ -14,7 +14,12 @@
 
 package main
 
-import ("bufio"; "fmt"; "io"; "os")
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+)
 
 // A Sink is a writer that takes nothing and reports no failure, which
 // Flush must not ask forever.

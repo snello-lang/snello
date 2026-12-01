@@ -53,6 +53,10 @@ var (
 	formattedPrints = map[printFunc]int{{"fmt", "Sprintf"}: 0, {"fmt", "Printf"}: 0, {"fmt", "Fprintf"}: 1, {"testing", "Logf"}: 0, {"expect", "Failf"}: 0}
 )
 
+// helperMark is the function whose call makes the function calling it a
+// test's helper (Func.Helper).
+var helperMark = printFunc{"testing", "Helper"}
+
 // failingMethods are the predeclared methods of a Result whose panic
 // prints the error it holds: Unwrap, and Expect after its message.
 var failingMethods = map[string]bool{"Unwrap": true, "Expect": true}

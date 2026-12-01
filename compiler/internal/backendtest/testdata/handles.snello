@@ -16,7 +16,11 @@
 
 package main
 
-import ("fmt"; "sync"; "task")
+import (
+	"fmt"
+	"sync"
+	"task"
+)
 
 struct Ticket impl Drop {
 	n int

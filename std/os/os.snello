@@ -13,7 +13,13 @@
 // argument.
 package os
 
-import ("fmt"; "io"; "math/rand"; "path/filepath"; "time")
+import (
+	"fmt"
+	"io"
+	"math/rand"
+	"path/filepath"
+	"time"
+)
 
 // The error numbers the package reports of its own accord, where the
 // system was not asked: each is the same number on every system Snello

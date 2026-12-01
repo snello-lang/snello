@@ -4,7 +4,10 @@
 
 package filepath_test
 
-import ("expect"; "path/filepath")
+import (
+	"expect"
+	"path/filepath"
+)
 
 // TestUnix checks that every name answers as package path's does on
 // Linux and macOS, whose own tests hold the rules, with no volume and a

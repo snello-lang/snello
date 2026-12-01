@@ -12,7 +12,13 @@
 
 package main
 
-import ("bytes"; "encoding/json"; "fmt"; "strconv"; "time")
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+)
 
 struct Owner { Name string; Age int }
 

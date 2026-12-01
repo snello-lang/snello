@@ -62,7 +62,11 @@ var quotedName = regexp.MustCompile(`"([a-z_]+)"`)
 // reply. Each place a test stops at is marked.
 const debuggee = `package main
 
-import ("fmt"; "geo"; "time")
+import (
+	"fmt"
+	"geo"
+	"time"
+)
 
 struct Point {
     x int

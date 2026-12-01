@@ -22,7 +22,10 @@
 // task.Within around a Wait bounds a child's run.
 package exec
 
-import ("fmt"; "io")
+import (
+	"fmt"
+	"io"
+)
 
 // Where a child's standard stream goes, a Cmd's Stdin, Stdout or
 // Stderr: Inherit shares this program's stream, the default, so the

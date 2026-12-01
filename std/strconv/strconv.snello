@@ -15,7 +15,10 @@
 // No function of the package panics on a text or a base it is given.
 package strconv
 
-import ("math"; "unicode/utf8")
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // The reasons an Error gives in its Msg: a text that is not of the
 // kind asked for, a number its type does not hold, and a base that is

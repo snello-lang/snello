@@ -22,7 +22,10 @@
 
 package pipeline
 
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 
 struct Job {
     id   int

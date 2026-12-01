@@ -4,7 +4,10 @@
 
 package strconv
 
-import ("unicode"; "unicode/utf8")
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // The digits of a hexadecimal escape are smallDigits' first sixteen,
 // format.snello's; the quote marks and the backslash are

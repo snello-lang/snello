@@ -9,7 +9,11 @@
 
 package main
 
-import ("fmt"; "math"; "time")
+import (
+	"fmt"
+	"math"
+	"time"
+)
 
 struct P { x int; y int }
 

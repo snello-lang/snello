@@ -11,7 +11,11 @@
 
 package main
 
-import ("fmt"; "os"; "time")
+import (
+	"fmt"
+	"os"
+	"time"
+)
 
 func spin(seed int) {
 	x := seed

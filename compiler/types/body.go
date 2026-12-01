@@ -38,12 +38,34 @@ func (c *Checker) funcBodies(f *ast.File) {
 			c.word = c.words[fn]
 			c.checkBody(fn.typ.(*Signature), d.Recv, d.Params, d.Body)
 			c.word = nil
+			fn.helper = d.Body != nil && c.callsHelper(d.Body)
 			c.scope = outer
 			if d.Body != nil && (genericDecl(fn) || d.Of != nil && len(d.Of.Args) > 0) { // a function of a generic type is generic over the type's parameters
 				fn.setDecl(d)
 			}
 		}
 	}
+}
+
+// callsHelper reports whether body calls testing.Helper itself, outside
+// the closures written in it, which run when a value calls them and so
+// are no call's the compiler can hold the place of.
+func (c *Checker) callsHelper(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			if fn, ok := c.calleeOf(n).(*Func); ok && fn.pkg != nil && (printFunc{fn.pkg.path, fn.name}) == helperMark {
+				found = true
+			}
+		}
+
+		return !found
+	})
+
+	return found
 }
 
 // checkBody checks one function's or method's body against its

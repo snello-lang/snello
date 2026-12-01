@@ -10,7 +10,11 @@
 
 package main
 
-import ("encoding/json"; "fmt"; "strings")
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // The program's own attributes: a line of help, the bounds of a
 // number, and a value never printed.

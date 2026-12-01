@@ -11,7 +11,10 @@
 
 package main
 
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 
 struct Count { n int; calls int }
 

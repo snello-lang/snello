@@ -5,7 +5,10 @@ The samples are cut from `compiler/internal/backendtest/testdata/library.snello`
 Snello predeclares little: the basic types, `Option` and `Result`, the methods of slices, maps and strings, the built-in functions and the standard traits. Everything else lives in a package, and a program names what it uses through an import, as the earlier chapters did with `fmt`:
 
 ```go
-import ("fmt"; "math")
+import (
+    "fmt"
+    "math"
+)
 ```
 
 ## Importing a package
@@ -34,7 +37,8 @@ A few library functions are not written in Snello: the runtime provides them in 
 | `encoding/json` | `Marshal` and `Unmarshal` of any type, with no code written for it, over reflection at compile time (chapter 24); `Error` with `Offset` |
 | `path` | `Clean`, `Join`, `Split`, `Dir`, `Base`, `Ext` and `IsAbs` on paths separated by slashes, as pure functions of strings |
 | `path/filepath` | The same seven for the paths of files, with the system's separator, and `Separator`, `VolumeName` and `IsSeparator` |
-| `testing`, `expect` | the test runner and the assertions of chapter 16, imported by test files alone: `testing.Main`, `Run`, `Log`, `Logf`, `Skip`, `TempDir`, `Parallel`, `Loop`, `ResetTimer`, `ReportAllocs`, `Short`; `expect.Equal`, `NotEqual`, `EqualSlice`, `EqualText`, `True`, `False`, `Fail`, `Failf`, `IsSome`, `IsNone`, `IsOk`, `IsErr`, `Contains`, `ContainsElem`, `HasPrefix`, `HasSuffix`, `Len`, `Empty`, `Golden`, `Panics`, `PanicsWith`, each a panic the runner catches through `testing.Catch`, with the file, line, expression and operands the compiler hands them |
+| `testing`, `expect` | the test runner and the assertions of chapter 16, imported by test files alone: `testing.Main`, `Run`, `Log`, `Logf`, `Skip`, `TempDir`, `Setenv`, `Chdir`, `Helper`, `Parallel`, `Loop`, `ResetTimer`, `ReportAllocs`, `Short`; `expect.Equal`, `NotEqual`, `EqualSlice`, `EqualText`, `True`, `False`, `Fail`, `Failf`, `IsSome`, `IsNone`, `IsOk`, `IsErr`, `Contains`, `ContainsElem`, `HasPrefix`, `HasSuffix`, `Len`, `Empty`, `Golden`, `Panics`, `PanicsWith`, each a panic the runner catches through `testing.Catch`, with the file, line, expression and operands the compiler hands them |
+| `testing/iotest` | readers and writers that misbehave on purpose, for testing code that reads or writes (chapter 16): `OneByteReader`, `HalfReader`, `TimeoutReader`, `ErrReader`, `TruncateWriter`, `ReadLogger`, `WriteLogger`, and `CheckReader`, which checks that a reader reads its content back at any pace |
 | `math` | `Pi`, `E`, `Ln2`; the functions over `f64`: `Sqrt`, `Cbrt`, `Floor`, `Ceil`, `Trunc`, `Round`, `Mod`, `Pow`, `Exp`, `Log`, `Log2`, `Log10`, `Hypot`, the trigonometric and hyperbolic ones, `Abs`, `Min`, `Max`, `Inf`, `NaN`, `IsInf`, `IsNaN`, `Signbit`, `Copysign`, `Dim`, `Frexp`, `Ldexp`, `Modf`, `Remainder`, `FMA`, `Expm1`, `Log1p`, `Exp2`, `Asinh`, `Acosh`, `Atanh`, `Gamma`, `Lgamma`, `Erf`, `Erfc`, `Nextafter`, `Pow10`, `Float64bits`, `Float64frombits`, `Float32bits` and `Float32frombits`; the limits `MaxInt`, `MinInt`, `MaxFloat64`, `SmallestNonzeroFloat64` and the sized ones, each of its own type (chapter 20) |
 | `math/bits` | `LeadingZeros`, `TrailingZeros`, `OnesCount`, `Len`, `RotateLeft`, `Reverse` and `ReverseBytes`, each for `uint` and, as `LeadingZeros8` to `LeadingZeros64`, for `u8` to `u64`; the compiler writes each as the processor's instruction (chapter 20); `Add64`, `Sub64` and `Mul64` on two words at once, the instructions themselves, and `Div64`, a 128-bit division as an option |
 | `math/rand` | `Rand`, from `New(seed1, seed2)`, a generator that gives the same numbers for the same seed, with `Int`, `Int64`, `IntN` returning `int?`, `Float64`, `Shuffle` and `Perm`; and the same six as package functions over a source keyed from the system (chapter 20) |

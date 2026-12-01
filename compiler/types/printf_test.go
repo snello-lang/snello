@@ -102,7 +102,7 @@ func TestPrintf(t *testing.T) {
 		{`const k = 3; fmt.Printf(k, 1)`, `cannot use k (int) as ref string in argument`}, // one error: the type, not the constant
 	}
 	for _, tt := range tests {
-		src := "package p\nimport (\"fmt\"; \"io\")\n" +
+		src := "package p\nimport (\n\t\"fmt\"\n\t\"io\"\n)\n" +
 			"struct W impl io.Writer { n int }\nfunc (w mut W) Write(p ref []byte) Result<int, io.Error> { return Ok(len(p)) }\n" +
 			"struct E impl Error { m string }\nfunc (e ref E) Error() string { return e.m.Clone() }\n" +
 			"struct Color impl fmt.Stringer { n int }\nfunc (c ref Color) String() string { return \"red\" }\n" +

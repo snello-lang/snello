@@ -4,7 +4,17 @@
 
 package exec_test
 
-import ("bufio"; "expect"; "io"; "os"; "os/exec"; "path/filepath"; "strconv"; "task"; "time")
+import (
+	"bufio"
+	"expect"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"task"
+	"time"
+)
 
 // settle is the pause before a test looks at what a child left.
 const settle time.Duration = 100 * time.Millisecond

@@ -4,7 +4,13 @@
 
 package exec
 
-import ("fmt"; "io"; "os"; "path/filepath"; "strings")
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
 
 // The list separators of PATH and PATHEXT, and the extensions a program
 // may run under when PATHEXT is not set.

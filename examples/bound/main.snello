@@ -11,7 +11,12 @@
 // Built with snello build examples/bound.
 package main
 
-import ("fmt"; "mathx"; "sysname"; "tally")
+import (
+	"fmt"
+	"mathx"
+	"sysname"
+	"tally"
+)
 
 func main() {
 	{

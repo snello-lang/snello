@@ -7,12 +7,15 @@ package importer
 import (
 	"bytes"
 	"encoding/binary"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/snello-lang/snello/compiler/types"
+	"github.com/snello-lang/snello/std"
 )
 
 const (
@@ -195,6 +198,39 @@ func laterEntries(t *testing.T, export []byte) (from, to int) {
 	const entry = 8
 	entries := counts[0] + counts[1] + counts[2] + counts[3] + counts[4] + counts[5]
 	return at + (counts[0]+counts[1])*entry, at + entries*entry
+}
+
+// overlay is the embedded standard library with the files of extra
+// added, each read before the library's.
+type overlay struct {
+	extra fstest.MapFS
+}
+
+// Open opens name from the added files, or from the library.
+func (o overlay) Open(name string) (fs.File, error) {
+	if f, err := o.extra.Open(name); err == nil {
+		return f, nil
+	}
+
+	return std.Sources.Open(name)
+}
+
+// TestFailedStdReported checks that a standard package read on first
+// use and found not to compile fails the program that called into it,
+// with the package's own errors: the check of the program sees the
+// function whose result type did not check and reports nothing of it,
+// and a build that went on handed the backend a call with no type.
+func TestFailedStdReported(t *testing.T) {
+	stdSources = overlay{fstest.MapFS{
+		"broken/broken.snello": {Data: []byte("package broken\n\nstruct Result { n int }\n\nfunc F() Result<int, string> { return Ok(1) }\n")},
+	}}
+	defer func() { stdSources = std.Sources }()
+
+	src := "package main\n\nimport \"broken\"\n\nfunc main() { _ = broken.F().IsErr() }\n"
+	_, _, err := LoadProgramFrom(Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(src)}, Standalone: true, Exports: memoryCache{}}, &types.Info{})
+	if err == nil || !strings.Contains(err.Error(), "package broken does not compile") || !strings.Contains(err.Error(), "Result is not generic") {
+		t.Errorf("a program calling into a standard package that does not compile: %v", err)
+	}
 }
 
 // TestExportsDamaged checks that an entry of no use, damaged or of

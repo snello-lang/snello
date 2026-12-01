@@ -86,7 +86,11 @@ bool sn_testing_benchReported(void) { return bench_report; }
 
 // sn_testing_line is written before a call of testing.Log, Logf or
 // Skip: the file and line, a literal of the program's.
-void sn_testing_line(sn_string where) { sn_task_places()[SN_PLACE_LINE] = where; }
+void sn_testing_line(sn_string where) {
+    if (*sn_task_place_hold() == 0) { // inside a helper, the helper call's place stands
+        sn_task_places()[SN_PLACE_LINE] = where;
+    }
+}
 
 // sn_testing_call is written before a call of an exported function of
 // expect: the file, line and call's text, a literal, and the parts
@@ -94,10 +98,38 @@ void sn_testing_line(sn_string where) { sn_task_places()[SN_PLACE_LINE] = where;
 // call's or at its end.
 void sn_testing_call(sn_string where, sn_string parts) {
     sn_string *places = sn_task_places();
-    places[SN_PLACE_CALL] = where;
+    if (*sn_task_place_hold() == 0) { // inside a helper, the helper call's place stands, with this call's parts
+        places[SN_PLACE_CALL] = where;
+    }
+
     sn_string_drop(&places[SN_PLACE_PARTS]);
     places[SN_PLACE_PARTS] = parts;
 }
+
+// sn_testing_hold is written before a call of a test's helper: the
+// file and line of the call, and the same with the call's text, both
+// literals, held as the place of every testing and expect call until
+// the matching sn_testing_release, the outermost helper call's when
+// helpers call helpers. A held place has no parts of its own: an
+// assertion inside hands its own.
+void sn_testing_hold(sn_string line, sn_string where) {
+    int32_t *hold = sn_task_place_hold();
+    if (*hold == 0) {
+        sn_string *places = sn_task_places();
+        places[SN_PLACE_LINE] = line;
+        places[SN_PLACE_CALL] = where;
+        sn_string_drop(&places[SN_PLACE_PARTS]);
+        places[SN_PLACE_PARTS] = (sn_string){ 0 };
+    }
+
+    (*hold)++;
+}
+
+// sn_testing_release is written after a call of a test's helper, which
+// returned: the place is the task's own again once the outermost
+// returns. A helper a panic leaves is released by the mark it unwinds
+// to.
+void sn_testing_release(void) { (*sn_task_place_hold())--; }
 
 // sn_testing_where, sn_expect_where and sn_expect_parts are
 // testing.where, expect.where and expect.parts: a copy of the place,

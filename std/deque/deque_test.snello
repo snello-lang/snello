@@ -4,7 +4,13 @@
 
 package deque_test
 
-import ("deque"; "expect"; "fmt"; "iter"; "testing")
+import (
+	"deque"
+	"expect"
+	"fmt"
+	"iter"
+	"testing"
+)
 
 // A deque pushed at the back and popped at the front is a queue, and an
 // empty one gives None at both ends.

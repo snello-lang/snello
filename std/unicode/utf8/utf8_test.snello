@@ -4,7 +4,11 @@
 
 package utf8_test
 
-import ("expect"; "testing"; "unicode/utf8")
+import (
+	"expect"
+	"testing"
+	"unicode/utf8"
+)
 
 // RuneLen gives one to four bytes, and -1 for a surrogate and a value
 // outside the code points.

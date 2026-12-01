@@ -4,7 +4,13 @@
 
 package sync_test
 
-import ("expect"; "sync"; "task"; "testing"; "time")
+import (
+	"expect"
+	"sync"
+	"task"
+	"testing"
+	"time"
+)
 
 // How many adds each task of a test makes to the value the tasks share,
 // so that the total the test expects is the tasks times the adds.

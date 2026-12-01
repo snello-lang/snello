@@ -4,7 +4,11 @@
 
 package task_test
 
-import ("expect"; "task"; "time")
+import (
+	"expect"
+	"task"
+	"time"
+)
 
 // The sum the adding task returns, the message the failing task panics
 // with, and the size of the large group.

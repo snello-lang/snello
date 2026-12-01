@@ -6,7 +6,10 @@
 // environment, and the user and group ids from the system.
 package os
 
-import ("io"; "path/filepath")
+import (
+	"io"
+	"path/filepath"
+)
 
 // UserHomeDir returns the user's home directory, the HOME of the
 // environment, in a string of its own, and on Windows the USERPROFILE.

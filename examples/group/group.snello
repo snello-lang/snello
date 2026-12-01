@@ -13,7 +13,10 @@
 
 package main
 
-import ("fmt"; "task")
+import (
+	"fmt"
+	"task"
+)
 
 // summarize adds up the first want readings of a batch and reports the
 // total: a member of a group, run for its effect.

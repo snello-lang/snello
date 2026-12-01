@@ -9,7 +9,10 @@
 
 package main
 
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 
 const Scale f64 = 2.5
 

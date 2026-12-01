@@ -4,7 +4,10 @@
 
 package filepath_test
 
-import ("expect"; "path/filepath")
+import (
+	"expect"
+	"path/filepath"
+)
 
 // TestEverySystem checks what holds on every system: a slash is a
 // separator everywhere, the separator is one, a name with no separator

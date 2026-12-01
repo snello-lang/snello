@@ -124,15 +124,64 @@ func (e *Emitter) locate(x *ast.CallExpr, fn *types.Func) {
 		return
 	}
 
-	pos := e.file.Position(x.Pos())
-	where := filepath.Base(pos.Filename) + ":" + strconv.Itoa(pos.Line)
+	where := e.callPlace(x)
 	if mode != "call" {
 		e.rt("sn_testing_line", "void", e.constString(where))
 		return
 	}
 
-	where += ": " + ast.Source(x)
-	e.rt("sn_testing_call", "void", e.constString(where), e.parts(x, fn.Name()))
+	e.rt("sn_testing_call", "void", e.constString(where+": "+ast.Source(x)), e.parts(x, fn.Name()))
+}
+
+// callPlace returns the place of the call x as a test's report names
+// it, the file's name and the line, file:line.
+func (e *Emitter) callPlace(x *ast.CallExpr) string {
+	pos := e.file.Position(x.Pos())
+	return filepath.Base(pos.Filename) + ":" + strconv.Itoa(pos.Line)
+}
+
+// helped writes the call x of a test's helper with its place held while
+// the helper runs, so that a failure inside is reported at x: the place,
+// and the place with the call's text, before the call, and the release
+// after it, which a panic out of the helper skips and the test's mark
+// makes up for.
+func (e *Emitter) helped(x *ast.CallExpr, call func() value) value {
+	where := e.callPlace(x)
+	e.rt("sn_testing_hold", "void", e.constString(where), e.constString(where+": "+ast.Source(x)))
+	v := call()
+	e.rt("sn_testing_release", "void")
+	return v
+}
+
+// helperOf returns the function x calls when it is a test's helper
+// named where it is called, f(...), pkg.f(...) or v.m(...), and nil
+// otherwise: a helper called through a function value is not known at
+// the call. A call one of whose arguments may leave the function, by a
+// ? or a return in it, is not held either: the place is held before the
+// arguments are made, and a leave would skip the release after the
+// call, holding the place for every assertion after it.
+func (e *Emitter) helperOf(x *ast.CallExpr) *types.Func {
+	for _, arg := range x.Args {
+		if lower.MayLeave(arg) {
+			return nil
+		}
+	}
+
+	var name *ast.Ident
+	switch f := x.Fun.(type) {
+	case *ast.Ident:
+		name = f
+	case *ast.SelectorExpr:
+		name = f.Sel
+	default:
+		return nil
+	}
+
+	if fn, ok := e.info.Uses[name].(*types.Func); ok && fn.Helper() {
+		return fn
+	}
+
+	return nil
 }
 
 // parts writes the parts of an assertion as lower.Parts decides them:

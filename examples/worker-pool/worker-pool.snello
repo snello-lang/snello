@@ -11,7 +11,11 @@
 
 package pool
 
-import ("fmt"; "sync"; "time")
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 
 struct Task {
 	id      int

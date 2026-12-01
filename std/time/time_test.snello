@@ -4,7 +4,12 @@
 
 package time_test
 
-import ("expect"; "fmt"; "testing"; "time")
+import (
+	"expect"
+	"fmt"
+	"testing"
+	"time"
+)
 
 // TestDurations checks a Duration in each unit, its text, and its
 // truncating and rounding, the longest and the shortest kept as they

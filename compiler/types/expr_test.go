@@ -14,7 +14,10 @@ import (
 
 // prelude is the declarations the expression tests share.
 const prelude = `package p
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 struct Node { value string; next *Node?; n int }
 enum State { Closed; Open(id int); Failed(reason string) }
 enum Token { Num(f64); Plus; Minus }

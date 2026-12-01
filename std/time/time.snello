@@ -17,7 +17,10 @@
 // writes a Time as a layout says and Parse reads one back.
 package time
 
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 
 // The units of a Duration, each a count of nanoseconds: Nanosecond is
 // the unit and the others its multiples, so 90 * time.Second is a

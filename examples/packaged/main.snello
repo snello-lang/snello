@@ -13,7 +13,10 @@
 // after the directory.
 package main
 
-import ("fmt"; "shapes")
+import (
+	"fmt"
+	"shapes"
+)
 
 // Shape is the program's own trait, named as the package's is: each
 // has its own table. Triangle reaches it through Pointed, which

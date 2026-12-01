@@ -9,7 +9,11 @@
 
 package p
 
-import ("deque"; "rc"; "sync")
+import (
+	"deque"
+	"rc"
+	"sync"
+)
 
 func show(r rc.Rc<int>) {}
 

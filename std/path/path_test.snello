@@ -4,7 +4,12 @@
 
 package path_test
 
-import ("expect"; "fmt"; "path"; "testing")
+import (
+	"expect"
+	"fmt"
+	"path"
+	"testing"
+)
 
 // The cases hold each function to its rules at their edges: the empty
 // path, the root, slashes in a row and at the end, and elements of one

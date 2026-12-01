@@ -21,7 +21,10 @@ A test is a function in a test file whose name begins with `Test` followed by a 
 ```go
 package strings
 
-import ("expect"; "testing")
+import (
+    "expect"
+    "testing"
+)
 
 func TestRepeat() {
     expect.Equal(ref expect.IsSome(Repeat("ab", 3)), "ababab")
@@ -61,6 +64,8 @@ Two packages of ordinary Snello, with nothing the standard library is privileged
 | `testing.Log(line)`, `testing.Logf(format, args...)` | record a line with its file and line, printed with the test's result when it fails or with `-v` |
 | `testing.Skip(reason)` | end the test as skipped |
 | `testing.TempDir() testing.Dir` | a directory of the test's own, removed when the value goes out of scope, with `Join(name)` and `Path()` |
+| `testing.Helper()` | marks the function calling it a helper, so that a failure or a logged line inside is placed at the line of the call of the helper, the outermost one when helpers call helpers; read by the compiler where it is written, in the function's own body, which holds the place of every call of the function while it runs, with nothing walked when a test fails; a helper called through a function value, a closure, and a call of a helper one of whose arguments may leave the function keep their own lines |
+| `testing.Setenv(key, value)`, `testing.Chdir(dir)` | an environment variable set, or the working directory changed, for as long as the test holds the `Env` or `WorkDir` returned, whose `Drop` undoes it; an `Err` in a parallel test or on a task that is no test's, since the process shares both, and `Parallel` refused after either |
 | `testing.Main(pkg, tests []testing.Test, examples []testing.Example)` | what the generated `main` calls: run the tests and then the examples (`13-documentation.md`, section 4), print, exit 0 when every one passed and 1 otherwise (as built, with the package's name for the last line) |
 
 **The second slice.**
@@ -78,7 +83,7 @@ Two packages of ordinary Snello, with nothing the standard library is privileged
 | `snello test -json` | the run as events, one JSON object a line: the program, run with `-json`, frames each line of its own report with a marker byte, which a test's own output never carries, and implies `-v`; `snello test` converts the stream, so a test run by hand and one run by an editor are the same program. The events are those of Go's `go test -json`, which every tool that reads a test run reads, and one of Snello's: `failure`, with the failed check's file, line and message and the got and want values `expect` printed, so an editor shows a failure at its line and as a diff of the two values; a panic is placed at the innermost frame of its trace in the package's files |
 | `-run NAME`, `-bench NAME`, `-v`, `-count N`, `-failfast`, `-timeout DURATION`, `-shuffle`, `-short`, `-update` | the flags, read by `Main` from the program's arguments, which `snello test` checks and passes through, `-count` as a number and `-timeout` as a duration handed to the program in whole seconds; NAME is held as a substring, since the compiler has no regular expressions, and `.` runs every test or benchmark; anchored, `^NAME$` is the one test named NAME and `^(A|B)$` each test of the group, the subset of a regular expression that means the same once the library has them, which an editor runs one test or a file's by, and `^$` runs none, for a benchmark run alone; a value that is not a number ends the run with exit code 2 before any test (as built) |
 
-What is left to libraries outside, and why: mocks generated from traits need the trait's methods as values a function can go through, which reflection at compile time does not give (`11-reflection-at-compile-time.md`: it reaches a type's fields and variants, which is what an encoder, a printer or a diff of two values in a failed test is written over), so a fake in Snello is a struct that lists the trait, written by hand in the lines a generator would write; a behaviour-driven style, `ginkgo` and `gomega`, is a dialect and not a tool; property-based testing, `rapid`, is worth a library of its own once `rand` exists, and fuzzing in Snello waits on `rand` too, Go's engine serving until then.
+What is left to libraries outside, and why: mocks generated from traits need the trait's methods as values a function can go through, which reflection at compile time does not give (`11-reflection-at-compile-time.md`: it reaches a type's fields and variants, which is what an encoder, a printer or a diff of two values in a failed test is written over), so a fake in Snello is a struct that lists the trait, written by hand in the lines a generator would write; a behaviour-driven style, `ginkgo` and `gomega`, is a dialect and not a tool; property-based testing, `rapid`, is worth a library of its own now that `math/rand` exists; fuzzing is the package's own, designed in `05-standard-library.md` (`testing`) and not built yet.
 
 **The failure message** is the point of the whole design (Better than Go's and Rust's, and quick to read). Go prints whatever the test wrote; `testify` prints a block headed "Error Trace" that takes a moment to parse; Rust's `assert_eq!` prints `left` and `right` and leaves the reader to remember which was expected. The best in use is pytest's, which rewrites an assertion so that a failure shows the values of its parts. Snello's compiler hands the `expect` functions their call's text already, for the file and line; it hands them the parts as well. Five rules, and the form they give:
 

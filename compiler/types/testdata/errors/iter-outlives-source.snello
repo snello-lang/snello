@@ -8,7 +8,11 @@
 
 package p
 
-import ("deque"; "fmt"; "iter")
+import (
+	"deque"
+	"fmt"
+	"iter"
+)
 
 func double(x ref int) int { return *x * 2 }
 

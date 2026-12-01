@@ -13,7 +13,10 @@
 // look-up per operation, and hashes with the map's seed.
 package set
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 // A Set is a collection of values of type T, each held once. It owns
 // its values and lends them for reading. It is moved, or lent with ref

@@ -35,7 +35,16 @@
 // not JSON, and arrays and objects nested more than 128 deep.
 package json
 
-import ("io"; "iter"; "math"; "math/bits"; "strconv"; "strings"; "unicode/utf16"; "unicode/utf8")
+import (
+	"io"
+	"iter"
+	"math"
+	"math/bits"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+)
 
 // hex are the digits of a \u escape, by their value.
 const hex = "0123456789abcdef"

@@ -4,7 +4,12 @@
 
 package net
 
-import ("io"; "os"; "strconv"; "sync")
+import (
+	"io"
+	"os"
+	"strconv"
+	"sync"
+)
 
 // The characters a line of the services file is written with: a
 // comment from a # to the line's end, and a port and its protocol

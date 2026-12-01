@@ -4,7 +4,11 @@
 
 package bits_test
 
-import ("expect"; "math/bits"; "testing")
+import (
+	"expect"
+	"math/bits"
+	"testing"
+)
 
 // The zeros above the highest one bit, at each width, and the whole
 // width for zero.

@@ -16,7 +16,10 @@
 
 package calc
 
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 
 enum Token impl Copy, Eq {
     Num(f64)

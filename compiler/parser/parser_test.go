@@ -25,7 +25,7 @@ func TestFile(t *testing.T) {
 		{"package tree\n\nimport \"fmt\"\n", "tree", []string{`- "fmt"`}},
 		{"package web\n\nimport (\n\t\"db\"\n\tj \"json\"\n\t\"net/http\"\n)\n", "web", []string{`- "db"`, `j "json"`, `- "net/http"`}},
 		{"package a\nimport \"x\"\nimport \"y\"\n", "a", []string{`- "x"`, `- "y"`}},
-		{"package a; import \"x\"; import (\"y\"; \"z\")", "a", []string{`- "x"`, `- "y"`, `- "z"`}},
+		{"package a; import \"x\"; import (\n\t\"y\"\n\t\"z\"\n)", "a", []string{`- "x"`, `- "y"`, `- "z"`}},
 	}
 	for _, tt := range tests {
 		f, _, err := ParseFile("test.snello", []byte(tt.src))

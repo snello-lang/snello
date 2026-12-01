@@ -23,7 +23,11 @@
 // next test. Every value compared is lent, and nothing of it is kept.
 package expect
 
-import ("fmt"; "os"; "testing")
+import (
+	"fmt"
+	"os"
+	"testing"
+)
 
 // Where Golden keeps its files: testdata/NAME.golden, beside the
 // package's sources.

@@ -26,7 +26,11 @@ func Two() int { return 2 }
 
 const jsonTest = `package p
 
-import ("expect"; "fmt"; "testing")
+import (
+	"expect"
+	"fmt"
+	"testing"
+)
 
 func TestPass() {
 	testing.Run("one", func() { expect.Equal(ref Two(), ref 2) })

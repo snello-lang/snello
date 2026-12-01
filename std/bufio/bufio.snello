@@ -40,7 +40,11 @@
 // and the writer or reader under it, with no copy.
 package bufio
 
-import ("io"; "unicode"; "unicode/utf8")
+import (
+	"io"
+	"unicode"
+	"unicode/utf8"
+)
 
 // MaxScanTokenSize is the longest line a Scanner reads, 64 KiB, its
 // ending included, unless Buffer sets another: a longer one ends the

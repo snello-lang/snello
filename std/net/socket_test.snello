@@ -4,7 +4,14 @@
 
 package net_test
 
-import ("expect"; "io"; "net"; "os"; "strings"; "time")
+import (
+	"expect"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"time"
+)
 
 // How long a test lets a read wait before its deadline ends it.
 const readWait time.Duration = 20 * time.Millisecond

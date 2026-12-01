@@ -11,7 +11,12 @@
 
 package config
 
-import ("fmt"; "io"; "os"; "strconv")
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+)
 
 // ConfigError lists Error and writes no Error(): the message is the
 // value as it prints, `Missing("port")`, and Source() is None. Clone

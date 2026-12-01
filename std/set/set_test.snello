@@ -4,7 +4,13 @@
 
 package set_test
 
-import ("expect"; "fmt"; "iter"; "set"; "testing")
+import (
+	"expect"
+	"fmt"
+	"iter"
+	"set"
+	"testing"
+)
 
 // Insert, Contains and Remove keep each value once, and a value
 // inserted again after its removal goes to the end of the order.

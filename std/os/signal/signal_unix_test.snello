@@ -4,7 +4,15 @@
 
 package signal_test
 
-import ("expect"; "os"; "os/exec"; "os/signal"; "strconv"; "task"; "time")
+import (
+	"expect"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"task"
+	"time"
+)
 
 // settle is the pause that lets a signal sent arrive.
 const settle time.Duration = 100 * time.Millisecond

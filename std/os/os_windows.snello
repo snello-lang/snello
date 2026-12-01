@@ -6,7 +6,11 @@
 // application data from the environment, and no user or group id.
 package os
 
-import ("io"; "path/filepath"; "strings")
+import (
+	"io"
+	"path/filepath"
+	"strings"
+)
 
 // UserHomeDir returns the user's home directory, the USERPROFILE of the
 // environment, in a string of its own, and on Linux and macOS the HOME.

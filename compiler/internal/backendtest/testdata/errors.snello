@@ -10,7 +10,12 @@
 
 package main
 
-import ("fmt"; "io"; "os"; "strconv")
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+)
 
 // An enum that lists Error and writes nothing: its message is the value
 // as %v prints it, and its Source is None.

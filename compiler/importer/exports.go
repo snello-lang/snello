@@ -126,6 +126,24 @@ func (imp *Importer) fill(entry *Package, pkg *types.Package) {
 	imp.failed[path] = err
 }
 
+// failedStd returns why a standard package a check read on first use
+// does not compile, or nil when every one it read does. A package
+// filled on first use records its failure beside it (fill), and the
+// check that looked into it saw its objects as far as they were checked,
+// one with a type that did not check among them, which it reports
+// nothing of, since that type's error is the package's: unless the
+// failure is returned after the check, a program that uses such an
+// object is passed on to the backend with no type for it.
+func (imp *Importer) failedStd() error {
+	for _, e := range imp.order {
+		if err := imp.failed[e.Path]; e.Std && err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // after gives each entry of pkg, the package at path, every file's, the
 // packages its check or read used, which Packages orders it after.
 func (imp *Importer) after(path string, pkg *types.Package) {

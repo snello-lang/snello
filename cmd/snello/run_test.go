@@ -28,10 +28,10 @@ const panicExit = 2
 // temporary one.
 func TestRunProgram(t *testing.T) {
 	root := writePrograms(t, map[string]string{
-		"args/main.snello":   "package main\n\nimport (\"fmt\"; \"os\")\n\nfunc main() { fmt.Println(os.Args[1:]) }\n",
+		"args/main.snello":   "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() { fmt.Println(os.Args[1:]) }\n",
 		"exits/main.snello":  "package main\n\nimport \"os\"\n\nfunc main() { os.Exit(3) }\n",
 		"panics/main.snello": "package main\n\nfunc main() {\n\tpanic(\"boom\")\n}\n",
-		"lines/main.snello":  "package main\n\nimport (\"bufio\"; \"fmt\"; \"os\")\n\nfunc main() {\n\tin := os.Stdin()\n\ts := bufio.NewScanner(mut in)\n\tn := 0\n\tfor s.Scan() { n += 1 }\n\tfmt.Println(n)\n}\n",
+		"lines/main.snello":  "package main\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tin := os.Stdin()\n\ts := bufio.NewScanner(mut in)\n\tn := 0\n\tfor s.Scan() { n += 1 }\n\tfmt.Println(n)\n}\n",
 		"broken/main.snello": "package main\n\nfunc main() { x }\n",
 	})
 	tmp := t.TempDir()
@@ -96,7 +96,7 @@ func TestRunByVersion(t *testing.T) {
 	gitIn(t, repo, "tag", "v0.1.0")
 	prog := writePrograms(t, map[string]string{
 		"app/" + importer.ModFile: "snello 0.1.0\n\nrequire greet " + fileURL(repo) + " 0.1.0\n",
-		"app/main.snello":         "package main\n\nimport (\"fmt\"; \"greet\")\n\nfunc main() { fmt.Println(greet.Hello()) }\n",
+		"app/main.snello":         "package main\n\nimport (\n\t\"fmt\"\n\t\"greet\"\n)\n\nfunc main() { fmt.Println(greet.Hello()) }\n",
 	})
 	app := filepath.Join(prog, "app")
 	t.Chdir(t.TempDir())
@@ -138,7 +138,7 @@ func fileURL(dir string) string {
 // before its path is run's, and the words after the path are the
 // program's own, flags of run's included.
 func TestRunCommand(t *testing.T) {
-	root := writePrograms(t, map[string]string{"args/main.snello": "package main\n\nimport (\"fmt\"; \"os\")\n\nfunc main() { fmt.Println(os.Args[1:]) }\n"})
+	root := writePrograms(t, map[string]string{"args/main.snello": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() { fmt.Println(os.Args[1:]) }\n"})
 	var out, errs strings.Builder
 	if code := runWith([]string{runCommand, "-debug", filepath.Join(root, "args"), "-debug", "-o", "x"}, &out, &errs, testproc.Command); code != exitSuccess || out.String() != "[-debug -o x]\n" {
 		t.Errorf("run exited %d, printed %q and said %q", code, out.String(), errs.String())

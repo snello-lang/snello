@@ -24,7 +24,10 @@ import (
 // churnOut, and a debug build of it reports no block left.
 const churn = `package main
 
-import ("fmt"; "time")
+import (
+	"fmt"
+	"time"
+)
 
 func main() {
 	sum := 0

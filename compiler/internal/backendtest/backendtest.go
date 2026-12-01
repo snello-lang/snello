@@ -228,7 +228,7 @@ func take(g Guard) { fmt.Println("took", g.name) }
 func name(g ref Guard) string { return g.name.Clone() }
 `
 
-const tasks = "package main\nimport (\"fmt\"; \"rc\"; \"sync\"; \"time\")\n" +
+const tasks = "package main\nimport (\n\t\"fmt\"\n\t\"rc\"\n\t\"sync\"\n\t\"time\"\n)\n" +
 	"func ender(ch chan<- int) { time.Sleep(10 * time.Millisecond) }\n" + // the handle it took drops when it returns: the channel ends when it was the last sender
 
 	"func boom() { panic(\"in a task\") }\n"
@@ -242,7 +242,7 @@ func Programs(short bool) []Program {
 			// receive returns None, main returns, its drops run, and the
 			// program ends by the signal.
 			Name: "interrupted",
-			Src: "package main\nimport (\"fmt\"; \"task\"; \"time\")\nstruct Guard impl Drop { name string }\nfunc (g mut Guard) Drop() { fmt.Println(\"drop\", g.name) }\n" +
+			Src: "package main\nimport (\n\t\"fmt\"\n\t\"task\"\n\t\"time\"\n)\nstruct Guard impl Drop { name string }\nfunc (g mut Guard) Drop() { fmt.Println(\"drop\", g.name) }\n" +
 				"func worker(out chan<- int) { for i := 0; i < 1000; i += 1 { time.Sleep(20 * time.Millisecond); out <- i } }\n" +
 				"func main() {\n\tg := Guard{name: \"main\".Clone()}\n\tch := make(chan int)\n\tspawn worker(ch.Clone())\n\tvar in <-chan int = ch\n\tfmt.Println(\"ready\")\n" +
 				"\tfor v := range in {\n\t\tif v > 1000 { fmt.Println(v) }\n\t}\n\tfmt.Println(\"stopping\", task.Cancelled())\n\t_ = g\n}\n",
@@ -255,7 +255,7 @@ func Programs(short bool) []Program {
 			// program's own scope, and have ended: the interrupt's cancel
 			// walks that list and must find none of them.
 			Name: "interrupted-ended",
-			Src: "package main\nimport (\"fmt\"; \"task\"; \"time\")\nfunc worker(in <-chan int, done chan<- ()) { <-in; done <- () }\n" +
+			Src: "package main\nimport (\n\t\"fmt\"\n\t\"task\"\n\t\"time\"\n)\nfunc worker(in <-chan int, done chan<- ()) { <-in; done <- () }\n" +
 				"func main() {\n\tin := make(chan int)\n\tdone := make(chan ())\n\tfor i := 0; i < 64; i += 1 { spawn worker(in.Clone(), done.Clone()) }\n" +
 				"\tfor i := 0; i < 64; i += 1 { in <- i }\n\tfor i := 0; i < 64; i += 1 { <-done }\n\tfmt.Println(\"ready\")\n" +
 				"\ttime.Sleep(10 * time.Second)\n\tfmt.Println(\"stopping\", task.Cancelled())\n}\n",
@@ -268,7 +268,7 @@ func Programs(short bool) []Program {
 			// is in none again: the handles it spawns after, joined and
 			// added to a group, and the drops of what it owns, find it so.
 			Name: "within-then-handles",
-			Src: "package main\nimport (\"fmt\"; \"task\"; \"time\")\nfunc one() int { return 1 }\nfunc member() {}\n" +
+			Src: "package main\nimport (\n\t\"fmt\"\n\t\"task\"\n\t\"time\"\n)\nfunc one() int { return 1 }\nfunc member() {}\n" +
 				"func main() {\n\tfmt.Println(\"within\", task.Within(time.Second, func() int { return 1 }).IsSome())\n" +
 				"\tn := 0\n\tfor i := 0; i < 100; i += 1 { n += (spawn one()).Join().Expect(\"join\") }\n" +
 				"\tg := task.NewGroup()\n\tfor i := 0; i < 100; i += 1 { g.Add(spawn member()) }\n\tg.Wait().Expect(\"group\")\n" +
@@ -284,7 +284,7 @@ func Programs(short bool) []Program {
 			// atomic, which no compiler may drop as it may a loop it can
 			// prove endless and without effect.
 			Name:       "interrupted-computing",
-			Src:        "package main\nimport (\"fmt\"; \"sync\")\nfunc main() {\n\tfmt.Println(\"ready\")\n\tc := sync.NewCounter(0)\n\tfor c.Load() >= 0 {\n\t\tc.Add(1)\n\t}\n\tfmt.Println(c.Load())\n}\n",
+			Src:        "package main\nimport (\n\t\"fmt\"\n\t\"sync\"\n)\nfunc main() {\n\tfmt.Println(\"ready\")\n\tc := sync.NewCounter(0)\n\tfor c.Load() >= 0 {\n\t\tc.Add(1)\n\t}\n\tfmt.Println(c.Load())\n}\n",
 			Out:        "ready\n",
 			Code:       signalExitBase + int(syscall.SIGINT),
 			Interrupts: 2,
@@ -293,7 +293,7 @@ func Programs(short bool) []Program {
 			// A read of the standard input blocks the worker and is reached
 			// by no cancel either: the second interrupt ends the program.
 			Name:       "interrupted-reading",
-			Src:        "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Println(\"ready\")\n\tbuf := make([]byte, 16)\n\tn := os.Stdin().Read(mut buf).Expect(\"read\")\n\tfmt.Println(\"read\", n)\n}\n",
+			Src:        "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Println(\"ready\")\n\tbuf := make([]byte, 16)\n\tn := os.Stdin().Read(mut buf).Expect(\"read\")\n\tfmt.Println(\"read\", n)\n}\n",
 			Out:        "ready\n",
 			Code:       signalExitBase + int(syscall.SIGINT),
 			Interrupts: 2,
@@ -302,7 +302,7 @@ func Programs(short bool) []Program {
 			// Tasks that compute, joined by main, which a cancel does not
 			// end: the second interrupt ends the program.
 			Name: "interrupted-joining",
-			Src: "package main\nimport (\"fmt\"; \"sync\"; \"task\")\nfunc spin() int { c := sync.NewCounter(0)\n\tfor c.Load() >= 0 { c.Add(1) }\n\treturn c.Load()\n}\n" +
+			Src: "package main\nimport (\n\t\"fmt\"\n\t\"sync\"\n\t\"task\"\n)\nfunc spin() int { c := sync.NewCounter(0)\n\tfor c.Load() >= 0 { c.Add(1) }\n\treturn c.Load()\n}\n" +
 				"func main() {\n\ths := []task.Handle<int>{}\n\tfor i := 0; i < 8; i += 1 { hs.Push(spawn spin()) }\n\tfmt.Println(\"ready\")\n\tfor len(hs) > 0 { fmt.Println(hs.Pop().Expect(\"a handle\").Join()) }\n}\n",
 			Out:        "ready\n",
 			Code:       signalExitBase + int(syscall.SIGINT),
@@ -312,7 +312,7 @@ func Programs(short bool) []Program {
 			// A program that asked for the interrupt gets it on its channel
 			// and is cancelled by nothing.
 			Name:       "notified",
-			Src:        "package main\nimport (\"fmt\"; \"os/signal\"; \"task\")\nfunc main() {\n\tstop := signal.Notify(signal.Interrupt)\n\tfmt.Println(\"ready\")\n\ts := (<-stop).Expect(\"a signal\")\n\tfmt.Println(\"got\", s, task.Cancelled())\n}\n",
+			Src:        "package main\nimport (\n\t\"fmt\"\n\t\"os/signal\"\n\t\"task\"\n)\nfunc main() {\n\tstop := signal.Notify(signal.Interrupt)\n\tfmt.Println(\"ready\")\n\ts := (<-stop).Expect(\"a signal\")\n\tfmt.Println(\"got\", s, task.Cancelled())\n}\n",
 			Out:        "ready\ngot interrupt false\n",
 			Interrupts: 1,
 		},
@@ -331,7 +331,7 @@ func Programs(short bool) []Program {
 		},
 		{
 			Name: "exit", // os.Exit ends the program with its code after flushing what was printed
-			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() { fmt.Println(\"bye\"); os.Exit(3); fmt.Println(\"not reached\") }\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() { fmt.Println(\"bye\"); os.Exit(3); fmt.Println(\"not reached\") }\n",
 			Out:  "bye\n", Code: 3, ReleaseOnly: true,
 		},
 		{
@@ -438,7 +438,10 @@ func main() {
 		{
 			Name: "timers", // After and Tick are entries in the runtime's timer heap, not tasks
 			Src: `package main
-import ("fmt"; "time")
+import (
+	"fmt"
+	"time"
+)
 func main() {
 	select {
 	case <-time.After(time.Duration(9223372036854775807)):
@@ -463,7 +466,10 @@ func main() {
 		{
 			Name: "net-stale-wakes", // a wake left over from a select must not end a socket's wait early, nor reach a task that has gone
 			Src: `package main
-import ("fmt"; "net")
+import (
+	"fmt"
+	"net"
+)
 func serve(l net.Listener, n int) {
 	for i := 0; i < n; i++ {
 		c := l.Accept().Expect("accept")
@@ -507,7 +513,10 @@ func main() {
 		{
 			Name: "net-stale-promise", // a socket wait renewed after a stale wake must not promise the deadlock detector a second wake that never comes
 			Src: `package main
-import ("fmt"; "net")
+import (
+	"fmt"
+	"net"
+)
 func serve(l net.Listener, fire chan ()) {
 	c := l.Accept().Expect("accept")
 	for i := 0; i < 20000; i++ {
@@ -549,7 +558,11 @@ func main() {
 		{
 			Name: "lookup-promises", // every lookup takes back the wake it promised the deadlock detector, whether it finished, timed out or raced its timer, so a program that deadlocks after lookups is reported, not left hanging
 			Src: `package main
-import ("fmt"; "net"; "time")
+import (
+	"fmt"
+	"net"
+	"time"
+)
 func look(done chan int) {
 	n := 0
 	for i := 0; i < 50; i++ {
@@ -581,7 +594,11 @@ func main() {
 		{
 			Name: "sleep-under-load", // a sleep ends on time while every worker has two tasks trading messages through its run-next slot: the slot's task yields to the queue
 			Src: `package main
-import ("fmt"; "os"; "time")
+import (
+	"fmt"
+	"os"
+	"time"
+)
 func echo(in <-chan int, out chan<- int) {
 	for v := range in {
 		out <- v
@@ -645,7 +662,10 @@ func main() {
 		{
 			Name: "repeat-negative", // None, before anything is built: the library does not stop the program over a caller's count
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 func main() {
 	n := -1
 	fmt.Println(strings.Repeat("ab", n).IsNone(), strings.Repeat("ab", n) ?? "none")
@@ -656,7 +676,10 @@ func main() {
 		{
 			Name: "repeat-overflow", // a result longer than an int can count is None, and nothing is allocated for it
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 func main() {
 	n := 4611686018427387904
 	fmt.Println(strings.Repeat("ab", n).IsNone())
@@ -738,7 +761,10 @@ func main() {
 		{
 			Name: "search-long-needle", // a needle that almost matches everywhere: comparing it at every offset takes a minute
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 func main() {
 	hay := strings.Repeat("a", 20000000) ?? ""
 	needle := (strings.Repeat("a", 50000) ?? "") + "b"
@@ -905,7 +931,10 @@ func main() {
 		{
 			Name: "math-functions", // every function of math on exact values and its special cases, an infinity, a NaN and a negative zero, the transcendental ones to six places since their last digit is the system's, the constants and the limits each of its own type, and a function kept as a value; the expected output is Go's
 			Src: `package main
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 func main() {
 	fmt.Println(math.Floor(-2.5), math.Ceil(-2.5), math.Trunc(-2.5), math.Round(-2.5), math.Round(2.5), math.Mod(7, 3), math.Mod(-7, 3))
 	fmt.Printf("%.6f %.6f %.6f %.6f %.6f %.6f %.6f\n", math.Pow(2, 10), math.Exp(0), math.Log(1), math.Log2(8), math.Log10(1000), math.Cbrt(27), math.Hypot(3, 4))
@@ -926,7 +955,10 @@ func main() {
 		{
 			Name: "bit-functions", // every function of math/bits at each width, on zero, which gives the width, on a rotation by a negative count and by more than the width, through a value of the function, and as what a task runs and what a defer calls; the expected output is Go's
 			Src: `package main
-import ("fmt"; "math/bits")
+import (
+	"fmt"
+	"math/bits"
+)
 func apply(f func(u64) int, x u64) int { return f(x) }
 func main() {
 	var a u8 = 0x81
@@ -951,7 +983,10 @@ func main() {
 		{
 			Name: "random-numbers", // a generator seeded with 1 and 2 gives the numbers Go's PCG gives for that seed: Int, Int64, Float64, IntN below and above 2^32 and at a power of two, a shuffle of strings and a permutation; a bound with nothing below it gives None and a count below zero none; the package functions give numbers in range
 			Src: `package main
-import ("fmt"; "math/rand")
+import (
+	"fmt"
+	"math/rand"
+)
 func main() {
 	r := rand.New(1, 2)
 	fmt.Println(r.Int(), r.Int64(), r.Float64(), r.IntN(10), r.IntN(1000000007), r.IntN(1099511627776), r.IntN(4294967297))
@@ -1022,7 +1057,11 @@ func größe(g Größe) int { match g { Klein(n) => return n, Groß => return 0 
 		{
 			Name: "multiply-then-add", // a product and a sum are two operations, each rounded: a compiler that joined them into one instruction would round once and print other last digits, and two processors would differ; the values come from the arguments' count, so nothing is worked out when the program is compiled; and a literal beside an f32 is an f32, so the sum is rounded as an f32 at each step and not worked out wider
 			Src: `package main
-import ("fmt"; "math"; "os")
+import (
+	"fmt"
+	"math"
+	"os"
+)
 func main() {
 	n := f64(len(os.Args))
 	a, b, c := 1.0 + n * 1e-8, 1.0 - n * 1e-8, -1.0
@@ -1039,7 +1078,10 @@ func main() {
 			Name: "narrow-integers", // arithmetic on an integer type narrower than 64 bits wraps at the type's width wherever its result is read, in a comparison, a conversion, an argument, an index and a division, and not only where it is stored; negation and the bitwise not wrap too; a shift by the width or more gives zero, or minus one for a negative number shifted right, at every width; the expected output is Go's
 			Src: `package main
 
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 
 const Max i8 = 127
 
@@ -1080,7 +1122,10 @@ func w8(n int) u8 { return u8(n) + 255 }
 			Name: "narrow-integers-assigned", // the same on a constant of each width, whose sum the C compiler would otherwise refuse to work out, through an operator assignment, with a literal count, on a rune and an element of a slice; the expected output is Go's
 			Src: `package main
 
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 
 const Max i8 = 127
 const Top u16 = 65535
@@ -1137,7 +1182,11 @@ func main() {
 			Name: "float-to-integer", // a float converted to an integer type drops its fraction, gives the nearest end of the type when it is past the range, and zero when it is not a number, from an f64 and from an f32, to every integer type, at each end of each range, one past it, the infinities and NaN; the expected output is that of Rust's conversion, which has this rule
 			Src: `package main
 
-import ("fmt"; "math"; "os")
+import (
+	"fmt"
+	"math"
+	"os"
+)
 
 func main() {
     n := f64(len(os.Args))
@@ -1277,7 +1326,7 @@ func main() {
 	<-done
 }
 `,
-			Trace: "panic: first\n\twork at trace-task-drop.snello:10\npanic: in drop\n\tBad.Drop at trace-task-drop.snello:6\n\twork at trace-task-drop.snello:10\n", Code: 2,
+			Trace: "panic: first\n\twork at trace-task-drop.snello:15\npanic: in drop\n\tBad.Drop at trace-task-drop.snello:11\n\twork at trace-task-drop.snello:15\n", Code: 2,
 		},
 		{
 			Name: "panic-defers", // the deferred calls that ran run as a panic unwinds, last registered first among them and the values: after the drop of a value declared after the defer, before the drop of one declared before it; a receiver lent mutably is read when the call runs; a defer not reached does not run
@@ -1433,23 +1482,27 @@ func main() {
 		},
 		{
 			Name: "library-conversion", // a conversion to a type a library declares, named through its package
-			Src:  "package main\nimport (\"fmt\"; \"time\")\nfunc main() { d := time.Duration(1500); fmt.Println(d.Nanoseconds(), d > time.Duration(0)) }\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"time\"\n)\nfunc main() { d := time.Duration(1500); fmt.Println(d.Nanoseconds(), d > time.Duration(0)) }\n",
 			Out:  "1500 true\n",
 		},
 		{
 			Name: "tick", // time.Tick, whose timer never ends: three ticks and a clean exit while it still runs
-			Src:  "package main\nimport (\"fmt\"; \"time\")\nfunc main() { ticks := time.Tick(time.Millisecond); for i := 0; i < 3; i++ { <-ticks; fmt.Println(\"tick\") } }\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"time\"\n)\nfunc main() { ticks := time.Tick(time.Millisecond); for i := 0; i < 3; i++ { <-ticks; fmt.Println(\"tick\") } }\n",
 			Out:  "tick\ntick\ntick\n",
 		},
 		{
 			Name: "held", // a task that never waits on every core holds its worker: the monitor adds one for the main task's wake
-			Src:  "package main\nimport (\"fmt\"; \"os\"; \"time\")\nfunc spin() { x := 0; for { x += 1 } }\nfunc main() { for i := 0; i < os.Cores(); i++ { spawn spin() }; time.Sleep(100 * time.Millisecond); fmt.Println(\"main ran again after 100 ms\") }\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"time\"\n)\nfunc spin() { x := 0; for { x += 1 } }\nfunc main() { for i := 0; i < os.Cores(); i++ { spawn spin() }; time.Sleep(100 * time.Millisecond); fmt.Println(\"main ran again after 100 ms\") }\n",
 			Out:  "main ran again after 100 ms\n",
 		},
 		{
 			Name: "parallel", // a spawned task runs on another core when one is free: neither task waits, and the scheduler does not preempt, so on one worker the first would compute alone until its deadline
 			Src: `package main
-import ("fmt"; "sync"; "time")
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 func arrive(count sync.Arc<sync.Mutex<int>>, done chan bool) {
 	{
 		g := count.Get().Lock()
@@ -1482,7 +1535,10 @@ func main() {
 		{
 			Name: "handoff", // a task woken by a task that then computes without a wait runs on another worker meanwhile, moved out of the busy worker's runnext slot by the monitor; main sleeps first, so that every worker is idle and the monitor asleep, and the timer's wake must wake it; compute's 5 ms settle lets every idle worker end its spin and sleep before the slot is filled, so that nothing but the monitor can move the task
 			Src: `package main
-import ("fmt"; "time")
+import (
+	"fmt"
+	"time"
+)
 func compute(ready chan int, ch chan int) {
 	<-ready
 	settle := time.Now().Add(5 * time.Millisecond)
@@ -1513,13 +1569,17 @@ func main() {
 		},
 		{
 			Name: "asleep-not-deadlocked", // every task parked, but a sleeping one has a timer to wake it: no deadlock
-			Src:  "package main\nimport (\"fmt\"; \"time\")\nfunc later(ch chan int) { time.Sleep(20 * time.Millisecond); ch <- 7 }\nfunc main() { ch := make(chan int); spawn later(ch.Clone()); fmt.Println(<-ch ?? 0) }\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"time\"\n)\nfunc later(ch chan int) { time.Sleep(20 * time.Millisecond); ch <- 7 }\nfunc main() { ch := make(chan int); spawn later(ch.Clone()); fmt.Println(<-ch ?? 0) }\n",
 			Out:  "7\n",
 		},
 		{
 			Name: "writer-first", // a reader arriving while a writer waits goes after the writer, so readers cannot keep a writer out
 			Src: `package main
-import ("fmt"; "sync"; "time")
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 func reader(l sync.Arc<sync.RwLock<int>>, held chan (), release chan ()) {
 	g := l.Get().Read()
 	held <- ()
@@ -1790,7 +1850,10 @@ func main() {
 		{
 			Name: "error-derived", // a type listing Error and writing no Error() prints as %v prints it, an enum, a struct and a type over int; Source() is None; %+v is %v with no source
 			Src: `package main
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 enum ConfigError impl Error {
 	Unreadable(cause strconv.Error)
 	Missing(key string)
@@ -1820,7 +1883,10 @@ func main() {
 		{
 			Name: "error-chain", // a written Source gives the cause as an owned trait value, a clone; %+v prints the chain through the tables, on the type and on a trait value of Error; a trait value of Error or fmt.Stringer prints as its message
 			Src: `package main
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 struct LoadError impl Error, Clone { path string; cause strconv.Error }
 func (e ref LoadError) Error() string { return fmt.Sprintf("load %s", e.path) }
 func (e ref LoadError) Source() Error? { return Some(e.cause.Clone()) }
@@ -1896,7 +1962,11 @@ func main() {
 		{
 			Name: "formatter", // a type listing fmt.Formatter prints what its Format writes, given the verb and a State with the width, precision and flags, which fmt pads no further: Pad and PadNumber honour them, a Format that writes ignores them; Format is called ahead of String, inside a composite with %v and none, through a trait value, through a type parameter bounded by it, for a derived Error and for %+v's message, and a State is an io.Writer
 			Src: `package main
-import ("fmt"; "strconv"; "strings")
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 struct Money impl fmt.Formatter { cents int }
 func (m ref Money) Format(f mut fmt.State, verb rune) {
 	if verb == 'd' {
@@ -1942,7 +2012,12 @@ func main() {
 		{
 			Name: "error-pass", // ? passes an error into the one variant holding its type, into a trait value when the function returns Result<T, Error>, and as it is when the types match
 			Src: `package main
-import ("fmt"; "io"; "os"; "strconv")
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+)
 enum AppError impl Error {
 	Read(cause io.Error)
 	Parse(cause strconv.Error)
@@ -1993,7 +2068,10 @@ func main() {
 		{
 			Name: "waitgroup-below-zero", // a Done with no Add, or an Add that would take the count below zero, answers false and leaves the count, where it stopped the program
 			Src: `package main
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 func main() {
 	wg := sync.NewWaitGroup()
 	fmt.Println(wg.Done(), wg.Add(1), wg.Add(-2), wg.Done())
@@ -2120,7 +2198,10 @@ func main() {
 		{
 			Name: "globals", // what a package variable allows from any task: reading, a ref lent to a function, a Copy value copied out, an element indexed, a method taking ref; the table is read by two tasks at once
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 const limit = 3
 var names = []string{"round", "square"}
 var title = "shapes"
@@ -2143,7 +2224,11 @@ func main() {
 			Name: "lock-held-again", // a task taking a lock it holds through a second handle panics instead of waiting for ever, in both builds, while another task's timer would keep the whole-program detector quiet
 			Src: `package main
 
-import ("fmt"; "sync"; "time")
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 
 func sleeper() {
 	time.Sleep(time.Hour)
@@ -2165,7 +2250,10 @@ func main() {
 			Name: "lock-cycle", // two tasks each holding one lock and waiting for the other's: the checking build finds the cycle as its last task parks and panics, while a timer would keep the whole-program detector quiet; the release build leaves it to that detector, for its cost
 			Src: `package main
 
-import ("sync"; "time")
+import (
+	"sync"
+	"time"
+)
 
 func sleeper() {
 	time.Sleep(time.Hour)
@@ -2196,7 +2284,10 @@ func main() {
 			Name: "lock-contended", // more tasks than cores on one Mutex, and writers and readers on one RwLock, in both builds: every add counted and readers never see the value go back; the runtime's TestLockHandsOff holds the handoff to happening
 			Src: `package main
 
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 
 const lockers = 32
 const writers = 8
@@ -2271,7 +2362,10 @@ func main() {
 		{
 			Name: "atomics", // a Counter in a package variable that two tasks add to as one step each, exact with no lock; an Atomic of a string, a flag and a struct, loaded, stored, swapped and compared from two tasks
 			Src: `package main
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 struct Point impl Eq, Clone { x int; y int }
 var hits = sync.NewCounter(0)
 var state = sync.NewAtomic("idle")
@@ -2301,7 +2395,10 @@ func main() {
 		{
 			Name: "lazy-globals", // a package variable whose initializer is a call is made once, on first use, by whichever task reaches it first, and never when no one does; a lock held in one is written from two tasks
 			Src: `package main
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 func build(name ref string) string { fmt.Println("making", name); return name.Clone() + "!" }
 var greeting = build("hello")
 var unused = build("never")
@@ -2340,7 +2437,10 @@ func main() { fmt.Println(a) }`,
 		{
 			Name: "lazy-panic", // an initializer that panics under a mark leaves the variable unmade, so the next use runs it again
 			Src: `package main
-import ("expect"; "fmt")
+import (
+	"expect"
+	"fmt"
+)
 func boom() int { panic("boom") }
 var bad = boom()
 func main() {
@@ -2353,7 +2453,11 @@ func main() {
 		{
 			Name: "catch", // a panic caught at the runtime's mark: the values with Drop made under it are dropped, what the caller holds stays, marks nest, a runtime panic is a message like any other, and a failed expectation is a panic like any other
 			Src: `package main
-import ("expect"; "fmt"; "testing")
+import (
+	"expect"
+	"fmt"
+	"testing"
+)
 struct Res impl Drop { name string }
 func (r mut Res) Drop() { fmt.Println("drop", r.name) }
 func main() {
@@ -2379,11 +2483,14 @@ func main() {
 		{
 			Name: "catch-abandoned", // the plain values of the frames a caught panic abandons, the []int, the messages PanicsWith and Panics build here and the place Panics holds, are not freed: a panic drops what has a Drop method and the process frees the rest at its end, so a test build is a release build (09-testing.md, section 3)
 			Src: `package main
-import ("expect"; "fmt")
+import (
+	"expect"
+	"fmt"
+)
 func main() {
 	expect.PanicsWith(func() { xs := []int{1}; fmt.Println(xs[5]) }, "index out of range [5] with length 1")
-	expect.PanicsWith(func() { expect.PanicsWith(func() { panic("a") }, "b") }, "catch-abandoned.snello:5: expect.PanicsWith(func() { ... }, \"b\")\n        panicked with: \"a\"\n        want:          \"b\"")
-	expect.PanicsWith(func() { expect.Panics(func() {}) }, "catch-abandoned.snello:6: expect.Panics(func() { ... }): the function did not panic") // the place Panics holds and the message it builds are abandoned too
+	expect.PanicsWith(func() { expect.PanicsWith(func() { panic("a") }, "b") }, "catch-abandoned.snello:8: expect.PanicsWith(func() { ... }, \"b\")\n        panicked with: \"a\"\n        want:          \"b\"")
+	expect.PanicsWith(func() { expect.Panics(func() {}) }, "catch-abandoned.snello:9: expect.Panics(func() { ... }): the function did not panic") // the place Panics holds and the message it builds are abandoned too
 	fmt.Println("done")
 }`,
 			Out:         "done\n",
@@ -2392,7 +2499,10 @@ func main() {
 		{
 			Name: "catch-drop-panics", // a Drop that panics while a caught panic unwinds ends the process, with both messages, since the first can no longer reach the mark
 			Src: `package main
-import ("expect"; "fmt")
+import (
+	"expect"
+	"fmt"
+)
 struct Bad impl Drop { name string }
 func (b mut Bad) Drop() { panic(ref ("drop of " + b.name + " failed")) }
 func main() {
@@ -2411,7 +2521,10 @@ func main() {
 		{
 			Name: "catch-defers", // a panic caught at the runtime's mark runs the deferred calls made under it; the caller's run when the caller returns
 			Src: `package main
-import ("expect"; "fmt")
+import (
+	"expect"
+	"fmt"
+)
 func main() {
 	defer fmt.Println("main deferred")
 	expect.Panics(func() {
@@ -2425,7 +2538,12 @@ func main() {
 		{
 			Name: "catch-across-threads", // a mark taken on one thread and jumped to after the task parked and resumed on another: the jump restores the task's own stack and registers, nothing of the thread's
 			Src: `package main
-import ("expect"; "fmt"; "testing"; "time")
+import (
+	"expect"
+	"fmt"
+	"testing"
+	"time"
+)
 struct Res impl Drop { name string }
 func (r mut Res) Drop() { fmt.Println("drop", r.name) }
 func main() {
@@ -2461,7 +2579,10 @@ func main() {
 		{
 			Name: "guard-temporaries", // a guard built in a statement and lent mut, as Get's receiver is, is dropped with the statement, so the lock is given back: an assignment, an op= and a call through it, in a closure too
 			Src: `package main
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 func main() {
 	m := sync.NewMutex(0)
 	*m.Lock().Get() = 5
@@ -2479,7 +2600,10 @@ func main() {
 		{
 			Name: "waitgroup-clones", // each task counts itself out on a handle of its own, cloned before the spawn, and the last handle on a group frees its counter: a thousand groups leave nothing behind
 			Src: `package main
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 func main() {
 	total := sync.NewArc(sync.NewMutex(0))
 	for round := 0; round < 1000; round++ {
@@ -2505,7 +2629,11 @@ func main() {
 		{
 			Name: "heap", // the library's binary heap, least first by Cmp: pushes and pops interleaved, a heap built from a slice, Peek, an order reversed by its Cmp, owned elements left in a heap when it goes, and elements larger than the runtime's swap buffer
 			Src: `package main
-import ("fmt"; "heap"; "sort")
+import (
+	"fmt"
+	"heap"
+	"sort"
+)
 struct Job impl Ord { pri int; name string }
 func (a ref Job) Cmp(b ref Job) Ordering { return a.pri.Cmp(b.pri) }
 struct Max impl Copy, Ord { n int }
@@ -2565,7 +2693,10 @@ func main() {
 		{
 			Name: "heap-edges", // the bottom-up descent of Pop on heaps of two and three, Clear and reuse, IsEmpty, and three thousand pushes with pops between them giving back the multiset pushed
 			Src: `package main
-import ("fmt"; "heap")
+import (
+	"fmt"
+	"heap"
+)
 func main() {
 	e := heap.From([]int{2, 1})
 	fmt.Println(e.IsEmpty(), e.Pop(), e.Pop(), e.Pop(), e.IsEmpty())
@@ -2677,7 +2808,10 @@ func main() {
 		{
 			Name: "libc-names", // functions named as the C library's, which the runtime calls, constants, a global, a type and a local named as C's macros: link-time optimization makes the program and the runtime one unit, and a symbol write of the program's must not be libc's
 			Src: `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 const SIZE_MAX = 7
 var EOF = 2
 struct INT64_MAX { NAN int }
@@ -2807,7 +2941,10 @@ func check(pat int, n int, seed mut int) int {
 		{
 			Name: "sort-quicksort", // the sort's quicksort, small sort and runs of about √n, on either side of each length the sort changes course at, to 100000: unique, four-valued, sawtooth, nearly descending and nearly sorted records in order, stable and each once; numbers; strings few and many, and under a comparison that contradicts itself each still once; floats with NaN each still once
 			Src: `package main
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 struct R impl Copy { key int; at int }
 func next(seed mut int) int {
 	*seed = (*seed * 1103515245 + 12345) % 2147483648
@@ -2913,7 +3050,11 @@ func main() {
 		{
 			Name: "read-whole", // os.ReadToString into one block of the file's size: an empty file, one byte, either side of the 512 bytes a file without a size starts from, a page, and a megabyte and three, each read back as written; the system's null device, which has no size
 			Src: `package main
-import ("fmt"; "os"; "strings")
+import (
+	"fmt"
+	"os"
+	"strings"
+)
 func main() {
 	dir := os.MkdirTemp("", "whole").Expect("tempdir")
 	sizes := []int{0, 1, 511, 512, 513, 4096, 70000, 1048579}
@@ -2936,7 +3077,12 @@ func main() {
 		{
 			Name: "net-deadlines", // Go's deadlines: a read that times out near its deadline with Kind TimedOut and Go's message, a passed deadline failing at once until moved, a deadline cleared and one cleared before it fired, one in the past, an Accept that times out, a write held by a peer that never reads timing out partway with the bytes it wrote, and DialTimeout; main waits on a socket with a deadline while the server waits on a channel, so the deadlock detector must count the deadline
 			Src: `package main
-import ("fmt"; "io"; "net"; "time")
+import (
+	"fmt"
+	"io"
+	"net"
+	"time"
+)
 func serve(l net.Listener, gate chan int, done chan int) {
 	c := l.Accept().Expect("accept")
 	<-gate
@@ -3024,7 +3170,10 @@ func main() {
 		{
 			Name: "string-building", // a chain of + in one allocation, strings.Repeat by doubling and Join into a buffer the string takes, and += appending in place with room to spare: from a literal, across doublings, a part of itself, itself, a map entry and an element
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 func part(s ref string) string { return s[0:2].Clone() }
 func mk(s string) string { return s.Clone() }
 func main() {
@@ -3067,7 +3216,10 @@ func grow() {
 		{
 			Name: "integer-text", // integers written as Go's formatBits writes them, two digits a step, 0 to 99 views of a table: the edges of every width, the extremes of int and u64, widths and precisions, and a small number's text grown by +=; the expected output is Go's
 			Src: `package main
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 func main() {
 	xs := []int{0, 1, 9, 10, 11, 42, 99, 100, 101, 999, 1000, -1, -9, -10, -99, -100, 1234567890, -1234567890, 9223372036854775807, -9223372036854775807 - 1}
 	for _, x := range xs { s := strconv.Itoa(x); t := fmt.Sprint(x); fmt.Printf("%d|%6d|%-5d|%s|%s|%v|%.3d\n", x, x, x, s, t, x, x) }
@@ -3084,7 +3236,10 @@ func main() {
 		{
 			Name: "text-ascii", // Fields, Trim, ToUpper and ToLower through their ASCII fast paths and their Unicode ones: every ASCII space, U+0085, U+00A0 and U+3000, invalid bytes, empty and all-space text; case by Unicode's full mapping, so ß upper-cases to SS
 			Src: `package main
-import ("fmt"; "strings")
+import (
+	"fmt"
+	"strings"
+)
 func main() {
 	ins := []string{"", "   ", "a", " a b  c ", "\ta\nb\vc\fd\re ", "x\u0085y z　w", "\xff a \xfe", "Hello, World! 123", "ÀéÎõÜ straße ǅ", "  lead", "trail\t\n", "a\x80b c"}
 	for _, s := range ins {
@@ -3144,17 +3299,17 @@ func main() {
 		},
 		{
 			Name: "prints-fprint", // fmt.Fprint to a writer
-			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprint(mut os.Stdout(), 42, \"\\n\")\n}\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Fprint(mut os.Stdout(), 42, \"\\n\")\n}\n",
 			Out:  "42\n",
 		},
 		{
 			Name: "prints-fprintln", // fmt.Fprintln of an unsigned number
-			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprintln(mut os.Stdout(), u8(7))\n}\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Fprintln(mut os.Stdout(), u8(7))\n}\n",
 			Out:  "7\n",
 		},
 		{
 			Name: "prints-fprintf", // fmt.Fprintf of a zero-padded float and a quoted rune
-			Src:  "package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Fprintf(mut os.Stdout(), \"%08.3f|%q\\n\", 2.5, 65)\n}\n",
+			Src:  "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Fprintf(mut os.Stdout(), \"%08.3f|%q\\n\", 2.5, 65)\n}\n",
 			Out:  "0002.500|'A'\n",
 		},
 		{
@@ -3208,7 +3363,10 @@ func main() {
 		{
 			Name: "fixed-floats", // %f with a precision and %v with one through the fixed form of unrounded scaling, rounded half to even on the exact value: the ties 0.125, 2.5 and 0.375, 1.005 and 9.995 just off them, their neighbours, and doubles of every magnitude, with every digit worked out past eighteen; the expected output is Go's
 			Src: `package main
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 func main() {
 	ins := []string{"0.125", "-0.125", "0.12499999999999999", "0.12500000000000003", "0.375", "-0.375", "0.37499999999999994", "0.37500000000000006", "1.005", "-1.005", "1.0049999999999997", "1.0050000000000001", "2.5", "-2.5", "2.4999999999999996", "2.5000000000000004", "3.5", "-3.5", "3.4999999999999996", "3.5000000000000004", "0.005", "-0.005", "0.004999999999999999", "0.005000000000000001", "0.0049", "-0.0049", "0.004899999999999999", "0.004900000000000001", "9.995", "-9.995", "9.994999999999997", "9.995000000000001", "9.996", "-9.996", "9.995999999999999", "9.996000000000002", "99.995", "-99.995", "99.99499999999999", "99.99500000000002", "0.5", "-0.5", "0.49999999999999994", "0.5000000000000001", "1.5", "-1.5", "1.4999999999999998", "1.5000000000000002", "1e+15", "-1e+15", "9.999999999999999e+14", "1.0000000000000001e+15", "1e+16", "-1e+16", "9.999999999999998e+15", "1.0000000000000002e+16", "1.234567890123456e+14", "-1.234567890123456e+14", "1.2345678901234558e+14", "1.2345678901234561e+14", "1e-07", "-1e-07", "9.999999999999998e-08", "1.0000000000000001e-07", "4.35", "-4.35", "4.349999999999999", "4.3500000000000005", "0.045", "-0.045", "0.04499999999999999", "0.045000000000000005", "1.0000000000000002", "-1.0000000000000002", "1", "1.0000000000000004", "5e-324", "-5e-324", "0", "1e-323", "1.7976931348623157e+308", "-1.7976931348623157e+308", "1.7976931348623155e+308", "1.7976931348623155e+308", "0.1", "-0.1", "0.09999999999999999", "0.10000000000000002", "0.7", "-0.7", "0.6999999999999998", "0.7000000000000001", "1.4090107006278405e-08", "5.044796412934267e+08", "6.149111820836415e+09", "3.438686998980422e-12", "4.0113163621932597e+09", "7.042912116903872e+06", "21.419156992842723", "5.147350980203335e-118", "-1.582465529393064e-307", "-2.1694375702597584e+133", "-1.687153510647768e+234", "10305.74934931837", "-1.6993061890316662e+262", "1.799191905315514e+195", "2.105647572150013e-245", "1.8578164875920722e+06", "2.5738907233711455e+215", "5.885009816741847e+139", "2.055114666540428e-249", "-2.4650643802703088e+98", "2.8480983273663998e+10", "8.319614706356412e+08", "177116.33989191786", "-2.0255557009343277e+73", "1.0452247106370279e-05", "9.579123849138929e-301", "1.6104516791512957e-07", "4.787044437283927e+10"}
 	for _, s := range ref ins {
@@ -3736,7 +3894,10 @@ func main() {
 		{
 			Name: "send-without-receiver", // a send with no receiving handle left drops its value and goes on, which a debug build holds to its leak report, and Open says so; a send waiting when the last receiver goes drops its value too
 			Src: `package main
-import ("fmt"; "time")
+import (
+	"fmt"
+	"time"
+)
 struct Note impl Drop { n int }
 func (x mut Note) Drop() { fmt.Println("dropped", x.n) }
 func main() {

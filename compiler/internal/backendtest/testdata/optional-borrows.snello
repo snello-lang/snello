@@ -14,7 +14,11 @@
 
 package main
 
-import ("deque"; "fmt"; "iter")
+import (
+	"deque"
+	"fmt"
+	"iter"
+)
 
 struct Point {
 	x int

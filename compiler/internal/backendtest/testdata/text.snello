@@ -17,7 +17,13 @@
 
 package main
 
-import ("fmt"; "io"; "os"; "strconv"; "strings")
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+)
 
 // A Src hands out its bytes a few at a time, as a file would.
 struct Src impl io.Reader { data []byte; pos int }

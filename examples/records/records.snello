@@ -11,7 +11,13 @@
 
 package records
 
-import ("bufio"; "bytes"; "fmt"; "io"; "os")
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+)
 
 // A record file starts with this, so that a reader knows it is one.
 const magic string = "REC1"
