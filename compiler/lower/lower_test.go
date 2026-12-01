@@ -93,6 +93,22 @@ func main() {
 	}
 }
 
+// CRCLoop names hash/crc32's loops over the processor's instructions
+// and nothing else of the package or of another.
+func TestCRCLoop(t *testing.T) {
+	for _, key := range []string{"hash/crc32.ieeeInstructions", "hash/crc32.castagnoliInstructions", "hash/crc32.ieeeThree", "hash/crc32.castagnoliThree", "hash/crc32.ieeeFolding"} {
+		if !CRCLoop(key) {
+			t.Errorf("%s is not a loop the backend writes", key)
+		}
+	}
+
+	for _, key := range []string{"hash/crc32.Checksum", "hash/crc32.slicing", "hash/crc32.hasInstructions", "crc32.ieeeThree", "hash/fnv.ieeeThree"} {
+		if CRCLoop(key) {
+			t.Errorf("%s is taken for a loop the backend writes", key)
+		}
+	}
+}
+
 // TestBitOp reads a function of math/bits from its key: the operation,
 // and the width its name ends with, 64 for the one on uint; and reads
 // no other function as one.

@@ -74,13 +74,17 @@ func TestFillConcatRepeat() {
 	expect.Equal(ref fmt.Sprint(all), "[1 2 3]")
 	expect.Equal(ref fmt.Sprint(a), "[1 2]")
 	expect.Equal(ref len(slices.Concat<int>()), ref 0)
-	expect.Equal(ref fmt.Sprint(slices.Repeat(ref []byte{'-', '='}, 3)), "[45 61 45 61 45 61]")
-	expect.Equal(ref len(slices.Repeat(ref a, 0)), ref 0)
-	expect.Equal(ref len(slices.Repeat(ref a, -1)), ref 0)
-	texts := slices.Repeat(ref []string{"ab".Clone()}, 2)
+	expect.Equal(ref fmt.Sprint(expect.IsSome(slices.Repeat(ref []byte{'-', '='}, 3))), "[45 61 45 61 45 61]")
+	expect.Equal(ref len(expect.IsSome(slices.Repeat(ref a, 0))), ref 0)
+	expect.IsNone(slices.Repeat(ref a, -1))
+	texts := expect.IsSome(slices.Repeat(ref []string{"ab".Clone()}, 2))
 	expect.Equal(ref fmt.Sprint(texts), "[ab ab]")
-	expect.Equal(ref len(slices.Repeat(ref []int{}, 5)), ref 0)
-	expect.PanicsWith(func() { _ = slices.Repeat(ref []int{1, 2, 3}, 4611686018427387904) }, "out of memory: no slice holds that many elements")
+	expect.Equal(ref len(expect.IsSome(slices.Repeat(ref []int{}, 5))), ref 0)
+	// A count an int cannot hold, and one whose bytes no address reaches,
+	// are None, where the size would otherwise wrap to a small block.
+	expect.IsNone(slices.Repeat(ref []int{1, 2, 3}, 4611686018427387904))
+	expect.IsNone(slices.Repeat(ref []int{1, 2}, 2305843009213693952))
+	expect.IsNone(slices.Repeat(ref []string{"a".Clone()}, 1152921504606846976))
 }
 
 // Chunks and Windows walk a slice in pieces, lent, and EachChunk gives

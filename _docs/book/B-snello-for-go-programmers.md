@@ -306,13 +306,15 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 |---|---|
 | `math.MaxInt8` is an untyped constant | `math.MaxInt8` is an `i8`; each limit has the type it is the limit of |
 | `math` is written in Go, with assembly on some processors | the powers, logarithms and trigonometry are the system's math library's, within a few units in the last place |
-| `bits.Mul64`, `Add64`, `Div64`, `ReverseBytes` | not in the package; the six counting and moving operations are |
+| `bits.Div64` panics on a zero divisor or a quotient past 64 bits | `bits.Div64` returns an option, `None` for either |
 | `rand.New(rand.NewPCG(1, 2))`, a `*Rand` over a `Source` | `rand.New(1, 2)`, a `Rand`; one generator, no `Source` to choose |
 | `r.IntN(0)` panics | `r.IntN(0)` is `None`; `IntN` returns `int?` |
 | `r.Perm(-1)` panics | `r.Perm(-1)` is an empty slice |
 | `r.Shuffle(len(xs), func(i, j int) { xs[i], xs[j] = xs[j], xs[i] })` | `r.Shuffle(mut xs)` |
 | A `*Rand` is shared by copying the pointer | A `Rand` is a value: lend it by `mut` to share one sequence; a copy replays from the same point, as a copied `PCG` does |
-| `rand.Uint64`, `Uint32`, `N`, `NormFloat64`, `ExpFloat64` | not in the package |
+| `rand.N`, generic over any integer type or a `Duration` | not in the package: `IntN` for an `int` |
+| `NormFloat64` and `ExpFloat64` give the same numbers on every processor but where Go's own `Log` differs, assembly on amd64 | the same numbers as Go's for a seed but in the far tail, about one draw in two thousand, computed with the system's logarithm, which may differ in its last bit |
+| `crypto/rand.Read(b)` returns `n, err`, always `len(b), nil` since Go 1.24, and crashes the program if the system fails | `rand.Read(mut b)?` returns a `Result`, an `Err` with the system's reason if it fails, never a panic; `rand.Uint64()?` and `rand.IntN(n)?` draw numbers at once |
 
 ## Chapter 21: Constants
 
@@ -413,3 +415,17 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 | A `go` line newer than the toolchain downloads that toolchain, under `GOTOOLCHAIN=auto` | A `snello` line newer than the compiler is refused, `this module needs snello 0.9.0; this is snello 0.1.0: upgrade the compiler` |
 | `go version` | `snello version`, which adds the commit and the channel, `stable` for a release and `devel` for a build from source |
 | Each major release is supported until two newer ones are out | The latest two minor releases get fixes, as Go's two do, and a `0.x` minor may break programs, saying how under **Breaking changes** in its notes |
+
+## Chapter 42: Checksums
+
+Unchanged: the checksums themselves, every CRC-32 and FNV-1a value Go's packages give for the same bytes and polynomial.
+
+| In Go | In Snello |
+|---|---|
+| `crc32.MakeTable(crc32.Castagnoli)`, then `crc32.Checksum(data, table)` | `crc32.Checksum(data, crc32.Castagnoli)`: a `Polynomial`, `IEEE` or `Castagnoli`, and no table to make |
+| `crc32.MakeTable(crc32.Koopman)` or any polynomial | IEEE and Castagnoli alone, the two formats carry |
+| `crc32.New(table)` returns a `hash.Hash32` | `crc32.New(polynomial)` returns a `Digest`, a value with `Write`, `Sum32` and `Reset`; no `hash` package and no `Sum(b)` |
+| `fnv.New32a()`, `New64a()`, and FNV-1 as `New32()`, `New64()`, and 128-bit ones | `fnv.New32()` and `fnv.New64()`, which are FNV-1a; no FNV-1 and no 128-bit hash |
+| No one-call FNV function | `fnv.Sum32(data)` and `fnv.Sum64(data)` |
+| `crc32` on arm64 runs one chain of the CRC instructions | three chains side by side from 504 bytes, about three times as fast on an Apple M1 |
+

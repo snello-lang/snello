@@ -5,6 +5,8 @@
 package llvm
 
 import (
+	"bytes"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -177,5 +179,23 @@ func TestSlotWords(t *testing.T) {
 
 	if words != slotWords {
 		t.Errorf("slotWords is %d, the runtime's SN_SLOT_WORDS is %d", slotWords, words)
+	}
+}
+
+// rawFits is written as a comparison with the largest count of the
+// element type's size the address space holds, after the block's
+// header: a slice's elements have none, a deque's slots the words of
+// the header before them.
+func TestRawFits(t *testing.T) {
+	const src = "package main\nimport (\n\t\"deque\"\n\t\"fmt\"\n\t\"slices\"\n)\nfunc main() {\n\tfmt.Println(slices.Repeat(ref []int{1}, 3) ?? []int{}, (deque.WithCapacity<int>(5) ?? deque.New<int>()).Cap())\n}\n"
+	module, err := emit(t, "fits", src, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, limit := range []int64{math.MaxInt64 / 8, (math.MaxInt64 - slotWords*8) / 8} {
+		if !bytes.Contains(module, []byte(", "+strconv.FormatInt(limit, 10))) {
+			t.Errorf("no comparison with %d, the count of eight-byte elements the address space holds", limit)
+		}
 	}
 }

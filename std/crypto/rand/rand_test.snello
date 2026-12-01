@@ -1,0 +1,135 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package rand_test
+
+import (
+	"crypto/rand"
+	"expect"
+	"testing"
+)
+
+// The sizes the tests read: one past the 256 bytes getentropy, the
+// call the runtime keys itself with, gives at most, and a megabyte, in
+// which every byte value turns up unless the generator is broken, and
+// for which getrandom may give fewer bytes a call than asked.
+const pastOneCall = 257
+const megabyte = 1048576
+
+// Read fills a buffer of any length, an empty one included, and two
+// reads give different bytes.
+func TestReadFills() {
+	empty := []byte{}
+	expect.IsOk(rand.Read(mut empty))
+	expect.Equal(ref len(empty), ref 0)
+	for _, size := range []int{1, 32, pastOneCall} {
+		first := make([]byte, size)
+		second := make([]byte, size)
+		expect.IsOk(rand.Read(mut first))
+		expect.IsOk(rand.Read(mut second))
+		if size >= 32 {
+			expect.True(string(first) != string(second)) // 2^-256 to fail
+		}
+	}
+}
+
+// Read fills the slice it is lent and nothing around it.
+func TestReadInPlace() {
+	buf := make([]byte, 24)
+	expect.IsOk(rand.Read(mut buf[8:16]))
+	expect.EqualSlice(ref buf[:8], ref make([]byte, 8))
+	expect.EqualSlice(ref buf[16:], ref make([]byte, 8))
+	expect.True(string(buf[8:16]) != string(make([]byte, 8))) // 2^-64 to fail
+}
+
+// Every byte value turns up in a megabyte of the generator's bytes:
+// each is missed with a chance of about 2^-5900.
+func TestReadEveryByte() {
+	buf := make([]byte, megabyte)
+	expect.IsOk(rand.Read(mut buf))
+	seen := make([]bool, 256)
+	for _, b := range buf {
+		seen[b] = true
+	}
+
+	for value, ok := range seen {
+		if !ok {
+			expect.Failf("byte %d never came", value)
+		}
+	}
+}
+
+// Uint64 sets and clears every bit across a thousand draws, and no two
+// of them are equal.
+func TestUint64() {
+	set := u64(0)
+	clear := u64(0)
+	drawn := []u64{}
+	for i := 0; i < 1000; i++ {
+		x := expect.IsOk(rand.Uint64())
+		set |= x
+		clear |= ^x
+		expect.False(drawn.Contains(x))
+		drawn.Push(x)
+	}
+
+	expect.Equal(ref set, ref ^u64(0))
+	expect.Equal(ref clear, ref ^u64(0))
+}
+
+// IntN gives None for a bound with nothing below it, every number below
+// a small bound, and only numbers below it, a power of two and the
+// largest int among the bounds.
+func TestIntN() {
+	expect.Equal(ref expect.IsOk(rand.IntN(0)), ref None)
+	expect.Equal(ref expect.IsOk(rand.IntN(-3)), ref None)
+	expect.Equal(ref expect.IsOk(rand.IntN(1)), ref Some(0))
+	for _, n := range []int{6, 8} {
+		seen := make([]bool, n)
+		for i := 0; i < 1000; i++ {
+			k := expect.IsOk(rand.IntN(n)) ?? -1
+			if k < 0 || k >= n {
+				expect.Failf("IntN(%d) gave %d", n, k)
+			}
+
+			seen[k] = true
+		}
+
+		for k, ok := range seen {
+			if !ok {
+				expect.Failf("IntN(%d) never gave %d", n, k)
+			}
+		}
+	}
+
+	largest := 9223372036854775807
+	for i := 0; i < 100; i++ {
+		k := expect.IsOk(rand.IntN(largest)) ?? -1
+		expect.True(k >= 0 && k < largest)
+	}
+}
+
+// A number of 64 bits from the generator, the common draw.
+func BenchmarkUint64() {
+	sum := u64(0)
+	for testing.Loop() {
+		sum ^= expect.IsOk(rand.Uint64())
+	}
+}
+
+// A key of 32 bytes.
+func BenchmarkRead32() {
+	key := make([]byte, 32)
+	for testing.Loop() {
+		expect.IsOk(rand.Read(mut key))
+	}
+}
+
+// A megabyte, which the generator gives at its full rate.
+func BenchmarkReadMegabyte() {
+	buf := make([]byte, megabyte)
+	for testing.Loop() {
+		expect.IsOk(rand.Read(mut buf))
+	}
+}

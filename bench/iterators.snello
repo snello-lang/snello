@@ -55,7 +55,7 @@ func add(total int, x int) int { return total + x }
 // pay for the cold cache and the clock's ramp, as the suite discards
 // each program's first run.
 func overDeque() (int, int, int, int, int, time.Duration, time.Duration, time.Duration, time.Duration) {
-	d := deque.WithCapacity<int>(items) // the room reserved once, as the slice's is, so that the ring never doubles under the items
+	d := deque.WithCapacity<int>(items) ?? deque.New<int>() // the room reserved once, as the slice's is, so that the ring never doubles under the items
 	for i := 0; i < items; i++ {
 		d.PushBack(i)
 	}

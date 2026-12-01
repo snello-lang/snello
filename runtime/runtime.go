@@ -31,14 +31,14 @@ import (
 	"path/filepath"
 )
 
-//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c
+//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c c/cpu.c
 var files embed.FS
 
 // sources are the runtime's files a build compiles.
 var sources = []string{
 	"snello.c", "slice.c", "sort.c", "string.c", "map.c",
 	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c",
-	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c",
+	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c", "cpu.c",
 }
 
 // Native names the runtime's files a build compiles to native code

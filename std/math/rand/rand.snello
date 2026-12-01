@@ -20,8 +20,9 @@
 // and games, where a run must be repeatable; what it gives can be
 // worked out from what it gave, and it is no source of secrets.
 //
-// The package functions, Int, IntN, Int64, Float64, Shuffle and Perm,
-// draw from the runtime's source: ChaCha8, one generator a thread,
+// The package functions, Int, IntN, Int64, Uint64, Uint32, Float64,
+// Float32, NormFloat64, ExpFloat64, Shuffle and Perm, draw from the
+// runtime's source: ChaCha8, one generator a thread,
 // keyed from the system when a program first draws, whose numbers
 // cannot be told from the ones before. They take no seed and need no
 // lock. A system that gives no random bytes, which none Snello runs on
@@ -30,14 +31,22 @@
 //
 // A number below a bound is drawn without the bias a remainder has, by
 // Lemire's multiplication with its rare redraw, and a shuffle is Fisher
-// and Yates's. No function here panics on a mistake of its caller's: a
+// and Yates's. NormFloat64 and ExpFloat64 are Marsaglia and Tsang's
+// ziggurat, over 128 layers for the normal distribution and 256 for the
+// exponential. A seed gives the same numbers on every system, but for
+// a number in a distribution's far tail, about one draw in two
+// thousand, which is computed with the system's Log and may differ in
+// its last bit from one system to another. No function here panics on a mistake of its caller's: a
 // bound that leaves nothing to draw from gives None, and a count below
 // zero is a count of none. Perm allocates the numbers it returns, and a
 // count more than memory holds ends the program as any allocation that
 // fails does.
 package rand
 
-import "math/bits"
+import (
+	"math"
+	"math/bits"
+)
 
 // The multiplier and the increment of PCG's 128-bit linear congruential
 // step, state*multiplier + increment, each as its high and its low
@@ -58,6 +67,22 @@ const dxsmMultiplier u64 = 0xda942042e4dd58b5
 // them by 2^-53, float64Scale being 2^53.
 const float64SpareBits u64 = 11
 const float64Scale f64 = 9007199254740992.0
+
+// An f32 holds every multiple of 2^-24 from 0 up to 1 exactly: a float
+// drawn keeps the low 24 bits of a draw's high 32, the spare 8 above
+// them shifted out, and scales them by 2^-24, float32Scale being 2^24.
+const float32SpareBits u32 = 8
+const float32Scale f32 = 16777216.0
+
+// The edge of the ziggurat's base layer for the normal and for the
+// exponential distribution: past it lies the tail, drawn on its own.
+// The layers' tables are ziggurat.snello's.
+const normalEdge f64 = 3.442619855899
+const exponentialEdge f64 = 7.69711747013104972
+
+// The layers of the normal distribution's ziggurat less one, which
+// picks a layer from seven bits of a draw.
+const normalLayerMask u64 = 127
 
 // Rand is a generator with a seed: two words, the whole of its state.
 // It is copied as any struct of plain values is, and a copy goes on
@@ -116,6 +141,34 @@ func (r mut Rand) IntN(n int) int? { return drawIntN(r, n) }
 // It steps the generator, lent mut, once.
 func (r mut Rand) Float64() f64 { return drawFloat64(r) }
 
+// Uint64 returns a random u64, every one as likely as another: the
+// generator's next 64 bits. It steps the generator, lent mut, once.
+func (r mut Rand) Uint64() u64 { return r.nextBits() }
+
+// Uint32 returns a random u32, every one as likely as another: the high
+// 32 of the generator's next 64 bits. It steps the generator, lent mut,
+// once.
+func (r mut Rand) Uint32() u32 { return drawUint32(r) }
+
+// Float32 returns a random f32 from 0 up to, and not including, 1: one
+// of the 2^24 multiples of 2^-24 there, every one as likely as another.
+// It steps the generator, lent mut, once.
+func (r mut Rand) Float32() f32 { return drawFloat32(r) }
+
+// NormFloat64 returns a number from the normal distribution with mean 0
+// and standard deviation 1; mean + stddev*r.NormFloat64() is one from
+// another normal distribution. It steps the generator, lent mut, once
+// almost always, and a few times for a draw from a layer's edge or the
+// tail.
+func (r mut Rand) NormFloat64() f64 { return drawNormal(r) }
+
+// ExpFloat64 returns a number from the exponential distribution with
+// rate 1 and mean 1, greater than 0; r.ExpFloat64() / rate is one from
+// the distribution of another rate. It steps the generator, lent mut,
+// once almost always, and a few times for a draw from a layer's edge or
+// the tail.
+func (r mut Rand) ExpFloat64() f64 { return drawExponential(r) }
+
 // Shuffle puts the elements of xs, lent mut, in a random order, every
 // order as likely as another, in place: the elements are exchanged,
 // never copied, so a slice of values that are not Copy shuffles as one
@@ -161,6 +214,42 @@ func IntN(n int) int? {
 func Float64() f64 {
 	g := runtimeSource{}
 	return drawFloat64(mut g)
+}
+
+// Uint64 returns a random u64, every one as likely as another, from the
+// runtime's source.
+func Uint64() u64 { return random() }
+
+// Uint32 returns a random u32, every one as likely as another, from the
+// runtime's source.
+func Uint32() u32 {
+	g := runtimeSource{}
+	return drawUint32(mut g)
+}
+
+// Float32 returns a random f32 from 0 up to, and not including, 1, one
+// of the 2^24 multiples of 2^-24 there, from the runtime's source.
+func Float32() f32 {
+	g := runtimeSource{}
+	return drawFloat32(mut g)
+}
+
+// NormFloat64 returns a number from the normal distribution with mean 0
+// and standard deviation 1, from the runtime's source.
+//
+//	height := 170.0 + 7.5*rand.NormFloat64()
+func NormFloat64() f64 {
+	g := runtimeSource{}
+	return drawNormal(mut g)
+}
+
+// ExpFloat64 returns a number from the exponential distribution with
+// rate 1 and mean 1, greater than 0, from the runtime's source.
+//
+//	wait := rand.ExpFloat64() / arrivalsPerSecond
+func ExpFloat64() f64 {
+	g := runtimeSource{}
+	return drawExponential(mut g)
 }
 
 // Shuffle puts the elements of xs, lent mut, in a random order, every
@@ -224,6 +313,87 @@ func drawIntN<S: source>(s mut S, n int) int? {
 // 1 at a step of 2^-53: 53 random bits over 2^53.
 func drawFloat64<S: source>(s mut S) f64 {
 	return f64(s.nextBits()<<float64SpareBits>>float64SpareBits) / float64Scale
+}
+
+// drawUint32 returns the high 32 of 64 random bits.
+func drawUint32<S: source>(s mut S) u32 {
+	return u32(s.nextBits() >> 32)
+}
+
+// drawFloat32 returns one of the 2^24 values an f32 holds from 0 up to
+// 1 at a step of 2^-24: 24 random bits over 2^24.
+func drawFloat32<S: source>(s mut S) f32 {
+	return f32(drawUint32(s)<<float32SpareBits>>float32SpareBits) / float32Scale
+}
+
+// drawNormal is Marsaglia and Tsang's ziggurat for the normal
+// distribution: 128 layers of equal area under the density, one picked
+// by seven bits of a draw, and a number made from 32 others, signed,
+// scaled by the layer's width. Below the layer's bound the number is
+// under the curve and taken at once, more than 99 times in 100. The
+// base layer's draw past its bound falls in the tail, drawn by
+// Marsaglia's method from two uniform numbers; another layer's is
+// taken when a uniform point between the densities at its two edges
+// falls under the curve, and drawn again otherwise.
+func drawNormal<S: source>(s mut S) f64 {
+	for {
+		bits := s.nextBits()
+		j := i32(u32(bits))
+		i := int(bits >> 32 & normalLayerMask)
+		x := f64(j) * f64(normalWidths[i])
+		magnitude := match {
+			j < 0 => 0 - u32(j),
+			_ => u32(j),
+		}
+
+		if magnitude < normalBounds[i] {
+			return x
+		}
+
+		if i == 0 {
+			for {
+				x = -math.Log(drawFloat64(s)) * (1.0 / normalEdge)
+				y := -math.Log(drawFloat64(s))
+				if y+y >= x*x {
+					break
+				}
+			}
+
+			return match {
+				j > 0 => normalEdge + x,
+				_ => -normalEdge - x,
+			}
+		}
+
+		if normalDensities[i]+f32(drawFloat64(s))*(normalDensities[i-1]-normalDensities[i]) < f32(math.Exp(-0.5*x*x)) {
+			return x
+		}
+	}
+}
+
+// drawExponential is the ziggurat for the exponential distribution, as
+// drawNormal's for the normal: 256 layers, one picked by eight bits of
+// a draw and a number made from 32 others, the tail past the base
+// layer drawn as its edge plus an exponential number by the inverse of
+// the distribution, which the tail of an exponential is.
+func drawExponential<S: source>(s mut S) f64 {
+	for {
+		bits := s.nextBits()
+		j := u32(bits)
+		i := int(u8(bits >> 32))
+		x := f64(j) * f64(exponentialWidths[i])
+		if j < exponentialBounds[i] {
+			return x
+		}
+
+		if i == 0 {
+			return exponentialEdge - math.Log(drawFloat64(s))
+		}
+
+		if exponentialDensities[i]+f32(drawFloat64(s))*(exponentialDensities[i-1]-exponentialDensities[i]) < f32(math.Exp(-x)) {
+			return x
+		}
+	}
 }
 
 // drawBelow returns a number from 0 up to, and not including, n, which

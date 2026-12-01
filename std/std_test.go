@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"math"
@@ -2359,6 +2360,64 @@ func TestFormatInt(t *testing.T) {
 			if bad++; bad <= 10 {
 				t.Errorf("%s: got %q, want %q", lines[i], got[i], want[i])
 			}
+		}
+	}
+}
+
+// TestCRC32Tables holds the tables mkcrc32.go writes into hash/crc32 to
+// the definition, by this repository's Go: each slicing-by-8 table's
+// entry the CRC of its byte followed by the table's count of zero
+// bytes, and each join table's entry the CRC of its run of zero bytes
+// from its byte in its place in a word, all uninverted. The portable
+// path a processor without CRC instructions takes, and the joins of
+// three chains, read them.
+func TestCRC32Tables(t *testing.T) {
+	src, err := fs.ReadFile(std.Sources, "hash/crc32/tables.snello")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uninverted := func(table *crc32.Table, crc uint32, data []byte) uint32 {
+		return ^crc32.Update(^crc, table, data)
+	}
+
+	ieee, castagnoli := crc32.MakeTable(crc32.IEEE), crc32.MakeTable(crc32.Castagnoli)
+	for _, c := range []struct {
+		name  string
+		table *crc32.Table
+		zeros int // the run of zero bytes of a join, or none for slicing-by-8's tables
+	}{
+		{"ieeeSlicing", ieee, 0}, {"castagnoliSlicing", castagnoli, 0},
+		{"ieeeShortJoin", ieee, 168}, {"ieeeLongJoin", ieee, 1344},
+		{"castagnoliShortJoin", castagnoli, 168}, {"castagnoliLongJoin", castagnoli, 1344},
+	} {
+		body := regexp.MustCompile(`(?s)var ` + c.name + ` = \[\d+\]u32\{(.*?)\n\}`).FindSubmatch(src)
+		if body == nil {
+			t.Fatalf("%s is not in tables.snello", c.name)
+		}
+
+		words := regexp.MustCompile(`0x[0-9a-f]{8}`).FindAll(body[1], -1)
+		for at, word := range words {
+			got, _ := strconv.ParseUint(string(word[2:]), 16, 32)
+			var want uint32
+			if c.zeros == 0 {
+				want = uninverted(c.table, 0, append([]byte{byte(at % 256)}, make([]byte, at/256)...))
+			} else {
+				want = uninverted(c.table, uint32(at%256)<<(8*(at/256)), make([]byte, c.zeros))
+			}
+
+			if uint32(got) != want {
+				t.Fatalf("%s[%d] = %#x, want %#x", c.name, at, got, want)
+			}
+		}
+
+		want := 1024 // four places of 256 bytes
+		if c.zeros == 0 {
+			want = 2048 // eight tables of 256 bytes
+		}
+
+		if len(words) != want {
+			t.Errorf("%s has %d words, want %d", c.name, len(words), want)
 		}
 	}
 }

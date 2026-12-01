@@ -100,7 +100,37 @@ func Targeted(module []byte) ([]byte, error) {
 
 	out := make([]byte, 0, len(module)+len(group)+len("attributes #0 = {  }\n"))
 	out = append(out, module[:len(module)-len(emptyGroup)]...)
+	out = withFeatures(out, attrs, strings.TrimPrefix(group, attrs))
 	return append(out, "attributes #0 = { "+group+" }\n"...), nil
+}
+
+// withFeatures fills each group of the module that holds a feature's
+// mark, a loop's that runs an instruction the target may lack (crc.go),
+// with the target's attributes and the feature added to the target's
+// features, and rest after them, the attributes every group holds.
+func withFeatures(module []byte, attrs, rest string) []byte {
+	mark := []byte(`"snello-target"="unset" ` + featureMark + `="`)
+	for {
+		at := bytes.Index(module, mark)
+		if at < 0 {
+			return module
+		}
+
+		feature, tail, _ := bytes.Cut(module[at+len(mark):], []byte(`" }`))
+		filled := addFeature(attrs, string(feature)) + rest + " }"
+		module = append(module[:at:at], append([]byte(filled), tail...)...)
+	}
+}
+
+// addFeature returns attrs with feature added to its features, the
+// list of "target-features", or as that list where it has none.
+func addFeature(attrs, feature string) string {
+	const key = `"target-features"="`
+	if before, after, found := strings.Cut(attrs, key); found {
+		return before + key + feature + "," + after
+	}
+
+	return attrs + " " + key + feature + `"`
 }
 
 // target returns the attributes clang gives every function it compiles

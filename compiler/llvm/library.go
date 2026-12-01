@@ -5,6 +5,7 @@
 package llvm
 
 import (
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -33,6 +34,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 
 	if op, ok := lower.WideOp(key); ok {
 		return e.wideOp(x, op)
+	}
+
+	if lower.CRCLoop(key) {
+		return e.crcCall(x, key)
 	}
 
 	if width, toBits, ok := lower.FloatBits(key); ok { // a copy of the bits: a bitcast, which is a move or nothing
@@ -78,6 +83,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 	case "rc.rawNew", "rc.rawMut", "rc.rawFree", "rc.moveOut", "rc.leak",
 		"sync.rawNew", "sync.rawMut", "sync.rawTake":
 		return e.cellCall(x, key)
+	case "deque.rawFits":
+		return e.fitsCall(x, slotWords*8) // a block of slots carries its holder's words before them
+	case "slices.rawFits":
+		return e.fitsCall(x, 0)
 	case "deque.rawAlloc", "deque.rawFree", "deque.rawPut", "deque.rawTake", "deque.rawRef", "deque.rawMut", "deque.rawMove",
 		"btree.rawAlloc", "btree.rawFree", "btree.rawPut", "btree.rawTake", "btree.rawRef", "btree.rawMut", "btree.rawMove",
 		"btree.rawWord", "btree.rawSetWord":
@@ -530,6 +539,30 @@ func (e *Emitter) wideOp(x *ast.CallExpr, op string) value {
 
 	out := e.insert(value{pair, "zeroinitializer"}, first, 0)
 	return e.insert(out, second, 1)
+}
+
+// fitsCall writes whether n elements of the call's type argument, after
+// header bytes, fit the address space, which the runtime's allocations
+// hold every block to: n not below zero and n times the element's size
+// not past the largest signed size less the header, compared with the
+// quotient the compiler computes from the size it knows, so that no
+// product wraps. A package asks it before it allocates for a count its
+// caller gave, and returns None where the runtime would refuse.
+func (e *Emitter) fitsCall(x *ast.CallExpr, header int64) value {
+	t, ok := e.primitiveType(x)
+	if !ok {
+		return unit
+	}
+
+	limit := int64(math.MaxInt64) - header
+	if size := e.size(t); size > 0 {
+		limit /= size
+	}
+
+	n := e.operands(x.Args, []types.Type{types.Typ[types.Int]})[0]
+	above := e.op("icmp sge i64 "+n.s+", 0", "i1")
+	within := e.op("icmp sle i64 "+n.s+", "+strconv.FormatInt(limit, 10), "i1")
+	return e.op("and i1 "+above.s+", "+within.s, "i1")
 }
 
 // rawCall writes a primitive of a block of slots of the element type,

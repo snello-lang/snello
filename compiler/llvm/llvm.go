@@ -183,6 +183,7 @@ type Emitter struct {
 	boxWords    int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
 	boxNeed     int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
 	state       map[string]bool                 // the named types and helpers written so far
+	features    map[string]bool                 // the attribute groups of the loops written for a processor's feature (crc.go)
 	namedAligns map[string]int64                // each named type's alignment, its body's, recorded where the body is written
 	seen        map[string]bool                 // the unsupported constructs reported so far
 	guards      map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
@@ -638,6 +639,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		dlocs:       make(map[dloc]int),
 		decls:       make(map[string]string),
 		state:       make(map[string]bool),
+		features:    make(map[string]bool),
 		namedAligns: make(map[string]int64),
 		seen:        make(map[string]bool),
 		guards:      make(map[*types.Named]bool),
@@ -822,6 +824,16 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	out.Write(e.helpers.Bytes())
 	out.Write(e.funcs.Bytes())
 	e.lineTables(&out)
+	groups := make([]string, 0, len(e.features))
+	for g := range e.features {
+		groups = append(groups, g)
+	}
+
+	sort.Strings(groups)
+	for _, g := range groups { // a loop's attributes, the target's and a feature, which Targeted fills too
+		put(&out, "attributes", g, " = { \"snello-target\"=\"unset\" ", featureMark, "=\"", crcGroups[g], "\" }\n")
+	}
+
 	out.WriteString(emptyGroup) // every function's attributes, which Targeted fills with the target's (target.go): last, as it looks for it
 	var made map[string]string
 	if e.exported() {

@@ -1,6 +1,6 @@
-# 20. Numbers: `math`, `math/bits` and `math/rand`
+# 20. Numbers: `math`, `math/bits`, `math/rand` and `crypto/rand`
 
-Three packages work on numbers: `math` has the functions and constants of floating-point arithmetic and the limits of the number types, `math/bits` counts and moves the bits of an unsigned integer, and `math/rand` draws random numbers. `examples/numbers/` runs every name in this chapter on a fixed input.
+Four packages work on numbers: `math` has the functions and constants of floating-point arithmetic and the limits of the number types, `math/bits` counts and moves the bits of an unsigned integer, `math/rand` draws random numbers, and `crypto/rand` draws the random bytes of a secret. `examples/numbers/` runs every name in this chapter on a fixed input.
 
 This chapter is for two readers: a developer computing with numbers, and a maintainer of the compiler, the runtime or the library who needs to know where each piece lives. The last section is the maintainer's.
 
@@ -129,7 +129,10 @@ order := r.Perm(6)              // 0 to 5 in a random order
 |---|---|
 | `Int()`, `Int64()` | a random `int` or `i64` that is not negative |
 | `IntN(n)` | an `int?`: a number from 0 up to, not including, `n`, each as likely as another, or `None` when `n` is zero or negative |
-| `Float64()` | an `f64` from 0 up to, not including, 1 |
+| `Uint64()`, `Uint32()` | a random `u64` or `u32`, every value as likely as another |
+| `Float64()`, `Float32()` | an `f64` or `f32` from 0 up to, not including, 1 |
+| `NormFloat64()` | a number from the normal distribution with mean 0 and standard deviation 1: `mean + stddev*r.NormFloat64()` for another |
+| `ExpFloat64()` | a number from the exponential distribution with rate 1, greater than 0: `r.ExpFloat64() / rate` for another rate |
 | `Shuffle(xs)` | nothing: the elements of `xs` are put in a random order, every order as likely as another |
 | `Perm(n)` | the numbers 0 to `n-1` in a random order, in a slice it allocates; no numbers when `n` is zero or negative |
 
@@ -147,11 +150,11 @@ fmt.Println(r.Int() == saved.Int())    // true: the same number from both
 
 That is how a program replays a sequence or tries two branches of a simulation from one point. To draw one sequence from several functions, lend the generator: a function that draws takes `r mut rand.Rand`, and the caller passes `mut r`. A `Rand` crosses into a task as any plain value does, and the task draws from its own copy.
 
-The generator is PCG, the permuted congruential generator in its DXSM form with 128 bits of state, and the numbers are the ones Go's `math/rand/v2` gives for `rand.New(rand.NewPCG(seed1, seed2))`: a sequence a Go program recorded is the sequence a Snello program gets. What it gives can be worked out from what it gave. It is no source of secrets.
+The generator is PCG, the permuted congruential generator in its DXSM form with 128 bits of state, and the numbers are the ones Go's `math/rand/v2` gives for `rand.New(rand.NewPCG(seed1, seed2))`: a sequence a Go program recorded is the sequence a Snello program gets. One exception: a normal or exponential number from the far tail of its distribution, about one draw in two thousand, is computed with the system's logarithm, and may differ from Go's, or from another system's, in its last bit, as Go's own does between processors. What it gives can be worked out from what it gave. It is no source of secrets.
 
 ## `math/rand`: the package functions
 
-`rand.Int`, `rand.IntN`, `rand.Int64`, `rand.Float64`, `rand.Shuffle` and `rand.Perm` are the same six with no generator to make and no seed:
+`rand.Int`, `rand.IntN`, `rand.Int64`, `rand.Uint64`, `rand.Uint32`, `rand.Float64`, `rand.Float32`, `rand.NormFloat64`, `rand.ExpFloat64`, `rand.Shuffle` and `rand.Perm` are the same eleven with no generator to make and no seed:
 
 ```go
 roll := rand.IntN(6) ?? 0
@@ -164,7 +167,26 @@ Each thread has a generator of its own, so tasks draw with no lock and one task'
 
 The key comes from the system's random bytes, which every system Snello runs on gives. Were a system to give none, the program would still run, on a key made of the clock: numbers that one who knows when the program started could work out, and no longer fit for an identifier that must not be guessed.
 
-Use a `Rand` when a run must repeat, and the package functions everywhere else.
+Use a `Rand` when a run must repeat, and the package functions everywhere else, but for a secret.
+
+## `crypto/rand`: random bytes for secrets
+
+A key, a token, a password reset link or a nonce must not be guessed by anyone, ever, and `crypto/rand` is where it comes from:
+
+```go
+import "crypto/rand"
+
+key := make([]byte, 32)
+rand.Read(mut key)?          // 32 bytes for a key
+session := rand.Uint64()?    // 64 random bits
+winner := rand.IntN(len(entries))? ?? return Err(noEntries())
+```
+
+`Read` fills the slice it is lent, `Uint64` gives 64 bits, and `IntN` a number below a bound, every one as likely as another, `None` for a bound of zero or less. The bytes come from the system's own generator: `getrandom` on Linux, which needs no system call on Linux 6.11 with glibc 2.41 or later, `arc4random_buf` on macOS and `ProcessPrng` on Windows, the sources Go's `crypto/rand` reads.
+
+Each returns a `Result`. The system's generator cannot fail on any system Snello runs on once the system has started, but a system broken under a program could, and the library panics on nothing: the failure is an `Err` with the system's reason, `read crypto/rand: ...`. Handle it with `?`, so that a function never goes on with a key it never got.
+
+`math/rand`'s package functions are fast and unpredictable too, and right for a die, a shuffle or a sample. Use `crypto/rand` for anything an attacker would profit from guessing.
 
 ## For maintainers
 
@@ -174,6 +196,7 @@ Use a `Rand` when a run must repeat, and the package functions everywhere else.
 - **`math/bits`: the declarations.** `std/math/bits/bits.snello` declares the thirty-eight functions, seven operations at their widths and the four on two words, each with a plain signature, so the checker knows nothing of the package.
 - **`math/bits`: the lowering.** `BitOp` in `compiler/lower/lower.go` reads a function's key, `math/bits.LeadingZeros8`, into its operation and width, and `Key` returns the key so that the emitter writes the call itself. `bitOp` in `compiler/llvm/library.go` writes `llvm.ctlz`, `llvm.cttz`, both told that zero is no poison, `llvm.ctpop`, `llvm.bitreverse` and `llvm.fshl` with the value as both halves, on the width's own integer type. The runtime's forms for a value call the header's `sn_bits_LeadingZeros8`, a function in `snello.h` that is always written in place, over the C compiler's builtins: `__builtin_clzll`, `__builtin_ctzll`, `__builtin_popcountll`, a shift pair the compiler reads as a rotation, and `__builtin_bitreverse64` where the compiler has it, else Go's swap of neighbours, pairs, nibbles and bytes. A width under 64 is counted in a 64-bit word with a one set just past the value, so zero gives the width with no test.
 - **`math/bits`: a function as a value.** `runtime/c/math.c` defines every function under the library's name too, `sn_math__bits_OnesCount64`, each the header's. The emitter's `selector` lets a function of the package be a value, where every other function the compiler writes is refused as one, and the value names that definition.
-- **The seeded generator.** `std/math/rand/rand.snello` is Snello but for two functions of the runtime. `Rand.next` is Go's `PCG.next` and `PCG.Uint64`: the state times a 128-bit multiplier plus an increment, then DXSM, with the carry out of the low half written as a comparison. `below` is Go's `uint64n`: a mask for a power of two, else Lemire's multiply, the high half of the 128-bit product of 64 random bits and the bound, with a redraw when the low half falls under `-n % n`, tested against `n` first so that the division is rare. `shuffle` is Go's Fisher and Yates loop from the last element down. Each drawing is written once, generic over the private trait `source`, which `Rand` and the runtime's source both implement, so a method and its package function are one body compiled twice.
+- **The seeded generator.** `std/math/rand/rand.snello` is Snello but for two functions of the runtime. `Rand.next` is Go's `PCG.next` and `PCG.Uint64`: the state times a 128-bit multiplier plus an increment, then DXSM, with the carry out of the low half written as a comparison. `below` is Go's `uint64n`: a mask for a power of two, else Lemire's multiply, the high half of the 128-bit product of 64 random bits and the bound, with a redraw when the low half falls under `-n % n`, tested against `n` first so that the division is rare. `shuffle` is Go's Fisher and Yates loop from the last element down. `drawNormal` and `drawExponential` are Go's `NormFloat64` and `ExpFloat64`, the ziggurat of Marsaglia and Tsang, over the tables of `ziggurat.snello`, which `runtime/mkziggurat.go` computes by the paper's setup and which equal Go's entry for entry; a layer's magnitude is taken as `0 - u32(j)` for a negative draw, so the most negative needs no special case. Each drawing is written once, generic over the private trait `source`, which `Rand` and the runtime's source both implement, so a method and its package function are one body compiled twice.
 - **The runtime's source.** `runtime/c/rand.c` is Go's `internal/chacha8rand`: a block is four ChaCha8 blocks with their words interleaved, 32 numbers, written on the compiler's four-lane vector type so that it is the processor's vector instructions, as Go's assembly is; a generator keys itself again from its own last four numbers after sixteen blocks. The keys are Go's runtime's as well: `thread_key` keeps one generator for the program, keyed by `system_key` from `getentropy`, `ProcessPrng` on Windows, or `/dev/urandom` where `getentropy` fails, or by `clock_key`, Go's `readTimeRandom`, where both do; a thread's generator takes four numbers of it under a lock, and it then keys itself again, so no two threads share a key. `sn_math__rand_random` reaches the thread's generator in a function the compiler may not inline, since a task may resume on another thread (`sched.c` says why). `sn_math__rand_mul64` is the 128-bit product.
-- **The tests.** `TestRandom` in `runtime/runtime_test.go` keys the thread's generator with `sn_rand_key`, a debug build's, and holds 3,000 numbers drawn as the package functions draw them against Go's `rand.NewChaCha8` for the same key, through its refills and re-keyings; it holds the multiply against Go's `bits.Mul64`, and four threads' first numbers against each other and their bits to an even split, keyed from the system and, with `sn_rand_no_system` set, from the clock. `rand_test.snello` holds the seeded generator against numbers Go gave for the same seed, checks every bound's range, a die's evenness from both sources, and eight tasks drawing at once. `bits_test.snello` covers each operation at each width, zero and the rotations past the width. `TestBitOp` in `compiler/lower/lower_test.go` and `TestBitOps` in `compiler/llvm/library_test.go` hold the lowering: the intrinsic at a call, and the library's function at a value. The programs `math-functions`, `bit-functions` and `random-numbers` in `compiler/internal/backendtest/backendtest.go` run all three packages in release and debug, each against output Go produced.
+- **`crypto/rand`.** `std/crypto/rand/rand.snello` is Snello over one native, `fill`, which `runtime/c/rand.c` defines as `sn_crypto__rand_fill`: one call of the system's generator, `getrandom`, `arc4random_buf` or, through `sn_system_random`, `ProcessPrng`, returning the system's error number and storing the count. `Read` loops in Snello until the slice is full, asking again after a short count or an interrupted call, and returns any other error as `io.Errno`'s `Err`. `Uint64` reads eight bytes into an array on the stack, and `IntN` is the seeded generator's `below` over it. On Windows `sn_system_random` looks `ProcessPrng` up once and keeps it in an atomic, since `crypto/rand` calls it at every draw. `rand_test.snello` covers buffers from empty to a megabyte, a fill in the middle of a slice, every byte value turning up, every bit of `Uint64` set and cleared, and `IntN`'s ranges, with benchmarks of a `Uint64`, a 32-byte key and a megabyte.
+- **The tests.** `TestRandom` in `runtime/runtime_test.go` keys the thread's generator with `sn_rand_key`, a debug build's, and holds 3,000 numbers drawn as the package functions draw them against Go's `rand.NewChaCha8` for the same key, through its refills and re-keyings; it holds the multiply against Go's `bits.Mul64`, and four threads' first numbers against each other and their bits to an even split, keyed from the system and, with `sn_rand_no_system` set, from the clock. `rand_test.snello` holds the seeded generator against numbers Go gave for the same seed, the wider draws among them, a million normal and a million exponential numbers against Go's bits outside the tail and Go's count of tail draws, checks every bound's range, a die's evenness from both sources, and eight tasks drawing at once. `bits_test.snello` covers each operation at each width, zero and the rotations past the width. `TestBitOp` in `compiler/lower/lower_test.go` and `TestBitOps` in `compiler/llvm/library_test.go` hold the lowering: the intrinsic at a call, and the library's function at a value. The programs `math-functions`, `bit-functions` and `random-numbers` in `compiler/internal/backendtest/backendtest.go` run all three packages in release and debug, each against output Go produced.

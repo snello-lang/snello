@@ -107,7 +107,7 @@ A library function the runtime must provide is declared without a body, as a Go 
 - **A predeclared method is no native.** A slice's `Copy` or `Extend` is written by the backend into the code it emits, as an instruction, an intrinsic or a loop, and adds no function to the runtime.
 - **The C beside the library is the runtime's own**: the scheduler, the allocator, the channels, the timers, the poller, the signal thread and the panics, which own threads and memory no Snello code runs on, and the event each task parks on in `sync`'s waits, which is the scheduler's park (the `sync` section).
 - **What the library needs and Snello cannot yet express is a language feature to add**, a string lent from a package variable or a block kept for the program's life, never a C helper, since a library a Snello programmer could not have written proves nothing about the language.
-- **A table lookup is the one other native.** Beside a system call, the one native allowed is a lookup of a table the runtime holds, one call that reads an entry: the Unicode tables `mkunicode.go` writes are C data, and `strings`, `unicode/norm` and `unicode/segment` read them through such lookups. A table of numbers a package reads whole is no native but a package array of constants, which the compiler emits as read-only data: the powers of ten `mkpow10.go` writes into `std/strconv/pow10.snello`.
+- **A table lookup is the one other native.** Beside a system call, the one native allowed is a lookup of a table the runtime holds, one call that reads an entry: the Unicode tables `mkunicode.go` writes are C data, and `strings`, `unicode/norm` and `unicode/segment` read them through such lookups. A table of numbers a package reads whole is no native but a package array of constants, which the compiler emits as read-only data: the powers of ten `mkpow10.go` writes into `std/strconv/pow10.snello`, and the ziggurat's layers `mkziggurat.go` writes into `std/math/rand/ziggurat.snello`.
 - **C written before this rule** stays C, and no package logic is added to it, since new C is the runtime proper or a native of one call: the sort a slice's `Sort` calls, `sort.c`; `strings`' `repeat`, which doubles inside one buffer, a copy of a slice into itself Snello does not yet write, and the full case mappings the predeclared `ToUpper` and `ToLower` call, `string.c`; `io`'s `reason` and `kindOf`; and `net`'s TCP path, its listen, dial, accept, read and write and the parsing and printing of an address, `net.c` and `lookup.c`.
 - **Every new piece of C is justified in review**, as a system call or the runtime proper, in the package section that adds it.
 
@@ -344,7 +344,7 @@ A double-ended queue, the collection a Go programmer writes as a slice in the fi
 **Design.**
 - **A ring over one buffer a power of two long**, Rust's `VecDeque`, each end reached with one mask and no element moved on a push or a pop, the buffer doubled when full, its two runs moved to the new one as two blocks, so a push is constant time amortized. Go has no deque: `container/list` allocates a block per element, and a slice used as a queue moves the rest down on every `Remove(0)`.
 - **Slots without a tag.** A slot of the buffer holds an element or nothing, which no value of the language can say without a tag beside the element, so the buffer is a block the compiler reads and writes for this package alone, as it writes `rc`'s and `sync`'s cells for theirs: the deque's head and count say which slots hold an element, and a slot costs the element alone.
-- **`Send` and no zero value.** The struct carries `elemType [0]*T`, which holds nothing, so that a `Deque` is `Send` as its elements are and a type may hold a `Deque` of itself; it has no zero value, since it frees its buffer, and a capacity whose bytes no address reaches traps as out of memory, as `make`'s does.
+- **`Send` and no zero value.** The struct carries `elemType [0]*T`, which holds nothing, so that a `Deque` is `Send` as its elements are and a type may hold a `Deque` of itself; it has no zero value, since it frees its buffer, and `WithCapacity` returns `Deque<T>?`, `None` for a capacity whose bytes no address reaches, which the compiler's `rawFits` reports from the element's size before anything is allocated, so the library panics on no count a caller gives.
 - **Two forms were built and measured before it and taken out.** Slots that were options beat this one at a steady size, 1.2, but lost to Go growing from nothing, 5.7 to 6.2, since a tag doubles a slot of `int`s and a growth touches twice the fresh memory, as Go's own slice of sixteen-byte slots grows at 8 to 11. A ring in the runtime, untagged, reached through a handle, was slower than the options on every row with the buffer grown.
 - **`Insert(i, v)` and `Remove(i) T?` move the shorter side of the ring**, at most half the elements, as Rust's `VecDeque` does, in block moves round the ring: one helper moves a run of places to a run of places, each block as long as both runs lie straight in the buffer, from the back when the move toward the back is shorter than the run and from the front otherwise, so an element is read before its slot is written.
 - **No panics on an index.** `Insert` clamps an index past either end, as Python's `insert` does, since the library panics on no mistake a caller can make, and `Remove` gives `None`.
@@ -428,7 +428,7 @@ The slice algorithms, as functions.
 **Design.**
 - **Functions, not methods.** These are functions over `ref []T` and `mut []T`, as `sort`'s are, since a method on `[]T` is the compiler's, written in the backend and the runtime, where an algorithm over a slice is the library's to write in Snello.
 - `Equal` joins them, since two slices do not compare with `==` and every reference has it; `BinarySearch` is `sort.Search`, in already, and `BinarySearchBy` is `sort.SearchBy`.
-- `Retain` and `Dedup` work in place by swaps into the gap and one `Truncate`; `Concat` and `Repeat` are allocated once at their final length.
+- `Retain` and `Dedup` work in place by swaps into the gap and one `Truncate`; `Concat` and `Repeat` are allocated once at their final length. `Repeat` returns `([]T)?`, as `strings.Repeat` returns `string?`: `None` for a negative count, or one whose elements an `int` cannot count or no address can hold, which the compiler's `rawFits` reports from the element's size, so a count no memory holds is refused and never panics.
 - `Chunks(n)` and `Windows(n)` are walks lending `ref []T` pieces; `EachChunk(n, f)` gives `mut []T` pieces to a callback, since a walk cannot lend for changing (the shapes under the borrow checker, above).
 - `Sort` is stable, which the slice's methods say once.
 
@@ -1174,16 +1174,16 @@ Instants, durations, the calendar, timers and tickers.
 
 #### `math/rand`
 
-**API.** `Rand` from `New(seed1, seed2)` with `Int`, `Int64`, `IntN`, `Float64`, `Shuffle`, `Perm`, and the same six as package functions.
+**API.** `Rand` from `New(seed1, seed2)` with `Int`, `Int64`, `IntN`, `Uint64`, `Uint32`, `Float64`, `Float32`, `NormFloat64`, `ExpFloat64`, `Shuffle`, `Perm`, and the same eleven as package functions.
 
 **Design.**
 - **A `Rand` is Go's PCG**, PCG-DXSM over 128 bits of state, and gives the numbers Go's `rand.New(rand.NewPCG(seed1, seed2))` gives, which the tests hold it to; a number below a bound is Lemire's multiply with its rare redraw, as Go's `uint64n`, a float is 53 bits over 2^53, and a shuffle is Fisher and Yates's from the last element down, so every draw is Go's draw.
 - **The package functions draw from the runtime's source**, Go's ChaCha8, one generator a thread, so tasks draw with no lock and what they draw cannot be told from what came before; the keys are Go's runtime's, one generator for the program keyed from the system, which hands each thread its key under a lock and keys itself again, with Go's key of the clock for a system that gives no random bytes.
 - **No panics.** `IntN` returns `int?`, `None` for a bound of zero or less, and `Perm` of a negative count is empty: nothing panics on a caller's mistake, and `Perm` of a count more than memory holds fails as any allocation does.
 - **`Shuffle`** takes the slice by `mut` and exchanges its elements with `Swap`, so it moves elements of any type and copies none.
-- **Left to complete the subject:** `Uint64`, `Uint32`, `Float32`, `NormFloat64` and `ExpFloat64`.
+- **The wider draws are Go's.** `Uint64` is the generator's 64 bits, `Uint32` their high 32, `Float32` 24 bits over 2^24. `NormFloat64` and `ExpFloat64` are Marsaglia and Tsang's ziggurat ("The Ziggurat Method for Generating Random Variables", 2000), Go's draw for draw: 128 layers for the normal and 256 for the exponential, picked by bits of one draw and taken at once below the layer's bound more than 99 times in 100. Their tables, each layer's bound, width and edge density, are `std/math/rand/ziggurat.snello`, which `runtime/mkziggurat.go` computes by the paper's setup, every entry equal to Go's. A number in a distribution's tail, past the base layer's edge, about one draw in two thousand, is computed with the system's `Log`, whose last bit may round otherwise than Go's: the tests hold every other number to Go's bits and the count of tail draws to Go's, so the two draw the same bits throughout. Go's own tail differs the same way between its processors, its `Log` assembly on amd64 and Go on arm64, and Rust's `rand_distr` takes the system's `ln` with no promise across platforms.
 
-**Measured.** Over 200 million draws (best of three, an M-series laptop): a seeded `Int` 0.63 s against Go's 0.90 s, a seeded `IntN` 0.70 s against 0.92 s, a package `Int` 1.06 s against 0.97 s, the thread's generator reached through a call since a task may change threads, and a package `IntN` 1.07 s against 1.11 s.
+**Measured.** Over 200 million draws (best of three, an M-series laptop): a seeded `Int` 0.63 s against Go's 0.90 s, a seeded `IntN` 0.70 s against 0.92 s, a package `Int` 1.06 s against 0.97 s, the thread's generator reached through a call since a task may change threads, and a package `IntN` 1.07 s against 1.11 s. A seeded `NormFloat64` 5.63 ns against Go's 6.2, `ExpFloat64` 5.14 ns against 5.68, on an Apple M1, macOS 27.2.1, Go 1.27.4.
 
 ### Encoding, hashing and command lines
 
@@ -1203,19 +1203,44 @@ The bytes every format is read and written through.
 
 **API.** `hex`: `Encode`, `Decode`, `EncodeToString`, `DecodeString`. `base64`: the standard and URL alphabets with and without padding, `Encode` and `Decode`. `binary`: `LittleEndian` and `BigEndian` with `Uint16` to `Uint64`, their `Put` and `Append` forms, the varints, and `Read` and `Write` of a struct of fixed-size numbers through reflection at compile time, where Go's use reflection at run time.
 
-#### `hash/crc32`, `hash/fnv` (not built yet)
+#### `hash/fnv`
 
-The checksums files and protocols carry, which every reader of one writes.
+FNV-1a, the hash of Fowler, Noll and Vo: a quick hash of a key, a name or a block, the same on every machine, which formats and protocols name.
 
-**API.** Checksums as streaming values, `Write`, `Sum32` or `Sum64` and `Reset`, each an `io.Writer` so `io.Copy` fills it: CRC-32 IEEE and Castagnoli, the latter by the processor's instruction where it has one, and FNV-1a over 32 and 64 bits.
+**API.** `New32` and `New64`, the hash of no bytes, giving a `Hash32` or a `Hash64`, each an `io.Writer` with `Write`, `Sum32` or `Sum64` and `Reset`; `Sum32(data)` and `Sum64(data)` for bytes at hand.
 
-**Design.** The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits. Whether CRC-32 needs the runtime is measured, not assumed.
+**Design.** FNV-1a over 32 and 64 bits: each byte exclusive-ored into the hash, which is multiplied by the prime of its width. A hash is a plain value: a copy goes on from where it was made. The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits, and FNV is no defence against chosen keys, which the package says.
 
-#### `crypto/rand` (not built yet)
+**Measured.** A block of 64 KB in 82.5 µs, Go's in 82.5 µs, on an Apple M1, macOS 27.2.1, Go 1.27.4: each byte waits on the multiply of the one before, four cycles a byte, so neither can be faster on this processor.
+
+#### `hash/crc32`
+
+CRC-32, the checksum files and protocols carry, which a program reading one must compute: by the IEEE polynomial, which Ethernet, zip and PNG use, and by Castagnoli's, which iSCSI, SCTP and ext4 use.
+
+**API.** `enum Polynomial { IEEE, Castagnoli }`; `New(polynomial)` giving a `Digest`, an `io.Writer` with `Write`, `Sum32` and `Reset`; `Checksum(data, polynomial)`, `ChecksumIEEE(data)` and `Update(crc, polynomial, data)`, which goes on from a checksum. No table of another polynomial: the two are what formats carry.
+
+**Design, the processor's instructions first, as Go's and Rust's `crc32fast` compute it.**
+- **Where the processor has CRC instructions,** arm64's for both polynomials and SSE4.2's for Castagnoli on x86-64, a loop takes eight bytes an instruction. On x86-64, Castagnoli's buffer of 504 bytes or more is split in three, CRC'd as three chains side by side, which the processor overlaps, and the three joined by tables of the CRC of a run of zeros, Intel's method for iSCSI with Go's derivation of the join.
+- **IEEE on x86-64 has no instruction:** from 64 bytes, four 128-bit lanes are folded by carry-less multiplication, `PCLMULQDQ`, and reduced to 32 bits by Barrett's method, Intel's paper on generic polynomials with the Linux kernel's constants, which spare a byte reversal; the last bytes and a short buffer take the tables.
+- **Without either,** slicing-by-8: eight tables of 256 words, eight bytes a step, the portable path, which a processor without the instructions takes.
+- **Written by the compiler, chosen at run time.** The loops over instructions are no Snello and no C: `hash/crc32` declares each without a body in a file of its processor, `crc32_arm64.snello` or `crc32_amd64.snello`, and the backend writes it, as it writes `math/bits`' functions, as a function of its own compiled for the instruction's feature, `+crc`, `+sse4.2,+crc32` or `+pclmul,+sse4.1`, beside the target's, so that a processor without the feature never runs it. The runtime reads the processor's features once at start-up, `cpuid` on x86-64, the kernel's capability bits on Linux arm64, `IsProcessorFeaturePresent` on Windows arm64, and every Apple processor has CRC; a native of `hash/crc32` reads the answer. The choice between the paths, the join of three chains and slicing-by-8 are Snello.
+- **Three chains on arm64 too.** Go's arm64 path runs one chain; the CRC instruction waits three cycles on the one before, so three chains, joined as on x86-64, run nearly three times as fast, for both polynomials.
+- **The tables** are `std/hash/crc32/tables.snello`, which `runtime/mkcrc32.go` computes: slicing-by-8's for both polynomials, and the join's for each, the CRC of 168 and 1344 zero bytes from each byte of each of a word's four places.
+
+**Measured** against Go's `hash/crc32`, 64 KB: on an Apple M1, macOS 27.2.1, Go 1.27.4, IEEE and Castagnoli 2.7 µs each against Go's 7.7, and the tables alone 28.8 µs; on Linux arm64 in Docker on the same machine, 2.7 µs. On x86-64, the same machine's darwin/amd64 builds under Rosetta 2, indicative only, IEEE 2.3 µs against Go's 2.5 and Castagnoli 2.8 against 3.1.
+#### `crypto/rand`
 
 Keys, tokens and nonces need the system's secure source, which `math/rand` must never stand in for; a system call, not an algorithm.
 
-**API.** `Read(p mut []byte) Result<(), io.Error>`, `Uint64`, `IntN`, over the source the runtime already keys its maps from: `getrandom` on Linux, `getentropy` on macOS, `BCryptGenRandom` on Windows, and never the clock.
+**API.** `Read(buf mut []byte) Result<(), io.Error>`, which fills `buf`; `Uint64() Result<u64, io.Error>`; `IntN(n int) Result<int?, io.Error>`, `None` for a bound of zero or less, as `math/rand`'s.
+
+**Design.**
+- **The system's own generator, by one call of it.** `getrandom` on Linux, which glibc serves from the kernel's vDSO where the kernel has one, 6.11 and later, and as a system call before; `arc4random_buf` on macOS, the system library's generator, which the kernel reseeds; `ProcessPrng` on Windows, the generator the system's other random calls draw from. These are the calls Go's `crypto/rand` makes on each system, and never the clock. The native, `fill(p mut []byte, n mut int) int`, makes the one call and returns the system's error number, storing how many bytes it gave; `Read`'s loop is Snello, taking a short count and an interrupted call again until `p` is full.
+- **A failure is a `Result`, never a panic.** On every system Snello supports the source cannot fail once the system has started: Linux 5.4 has `getrandom`, which blocks only until the kernel's pool is first seeded at boot; `arc4random_buf` and `ProcessPrng` are documented never to fail. A system broken under the program could fail even so, and the library panics on nothing, so each function returns a `Result` with the system's reason, `read crypto/rand: ...`, as Rust's `getrandom` crate does. Go since 1.24 returns no error and crashes the program instead, a panic the library does not make. A caller who goes on past an `Err` goes on with no key, never with one of zeros.
+- **`IntN` is unbiased** by Lemire's multiplication with its rare redraw, `math/rand`'s, over 64 bits of the source a draw.
+- **The runtime's own keys,** the maps' hash seed and `math/rand`'s ChaCha8 key, stay on `sn_system_random`, drawn once at start-up, where `ProcessPrng` is now looked up once and kept.
+
+**Measured** against Go's `crypto/rand`, nanoseconds a call, a megabyte in microseconds: on an Apple M1, macOS 27.2.1, Go 1.27.4, `Uint64` 39 against Go's 69, a 32-byte `Read` 218 against 252, a megabyte 307 against 315; on Linux 7.0 in Docker on the same machine, four cores, glibc 2.41, whose `getrandom` the vDSO serves, `Uint64` 38 against 49, 32 bytes 128 against 134, a megabyte 2,085 against 2,087, the kernel's generator setting the pace of both. Rust's standard library has no stable secure source to measure, and its `getrandom` crate is a download not made.
 
 #### `flag` (not built yet)
 

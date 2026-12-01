@@ -19,7 +19,7 @@ import (
 struct Box { name string; parts []string }
 
 func main() {
-	d := deque.WithCapacity<string>(4)
+	d := deque.WithCapacity<string>(4) ?? deque.New<string>()
 	for i := 0; i < 3; i++ {
 		d.PushBack(fmt.Sprint("s", i))
 	}

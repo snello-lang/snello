@@ -1,0 +1,89 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fnv_test
+
+import (
+	"expect"
+	"hash/fnv"
+	"io"
+	"strings"
+	"testing"
+)
+
+// The length of the block the tests hash: a thousand bytes, each seven
+// times its place, and the sizes of the pieces it is written in.
+const blockLength = 1000
+const pieceLength = 37
+
+// block returns the thousand bytes the tests hash.
+func block() []byte {
+	data := make([]byte, blockLength)
+	for i := 0; i < blockLength; i++ {
+		data[i] = byte(i * 7)
+	}
+
+	return data
+}
+
+// The hashes of the reference vectors of FNV-1a over 32 and 64 bits,
+// and of the thousand bytes.
+func TestVectors() {
+	expect.Equal(ref fnv.Sum32("".Bytes()), ref u32(0x811c9dc5))
+	expect.Equal(ref fnv.Sum32("a".Bytes()), ref u32(0xe40c292c))
+	expect.Equal(ref fnv.Sum32("ab".Bytes()), ref u32(0x4d2505ca))
+	expect.Equal(ref fnv.Sum32("abc".Bytes()), ref u32(0x1a47e90b))
+	expect.Equal(ref fnv.Sum32("foobar".Bytes()), ref u32(0xbf9cf968))
+	expect.Equal(ref fnv.Sum64("".Bytes()), ref u64(0xcbf29ce484222325))
+	expect.Equal(ref fnv.Sum64("a".Bytes()), ref u64(0xaf63dc4c8601ec8c))
+	expect.Equal(ref fnv.Sum64("ab".Bytes()), ref u64(0x089c4407b545986a))
+	expect.Equal(ref fnv.Sum64("abc".Bytes()), ref u64(0xe71fa2190541574b))
+	expect.Equal(ref fnv.Sum64("foobar".Bytes()), ref u64(0x85944171f73967e8))
+	data := block()
+	expect.Equal(ref fnv.Sum32(ref data), ref u32(0x180bf895))
+	expect.Equal(ref fnv.Sum64(ref data), ref u64(0xc4c806d8c8888735))
+}
+
+// A hash written in pieces is the hash of the bytes written at once, a
+// copy goes on from where it was made, and Reset starts again from no
+// bytes.
+func TestStreaming() {
+	data := block()
+	h32 := fnv.New32()
+	h64 := fnv.New64()
+	for start := 0; start < blockLength; start += pieceLength {
+		piece := data[start:min(start+pieceLength, blockLength)]
+		expect.Equal(ref expect.IsOk(h32.Write(piece)), ref len(piece))
+		expect.Equal(ref expect.IsOk(h64.Write(piece)), ref len(piece))
+	}
+
+	expect.Equal(ref h32.Sum32(), ref fnv.Sum32(ref data))
+	expect.Equal(ref h64.Sum64(), ref fnv.Sum64(ref data))
+	saved := h32
+	_ = h32.Write("more".Bytes())
+	expect.Equal(ref saved.Sum32(), ref fnv.Sum32(ref data))
+	h32.Reset()
+	h64.Reset()
+	expect.Equal(ref h32.Sum32(), ref fnv.Sum32("".Bytes()))
+	expect.Equal(ref h64.Sum64(), ref fnv.Sum64("".Bytes()))
+}
+
+// A hash is an io.Writer, so io.Copy fills it from a reader.
+func TestCopy() {
+	data := block()
+	reader := strings.NewReader(string(data))
+	h := fnv.New64()
+	expect.Equal(ref expect.IsOk(io.Copy(mut h, mut reader)), ref i64(blockLength))
+	expect.Equal(ref h.Sum64(), ref u64(0xc4c806d8c8888735))
+}
+
+// The 64-bit hash of a block of 64 kilobytes. Each hash's low byte is
+// put back into the block, so that no hash goes unread and every one is
+// computed.
+func BenchmarkSum64() {
+	data := make([]byte, 65536)
+	for testing.Loop() {
+		data[0] = byte(fnv.Sum64(ref data))
+	}
+}

@@ -191,18 +191,15 @@ func Concat<T: Clone>(parts ...ref []T) []T {
 }
 
 // Repeat returns a new slice holding a clone of every element of xs,
-// n times over in order, empty for an n of 0 or less, with room for
-// them all allocated once; an n whose elements no memory can hold is
-// out of memory, as any allocation that fails is.
+// n times over in order, and an empty slice for an n of zero, with room
+// for them all allocated once. It returns None for a negative n, or one
+// that would make a slice longer than an int can count or no address
+// can hold.
 //
-//	border := slices.Repeat(ref []byte{'-'}, 20)
-func Repeat<T: Clone>(xs ref []T, n int) []T {
-	if n <= 0 || len(xs) == 0 {
-		return []T{}
-	}
-
-	if n > maxInt/len(xs) {
-		panic("out of memory: no slice holds that many elements")
+//	border := slices.Repeat(ref []byte{'-'}, 20) ?? []byte{}
+func Repeat<T: Clone>(xs ref []T, n int) ([]T)? {
+	if n < 0 || len(xs) > 0 && (n > maxInt/len(xs) || !rawFits<T>(len(xs)*n)) {
+		return None
 	}
 
 	out := make([]T, 0, len(xs)*n)
@@ -210,7 +207,7 @@ func Repeat<T: Clone>(xs ref []T, n int) []T {
 		out.Extend(xs)
 	}
 
-	return out
+	return Some(out)
 }
 
 // Chunks returns a walk over xs in pieces of n elements, from the first,
@@ -291,3 +288,9 @@ func (it mut WindowsIter<T>) Next() (ref []T)? {
 	it.at++
 	return Some(it.xs[start : start+it.n])
 }
+
+// rawFits reports whether n elements of T can be counted in the address
+// space, the bound a slice's allocation holds its elements to, so that
+// a count no memory holds is refused before it is asked for. The
+// compiler writes it.
+func rawFits<T>(n int) bool
