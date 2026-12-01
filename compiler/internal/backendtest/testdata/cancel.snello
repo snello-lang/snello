@@ -14,7 +14,11 @@
 
 package main
 
-import ("fmt"; "task"; "time")
+import (
+	"fmt"
+	"task"
+	"time"
+)
 
 // A wait only a cancel ends, and a deadline that passes while a body
 // waits; a cut wait ends well within the bound.

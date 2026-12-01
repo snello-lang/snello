@@ -4,7 +4,14 @@
 
 package bytes_test
 
-import ("bytes"; "expect"; "fmt"; "io"; "strings"; "testing")
+import (
+	"bytes"
+	"expect"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+)
 
 // Every kind of write appends to a Buffer, fmt.Fprintf among them, and
 // a Buffer prints as what it holds.

@@ -4,7 +4,12 @@
 
 package rc_test
 
-import ("expect"; "fmt"; "rc"; "testing")
+import (
+	"expect"
+	"fmt"
+	"rc"
+	"testing"
+)
 
 // A Node is a value the tests share between handles.
 struct Node { name string }

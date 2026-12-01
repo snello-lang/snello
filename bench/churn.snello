@@ -13,7 +13,10 @@
 
 package main
 
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 
 const rounds = 409600 // 1600 batches
 const slots = 256

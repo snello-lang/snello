@@ -8,7 +8,10 @@
 
 package p
 
-import ("rc"; "sync")
+import (
+	"rc"
+	"sync"
+)
 
 func main() {
 	l := sync.NewLazy(func() rc.Rc<int> { return rc.New(1) }) // ERROR "rc.Rc<int> does not implement Send"

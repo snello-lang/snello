@@ -29,7 +29,11 @@ func TestVerbPlus(t *testing.T) {
 // bitCalls calls a function of math/bits of each kind and keeps one as
 // a value.
 const bitCalls = `package main
-import ("fmt"; "math"; "math/bits")
+import (
+	"fmt"
+	"math"
+	"math/bits"
+)
 func main() {
 	var a u8 = 1
 	var c u32 = 1
@@ -75,7 +79,10 @@ func TestBitOps(t *testing.T) {
 // the zero flag where it pads and where it does not, with %g and %x on
 // types that print as their String, and with Fprint.
 const verbCalls = `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 type Heat f64 impl fmt.Stringer
 func (h ref Heat) String() string { return "hot" }
 type Tag string impl fmt.Stringer

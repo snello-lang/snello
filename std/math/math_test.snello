@@ -4,7 +4,12 @@
 
 package math_test
 
-import ("expect"; "math"; "strconv"; "testing")
+import (
+	"expect"
+	"math"
+	"strconv"
+	"testing"
+)
 
 // The square root, exact for a perfect square and for zero.
 func TestSqrt() {

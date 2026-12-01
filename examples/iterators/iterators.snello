@@ -11,7 +11,10 @@
 
 package main
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 // A Range gives the numbers from cur up to end. Listing iter.Iterator
 // gives it the adapters, Map, Filter, Collect and the rest, each a

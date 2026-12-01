@@ -4,7 +4,11 @@
 
 package strconv_test
 
-import ("expect"; "strconv"; "testing")
+import (
+	"expect"
+	"strconv"
+	"testing"
+)
 
 // TestAtoi checks a decimal integer read, and the Error of a text that
 // is none.

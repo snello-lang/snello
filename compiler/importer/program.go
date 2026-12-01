@@ -194,6 +194,10 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 
 	conf := types.Config{Importer: imp, At: imp.at}
 	pkg, err := conf.CheckFiles("", files, syntax, info)
+	if failed := imp.failedStd(); failed != nil {
+		err = failed // what the program's check reported of such a package follows from its failure
+	}
+
 	if parseErr != nil {
 		err = parseErr // a file that does not parse reports its syntax errors alone
 	}

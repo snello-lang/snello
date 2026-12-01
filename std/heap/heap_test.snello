@@ -4,7 +4,14 @@
 
 package heap_test
 
-import ("expect"; "fmt"; "heap"; "iter"; "sort"; "testing")
+import (
+	"expect"
+	"fmt"
+	"heap"
+	"iter"
+	"sort"
+	"testing"
+)
 
 // TestPushPop pushes elements out of order and pops them least first,
 // then None once the heap is empty.

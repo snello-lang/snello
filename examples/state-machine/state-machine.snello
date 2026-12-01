@@ -12,7 +12,11 @@
 
 package conn
 
-import ("fmt"; "net"; "time")
+import (
+	"fmt"
+	"net"
+	"time"
+)
 
 struct Session {
     id     string

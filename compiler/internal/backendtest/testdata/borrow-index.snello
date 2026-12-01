@@ -11,7 +11,10 @@
 
 package main
 
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 
 struct Ring { buf []string?; head int }
 

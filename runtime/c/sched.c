@@ -812,6 +812,7 @@ struct sn_task {
     int ntrace;            // how many frames trace holds
     sn_string places[3];   // the place of the test call being made, testing.c's: the task's own, so that parallel tests
                            // do not share it
+    int32_t place_hold;    // the calls of a test's helper the task is inside, whose outermost's place is held
     uintptr_t *trace; // the frames of its last panic, kept for a test's runner under a catch that keeps them, or NULL
     sn_event event;   // what its waits in the sync package park on, empty as the record is cleared
     _Alignas(SN_MAX_ALIGN) uint8_t args[few_args]; // room for the arguments, aligned for any program value: read once,
@@ -830,8 +831,9 @@ struct sn_task {
 typedef struct sn_mark {
     sn_jmp_buf jump;
     int64_t nguards;
-    sn_string *out; // where the panic's message goes, the caller's
-    bool report;    // print the panic as an uncaught one is printed, before the unwinding
+    sn_string *out;     // where the panic's message goes, the caller's
+    bool report;        // print the panic as an uncaught one is printed, before the unwinding
+    int32_t place_hold; // the task's held place's depth at the mark, put back when a panic unwinds to it
     struct sn_mark *prev;
 } sn_mark;
 
@@ -1510,6 +1512,8 @@ SN_HELD void sn_task_waits(sn_task *t, sn_chan *c, int dir) {
 // sn_task_places returns the running task's slots for the place of a
 // test's call, which testing.c fills and reads.
 SN_HELD sn_string *sn_task_places(void) { return sn_self()->places; }
+
+SN_HELD int32_t *sn_task_place_hold(void) { return &sn_self()->place_hold; }
 
 SN_HELD sn_scope_link *sn_task_scope(sn_task *t) { return &t->scope; }
 
@@ -4368,6 +4372,7 @@ SN_HELD bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg, bool report
     m.nguards = t->nguards;
     m.out = msg;
     m.report = report;
+    m.place_hold = t->place_hold;
     m.prev = t->marks;
     t->marks = &m;
     if (sn_setjmp(m.jump) == 0) {
@@ -4377,7 +4382,8 @@ SN_HELD bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg, bool report
         return false;
     }
 
-    return true; // the panic took the mark off, unwound to it and wrote *msg
+    sn_self()->place_hold = m.place_hold; // the helpers the panic left, whose release never ran
+    return true;                          // the panic took the mark off, unwound to it and wrote *msg
 }
 
 // The lazies: one lock and one condition for every lazy package

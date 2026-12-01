@@ -4,7 +4,16 @@
 
 package bufio_test
 
-import ("bufio"; "bytes"; "expect"; "io"; "os"; "strings"; "testing"; "unicode/utf8")
+import (
+	"bufio"
+	"bytes"
+	"expect"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 // The bytes the tests end their lines and records with.
 const newline byte = '\n'

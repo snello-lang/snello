@@ -36,6 +36,11 @@ const (
 	builtinPath = "builtin"
 )
 
+// stdSources is the standard library a build reads when no StdDir is
+// given: the copy embedded in the compiler, or, in the package's own
+// tests, that copy with a package of the test's added.
+var stdSources fs.FS = std.Sources
+
 // stdPaths reads the embedded library's import paths once, for Paths.
 var stdPaths = sync.OnceValue(func() []string {
 	var paths []string
@@ -613,7 +618,7 @@ func (imp *Importer) stdFile(name string) ([]byte, error) {
 		return imp.readFile(name)
 	}
 
-	return std.Sources.ReadFile(name)
+	return fs.ReadFile(stdSources, name)
 }
 
 // stdDir lists a standard package's directory, as stdFile reads it.
@@ -622,7 +627,7 @@ func (imp *Importer) stdDir(importPath string) ([]fs.DirEntry, error) {
 		return os.ReadDir(filepath.Join(imp.StdDir, filepath.FromSlash(importPath)))
 	}
 
-	return fs.ReadDir(std.Sources, importPath)
+	return fs.ReadDir(stdSources, importPath)
 }
 
 // isStd reports whether the standard library has a package at
@@ -635,7 +640,7 @@ func (imp *Importer) isStd(importPath string) bool {
 	if imp.StdDir != "" {
 		_, err = os.Stat(filepath.Join(imp.StdDir, filepath.FromSlash(name)))
 	} else {
-		_, err = fs.Stat(std.Sources, name)
+		_, err = fs.Stat(stdSources, name)
 	}
 
 	return err == nil
@@ -684,6 +689,10 @@ func (imp *Importer) load(path string, names []string, srcs [][]byte, cfiles, li
 	var pkg *types.Package
 	if err == nil {
 		pkg, err = conf.CheckFiles(path, files, syntax, imp.info)
+	}
+
+	if err == nil {
+		err = imp.failedStd()
 	}
 
 	if parseErr != nil {

@@ -4,7 +4,10 @@
 
 package net_test
 
-import ("expect"; "net")
+import (
+	"expect"
+	"net"
+)
 
 // An addrCase is a text ParseAddr reads and the text the Addr writes
 // back, by RFC 5952.

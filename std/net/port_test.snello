@@ -4,7 +4,11 @@
 
 package net_test
 
-import ("expect"; "io"; "net")
+import (
+	"expect"
+	"io"
+	"net"
+)
 
 // TestLookupPort finds a port by its number, and by a service's name
 // or alias in either case, for a network or for either, and refuses an

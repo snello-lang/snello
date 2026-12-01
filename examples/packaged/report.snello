@@ -4,7 +4,11 @@
 
 package main
 
-import ("fmt"; "shapes"; "sync")
+import (
+	"fmt"
+	"shapes"
+	"sync"
+)
 
 // reports counts the reports made: a package variable declared in the
 // second file of the main package and read by the first, a counter

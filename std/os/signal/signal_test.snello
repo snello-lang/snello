@@ -4,7 +4,10 @@
 
 package signal_test
 
-import ("expect"; "os/signal")
+import (
+	"expect"
+	"os/signal"
+)
 
 func TestString() {
 	expect.EqualText(ref signal.Interrupt.String(), "interrupt")

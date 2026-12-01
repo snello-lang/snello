@@ -13,7 +13,10 @@
 
 package shapes
 
-import ("fmt"; "math")
+import (
+	"fmt"
+	"math"
+)
 
 trait Shape {
     func (s ref Self) Area() f64

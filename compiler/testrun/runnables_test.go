@@ -24,7 +24,10 @@ func Two() int { return 2 }
 
 const onlyTest = `package p
 
-import ("expect"; "testing")
+import (
+	"expect"
+	"testing"
+)
 
 func TestArea() { expect.Equal(ref Two(), ref 2) }
 

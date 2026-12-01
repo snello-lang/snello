@@ -4,7 +4,11 @@
 
 package norm_test
 
-import ("expect"; "testing"; "unicode/norm")
+import (
+	"expect"
+	"testing"
+	"unicode/norm"
+)
 
 // Each form composes or decomposes, and the compatibility forms replace
 // what the canonical ones keep.

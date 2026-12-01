@@ -4,7 +4,11 @@
 
 package os_test
 
-import ("expect"; "os"; "testing")
+import (
+	"expect"
+	"os"
+	"testing"
+)
 
 // TestUserDirsDarwin checks the configuration and cache directories on
 // macOS: under the Library, whatever the XDG variables say.

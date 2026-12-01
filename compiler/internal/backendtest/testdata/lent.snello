@@ -15,7 +15,11 @@
 
 package main
 
-import ("bytes"; "fmt"; "strings")
+import (
+	"bytes"
+	"fmt"
+	"strings"
+)
 
 struct Res impl Drop { name string }
 

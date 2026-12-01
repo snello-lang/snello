@@ -11,7 +11,12 @@
 
 package files
 
-import ("fmt"; "io"; "os"; "path/filepath")
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+)
 
 // os.File implements Drop: going out of scope closes the descriptor. An
 // explicit Close() consumes the file and reports the error, which Drop

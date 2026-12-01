@@ -276,7 +276,10 @@ func TestRenameOverride(t *testing.T) {
 	dir := writeModule(t, map[string]string{
 		"main.snello": `package main
 
-import ("fmt"; "lib")
+import (
+	"fmt"
+	"lib"
+)
 
 trait Shape {
 	func (s ref Self) Describe() string { return "default" }
@@ -331,7 +334,10 @@ func main() {
 func TestRenameGeneric(t *testing.T) {
 	dir := writeModule(t, map[string]string{"main.snello": `package main
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 trait Box<T> {
 	func (b ref Self) Get() T
@@ -421,7 +427,7 @@ func TestRenameScope(t *testing.T) {
 	n.shutdown()
 
 	dir := writeModule(t, map[string]string{
-		"main.snello":            "package main\n\nimport (\"fmt\"; \"lib\"; \"vend\")\n\nfunc main() {\n\tfmt.Println(lib.Foo(), vend.Hello())\n}\n",
+		"main.snello":            "package main\n\nimport (\n\t\"fmt\"\n\t\"lib\"\n\t\"vend\"\n)\n\nfunc main() {\n\tfmt.Println(lib.Foo(), vend.Hello())\n}\n",
 		"broken.snello":          "package main\n\nfunc typed() int {\n\ty := 1\n\treturn \"y\"\n}\n",
 		"lib/lib.snello":         "package lib\n\nfunc Foo() int { return 1 }\n",
 		"lib/use_darwin.snello":  "package lib\n\nfunc mine() int { return Foo() }\n",
@@ -536,7 +542,7 @@ func TestReferencesInStdCheckout(t *testing.T) {
 // tells a name from a keyword and from no name, and checks a package
 // for every platform its files differ for.
 func TestNames(t *testing.T) {
-	src := []byte("package main\n\nimport (\"fmt\"; j \"encoding/json\")\nimport \"lib\"\n\nfunc main() { fmt.Println(\"lib\") }\n")
+	src := []byte("package main\n\nimport (\n\t\"fmt\"\n\tj \"encoding/json\"\n)\nimport \"lib\"\n\nfunc main() { fmt.Println(\"lib\") }\n")
 	if got := importsOf("a.snello", src); !slices.Equal(got, []string{"fmt", "encoding/json", "lib"}) {
 		t.Errorf("importsOf = %q", got)
 	}

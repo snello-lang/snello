@@ -4,7 +4,10 @@
 
 package builtin_test
 
-import ("expect"; "testing")
+import (
+	"expect"
+	"testing"
+)
 
 // The slice methods change the slice in place: Push and Pop at the end,
 // Insert and Remove at an index, the searches, Swap, the sorts,

@@ -147,7 +147,7 @@ func TestRunForward(t *testing.T) {
 		t.Skip("builds a program")
 	}
 
-	root := writePrograms(t, map[string]string{"sleeps/main.snello": "package main\n\nimport (\"fmt\"; \"time\")\n\nfunc main() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(60 * time.Second)\n}\n"})
+	root := writePrograms(t, map[string]string{"sleeps/main.snello": "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\nfunc main() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(60 * time.Second)\n}\n"})
 	tmp := t.TempDir()
 	cmd := helper(t, "run")
 	cmd.Env = append(cmd.Env, "TMPDIR="+tmp, helperDirEnv+"="+filepath.Join(root, "sleeps"))
@@ -190,7 +190,7 @@ func TestTestForward(t *testing.T) {
 	root := writePrograms(t, map[string]string{
 		"snello.mod":                "snello 0.1.0\n",
 		"sleeps/sleeps.snello":      "package sleeps\n\nfunc One() int { return 1 }\n",
-		"sleeps/sleeps_test.snello": "package sleeps\n\nimport (\"fmt\"; \"time\")\n\nfunc TestSleeps() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(60 * time.Second)\n}\n",
+		"sleeps/sleeps_test.snello": "package sleeps\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\nfunc TestSleeps() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(60 * time.Second)\n}\n",
 	})
 
 	for _, mode := range []string{"test", "testjson"} {

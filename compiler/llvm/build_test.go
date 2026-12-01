@@ -197,7 +197,10 @@ func release(t *testing.T, name, src string) string {
 // out in the order the program made them.
 func TestStreamOrder(t *testing.T) {
 	bin := release(t, "order", `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 func main() {
 	fmt.Println("1-out")
 	os.Stderr().WriteString("2-err\n").Expect("stderr")
@@ -223,7 +226,11 @@ func main() {
 // not when a buffer fills or the program ends.
 func TestPrompt(t *testing.T) {
 	bin := release(t, "prompt", `package main
-import ("bufio"; "fmt"; "os")
+import (
+	"bufio"
+	"fmt"
+	"os"
+)
 func main() {
 	fmt.Printf("Name: ")
 	stdin := os.Stdin()
@@ -285,7 +292,10 @@ func TestClosedStdin(t *testing.T) {
 	}
 
 	bin := release(t, "closed", `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 func main() {
 	{
 		f := os.Open(ref os.Args[1]).Expect("open")
@@ -320,7 +330,10 @@ func TestWriteLimit(t *testing.T) {
 	}
 
 	bin := release(t, "limit", `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 func main() {
 	block := make([]byte, 1000)
 	written := 0
@@ -371,7 +384,10 @@ func TestRemoveAllNamesEntry(t *testing.T) {
 	}
 
 	bin := release(t, "removeall", `package main
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 func main() {
 	fmt.Println(os.RemoveAll(ref os.Args[1]))
 }

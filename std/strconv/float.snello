@@ -4,7 +4,10 @@
 
 package strconv
 
-import ("math"; "math/bits")
+import (
+	"math"
+	"math/bits"
+)
 
 // The layouts of the two float types: the bits of the mantissa and of
 // the exponent, and the exponent's bias.

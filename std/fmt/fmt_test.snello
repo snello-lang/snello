@@ -4,7 +4,15 @@
 
 package fmt_test
 
-import ("expect"; "fmt"; "io"; "os"; "strconv"; "strings"; "testing")
+import (
+	"expect"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
 
 // A Point prints as its own text, through Stringer.
 struct Point impl fmt.Stringer {

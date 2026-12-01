@@ -9,7 +9,10 @@
 
 package main
 
-import ("fmt"; "sync")
+import (
+	"fmt"
+	"sync"
+)
 
 const word = "lit"
 

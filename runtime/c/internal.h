@@ -303,6 +303,12 @@ void sn_alloc_counts(int64_t *blocks, int64_t *bytes);
 enum { SN_PLACE_LINE, SN_PLACE_CALL, SN_PLACE_PARTS };
 sn_string *sn_task_places(void);
 
+// sn_task_place_hold returns how many calls of a test's helper the
+// running task is inside: while one is, the place of a call is the
+// outermost helper call's, held. sched.c's, a mark putting it back as
+// it was when a panic unwinds to the mark.
+int32_t *sn_task_place_hold(void);
+
 // The timers, timer.c's. A deadline is where a timer of the runtime's
 // own is kept: the timer while it is in a wheel, and the wheel it goes
 // in, the index and one of the worker's that first armed it, 0 before.

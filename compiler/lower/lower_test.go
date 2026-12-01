@@ -132,7 +132,12 @@ func TestBitOp(t *testing.T) {
 // math/bits too.
 func TestKey(t *testing.T) {
 	f, file, err := parser.ParseFile("t.snello", []byte(`package main
-import ("fmt"; "math"; "math/bits"; "os")
+import (
+	"fmt"
+	"math"
+	"math/bits"
+	"os"
+)
 func twice(n int) int { return n * 2 }
 func main() {
 	fmt.Println(1)

@@ -12,7 +12,10 @@
 
 package main
 
-import ("fmt"; "strconv")
+import (
+	"fmt"
+	"strconv"
+)
 
 type Note string impl Attribute
 

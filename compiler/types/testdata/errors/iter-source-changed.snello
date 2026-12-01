@@ -9,7 +9,10 @@
 
 package p
 
-import ("deque"; "fmt")
+import (
+	"deque"
+	"fmt"
+)
 
 func even(x ref int) bool { return *x % 2 == 0 }
 

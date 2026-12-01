@@ -358,7 +358,14 @@ const askLimit = 20 * time.Second
 // the given count of two marks of different classes, alternating.
 const normProbe = `package main
 
-import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/norm")
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/norm"
+)
 
 // show writes the runes of s as code points in hexadecimal, a space
 // between two.
@@ -456,7 +463,13 @@ func main() {
 // first k runes equal to the rest, and 0 when it does not.
 const foldProbe = `package main
 
-import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
 
 func main() {
 	in := os.Stdin()
@@ -490,7 +503,13 @@ func main() {
 // points.
 const titleProbe = `package main
 
-import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
 
 func main() {
 	in := os.Stdin()
@@ -524,7 +543,14 @@ func main() {
 // marks, make.
 const segmentProbe = `package main
 
-import ("bufio"; "fmt"; "os"; "strconv"; "strings"; "unicode/segment")
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/segment"
+)
 
 func main() {
 	in := os.Stdin()
@@ -578,7 +604,14 @@ func main() {
 // AppendFloat's after a p, as they write the number.
 const formatProbe = `package main
 
-import ("bufio"; "fmt"; "math"; "os"; "strconv"; "strings")
+import (
+	"bufio"
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+)
 
 func main() {
 	in := os.Stdin()
@@ -621,7 +654,13 @@ func main() {
 // both after a prefix, for TestFormatInt.
 const intProbe = `package main
 
-import ("bufio"; "fmt"; "os"; "strconv"; "strings")
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
 
 func main() {
 	in := os.Stdin()
@@ -651,7 +690,13 @@ func main() {
 // bits.
 const floatProbe = `package main
 
-import ("bufio"; "fmt"; "math"; "os"; "strconv")
+import (
+	"bufio"
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+)
 
 func code(e ref strconv.Error) int {
 	return if e.Kind() == strconv.Range { 2 } else { 1 }
@@ -2109,7 +2154,7 @@ func TestNumberVerbs(t *testing.T) {
 	texts := []string{"", "hi", "h\u00e9llo", "\x00\xff"}
 	texts32 := []float32{0.1, 1e-45, math.MaxFloat32, 16777216, 3.4e-38}
 	var src, want strings.Builder
-	src.WriteString("package main\n\nimport (\"fmt\"; \"math\")\n\n")
+	src.WriteString("package main\n\nimport (\n\t\"fmt\"\n\t\"math\"\n)\n\n")
 	table := func(name, typ string, n int, item func(i int) string) {
 		fmt.Fprintf(&src, "var %s = [%d]%s{", name, n, typ)
 		for i := range n {

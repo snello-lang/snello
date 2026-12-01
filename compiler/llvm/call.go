@@ -206,9 +206,19 @@ func (e *Emitter) variadicValue(kind types.VariadicKind, elem types.Type, values
 	return e.load("%sn_slice", out)
 }
 
-// call writes a conversion, a built-in, a variant constructor, a
-// library function, a method, or a call of a function of the program.
+// call writes the call x, with the place held while it runs when it
+// calls a test's helper (helped).
 func (e *Emitter) call(x *ast.CallExpr) value {
+	if e.helperOf(x) != nil {
+		return e.helped(x, func() value { return e.callOf(x) })
+	}
+
+	return e.callOf(x)
+}
+
+// callOf writes a conversion, a built-in, a variant constructor, a
+// library function, a method, or a call of a function of the program.
+func (e *Emitter) callOf(x *ast.CallExpr) value {
 	if _, ok := x.Fun.(*ast.TypeExpr); ok { // a conversion to a type written out, []byte(s)
 		return e.conversion(x.Args[0], e.typeOf(x))
 	}

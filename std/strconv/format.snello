@@ -4,7 +4,10 @@
 
 package strconv
 
-import ("math"; "math/bits")
+import (
+	"math"
+	"math/bits"
+)
 
 // smallDigits are the digits of every base up to thirty-six, the letters
 // small; pairs are 00 to 99, two digits a number, by which base ten

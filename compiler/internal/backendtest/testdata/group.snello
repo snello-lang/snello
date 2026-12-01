@@ -11,7 +11,10 @@
 
 package main
 
-import ("fmt"; "task")
+import (
+	"fmt"
+	"task"
+)
 
 // bug is what the failing member panics with; many is the size of the
 // large group.

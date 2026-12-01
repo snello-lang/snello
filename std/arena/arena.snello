@@ -18,7 +18,10 @@
 // makes a use after free, an arena makes an Option.
 package arena
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 // firstGeneration is the generation of a slot's first value; each time
 // the slot is emptied its generation goes up by one, so that no Index

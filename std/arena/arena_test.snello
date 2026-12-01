@@ -4,7 +4,12 @@
 
 package arena_test
 
-import ("arena"; "expect"; "fmt"; "testing")
+import (
+	"arena"
+	"expect"
+	"fmt"
+	"testing"
+)
 
 // TestInsertGetRemove inserts two values, reads them back, and removes
 // one, whose Index is stale from then on.

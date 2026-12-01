@@ -9,7 +9,10 @@
 
 package p
 
-import ("io"; "os")
+import (
+	"io"
+	"os"
+)
 
 enum SyncError impl Error {
     Read(cause io.Error)

@@ -1,0 +1,283 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package iotest has readers and writers that misbehave on purpose,
+// for testing code that reads or writes: a reader that gives one byte
+// at a time, or half of what is asked, or fails once and goes on, and
+// a writer that drops what comes after a limit. Each holds the reader
+// or writer it wraps by a mut borrow, as io.LimitedReader does, so the
+// wrapped one is its owner's again once the wrapper is gone.
+//
+//	r := strings.NewReader("hello")
+//	got := io.ReadAll(mut iotest.OneByteReader(mut r))?
+package iotest
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+// What TimeoutReader fails its second read with, and what CheckReader
+// names the operation it checked.
+const timeoutMsg = "timeout"
+const readOp = "read"
+const checkReaderOp = "CheckReader"
+
+// The buffer CheckReader reads with past the content's length, so that
+// a reader that has more than the content gives some of it.
+const pastContent = 7
+
+// A OneByte reads one byte at a time from the reader under it, however
+// much each Read asks for: what OneByteReader returns.
+struct OneByte<R: io.Reader> impl io.Reader {
+	reader mut R
+}
+
+// A Half reads half of what each Read asks for, rounded up, from the
+// reader under it: what HalfReader returns.
+struct Half<R: io.Reader> impl io.Reader {
+	reader mut R
+}
+
+// A TimingOut fails its second Read, reading nothing, and reads as the
+// reader under it does before and after: what TimeoutReader returns.
+struct TimingOut<R: io.Reader> impl io.Reader {
+	reader mut R
+	reads  int
+}
+
+// A Failing fails every Read with the error it holds: what ErrReader
+// returns.
+struct Failing impl io.Reader {
+	err io.Error
+}
+
+// A Truncating writes the first bytes, up to its limit, to the writer
+// under it, and takes the rest without writing them: what
+// TruncateWriter returns.
+struct Truncating<W: io.Writer> impl io.Writer {
+	writer mut W
+	left   i64 // the bytes still written through
+}
+
+// A ReadLog reads from the reader under it and writes each read's bytes
+// to standard error after its prefix: what ReadLogger returns.
+struct ReadLog<R: io.Reader> impl io.Reader {
+	prefix string
+	reader mut R
+}
+
+// A WriteLog writes to the writer under it and writes each write's
+// bytes to standard error after its prefix: what WriteLogger returns.
+struct WriteLog<W: io.Writer> impl io.Writer {
+	prefix string
+	writer mut W
+}
+
+// OneByteReader returns a OneByte over r, which it borrows mut: each
+// Read reads one byte, or none at the end, for code that must read a
+// stream in pieces however a source splits it.
+func OneByteReader<R: io.Reader>(r mut R) OneByte<R> {
+	return OneByte<R>{reader: r}
+}
+
+// Read reads at most one byte into buf; an empty buf reads nothing.
+func (o mut OneByte<R>) Read(buf mut []byte) Result<int, io.Error> {
+	if len(buf) == 0 {
+		return Ok(0)
+	}
+
+	return o.reader.Read(mut buf[:1])
+}
+
+// HalfReader returns a Half over r, which it borrows mut: each Read
+// reads half of what it is asked for, rounded up.
+func HalfReader<R: io.Reader>(r mut R) Half<R> {
+	return Half<R>{reader: r}
+}
+
+// Read reads at most half of len(buf), rounded up, into buf.
+func (h mut Half<R>) Read(buf mut []byte) Result<int, io.Error> {
+	return h.reader.Read(mut buf[:(len(buf) + 1) / 2])
+}
+
+// TimeoutReader returns a TimingOut over r, which it borrows mut: its
+// second Read fails with an io.Error of Kind TimedOut and reads
+// nothing, and every other reads as r does, for code that must retry a
+// read that timed out.
+func TimeoutReader<R: io.Reader>(r mut R) TimingOut<R> {
+	return TimingOut<R>{reader: r, reads: 0}
+}
+
+// Read fails on the second call and reads from the reader under it on
+// every other.
+func (t mut TimingOut<R>) Read(buf mut []byte) Result<int, io.Error> {
+	t.reads += 1
+	if t.reads == 2 {
+		return Err(io.NewError(readOp, "", timeoutMsg, io.TimedOut))
+	}
+
+	return t.reader.Read(mut buf)
+}
+
+// ErrReader returns a Failing whose every Read fails with err, which it
+// takes.
+func ErrReader(err io.Error) Failing {
+	return Failing{err: err}
+}
+
+// Read fails with a copy of the error the Failing holds.
+func (f mut Failing) Read(buf mut []byte) Result<int, io.Error> {
+	return Err(f.err.Clone())
+}
+
+// TruncateWriter returns a Truncating over w, which it borrows mut,
+// that writes the first n bytes to w and takes the rest without writing
+// them, reporting every write whole, for code whose output a test needs
+// only the start of.
+func TruncateWriter<W: io.Writer>(w mut W, n i64) Truncating<W> {
+	return Truncating<W>{writer: w, left: n}
+}
+
+// Write writes as much of buf as is left of the limit and reports
+// len(buf); a failure of the writer under it is returned as it is.
+func (t mut Truncating<W>) Write(buf ref []byte) Result<int, io.Error> {
+	if t.left <= 0 {
+		return Ok(len(buf))
+	}
+
+	n := len(buf)
+	if i64(n) > t.left {
+		n = int(t.left)
+	}
+
+	written := t.writer.Write(ref buf[:n])?
+	t.left -= i64(written)
+	return Ok(len(buf))
+}
+
+// ReadLogger returns a ReadLog over r, which it borrows mut, that
+// writes the bytes of each Read to standard error after prefix, which
+// it takes, in hexadecimal, and a failed read's error after them.
+func ReadLogger<R: io.Reader>(prefix string, r mut R) ReadLog<R> {
+	return ReadLog<R>{prefix: prefix, reader: r}
+}
+
+// Read reads from the reader under it and writes what it read to
+// standard error.
+func (l mut ReadLog<R>) Read(buf mut []byte) Result<int, io.Error> {
+	match l.reader.Read(mut buf) {
+		Ok(n) => {
+			fmt.Fprintf(mut os.Stderr(), "%s %x\n", l.prefix, buf[:n])
+			return Ok(n)
+		},
+		Err(e) => {
+			fmt.Fprintf(mut os.Stderr(), "%s: %v\n", l.prefix, e)
+			return Err(e)
+		},
+	}
+}
+
+// WriteLogger returns a WriteLog over w, which it borrows mut, that
+// writes the bytes of each Write to standard error after prefix, which
+// it takes, in hexadecimal, and a failed write's error after them.
+func WriteLogger<W: io.Writer>(prefix string, w mut W) WriteLog<W> {
+	return WriteLog<W>{prefix: prefix, writer: w}
+}
+
+// Write writes buf to the writer under it and writes buf to standard
+// error.
+func (l mut WriteLog<W>) Write(buf ref []byte) Result<int, io.Error> {
+	match l.writer.Write(buf) {
+		Ok(n) => {
+			fmt.Fprintf(mut os.Stderr(), "%s %x\n", l.prefix, buf)
+			return Ok(n)
+		},
+		Err(e) => {
+			fmt.Fprintf(mut os.Stderr(), "%s %x: %v\n", l.prefix, buf, e)
+			return Err(e)
+		},
+	}
+}
+
+// CheckReader checks that the readers newReader returns read content back
+// exactly: one reader for each buffer it reads with, of one byte, of
+// half the content, of the whole content and of more, each read to its
+// end, the end being a Read that returns zero; and that a read into an
+// empty buffer reads nothing. It returns an io.Error that says where a
+// reader first differed. It takes a function that makes the reader,
+// where a reader is read once, so that each size starts from the
+// beginning.
+//
+//	expect.IsOk(iotest.CheckReader(func() strings.Reader { return strings.NewReader(text) }, ref text.Bytes()))
+func CheckReader<R: io.Reader>(newReader func() R, content ref []byte) Result<(), io.Error> {
+	empty := []byte{}
+	r := newReader()
+	n := r.Read(mut empty)?
+	if n != 0 {
+		return Err(io.NewError(checkReaderOp, "", fmt.Sprintf("a read into an empty buffer read %d bytes", n), io.Other))
+	}
+
+	half := (len(content) + 1) / 2
+	sizes := []int{1, half, len(content), len(content) + pastContent}
+	for _, size := range sizes {
+		if size == 0 {
+			continue
+		}
+
+		reader := newReader()
+		got := readAll(mut reader, size, len(content))?
+		if msg := difference(ref got, content) {
+			return Err(io.NewError(checkReaderOp, "", fmt.Sprintf("reading with a buffer of %d: %s", size, msg), io.Other))
+		}
+	}
+
+	return Ok(())
+}
+
+// readAll reads r to its end through a buffer of size bytes, stopping
+// once it has read more than most, since content that long already
+// differs, and a reader that never ends would read for ever. A read
+// that reports more bytes than the buffer holds, or fewer than none, is
+// an error of the reader's, reported and never sliced by.
+func readAll<R: io.Reader>(r mut R, size int, most int) Result<[]byte, io.Error> {
+	buf := make([]byte, size)
+	out := []byte{}
+	for len(out) <= most {
+		n := r.Read(mut buf)?
+		if n < 0 || n > len(buf) {
+			return Err(io.NewError(checkReaderOp, "", fmt.Sprintf("a read reported %d bytes into a buffer of %d", n, len(buf)), io.Other))
+		}
+
+		if n == 0 {
+			break
+		}
+
+		out.Extend(ref buf[:n])
+	}
+
+	return Ok(out)
+}
+
+// difference says where got first differs from want, in words, or
+// None when they are the same.
+func difference(got ref []byte, want ref []byte) string? {
+	n := len(got)
+	if len(want) < n {
+		n = len(want)
+	}
+
+	for i := 0; i < n; i++ {
+		if got[i] != want[i] {
+			return Some(fmt.Sprintf("byte %d is %02x where %02x was wanted", i, got[i], want[i]))
+		}
+	}
+
+	match {
+		len(got) > len(want) => return Some(fmt.Sprintf("read %d bytes past the content's %d", len(got) - len(want), len(want))),
+		len(got) < len(want) => return Some(fmt.Sprintf("read %d bytes of the content's %d", len(got), len(want))),
+		_ => return None,
+	}
+}

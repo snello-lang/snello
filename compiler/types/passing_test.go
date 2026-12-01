@@ -54,7 +54,11 @@ func consume(s string) {}
 // iterPrelude builds a deque the cases iterate over with the library's
 // iter adapters.
 const iterPrelude = `package p
-import ("deque"; "fmt"; "iter")
+import (
+	"deque"
+	"fmt"
+	"iter"
+)
 func even(x ref int) bool { return *x % 2 == 0 }
 func twice(x ref int) int { return *x * 2 }
 func ints() deque.Deque<int> { d := deque.New<int>(); d.PushBack(1); return d }

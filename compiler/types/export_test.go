@@ -270,21 +270,16 @@ type describer struct {
 	info     *Info
 	position func(token.Pos) token.Position
 	seen     map[any]int
-	bodies   []ast.Node    // the syntax met, described after the declarations
-	declared map[*Var]bool // the parameters of the functions the package declares
-	others   []*Package    // the universe, as nil, and the other packages loaded, where a type parameter is declared (paramsDeclared)
+	bodies   []ast.Node          // the syntax met, described after the declarations
+	declared map[*Var]bool       // the parameters of the functions the package declares
+	loaded   map[string]*Package // the packages loaded, read again at each type parameter: a lazy read loads more as the walk looks into them
 	params   map[*Package]map[*TypeParam]paramAt
 }
 
 // describePackage describes pkg, whose syntax info records and whose
 // positions position resolves, among the packages loaded with it.
 func describePackage(pkg *Package, info *Info, position func(token.Pos) token.Position, loaded map[string]*Package) string {
-	d := &describer{pkg: pkg, info: info, position: position, seen: make(map[any]int), declared: declaredParams(pkg), others: []*Package{nil}, params: make(map[*Package]map[*TypeParam]paramAt)}
-	for _, path := range slices.Sorted(maps.Keys(loaded)) {
-		if p := loaded[path]; p != pkg {
-			d.others = append(d.others, p)
-		}
-	}
+	d := &describer{pkg: pkg, info: info, position: position, seen: make(map[any]int), declared: declaredParams(pkg), loaded: loaded, params: make(map[*Package]map[*TypeParam]paramAt)}
 
 	d.line("package", pkg.name, pkg.path, strconv.FormatBool(pkg.std))
 	for _, x := range pkg.defaults {
@@ -582,7 +577,7 @@ func (d *describer) typ(t Type) {
 // declares the type parameter t, which is that declaration's own and not
 // a copy of it; one no declaration of theirs holds says nothing.
 func (d *describer) declaredParam(t *TypeParam) {
-	for _, pkg := range d.others {
+	for _, pkg := range d.others() {
 		if d.params[pkg] == nil {
 			d.params[pkg] = paramsDeclared(pkg)
 		}
@@ -599,6 +594,22 @@ func (d *describer) declaredParam(t *TypeParam) {
 
 		return
 	}
+}
+
+// others returns the universe, as nil, and the other packages loaded
+// now, in the order of their paths, where a type parameter is declared
+// (paramsDeclared). A package a lazy read loads while the walk looks
+// into it is among them from then on, so that a parameter it declares
+// is described as the whole read describes it.
+func (d *describer) others() []*Package {
+	others := []*Package{nil}
+	for _, path := range slices.Sorted(maps.Keys(d.loaded)) {
+		if p := d.loaded[path]; p != d.pkg {
+			others = append(others, p)
+		}
+	}
+
+	return others
 }
 
 func (d *describer) typeParams(ps []*TypeParam) {

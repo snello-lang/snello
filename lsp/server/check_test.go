@@ -126,7 +126,7 @@ func TestTests(t *testing.T) {
 		"lib/lib.snello":        "package lib\n\n// Double doubles n.\nfunc Double(n int) int {\n\treturn n * 2\n}\n",
 		"lib/lib_test.snello":   "package lib\n\nimport \"expect\"\n\nfunc TestDouble() {\n\texpect.Equal(ref Double(2), ref missing)\n}\n",
 		"user/user.snello":      "package user\n\n// One is one.\nfunc One() int {\n\treturn 1\n}\n",
-		"user/user_test.snello": "package user_test\n\nimport (\"expect\"; \"user\")\n\nfunc TestOne() {\n\texpect.Equal(ref user.One(), ref absent)\n}\n",
+		"user/user_test.snello": "package user_test\n\nimport (\n\t\"expect\"\n\t\"user\"\n)\n\nfunc TestOne() {\n\texpect.Equal(ref user.One(), ref absent)\n}\n",
 	})
 
 	for _, tt := range []struct{ file, want string }{

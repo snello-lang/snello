@@ -4,7 +4,12 @@
 
 package exec
 
-import ("fmt"; "io"; "os"; "path/filepath")
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+)
 
 // The list separator of PATH, and the bits of a mode that let a file
 // run.

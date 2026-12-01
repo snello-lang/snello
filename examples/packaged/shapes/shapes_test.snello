@@ -7,7 +7,11 @@
 // tested, and testing and expect are imported here alone.
 package shapes
 
-import ("expect"; "fmt"; "testing")
+import (
+	"expect"
+	"fmt"
+	"testing"
+)
 
 struct Case {
 	name string

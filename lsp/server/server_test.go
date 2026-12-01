@@ -31,12 +31,12 @@ const (
 	fileMode    = 0o644
 
 	// The module the sessions edit: a program of two files and a library.
-	mainValid = "package main\n\nimport (\"fmt\"; \"lib\")\n\nfunc main() {\n\tfmt.Println(greet(), lib.Name())\n}\n"
+	mainValid = "package main\n\nimport (\n\t\"fmt\"\n\t\"lib\"\n)\n\nfunc main() {\n\tfmt.Println(greet(), lib.Name())\n}\n"
 	otherSrc  = "package main\n\nfunc greet() string {\n\treturn \"hi\"\n}\n"
 	libValid  = "package lib\n\n// Name is a name.\nfunc Name() string {\n\treturn \"lib\"\n}\n"
 
-	mainSyntax    = "package main\n\nimport (\"fmt\"; \"lib\")\n\nfunc main() {\n\tfmt.Println(greet(), lib.Name()\n}\n"
-	mainUndefined = "package main\n\nimport (\"fmt\"; \"lib\")\n\nfunc main() {\n\tfmt.Println(\"é😀\", missing, lib.Name())\n}\n"
+	mainSyntax    = "package main\n\nimport (\n\t\"fmt\"\n\t\"lib\"\n)\n\nfunc main() {\n\tfmt.Println(greet(), lib.Name()\n}\n"
+	mainUndefined = "package main\n\nimport (\n\t\"fmt\"\n\t\"lib\"\n)\n\nfunc main() {\n\tfmt.Println(\"é😀\", missing, lib.Name())\n}\n"
 	otherBroken   = "package main\n\nfunc greet() string {\n\treturn 1\n}\n"
 	libBroken     = "package lib\n\n// Name is a name.\nfunc Name() string {\n\treturn 1\n}\n"
 	savedBroken   = "package main\n\nfunc saved() int {\n\treturn \"no\"\n}\n"
@@ -134,7 +134,7 @@ func TestSession(t *testing.T) {
 		t.Errorf("the library as the editor holds it: %+v", libDiags)
 	}
 
-	if len(mainDiags) != 1 || mainDiags[0].Range.Start.Line != 2 || !strings.Contains(mainDiags[0].Message, "package lib does not compile") {
+	if len(mainDiags) != 1 || mainDiags[0].Range.Start.Line != 4 || !strings.Contains(mainDiags[0].Message, "package lib does not compile") {
 		t.Errorf("the import of the broken library: %+v", mainDiags)
 	}
 

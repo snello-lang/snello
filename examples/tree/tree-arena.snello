@@ -14,7 +14,10 @@
 
 package tree
 
-import ("fmt"; "arena")
+import (
+	"fmt"
+	"arena"
+)
 
 struct Node {
     value    string

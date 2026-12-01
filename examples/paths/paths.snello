@@ -12,7 +12,11 @@
 
 package paths
 
-import ("fmt"; "os"; "path")
+import (
+	"fmt"
+	"os"
+	"path"
+)
 
 // A Plan is where one file is copied to.
 struct Plan {

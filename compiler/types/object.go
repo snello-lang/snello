@@ -117,6 +117,7 @@ type Func struct {
 	static  bool      // a function of a type, func Point.Parse(...): it takes no value of the type
 	word    bool      // the implementation keeps its trait's word (word.go): its result holds only what its receiver and parameters hold, never its receiver; in the padding beside the flags
 	bound   bool      // declared without a body: the runtime defines it, or the package's C side; in the padding beside the flags
+	helper  bool      // its body calls testing.Helper: a failure inside is reported at its caller's line; in the padding beside the flags
 	trait   *Trait    // for a default method a type inherited: the trait, or instance of one, it came from
 	decl    *funcDecl // a generic function's declaration, whose body the questions a type answers walk (reach.go); nil for any other function
 	symbol  string    // the name a backend writes for the function, kept once the lowering made it
@@ -135,6 +136,18 @@ func (f *Func) Static() bool { return f.static }
 // package's function the runtime defines, or one a package's C side
 // defines.
 func (f *Func) Bound() bool { return f.bound }
+
+// Helper reports whether fn, or the generic function it is an instance
+// of, is a test's helper: its own body, not a closure in it, calls
+// testing.Helper, so that a failure inside is reported at the line of
+// the call of fn.
+func (f *Func) Helper() bool {
+	for f.origin != nil {
+		f = f.origin
+	}
+
+	return f.helper
+}
 
 // HasDecl reports whether Decl gives a declaration, reading none.
 func (f *Func) HasDecl() bool { return f.decl != nil }

@@ -4,7 +4,15 @@
 
 package os_test
 
-import ("expect"; "fmt"; "io"; "os"; "path/filepath"; "strings"; "testing")
+import (
+	"expect"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 // TestStatWindows checks what a stat says on Windows: a directory's
 // permissions are made from its read-only flag, as Windows keeps none,

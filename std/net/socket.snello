@@ -4,7 +4,12 @@
 
 package net
 
-import ("io"; "os"; "strconv"; "time")
+import (
+	"io"
+	"os"
+	"strconv"
+	"time"
+)
 
 // The numbers of the socket calls every system shares: the families of
 // IPv4 and of a Unix socket, the kinds of a socket, the levels of the

@@ -158,7 +158,12 @@ func TestNoReservation(t *testing.T) {
 // A Snello program cannot reset a connection, so Go plays the clients.
 func TestAcceptAfterReset(t *testing.T) {
 	src := `package main
-import ("fmt"; "net"; "os"; "time")
+import (
+	"fmt"
+	"net"
+	"os"
+	"time"
+)
 func main() {
 	l := net.Listen("127.0.0.1", 0).Expect("listen")
 	fmt.Fprintln(mut os.Stderr(), l.Port())
@@ -234,7 +239,13 @@ func main() {
 // offer.
 func TestResetMessage(t *testing.T) {
 	src := `package main
-import ("fmt"; "io"; "net"; "os"; "time")
+import (
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"time"
+)
 func main() {
 	l := net.Listen("127.0.0.1", 0).Expect("listen")
 	fmt.Fprintln(mut os.Stderr(), l.Port())
@@ -319,8 +330,8 @@ func TestPrograms(t *testing.T) {
 // twoPrograms are two programs that call the same library code and
 // differ in their own: a constant and a function of their own.
 var twoPrograms = [2]string{
-	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc main() {\n\tfmt.Println(strconv.Itoa(42), strings.ToUpper(\"a\"))\n}\n",
-	"package main\nimport (\"fmt\"; \"strconv\"; \"strings\")\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\tfmt.Println(strconv.Itoa(twice(21)+7), strings.ToUpper(\"b\"))\n}\n",
+	"package main\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\nfunc main() {\n\tfmt.Println(strconv.Itoa(42), strings.ToUpper(\"a\"))\n}\n",
+	"package main\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\tfmt.Println(strconv.Itoa(twice(21)+7), strings.ToUpper(\"b\"))\n}\n",
 }
 
 // TestEmitProgram writes a build's modules: the program's modules of two
@@ -600,8 +611,8 @@ func (c exportsInMemory) Remove(path string) { delete(c, path) }
 // and differ in the rest: their own code, the packages they load beside
 // those, and what of the shared ones they call.
 var packagePrograms = [2]string{
-	"package main\nimport (\"fmt\"; \"strings\")\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"a\"), 42)\n}\n",
-	"package main\nimport (\"fmt\"; \"os\"; \"slices\"; \"strconv\"; \"strings\")\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\txs := []int{3, 1, 2}\n\tslices.Retain(mut xs, func(x ref int) bool { return x > 1 })\n\tfmt.Println(strconv.Itoa(twice(xs[0])), strings.Repeat(\"b\", 2), len(os.Args))\n}\n",
+	"package main\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"a\"), 42)\n}\n",
+	"package main\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"slices\"\n\t\"strconv\"\n\t\"strings\"\n)\nfunc twice(n int) int { return n * 2 }\nfunc main() {\n\txs := []int{3, 1, 2}\n\tslices.Retain(mut xs, func(x ref int) bool { return x > 1 })\n\tfmt.Println(strconv.Itoa(twice(xs[0])), strings.Repeat(\"b\", 2), len(os.Args))\n}\n",
 }
 
 // TestEmitPackagesIndependent writes the standard packages two programs

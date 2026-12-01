@@ -9,7 +9,12 @@
 
 package wordfreq
 
-import ("fmt"; "os"; "sort"; "strings")
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+)
 
 struct Count {
 	word string

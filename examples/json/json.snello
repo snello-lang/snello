@@ -13,7 +13,11 @@
 
 package json
 
-import ("fmt"; "strconv"; "strings")
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 enum Value {
     Null

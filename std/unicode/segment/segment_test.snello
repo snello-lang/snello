@@ -4,7 +4,11 @@
 
 package segment_test
 
-import ("expect"; "testing"; "unicode/segment")
+import (
+	"expect"
+	"testing"
+	"unicode/segment"
+)
 
 // join puts the pieces back together and counts them.
 func join(pieces ref []ref string) (string, int) {

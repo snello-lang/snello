@@ -87,10 +87,10 @@ func TestBorrows(t *testing.T) {
 		{"func f() { n := Node{value: \"a\", next: None, n: 0}; r := ref n.value; n.value = \"b\"; read(r) }", []string{"cannot assign to n.value: n.value is borrowed by r"}},
 		{"func f() { n := Node{value: \"a\", next: None, n: 0}; r := ref n.value; n = Node{value: \"b\", next: None, n: 0}; read(r) }", []string{"cannot assign to n: n.value is borrowed by r"}},
 		// Loops: a borrow used earlier in the body is live again on the next pass.
-		{"func f() { xs := []int{1}; r := ref xs; for i := 0; i < 2; i += 1 { print(r); xs.Push(1) } }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r at 16:28, used in the next pass of the loop"}},
+		{"func f() { xs := []int{1}; r := ref xs; for i := 0; i < 2; i += 1 { print(r); xs.Push(1) } }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r at 19:28, used in the next pass of the loop"}},
 		{"func f() { xs := []int{1}; for i := 0; i < 2; i += 1 { r := ref xs; print(r); xs.Push(1) } }", nil},
 		{"func f() { xs := []int{1}; r := ref xs; print(r); for i := 0; i < 2; i += 1 { xs.Push(1) } }", nil},
-		{"func f(c bool) { xs := []int{1}; r := ref xs; xs.Push(1); if c { print(r) } }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r at 16:34, used at 16:72"}}, // a use reached straight on, in a later block, is in no loop's next pass
+		{"func f(c bool) { xs := []int{1}; r := ref xs; xs.Push(1); if c { print(r) } }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r at 19:34, used at 19:72"}}, // a use reached straight on, in a later block, is in no loop's next pass
 		{"func f() { xs := []int{1}; r := ref xs; for i := 0; i < 2; i += 1 { if i > 0 { print(r) }; xs.Push(1) } }", []string{"used in the next pass of the loop"}},               // and one reached back round the loop is, though in a later block
 		{"func f() { xs := []int{1}; r := ref xs; j := 0; for j < 2 { xs.Push(1); j += 1 }; print(r) }", []string{"used at"}},
 		{"func f() { xs := []int{1}; r := ref xs; for i := 0; i < 2; i = len(r) { xs.Push(1) } }", []string{"used at"}},                                     // a for's post statement runs at the end of the pass                               // a use after the loop is reached straight on, though the path came round the loop to leave it

@@ -12,7 +12,10 @@
 
 package main
 
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 
 type Name string
 

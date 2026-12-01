@@ -23,7 +23,10 @@
 // element for changing, restoring the order when the borrow ends.
 package heap
 
-import ("iter"; "math/bits")
+import (
+	"iter"
+	"math/bits"
+)
 
 // Past this many elements the cost of restoring the order after
 // elements were appended, by Extend or by Retain, is judged by a fixed

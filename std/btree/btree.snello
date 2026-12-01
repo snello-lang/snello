@@ -34,7 +34,10 @@
 // pointer is needed.
 package btree
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 // The keys a node holds: at most maxKeys, and at least minKeys unless it
 // is the root; maxKeys is odd so that a full node splits into two of

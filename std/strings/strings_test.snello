@@ -4,7 +4,15 @@
 
 package strings_test
 
-import ("bufio"; "expect"; "fmt"; "io"; "strings"; "testing"; "unicode/utf8")
+import (
+	"bufio"
+	"expect"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 // Repeat writes a string n times, and refuses a negative count and one
 // whose result no int can measure.

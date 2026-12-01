@@ -19,7 +19,10 @@ A test is a function in a test file whose name begins with `Test` followed by a 
 ```go
 package shapes
 
-import ("expect"; "testing")
+import (
+    "expect"
+    "testing"
+)
 
 struct Case {
 	name string
@@ -144,13 +147,76 @@ func TestLarge() {
 }
 ```
 
+## Helpers
+
+A check that several tests share is written once, as a function, and marked with `testing.Helper()`, so that its failure names the test's line and not the helper's:
+
+```go
+func checkSum(xs ref []int, want int) {
+    testing.Helper()
+    expect.Equal(ref sum(xs), ref want)
+}
+
+func TestSums() {
+    checkSum(ref []int{1, 2}, 3)
+    checkSum(ref []int{1, 2}, 4)   // the failure is reported here
+}
+```
+
+```
+--- FAIL: TestSums (0.00s)
+    sums_test.snello:7: checkSum(ref []int{1, 2}, 4)
+        got:  3
+        want: 4   (int)
+```
+
+The report gives the line of the call of the helper and its text, then what the assertion inside found. A line the helper logs is placed at the same call, and a helper that calls another is reported at the outermost call, the test's. The compiler reads the `testing.Helper()` written in the function's own body when it compiles the program, and holds the place of every call of the function while it runs; the call does nothing when it runs, and nothing is looked up when a test fails. Three cases keep their own lines: a closure that calls `testing.Helper()`, since it is called through a value; a helper called through a function value, which the compiler cannot see at the call; and a call of a helper one of whose arguments may leave the function, `check(parse(s)?)`, since the place is held before the arguments are made and the leave would skip letting it go.
+
 ## Temporary directories
 
 `testing.TempDir()` makes a directory the test owns and returns it as a `testing.Dir`, with `Path()` for its path and `Join(name)` for a path inside it. The directory and everything in it are removed when the value goes out of scope, at the end of the test or when the test fails, through the value's `Drop`; nothing is registered and nothing is cleaned up by name.
 
+## The environment and the working directory
+
+A test that needs an environment variable set, or another working directory, asks for it the same way, with a value whose `Drop` undoes it:
+
+```go
+func TestSaveWritesHere() {
+    dir := testing.TempDir()
+    wd := expect.IsOk(testing.Chdir(dir.Path()))
+    env := expect.IsOk(testing.Setenv("APP_MODE", "test"))
+    expect.IsOk(save())                    // the program's own: writes app.json where it runs
+    expect.IsOk(os.ReadFile("app.json"))   // read back from the test's directory
+}
+```
+
+`testing.Setenv(key, value)` returns a `testing.Env` that puts back the value the variable had, or unsets it when it had none; `testing.Chdir(dir)` returns a `testing.WorkDir` that changes back to the directory before. Both are undone when their value goes out of scope, a failed assertion included, in the reverse of the order they were made, so two settings of one variable come back in order. Keep the value: `_ = testing.Setenv(...)` drops it where it is made, and undoes the setting at once.
+
+The environment and the working directory belong to the whole process, so a test that changes them must run alone: `Setenv` and `Chdir` return an `Err` in a test that called `Parallel`, and on a task the test spawned, and `Parallel` in a test that called either returns `false` and leaves the test sequential.
+
+## Readers and writers that misbehave
+
+Code that reads must work however a source splits its bytes: a file gives a whole buffer at once, a connection a few bytes, a pipe whatever it holds. `testing/iotest` has readers that split on purpose, each wrapping a reader it borrows `mut`, as `io.LimitReader` does:
+
+```go
+func TestParseInPieces() {
+    r := strings.NewReader("3,1,4\n")
+    one := iotest.OneByteReader(mut r)   // one byte each Read
+    expect.EqualSlice(ref expect.IsOk(parse(mut one)), ref []int{3, 1, 4})
+}
+```
+
+- `OneByteReader(r)` reads one byte at a time, and `HalfReader(r)` half of what each `Read` asks for, rounded up.
+- `TimeoutReader(r)` fails its second read with an `io.Error` of `Kind` `TimedOut`, reading nothing, and reads on after it, for code that must retry; `ErrReader(err)` fails every read with `err`.
+- `TruncateWriter(w, n)` writes the first `n` bytes and takes the rest without writing them, reporting every write whole.
+- `ReadLogger(prefix, r)` and `WriteLogger(prefix, w)` write each read's or write's bytes to standard error, in hexadecimal, after the prefix, to see what a piece of code reads or writes.
+- `CheckReader(newReader, content)` checks a reader of the program's own: that it reads `content` back exactly through buffers of one byte, of half the content, of all of it and of more, a fresh reader from `newReader` each time, and that a read into an empty buffer reads nothing. It returns an `io.Error` saying where a reader first went wrong, `reading with a buffer of 1: byte 3 is 6c where 6f was wanted`, which a test asserts with `expect.IsOk`.
+
+Go's `DataErrReader` has no counterpart: it checks that code handles data and an error from one call, and a Snello `Read` returns a count or an `Error`, never both.
+
 ## Parallel tests
 
-A test that calls `testing.Parallel()` as its first line runs beside the other parallel tests of the package, after every sequential test has ended: the call waits until the sequential tests are done, and the runner goes on to the next test meanwhile. Each parallel test runs in a task of its own; its `=== RUN` line is printed when it starts, as every test's is, and its logs and its result are held until it ends and then printed together, so the output of two parallel tests never interleaves. `Parallel` returns `true`; a second call in one test, or one in a subtest of a test already parallel, or one on a task the test spawned, changes nothing and returns `false`. A subtest runs on its parent's state, so `Parallel` in a subtest of a sequential test makes the whole test parallel from that point: the test waits there until the sequential tests are done, and its later lines are held. The place of an assertion, the file, line and text the failure message prints, is the running task's own, so two parallel tests failing at once each report their own.
+A test that calls `testing.Parallel()` as its first line runs beside the other parallel tests of the package, after every sequential test has ended: the call waits until the sequential tests are done, and the runner goes on to the next test meanwhile. Each parallel test runs in a task of its own; its `=== RUN` line is printed when it starts, as every test's is, and its logs and its result are held until it ends and then printed together, so the output of two parallel tests never interleaves. `Parallel` returns `true`; a second call in one test, or one in a subtest of a test already parallel, or one on a task the test spawned, or one in a test that set a variable or changed directory (above), changes nothing and returns `false`. A subtest runs on its parent's state, so `Parallel` in a subtest of a sequential test makes the whole test parallel from that point: the test waits there until the sequential tests are done, and its later lines are held. The place of an assertion, the file, line and text the failure message prints, is the running task's own, so two parallel tests failing at once each report their own.
 
 ## Benchmarks
 

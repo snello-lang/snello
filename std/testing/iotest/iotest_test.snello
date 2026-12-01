@@ -1,0 +1,151 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package iotest_test
+
+import (
+	"expect"
+	"io"
+	"strings"
+	"testing/iotest"
+)
+
+// The text the readers are read over.
+const text = "hello, reader"
+
+// A Dropping reads the reader under it and leaves out the byte at skip,
+// a reader whose bytes CheckReader must find wrong.
+struct Dropping impl io.Reader {
+	inner strings.Reader
+	at    int
+	skip  int
+}
+
+func (d mut Dropping) Read(buf mut []byte) Result<int, io.Error> {
+	if len(buf) == 0 {
+		return Ok(0)
+	}
+
+	for {
+		n := d.inner.Read(mut buf[:1])?
+		if n == 0 {
+			return Ok(0)
+		}
+
+		d.at += 1
+		if d.at - 1 != d.skip {
+			return Ok(1)
+		}
+	}
+}
+
+// An Overcounting reports one byte more than a buffer holds, a
+// reader whose count TestCheckReader must find wrong without slicing
+// by it.
+struct Overcounting impl io.Reader {}
+
+func (o mut Overcounting) Read(buf mut []byte) Result<int, io.Error> {
+	if len(buf) == 0 {
+		return Ok(0)
+	}
+
+	return Ok(len(buf) + 1)
+}
+
+// TestOneByteReader reads one byte however much is asked, and the whole
+// text through ReadAll.
+func TestOneByteReader() {
+	r := strings.NewReader(text)
+	one := iotest.OneByteReader(mut r)
+	buf := make([]byte, 8)
+	expect.Equal(ref expect.IsOk(one.Read(mut buf)), ref 1)
+	expect.Equal(ref buf[0], ref text[0])
+	expect.Equal(ref expect.IsOk(one.Read(mut buf[:0])), ref 0)
+	rest := expect.IsOk(io.ReadAll(mut one))
+	expect.Equal(ref rest.Text(), ref text[1:])
+}
+
+// TestHalfReader reads half of what is asked, rounded up.
+func TestHalfReader() {
+	r := strings.NewReader(text)
+	half := iotest.HalfReader(mut r)
+	buf := make([]byte, 5)
+	expect.Equal(ref expect.IsOk(half.Read(mut buf)), ref 3)
+	expect.Equal(ref expect.IsOk(half.Read(mut buf[:1])), ref 1)
+	expect.EqualSlice(ref expect.IsOk(io.ReadAll(mut half)), ref text[4:].Bytes())
+}
+
+// TestTimeoutReader fails its second read with TimedOut, reading
+// nothing, and reads on after it.
+func TestTimeoutReader() {
+	r := strings.NewReader(text)
+	slow := iotest.TimeoutReader(mut r)
+	buf := make([]byte, 4)
+	expect.Equal(ref expect.IsOk(slow.Read(mut buf)), ref 4)
+	e := expect.IsErr(slow.Read(mut buf))
+	expect.True(e.Kind() == io.TimedOut)
+	expect.Equal(ref expect.IsOk(slow.Read(mut buf)), ref 4)
+	expect.Equal(ref buf.Text(), ref text[4:8])
+}
+
+// TestErrReader fails every read with its error.
+func TestErrReader() {
+	failing := iotest.ErrReader(io.NewError("read", "", "gone", io.Reset))
+	buf := make([]byte, 4)
+	for i := 0; i < 2; i++ {
+		e := expect.IsErr(failing.Read(mut buf))
+		expect.True(e.Kind() == io.Reset)
+	}
+
+	expect.IsErr(io.ReadAll(mut failing))
+}
+
+// TestTruncateWriter writes the first n bytes and reports every write
+// whole.
+func TestTruncateWriter() {
+	b := strings.Builder{}
+	{
+		w := iotest.TruncateWriter(mut b, 7)
+		expect.Equal(ref expect.IsOk(w.Write(ref "hello".Bytes())), ref 5)
+		expect.Equal(ref expect.IsOk(w.Write(ref ", world".Bytes())), ref 7)
+		expect.Equal(ref expect.IsOk(w.Write(ref "!".Bytes())), ref 1)
+	}
+
+	expect.Equal(ref b.String(), "hello, ")
+}
+
+// TestLoggers passes the bytes through unchanged; what they write to
+// standard error is not read back.
+func TestLoggers() {
+	r := strings.NewReader(text)
+	logged := iotest.ReadLogger("in", mut r)
+	expect.EqualSlice(ref expect.IsOk(io.ReadAll(mut logged)), ref text.Bytes())
+
+	b := strings.Builder{}
+	{
+		w := iotest.WriteLogger("out", mut b)
+		expect.Equal(ref expect.IsOk(w.Write(ref text.Bytes())), ref text.Len())
+	}
+
+	expect.Equal(ref b.String(), ref text.Clone())
+}
+
+// TestCheckReader passes a reader that reads the content back, at any
+// pace, and finds a byte left out and a reader that fails.
+func TestCheckReader() {
+	expect.IsOk(iotest.CheckReader(func() strings.Reader { return strings.NewReader(text) }, ref text.Bytes()))
+	expect.IsOk(iotest.CheckReader(func() strings.Reader { return strings.NewReader("") }, ref "".Bytes()))
+
+	e := expect.IsErr(iotest.CheckReader(func() Dropping { return Dropping{inner: strings.NewReader(text), at: 0, skip: 3} }, ref text.Bytes()))
+	expect.Contains(ref e.Msg, "byte 3")
+
+	short := expect.IsErr(iotest.CheckReader(func() strings.Reader { return strings.NewReader(text[:5].Clone()) }, ref text.Bytes()))
+	expect.Contains(ref short.Msg, "read 5 bytes of the content's 13")
+
+	over := expect.IsErr(iotest.CheckReader(func() Overcounting { return Overcounting{} }, ref text.Bytes()))
+	expect.Contains(ref over.Msg, "reported")
+
+	failed := expect.IsErr(iotest.CheckReader(func() iotest.Failing { return iotest.ErrReader(io.NewError("read", "", "gone", io.Reset)) }, ref text.Bytes()))
+	expect.True(failed.Kind() == io.Reset)
+}

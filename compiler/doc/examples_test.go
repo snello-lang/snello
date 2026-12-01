@@ -53,7 +53,10 @@ func TestExampleTarget(t *testing.T) {
 func TestExamplesOnPage(t *testing.T) {
 	src := `package shapes_test
 
-import ("fmt"; "shapes")
+import (
+	"fmt"
+	"shapes"
+)
 
 func Example() {
 	fmt.Println("shapes")

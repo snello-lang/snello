@@ -4,7 +4,13 @@
 
 package net_test
 
-import ("expect"; "io"; "net"; "os"; "strconv")
+import (
+	"expect"
+	"io"
+	"net"
+	"os"
+	"strconv"
+)
 
 // TestUnixAbstract listens at a name of Linux's abstract namespace,
 // which no file holds, and connects to it.

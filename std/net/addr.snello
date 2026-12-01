@@ -4,7 +4,10 @@
 
 package net
 
-import ("strconv"; "sync")
+import (
+	"strconv"
+	"sync"
+)
 
 // The families an Addr is of: IPv4, which the zero Addr is, 0.0.0.0,
 // and IPv6.

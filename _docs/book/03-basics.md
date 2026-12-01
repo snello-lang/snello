@@ -7,7 +7,10 @@ This chapter is the shape of a Snello program: files, names, values, functions a
 ```go
 package wordfreq
 
-import ("fmt"; "os")
+import (
+    "fmt"
+    "os"
+)
 
 struct Count {
 	word string

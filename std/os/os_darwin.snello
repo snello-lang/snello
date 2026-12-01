@@ -5,7 +5,10 @@
 // The user's directories on macOS: the Library's, under the home.
 package os
 
-import ("io"; "path/filepath")
+import (
+	"io"
+	"path/filepath"
+)
 
 // UserConfigDir returns the directory for the user's configuration
 // files, in a string of its own, where a program keeps its own under a

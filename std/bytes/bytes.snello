@@ -10,7 +10,12 @@
 // b.Equal(o) and b.Find(sub), so this package has only the Buffer.
 package bytes
 
-import ("fmt"; "io"; "math"; "unicode/utf8")
+import (
+	"fmt"
+	"io"
+	"math"
+	"unicode/utf8"
+)
 
 // What a Buffer's last call read, kept in its lastRead field so that
 // UnreadByte and UnreadRune know what they may put back: nothing, or

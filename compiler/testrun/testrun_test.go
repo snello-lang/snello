@@ -58,7 +58,11 @@ func Double(xs ref []int) []int {
 
 const shapesTest = `package shapes
 
-import ("expect"; "fmt"; "testing")
+import (
+	"expect"
+	"fmt"
+	"testing"
+)
 
 struct Case { name string; in []int; want []int }
 
@@ -114,28 +118,28 @@ const shapesOut = `=== RUN   TestArea
 === RUN   TestDouble
 === RUN   TestDouble/two
 --- PASS: TestDouble/two (0.00s)
-    shapes_test.snello:18: in [1 2]
+    shapes_test.snello:22: in [1 2]
 === RUN   TestDouble/wrong
 --- FAIL: TestDouble/wrong (0.00s)
-    shapes_test.snello:18: in [1]
-    shapes_test.snello:19: expect.EqualSlice(ref Double(ref c.in), ref c.want)
+    shapes_test.snello:22: in [1]
+    shapes_test.snello:23: expect.EqualSlice(ref Double(ref c.in), ref c.want)
         got:  [2]   ([]int, 1 element)
         want: [3]   (1 element)
         element 0: got 2 where 3 was wanted
 --- FAIL: TestDouble (0.00s)
 === RUN   TestFailf
 --- FAIL: TestFailf (0.00s)
-    shapes_test.snello:45: expect.Failf("port %d is taken", 8080): port 8080 is taken
+    shapes_test.snello:49: expect.Failf("port %d is taken", 8080): port 8080 is taken
 === RUN   TestPanics
 --- PASS: TestPanics (0.00s)
 === RUN   TestParts
 --- FAIL: TestParts (0.00s)
-    shapes_test.snello:40: n is 2
-    shapes_test.snello:41: expect.True(n > limit) is false
+    shapes_test.snello:44: n is 2
+    shapes_test.snello:45: expect.True(n > limit) is false
         n is 2, limit is 3
 === RUN   TestSkipped
 --- SKIP: TestSkipped (0.00s)
-    shapes_test.snello:25: not on this machine
+    shapes_test.snello:29: not on this machine
 FAIL
 `
 
@@ -153,7 +157,12 @@ func Report() string { return "line one\nline two\nline three\n" }
 
 const moreTest = `package more
 
-import ("expect"; "strings"; "testing"; "time")
+import (
+	"expect"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestOptions() {
 	var o int? = Some(3)
@@ -304,7 +313,10 @@ func Round(n int, rounds int) int {
 
 const tasksTest = `package tasks
 
-import ("expect"; "testing")
+import (
+	"expect"
+	"testing"
+)
 
 func BenchmarkRound() {
 	testing.ReportAllocs()
@@ -489,7 +501,7 @@ func TestStdDir(t *testing.T) {
 	foreign := writeTree(t, map[string]string{
 		"snello.mod":                 "snello 0.1.0\n",
 		"std/strings/strings.snello": "package strings\n\nfunc N() int { return 1 }\n",
-		"std/strings/s_test.snello":  "package strings_test\n\nimport (\"expect\"; \"strings\")\n\nfunc TestN() { expect.Equal(ref strings.N(), ref 1) }\n",
+		"std/strings/s_test.snello":  "package strings_test\n\nimport (\n\t\"expect\"\n\t\"strings\"\n)\n\nfunc TestN() { expect.Equal(ref strings.N(), ref 1) }\n",
 	})
 	if _, err := PlanStdDir(filepath.Join(foreign, "std", "strings")); err == nil || !strings.Contains(err.Error(), "is not a standard package of the library") {
 		t.Errorf("a project's own std/strings: got %v", err)
@@ -538,6 +550,176 @@ func TestStdDirPlatform(t *testing.T) {
 // print and how they exit; then the refusals: a test with the wrong
 // signature, a library under no module, and a directory with no test
 // file.
+// settingsTest is a package's tests of testing.Setenv and
+// testing.Chdir: a variable set, set again and put back in the order
+// the values are dropped, then unset; a working directory changed and
+// changed back; a test that did either kept sequential; and both
+// refused in a parallel test and on a task that is no test's own.
+const settingsTest = `package settings
+
+import (
+	"expect"
+	"os"
+	"testing"
+)
+
+const name = "SNELLO_TESTRUN_SETTING"
+
+func TestChdir() {
+	d := testing.TempDir()
+	expect.IsOk(os.WriteFile(d.Join("here"), ref "x".Bytes(), 0o644))
+	before := expect.IsOk(os.Getwd())
+	{
+		wd := expect.IsOk(testing.Chdir(d.Path()))
+		expect.EqualSlice(ref expect.IsOk(os.ReadFile("here")), ref "x".Bytes())
+	}
+	expect.Equal(ref expect.IsOk(os.Getwd()), ref before)
+	expect.False(testing.Parallel())
+}
+
+func TestFromTask() {
+	got := make(chan bool, 1)
+	spawn func(out chan<- bool) { out <- testing.Setenv(name, "x").IsErr() && testing.Chdir(".").IsErr() }(got.Clone())
+	expect.True(<-got ?? false)
+	expect.IsNone(os.LookupEnv(name))
+}
+
+func TestInParallel() {
+	expect.True(testing.Parallel())
+	expect.IsErr(testing.Setenv(name, "x"))
+	expect.IsErr(testing.Chdir("."))
+	expect.IsNone(os.LookupEnv(name))
+}
+
+func TestSetenv() {
+	expect.IsNone(os.LookupEnv(name))
+	{
+		env := expect.IsOk(testing.Setenv(name, "one"))
+		expect.Equal(ref os.Getenv(name), "one")
+		{
+			again := expect.IsOk(testing.Setenv(name, "two"))
+			expect.Equal(ref os.Getenv(name), "two")
+		}
+		expect.Equal(ref os.Getenv(name), "one")
+	}
+	expect.IsNone(os.LookupEnv(name))
+	expect.False(testing.Parallel())
+}
+`
+
+// TestProcessSettings runs settingsTest, whose tests check Setenv and
+// Chdir from the inside, and holds every one of them to passing.
+func TestProcessSettings(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"snello.mod":                    "snello 0.1.0\n",
+		"settings/settings.snello":      "package settings\n",
+		"settings/settings_test.snello": settingsTest,
+	})
+	var out bytes.Buffer
+	code, err := Run(filepath.Join(root, "settings"), []string{"-v"}, &out, &out, nil, testproc.Command)
+	if err != nil || code != 0 || strings.Contains(out.String(), "--- FAIL") {
+		t.Fatalf("settings exited %d, %v, and printed\n%s", code, err, out.String())
+	}
+}
+
+// helpersTest is a package's tests of testing.Helper, each line of
+// which helpersWant names: a helper's failure and its logged line at
+// the test's line, nested helpers at the outermost call, a closure that
+// calls Helper unmarked, the place a test's own again after a helper's
+// assertion failed inside a subtest, and a helper call whose argument
+// left the function with ? holding no place.
+const helpersTest = `package helpers
+
+import (
+	"expect"
+	"testing"
+)
+
+func check(got int, want int) {
+	testing.Helper()
+	testing.Log("checking")
+	expect.Equal(ref got, ref want)
+}
+
+func twice(n int) {
+	testing.Helper()
+	check(n, n)
+	check(n * 2, n)
+}
+
+func TestClosure() {
+	f := func() {
+		testing.Helper()
+		expect.True(1 > 2)
+	}
+	f()
+}
+
+func TestHelped() {
+	check(1, 1)
+	check(1, 2)
+}
+
+func TestNested() {
+	twice(3)
+}
+
+func TestReleased() {
+	testing.Run("in", func() { check(4, 5) })
+	expect.True(2 > 3)
+}
+
+func parsed(s ref string) Result<int, string> {
+	if s.Len() == 0 {
+		return Err("empty".Clone())
+	}
+
+	return Ok(1)
+}
+
+func checkParsed(s ref string) Result<(), string> {
+	check(parsed(s)?, 1)
+	return Ok(())
+}
+
+func TestLeft() {
+	_ = checkParsed("")
+	expect.True(3 > 4)
+}
+`
+
+// helpersWant are the lines helpersTest's report holds: each failure
+// placed by the rules above, the package clause being line 1.
+var helpersWant = []string{
+	"helpers_test.snello:23: expect.True(1 > 2) is false", // the closure is no helper: its own line
+	"helpers_test.snello:29: checking",                    // a helper's logged line at the passing call
+	"helpers_test.snello:30: check(1, 2)\n        got:  1\n        want: 2",
+	"helpers_test.snello:34: twice(3)\n        got:  6\n        want: 3", // the outermost helper's call
+	"helpers_test.snello:38: check(4, 5)\n        got:  4\n        want: 5",
+	"helpers_test.snello:39: expect.True(2 > 3) is false", // the test's own place after the subtest's helper failed
+	"helpers_test.snello:57: expect.True(3 > 4) is false", // a helper call whose argument left with ? held nothing
+}
+
+// TestHelpers runs helpersTest and holds its report to helpersWant.
+func TestHelpers(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"snello.mod":                  "snello 0.1.0\n",
+		"helpers/helpers.snello":      "package helpers\n",
+		"helpers/helpers_test.snello": helpersTest,
+	})
+	var out bytes.Buffer
+	code, err := Run(filepath.Join(root, "helpers"), []string{"-v"}, &out, &out, nil, testproc.Command)
+	if err != nil || code != 1 {
+		t.Fatalf("helpers exited %d, %v, and printed\n%s", code, err, out.String())
+	}
+
+	for _, want := range helpersWant {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report has no %q; it printed\n%s", want, out.String())
+		}
+	}
+}
+
 func TestRun(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"snello.mod":                "snello 0.1.0\n",
@@ -549,7 +731,7 @@ func TestRun(t *testing.T) {
 		"badsig/b_test.snello":      "package badsig\n\nfunc TestWrong(n int) {}\n",
 		"notests/n.snello":          "package notests\n",
 		"ext/ext.snello":            "package ext\n\nfunc N() int { return 1 }\n\nfunc hidden() int { return 2 }\n",
-		"ext/ext_test.snello":       "package ext_test\n\nimport (\"expect\"; \"ext\")\n\nfunc TestN() { expect.Equal(ref ext.N(), ref 1) }\n",
+		"ext/ext_test.snello":       "package ext_test\n\nimport (\n\t\"expect\"\n\t\"ext\"\n)\n\nfunc TestN() { expect.Equal(ref ext.N(), ref 1) }\n",
 		"mixed/m.snello":            "package mixed\n",
 		"mixed/a_test.snello":       "package mixed\n\nfunc TestA() {}\n",
 		"mixed/b_test.snello":       "package mixed_test\n\nfunc TestB() {}\n",

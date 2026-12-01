@@ -13,7 +13,10 @@
 
 package main
 
-import ("fmt"; "os")
+import (
+	"fmt"
+	"os"
+)
 
 const Base = 8000
 

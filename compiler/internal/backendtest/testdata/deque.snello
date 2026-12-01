@@ -11,7 +11,10 @@
 
 package main
 
-import ("deque"; "fmt")
+import (
+	"deque"
+	"fmt"
+)
 
 struct Box { name string; parts []string }
 

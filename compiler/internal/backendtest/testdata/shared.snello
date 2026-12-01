@@ -13,7 +13,10 @@
 
 package main
 
-import ("fmt"; "rc")
+import (
+	"fmt"
+	"rc"
+)
 
 struct Loud impl Drop { name string }
 

@@ -131,7 +131,10 @@ A package's tests live beside it in files named `NAME_test.snello`, which are pa
 ```go
 package shapes
 
-import ("expect"; "testing")
+import (
+    "expect"
+    "testing"
+)
 
 struct Case {
 	name string

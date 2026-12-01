@@ -64,13 +64,13 @@ func TestCompletion(t *testing.T) {
 		}
 	}
 
-	paths := strings.Replace(main, `import ("fmt"; "shapes")`, `import ("fmt"; "shapes"; "str")`, 1)
+	paths := strings.Replace(main, "\t\"shapes\"\n)", "\t\"shapes\"\n\t\"str\n)", 1)
 	got := n.complete("main.snello", paths, 200, strings.Index(paths, `"str`)+len(`"str`))
 	if !slices.Contains(got, "strings") || !slices.Contains(got, "strconv") || slices.Contains(got, "fmt") {
 		t.Errorf("in an import's path begun str: %q, want the standard packages that begin with it", got)
 	}
 
-	got = n.complete("main.snello", strings.Replace(main, `import ("fmt"; "shapes")`, `import ("fmt"; "shapes"; "")`, 1), 201, strings.Index(main, `"shapes")`)+len(`"shapes"; "`))
+	got = n.complete("main.snello", strings.Replace(main, "\t\"shapes\"\n)", "\t\"shapes\"\n\t\"\"\n)", 1), 201, strings.Index(main, "\t\"shapes\"\n)")+len("\t\"shapes\"\n\t\""))
 	if !slices.Contains(got, "shapes") || !slices.Contains(got, "fmt") || slices.Contains(got, "builtin") {
 		t.Errorf("in an import's empty path: %q, want the module's packages and the standard library's but builtin", got)
 	}

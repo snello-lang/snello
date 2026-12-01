@@ -36,7 +36,7 @@ func TestLoadProgram(t *testing.T) {
 		"nomain/a.snello":      "package main\nfunc f() {}\n",
 		"named/a.snello":       "package named\nfunc main() {}\n",
 		"varmain/a.snello":     "package main\nvar main int\n",
-		"cmd/tool/main.snello": "package main\nimport (\"fmt\"; \"shapes\")\nfunc main() { c := shapes.Circle{Radius: 1}; r := shapes.Rect{W: 1, H: 2}; fmt.Println(shapes.Largest(ref c, ref r) + extra()) }\n",
+		"cmd/tool/main.snello": "package main\nimport (\n\t\"fmt\"\n\t\"shapes\"\n)\nfunc main() { c := shapes.Circle{Radius: 1}; r := shapes.Rect{W: 1, H: 2}; fmt.Println(shapes.Largest(ref c, ref r) + extra()) }\n",
 		"cmd/tool/more.snello": "package main\nfunc extra() f64 { return 1 }\n",
 		"one/main.snello":      "package main\nfunc main() {}\n",
 		"mixed/a.snello":       "package main\nfunc main() {}\n",
@@ -120,10 +120,10 @@ func TestTestFiles(t *testing.T) {
 		"tested/tested.snello":      "package tested\n\nfunc N() int { return 1 }\n",
 		"tested/tested_test.snello": "package tested\n\nimport \"expect\"\n\nfunc TestN() { expect.Equal(ref N(), ref 1) }\n",
 		"harness/harness.snello":    "package harness\n\nimport \"testing\"\n\nfunc F() string? { return testing.Catch(func() {}) }\n",
-		"app/main.snello":           "package main\n\nimport (\"fmt\"; \"tested\")\n\nfunc main() { fmt.Println(tested.N()) }\n",
+		"app/main.snello":           "package main\n\nimport (\n\t\"fmt\"\n\t\"tested\"\n)\n\nfunc main() { fmt.Println(tested.N()) }\n",
 		"app/main_test.snello":      "package main\n\nimport \"expect\"\n\nfunc TestMain() { expect.True(true) }\n",
 		"prog/main.snello":          "package main\n\nimport \"expect\"\n\nfunc main() { expect.True(true) }\n",
-		"viaharness/main.snello":    "package main\n\nimport (\"fmt\"; \"harness\")\n\nfunc main() { fmt.Println(harness.F().IsNone()) }\n",
+		"viaharness/main.snello":    "package main\n\nimport (\n\t\"fmt\"\n\t\"harness\"\n)\n\nfunc main() { fmt.Println(harness.F().IsNone()) }\n",
 		"viatests/main.snello":      "package main\n\nimport \"tested_test\"\n\nfunc main() { tested_test.TestN() }\n",
 		"wrongpkg/w.snello":         "package wrongpkg\n",
 		"wrongpkg/w_test.snello":    "package other\n",
@@ -274,7 +274,7 @@ func TestLoadStandalone(t *testing.T) {
 func TestPlatformFiles(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"snello.mod":                      "snello 0.1.0\n",
-		"app/main.snello":                 "package main\nimport (\"poll\"; \"plat\"; \"windows\"; \"cwin\")\nfunc main() { _ = poll.Name() + width() + plat.Name() + windows.Name() + cwin.Name() }\n",
+		"app/main.snello":                 "package main\nimport (\n\t\"poll\"\n\t\"plat\"\n\t\"windows\"\n\t\"cwin\"\n)\nfunc main() { _ = poll.Name() + width() + plat.Name() + windows.Name() + cwin.Name() }\n",
 		"app/width_arm64.snello":          "package main\nfunc width() string { return \"arm64\" }\n",
 		"app/width_amd64.snello":          "package main\nfunc width() string { return \"amd64\" }\n",
 		"app/.#main.snello":               "an editor's lock, no source\n",
@@ -463,7 +463,7 @@ func TestRead(t *testing.T) {
 func TestParsed(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		ModFile:          "snello 0.1.0\n",
-		"main.snello":    "package main\n\nimport (\"lib\"; \"strings\")\n\nfunc main() {\n\tlib.F(strings.ToUpper(\"a\"))\n}\n",
+		"main.snello":    "package main\n\nimport (\n\t\"lib\"\n\t\"strings\"\n)\n\nfunc main() {\n\tlib.F(strings.ToUpper(\"a\"))\n}\n",
 		"lib/lib.snello": "package lib\n\nfunc F(s string) {}\n",
 	})
 	mainPath, libPath := filepath.Join(root, "main.snello"), filepath.Join(root, "lib", "lib.snello")
@@ -799,7 +799,7 @@ func TestCheckTests(t *testing.T) {
 		"lib/lib.snello":      "package lib\n\n// F is one.\nfunc F() int {\n\treturn 1\n}\n",
 		"lib/lib_test.snello": "package lib\n\nimport \"expect\"\n\nfunc TestF() {\n\texpect.Equal(ref F(), ref 1)\n}\n",
 		"ext/ext.snello":      "package ext\n\n// G is two.\nfunc G() int {\n\treturn 2\n}\n",
-		"ext/ext_test.snello": "package ext_test\n\nimport (\"expect\"; \"ext\")\n\nfunc TestG() {\n\texpect.Equal(ref ext.G(), ref missing)\n}\n",
+		"ext/ext_test.snello": "package ext_test\n\nimport (\n\t\"expect\"\n\t\"ext\"\n)\n\nfunc TestG() {\n\texpect.Equal(ref ext.G(), ref missing)\n}\n",
 	})
 
 	if err := CheckTests(filepath.Join(root, "lib"), "lib", &types.Info{}, Options{}); err != nil {
@@ -808,8 +808,8 @@ func TestCheckTests(t *testing.T) {
 
 	err := CheckTests(filepath.Join(root, "ext"), "ext"+TestSuffix, &types.Info{}, Options{Cached: true})
 	var list scanner.ErrorList
-	if !errors.As(err, &list) || len(list) != 1 || filepath.Base(list[0].Pos.Filename) != "ext_test.snello" || list[0].Pos.Line != 6 || list[0].Msg != "undefined: missing" {
-		t.Errorf("an external test package's error: %v, want undefined: missing at line 6 of its file", err)
+	if !errors.As(err, &list) || len(list) != 1 || filepath.Base(list[0].Pos.Filename) != "ext_test.snello" || list[0].Pos.Line != 9 || list[0].Msg != "undefined: missing" {
+		t.Errorf("an external test package's error: %v, want undefined: missing at line 9 of its file", err)
 	}
 
 	if err := CheckTests(t.TempDir(), "lib", &types.Info{}, Options{}); err == nil || !strings.Contains(err.Error(), "no "+ModFile) {

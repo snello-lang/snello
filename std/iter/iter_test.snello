@@ -4,7 +4,13 @@
 
 package iter_test
 
-import ("deque"; "expect"; "fmt"; "iter"; "testing")
+import (
+	"deque"
+	"expect"
+	"fmt"
+	"iter"
+	"testing"
+)
 
 // Map and Filter over an iterator that owns what it gives and over one
 // that lends a deque's elements give the same values.

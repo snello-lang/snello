@@ -4,7 +4,17 @@
 
 package json_test
 
-import ("bytes"; "encoding/json"; "expect"; "io"; "math"; "strconv"; "strings"; "testing"; "time")
+import (
+	"bytes"
+	"encoding/json"
+	"expect"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
 
 // cutText is a stream of values of every kind, a number at its end with
 // no space after it, which a Decoder reads cut at every byte.

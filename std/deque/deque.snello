@@ -24,7 +24,10 @@
 // and a slot costs the element alone.
 package deque
 
-import ("fmt"; "iter")
+import (
+	"fmt"
+	"iter"
+)
 
 // The capacities of a Deque's buffer, in elements: the first buffer it
 // allocates, and the largest power of two an int holds, past which no

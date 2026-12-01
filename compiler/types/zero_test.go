@@ -115,7 +115,7 @@ func TestZeroAcrossPackages(t *testing.T) {
 		{"type MyC sync.Counter\nfunc f(m MyC) sync.Counter { return sync.Counter(m) }", []string{"cannot convert MyC to sync.Counter: sync.Counter has no zero value"}},
 	}
 	for _, tt := range tests {
-		got := checkErrors(t, "package p\nimport (\"os\"; \"rc\"; \"strings\"; \"sync\")\n"+tt.src)
+		got := checkErrors(t, "package p\nimport (\n\t\"os\"\n\t\"rc\"\n\t\"strings\"\n\t\"sync\"\n)\n"+tt.src)
 		if len(got) != len(tt.want) {
 			t.Errorf("%s:\n  got %d errors %q\n  want %d %q", tt.src, len(got), got, len(tt.want), tt.want)
 			continue

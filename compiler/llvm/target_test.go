@@ -225,7 +225,7 @@ func TestTargeted(t *testing.T) {
 // the runtime as it was compiled, and gone from a release build's,
 // where every call of it became the math library's.
 func TestRuntimeInlined(t *testing.T) {
-	const src = "package main\nimport (\"fmt\"; \"math\"; \"os\")\nfunc main() {\n\tfmt.Println(math.Cbrt(f64(len(os.Args)) * 27))\n}\n"
+	const src = "package main\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Println(math.Cbrt(f64(len(os.Args)) * 27))\n}\n"
 	for _, debug := range []bool{true, false} {
 		module, err := emit(t, "inlined", src, Config{Debug: debug})
 		if err != nil {

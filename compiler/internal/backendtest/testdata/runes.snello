@@ -11,7 +11,15 @@
 
 package main
 
-import ("fmt"; "strings"; "unicode"; "unicode/norm"; "unicode/segment"; "unicode/utf16"; "unicode/utf8")
+import (
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/norm"
+	"unicode/segment"
+	"unicode/utf16"
+	"unicode/utf8"
+)
 
 // title upper-cases the first letter of every word: the range gives
 // each rune, whatever its width in bytes.

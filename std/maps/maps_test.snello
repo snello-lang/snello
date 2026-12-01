@@ -4,7 +4,13 @@
 
 package maps_test
 
-import ("expect"; "fmt"; "iter"; "maps"; "testing")
+import (
+	"expect"
+	"fmt"
+	"iter"
+	"maps"
+	"testing"
+)
 
 // Keys and Values walk a map in insertion order, lending; the adapters
 // wrap them, and a removed entry is passed over.

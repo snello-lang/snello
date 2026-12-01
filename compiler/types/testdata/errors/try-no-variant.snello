@@ -9,7 +9,10 @@
 
 package p
 
-import ("io"; "os")
+import (
+	"io"
+	"os"
+)
 
 enum ConfigError impl Error {
     NotFound(path string)

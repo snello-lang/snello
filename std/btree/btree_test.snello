@@ -4,7 +4,13 @@
 
 package btree_test
 
-import ("btree"; "expect"; "fmt"; "sort"; "testing")
+import (
+	"btree"
+	"expect"
+	"fmt"
+	"sort"
+	"testing"
+)
 
 // The map keeps its keys in order: Insert returns the value replaced,
 // Get, GetMut and Contains find a key, Remove takes one out, and it
