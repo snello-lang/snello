@@ -319,7 +319,7 @@ func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 		fd := 0
 		code := acceptFrom(l.fd, mut fd)
 		match {
-			code == 0 => return Ok(Conn{fd: fd, network: "unix", local: l.path.Clone(), remote: ""}),
+			code == 0 => return Ok(Conn{fd: fd, network: "unix", local: l.path.Clone(), remote: "", readsClosed: false}),
 			code == errConnAborted => {}, // a client gone before it was accepted, which stops no server
 			_ => {
 				code = again(l.fd, deadlineReads, code)
@@ -368,7 +368,7 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 
 	where := "unix " + path
 	fd := openSocket(afUnix, sockStream, "dial", ref where)?
-	c := Conn{fd: fd, network: "unix", local: "", remote: path.Clone()}
+	c := Conn{fd: fd, network: "unix", local: "", remote: path.Clone(), readsClosed: false}
 	code := connectTo(fd, ref space[:n])
 	for code != 0 {
 		match {
@@ -399,7 +399,9 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 // at the other side's end, and what the other side sends after it is
 // dropped. Writes go on.
 func (c mut Conn) CloseRead() Result<(), io.Error> {
-	return c.shut("close read", shutReads)
+	c.shut("close read", shutReads)?
+	c.readsClosed = true
+	return Ok(())
 }
 
 // CloseWrite ends the connection's writes: the other side reads the end

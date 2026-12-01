@@ -116,6 +116,7 @@ struct Conn impl Drop, io.Reader, io.Writer {
 	network string // "tcp", or "unix" for a Unix socket's
 	local   string // this side's address, "127.0.0.1:50338", or a Unix socket's path
 	remote  string // the other side's, "127.0.0.1:8080"
+	readsClosed bool // CloseRead ended its reads, which each return 0 since, whatever the system says of them
 }
 
 // Listen opens a TCP socket listening on host at port and returns its
@@ -327,6 +328,10 @@ func LookupHost(host ref string) Result<[]string, io.Error> {
 //
 //	n := c.Read(mut buf)?
 func (c mut Conn) Read(buf mut []byte) Result<int, io.Error> {
+	if c.readsClosed {
+		return Ok(0) // the end, as Linux and macOS read it after a CloseRead, where Windows says the pipe is broken
+	}
+
 	n := 0
 	code := read(c.fd, buf, mut n)
 	if stopped(code) {
@@ -443,7 +448,7 @@ func newConn(fd int) Conn {
 	local := ""
 	remote := ""
 	addrs(fd, mut local, mut remote)
-	return Conn{fd: fd, network: "tcp", local: local, remote: remote}
+	return Conn{fd: fd, network: "tcp", local: local, remote: remote, readsClosed: false}
 }
 
 // errorPath names the connection in the Errors it reports: the network
