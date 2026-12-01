@@ -127,24 +127,13 @@ func (imp *Importer) fill(entry *Package, pkg *types.Package) {
 }
 
 // after gives each entry of pkg, the package at path, every file's, the
-// packages its check or read used, and moves them to the end of the
-// importer's order once it is done: after the packages it looked into,
-// which were filled while it was, as a package checked whole comes after
-// what it imports, so that each package's module is written after those
-// whose functions it calls.
+// packages its check or read used, which Packages orders it after.
 func (imp *Importer) after(path string, pkg *types.Package) {
-	var mine []*Package
-	imp.order = slices.DeleteFunc(imp.order, func(e *Package) bool {
+	for _, e := range imp.order {
 		if e.Pkg == pkg {
 			e.Uses = imp.uses[path]
-			mine = append(mine, e)
-			return true
 		}
-
-		return false
-	})
-
-	imp.order = append(imp.order, mine...)
+	}
 }
 
 // place gives entry, a package's, the first of its files and their

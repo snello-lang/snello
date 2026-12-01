@@ -1,0 +1,203 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import ("expect"; "net")
+
+// An addrCase is a text ParseAddr reads and the text the Addr writes
+// back, by RFC 5952.
+struct addrCase {
+	in   string
+	want string
+}
+
+// A refusedCase is a text ParseAddr refuses and a part of its reason.
+struct refusedCase {
+	in  string
+	why string
+}
+
+// A classCase is an address and what each of the class tests says of
+// it, in the order loopback, multicast, private, link-local unicast,
+// global unicast, unspecified.
+struct classCase {
+	in    string
+	class [6]bool
+}
+
+// A splitCase is an address SplitHostPort cuts, and its host and port.
+struct splitCase {
+	in   string
+	host string
+	port string
+}
+
+// TestParseAddr reads addresses of each form and writes each back in
+// its canonical text.
+func TestParseAddr() {
+	for _, c := range []addrCase{
+		addrCase{in: "0.0.0.0", want: "0.0.0.0"},
+		addrCase{in: "192.168.140.255", want: "192.168.140.255"},
+		addrCase{in: "::", want: "::"},
+		addrCase{in: "::1", want: "::1"},
+		addrCase{in: "1::", want: "1::"},
+		addrCase{in: "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b", want: "fd7a:115c:a1e0:ab12:4843:cd96:626b:430b"},
+		addrCase{in: "2001:0db8:0000:0000:0000:0000:0000:0001", want: "2001:db8::1"},
+		addrCase{in: "2001:db8:0:0:1:0:0:1", want: "2001:db8::1:0:0:1"}, // the first of the longest runs
+		addrCase{in: "2001:db8:0:1:1:1:1:1", want: "2001:db8:0:1:1:1:1:1"}, // one zero group is not a run
+		addrCase{in: "FE80::1%en0", want: "fe80::1%en0"},
+		addrCase{in: "::ffff:192.168.140.255", want: "::ffff:192.168.140.255"},
+		addrCase{in: "::ffff:c000:280", want: "::ffff:192.0.2.128"},
+		addrCase{in: "1:2:3:4:5:6:1.2.3.4", want: "1:2:3:4:5:6:102:304"},
+		addrCase{in: "::1.2.3.4", want: "::102:304"},
+	} {
+		a := expect.IsOk(net.ParseAddr(ref c.in))
+		expect.Equal(ref a.String(), ref c.want)
+		expect.Equal(ref expect.IsOk(net.ParseAddr(ref a.String())), ref a) // the text reads back as the same Addr
+	}
+}
+
+// TestParseAddrRefused refuses every text that is not one address, with
+// its reason.
+func TestParseAddrRefused() {
+	for _, c := range []refusedCase{
+		refusedCase{in: "", why: "unable to parse IP"},
+		refusedCase{in: "x", why: "unable to parse IP"},
+		refusedCase{in: "1.2.3", why: "IPv4 address too short"},
+		refusedCase{in: "1.2.3.4.5", why: "IPv4 address too long"},
+		refusedCase{in: "256.0.0.1", why: "IPv4 field has value >255"},
+		refusedCase{in: "01.2.3.4", why: "leading zero"},
+		refusedCase{in: "1..2.3", why: "at least one digit"},
+		refusedCase{in: "1.2.3.4%en0", why: "unexpected character"},
+		refusedCase{in: "%en0", why: "missing IPv6 address"},
+		refusedCase{in: "fe80::1%", why: "zone must be a non-empty string"},
+		refusedCase{in: "1:2:3:4:5:6:7:8:9", why: "trailing garbage"},
+		refusedCase{in: ":1", why: "at least one digit"},
+		refusedCase{in: "1:", why: "colon must be followed"},
+		refusedCase{in: "1::2::3", why: "multiple ::"},
+		refusedCase{in: "12345::", why: "at most 4 hex digits"},
+		refusedCase{in: "1:2:3:4:5:6:7::8", why: "must expand to at least one field"},
+		refusedCase{in: "1:2:3", why: "too short"},
+		refusedCase{in: "1:2:3:4:5:1.2.3.4", why: "embedded IPv4 address must replace"},
+		refusedCase{in: "::ffff:1.2.3", why: "IPv4 address too short"},
+	} {
+		e := expect.IsErr(net.ParseAddr(ref c.in))
+		expect.Contains(ref e.Error(), ref c.why)
+	}
+
+	embedded := expect.IsErr(net.ParseAddr("::ffff:1.2.3")) // the reason of the IPv4 part, named once
+	expect.Equal(ref embedded.Error(), `ParseAddr("::ffff:1.2.3"): embedded IPv4 address: IPv4 address too short`)
+}
+
+// TestAddrClasses tells each class of address apart, an IPv4 address
+// mapped into IPv6 read as the IPv4 one.
+func TestAddrClasses() {
+	for _, c := range []classCase{
+		classCase{in: "127.0.0.1", class: [6]bool{true, false, false, false, false, false}},
+		classCase{in: "::1", class: [6]bool{true, false, false, false, false, false}},
+		classCase{in: "::ffff:127.0.0.1", class: [6]bool{true, false, false, false, false, false}},
+		classCase{in: "224.0.0.1", class: [6]bool{false, true, false, false, false, false}},
+		classCase{in: "ff02::1", class: [6]bool{false, true, false, false, false, false}},
+		classCase{in: "10.1.2.3", class: [6]bool{false, false, true, false, true, false}},
+		classCase{in: "172.16.0.1", class: [6]bool{false, false, true, false, true, false}},
+		classCase{in: "172.32.0.1", class: [6]bool{false, false, false, false, true, false}},
+		classCase{in: "192.168.1.1", class: [6]bool{false, false, true, false, true, false}},
+		classCase{in: "fd00::1", class: [6]bool{false, false, true, false, true, false}},
+		classCase{in: "169.254.1.1", class: [6]bool{false, false, false, true, false, false}},
+		classCase{in: "fe80::1%en0", class: [6]bool{false, false, false, true, false, false}},
+		classCase{in: "8.8.8.8", class: [6]bool{false, false, false, false, true, false}},
+		classCase{in: "2001:db8::1", class: [6]bool{false, false, false, false, true, false}},
+		classCase{in: "255.255.255.255", class: [6]bool{false, false, false, false, false, false}}, // the broadcast address: none of them
+		classCase{in: "0.0.0.0", class: [6]bool{false, false, false, false, false, true}},
+		classCase{in: "::", class: [6]bool{false, false, false, false, false, true}},
+	} {
+		a := expect.IsOk(net.ParseAddr(ref c.in))
+		got := [6]bool{a.IsLoopback(), a.IsMulticast(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsGlobalUnicast(), a.IsUnspecified()}
+		expect.EqualSlice(ref got[:], ref c.class[:])
+	}
+}
+
+// TestAddrForms turns addresses between their forms: four bytes, sixteen,
+// an IPv4 address mapped into IPv6 and back, and a zone added and taken
+// off; the zero Addr is 0.0.0.0.
+func TestAddrForms() {
+	zero := net.Addr{}
+	expect.Equal(ref zero.String(), "0.0.0.0")
+	v4 := net.AddrFrom4([4]byte{192, 0, 2, 1})
+	expect.True(v4.Is4())
+	four := expect.IsSome(v4.As4())
+	want := [4]byte{192, 0, 2, 1}
+	expect.EqualSlice(ref four[:], ref want[:])
+	mapped := net.AddrFrom16(v4.As16())
+	expect.True(mapped.Is6())
+	expect.True(mapped.Is4In6())
+	expect.Equal(ref mapped.String(), "::ffff:192.0.2.1")
+	expect.Equal(ref mapped.Unmap(), ref v4)
+	expect.NotEqual(ref mapped, ref v4)
+	expect.IsNone(expect.IsOk(net.ParseAddr("2001:db8::1")).As4())
+	z := expect.IsOk(net.ParseAddr("fe80::1")).WithZone("eth0")
+	expect.Equal(ref z.Zone(), "eth0")
+	expect.Equal(ref z, ref expect.IsOk(net.ParseAddr("fe80::1%eth0")))
+	expect.Equal(ref z.WithZone("").String(), "fe80::1")
+	expect.Equal(ref v4.WithZone("eth0").Zone(), "") // an IPv4 address has no zone
+}
+
+// TestAddrOrder sorts IPv4 before IPv6, then by the address, then by
+// the zone's name, whatever order the zones were first named in.
+func TestAddrOrder() {
+	texts := []string{"fe80::1%zz", "::1", "10.0.0.2", "fe80::1%aa", "10.0.0.1", "fe80::1"}
+	addrs := []net.Addr{}
+	for _, t := range ref texts {
+		addrs.Push(expect.IsOk(net.ParseAddr(t)))
+	}
+
+	addrs.Sort()
+	got := []string{}
+	for _, a := range ref addrs {
+		got.Push(a.String())
+	}
+
+	expect.EqualSlice(ref got, ref []string{"10.0.0.1", "10.0.0.2", "::1", "fe80::1", "fe80::1%aa", "fe80::1%zz"})
+}
+
+// TestParseAddrPort reads an address and a port, an IPv6 address in
+// brackets, and refuses the forms that are not one.
+func TestParseAddrPort() {
+	p := expect.IsOk(net.ParseAddrPort("192.0.2.1:80"))
+	expect.Equal(ref p.Port(), ref u16(80))
+	expect.Equal(ref p.String(), "192.0.2.1:80")
+	q := expect.IsOk(net.ParseAddrPort("[fe80::1%en0]:65535"))
+	expect.Equal(ref q.Addr().Zone(), "en0")
+	expect.Equal(ref q.String(), "[fe80::1%en0]:65535")
+	expect.Equal(ref net.AddrPortFrom(p.Addr(), 80), ref p)
+	for _, bad := range []string{"192.0.2.1", "[192.0.2.1]:80", "::1:80", "[::1]:http", "[::1]:65536", "1.2.3:80"} {
+		_ = expect.IsErr(net.ParseAddrPort(ref bad))
+	}
+
+	expect.Equal(ref expect.IsErr(net.ParseAddrPort("192.0.2.1:+80")).Error(), `ParseAddrPort("192.0.2.1:+80"): invalid port`)
+	expect.Equal(ref expect.IsErr(net.ParseAddrPort("[a): b]:80")).Error(), `ParseAddrPort("[a): b]:80"): unexpected character, want colon`) // the reason kept apart from the text
+}
+
+// TestSplitHostPort cuts addresses into their host and port, and
+// refuses the forms that are not one.
+func TestSplitHostPort() {
+	for _, c := range []splitCase{
+		splitCase{in: "localhost:http", host: "localhost", port: "http"},
+		splitCase{in: "192.0.2.1:80", host: "192.0.2.1", port: "80"},
+		splitCase{in: "[::1]:80", host: "::1", port: "80"},
+		splitCase{in: "[fe80::1%lo0]:80", host: "fe80::1%lo0", port: "80"},
+		splitCase{in: ":80", host: "", port: "80"},
+		splitCase{in: "host:", host: "host", port: ""},
+	} {
+		host, port := expect.IsOk(net.SplitHostPort(ref c.in))
+		expect.Equal(host, ref c.host)
+		expect.Equal(port, ref c.port)
+		expect.Equal(ref net.JoinHostPort(host, port), ref c.in)
+	}
+
+	for _, bad := range []string{"golang.org", "[::1]", "::1:80", "[::1]80", "[::1", "host]:80"} {
+		_ = expect.IsErr(net.SplitHostPort(ref bad))
+	}
+}

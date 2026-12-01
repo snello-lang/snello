@@ -1,0 +1,27 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a UDPConn and a UnixListener own a socket, which no zero value
+// stands in for, so each comes only from its package's functions; and
+// SplitHostPort's host and port are views of its argument, which do
+// not outlive it.
+// Fix: c := net.ListenUDP(host, port)?, l := net.ListenUnix(path)?, and
+// return host.Clone() for a host that leaves the function.
+
+package p
+
+import "net"
+
+func main() {
+	var u net.UDPConn                  // ERROR "cannot declare u without a value: net.UDPConn has no zero value"
+	var l net.UnixListener             // ERROR "cannot declare l without a value: net.UnixListener has no zero value"
+	c := net.UDPConn{}                 // ERROR "cannot build a net.UDPConn with a literal: it has no zero value"
+	print(u, l, c)
+}
+
+func host() ref string {
+	s := "[::1]:80"
+	h, _ := net.SplitHostPort(ref s) ?? return ""
+	return h // ERROR "cannot return a borrow of local s"
+}

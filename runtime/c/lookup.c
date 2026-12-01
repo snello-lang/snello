@@ -488,3 +488,30 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
     release(l);
     return got;
 }
+
+// sn_net_interfaceIndex returns the index of the network interface
+// named name, the zone of an IPv6 address, or 0 when no interface has
+// the name or it is empty: one call of the system's library, the name
+// copied into the text it reads.
+SN_HELD int64_t sn_net_interfaceIndex(sn_string name) {
+    char text[IF_NAMESIZE + 1];
+    if (name.len == 0 || name.len > IF_NAMESIZE) {
+        return 0;
+    }
+
+    memcpy(text, name.ptr, (size_t)name.len);
+    text[name.len] = '\0';
+    return (int64_t)if_nametoindex(text);
+}
+
+// sn_net_interfaceName returns the name of the network interface of the
+// index, or an empty string when no interface has it: one call of the
+// system's library.
+SN_HELD sn_string sn_net_interfaceName(int64_t index) {
+    char text[IF_NAMESIZE];
+    if (index <= 0 || index > (int64_t)UINT32_MAX || if_indextoname((unsigned)index, text) == NULL) {
+        return SN_STR("", 0);
+    }
+
+    return sn_string_clone(SN_STR(text, (int64_t)strlen(text)));
+}

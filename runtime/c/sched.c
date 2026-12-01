@@ -895,8 +895,6 @@ typedef struct worker {
     int streak;      // tasks it has run out of its runnext slot in a row
     int64_t owes_at; // a deadline it may have left no one to wake for: it sees to it before its next task, or keeps
                      // time itself in its wait; the greatest time for none
-    bool owes_watch; // it left the keeper's wait while tasks wait on sockets: before its next task it wakes a worker to
-                     // watch them, if none does
     bool owes_poll;  // it left the keeper's wait on the poller's events: its next look at the poller takes them
                      // whether or not a task waits on a socket, as they would end the next keeper's wait at once
 #ifdef SN_DEBUG
@@ -3523,13 +3521,6 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                 sn_sched_timer_set(at);
             }
 
-            if (w->owes_watch) { // and watches the sockets, which a spinner does as well, on its way to keeping
-                w->owes_watch = false;
-                if (!atomic_load(&keeping) && sn_net_waiting() > 0) {
-                    wake_idle();
-                }
-            }
-
             if (woken) {
                 woken = false;
                 if (queued_now() > 0) {
@@ -3558,8 +3549,7 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
 
         holding = false;
 
-        bool kept = false;   // it was the keeper in this wait
-        bool events = false; // and left it because the poller held events
+        bool events = false; // it left the keeper's wait because the poller held events
         sn_qlock_take(&idle_mu);
         atomic_fetch_add(&hot.idle, 1);
         for (;;) {
@@ -3597,7 +3587,6 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                 sockets = keeper_wait(first, asleep);
                 keeping = false;
                 atomic_store(&wake_at, INT64_MAX);
-                kept = true;
             } else {
                 if (keeping && first < atomic_load(&wake_at)) {
                     keeper_wake(); // the keeper sleeps past the earliest timer: it reads the deadlines again
@@ -3634,7 +3623,10 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
         woken = true;
         w->owes_at =
             sn_timers_next(); // it may have been the keeper, or woken to be: before it runs a task, another keeps
-        w->owes_watch = kept; // and another watches the sockets
+        // A keeper that leaves its wait on the poller's events runs the
+        // task they woke at once, waking no worker to watch the sockets in
+        // its place: the spinner, a worker whose task parks, the next
+        // worker to wait and the monitor (monitor_poll) all look at them.
         w->owes_poll = events;
         if (first) {
             monitor_wake(); // the first worker busy again: the monitor's lock is never taken under idle_mu
@@ -4168,7 +4160,8 @@ SN_HELD __attribute__((cold)) task *sn_guard_room(void **self) {
     }
 
     int64_t cap = t->guardcap < guards_grow ? guards_grow : t->guardcap * 2;
-    guard *more = t->guards == t->few ? malloc((size_t)cap * sizeof *more) : realloc(t->guards, (size_t)cap * sizeof *more);
+    guard *more =
+        t->guards == t->few ? malloc((size_t)cap * sizeof *more) : realloc(t->guards, (size_t)cap * sizeof *more);
     if (more == NULL) {
         sn_panic(SN_STR("out of memory", 13)); // the stack so far is intact for the unwinding
     }

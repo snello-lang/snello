@@ -1,0 +1,768 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+import ("strconv"; "sync")
+
+// The families an Addr is of: IPv4, which the zero Addr is, 0.0.0.0,
+// and IPv6.
+const familyIPv4 u8 = 0
+const familyIPv6 u8 = 1
+
+// The lengths of the two families' addresses in bytes, and the fields
+// of each as written: four decimal fields of a byte, eight hexadecimal
+// groups of two bytes.
+const ipv4Len = 4
+const ipv6Len = 16
+const ipv4Fields = 4
+const ipv6Groups = 8
+
+// The most hexadecimal digits a group of an IPv6 address holds, and the
+// most decimal digits a field of an IPv4 address does.
+const groupDigits = 4
+const fieldDigits = 3
+
+// The characters an address is written with.
+const dot byte = '.'
+const colon byte = ':'
+const zoneSign byte = '%'
+const openBracket byte = '['
+const closeBracket byte = ']'
+
+// The top 32 bits of the low half of an IPv4 address mapped into IPv6,
+// ::ffff:a.b.c.d, and the low 32 bits that hold the IPv4 address.
+const mappedMark u64 = 0xffff
+const low32 u64 = 0xffffffff
+
+// The bases addresses are written in, the digits of each, and the room
+// the longest address's text takes, an IPv6 address with an IPv4 one in
+// its last two groups, with a port after it in brackets.
+const decimal = 10
+const hexadecimal = 16
+const digits = "0123456789abcdef"
+const addrTextRoom = 56
+
+// The largest value of a field of an IPv4 address and of a group of an
+// IPv6 address.
+const fieldMax = 255
+const groupMax = 0xffff
+
+// An Addr is an IP address, IPv4 or IPv6, as a value: 128 bits, its
+// family and, for an IPv6 address, its zone, the interface a link-local
+// address is on, fe80::1%en0. It is Copy, compared with == and ordered,
+// IPv4 before IPv6 and then by the address and the zone, and a map key.
+// The zero Addr is 0.0.0.0, a real address, so an Addr is always one; a
+// text that is not an address is ParseAddr's Error. An IPv4 address
+// mapped into IPv6, ::ffff:1.2.3.4, is an IPv6 address, which Unmap
+// turns into the IPv4 one.
+//
+//	a := net.ParseAddr("fe80::1%en0")?
+//	fmt.Println(a.Is6(), a.Zone()) // true en0
+struct Addr impl Copy, Eq, Ord, Hash {
+	family u8
+	hi     u64 // the first eight bytes, in network order; zero for IPv4
+	lo     u64 // the last eight, or the IPv4 address in the low four
+	zone   u32 // the zone's place in zoneNames, 0 for none
+}
+
+// An AddrPort is an IP address and a port, the address a socket is
+// bound or connected to, as a value: Copy, compared with ==, ordered by
+// the address and then the port, and a map key.
+//
+//	p := net.ParseAddrPort("[::1]:8080")?
+//	fmt.Println(p.Port()) // 8080
+struct AddrPort impl Copy, Eq, Ord, Hash {
+	ip   Addr
+	port u16
+}
+
+// An AddrError is a text that is not an address, from ParseAddr,
+// ParseAddrPort and SplitHostPort, with what is wrong with it:
+// ParseAddr("1.2.3.256"): IPv4 field has value >255.
+struct AddrError impl Error, Clone {
+	msg string
+	why string // what is wrong with the text, the end of msg
+}
+
+// zoneNames is every zone an Addr has named, each kept once, so that an
+// Addr names its zone by its place and stays a Copy value; the first
+// place is no zone. It only grows, by the zones a program writes, which
+// are its machine's few interfaces.
+var zoneNames = sync.NewMutex([]string{""})
+
+// ParseAddr reads an IPv4 address in dotted decimal, 192.0.2.1, or an
+// IPv6 address, 2001:db8::1, with a zone after a %, fe80::1%en0, or an
+// IPv4 address mapped into IPv6, ::ffff:192.0.2.1. A field of an IPv4
+// address with a leading zero is refused, as it reads as octal to some
+// systems, and so is anything else that is not one address: an Error
+// says what, ParseAddr("1.2.3"): IPv4 address too short. s is only
+// read.
+//
+//	a := net.ParseAddr("192.0.2.1")?
+func ParseAddr(s ref string) Result<Addr, AddrError> {
+	for i := 0; i < s.Len(); i++ {
+		match {
+			s[i] == dot => return parse4(s),
+			s[i] == colon => return parse6(s),
+			s[i] == zoneSign => return Err(addrError(s, "missing IPv6 address")),
+			_ => {},
+		}
+	}
+
+	return Err(addrError(s, "unable to parse IP"))
+}
+
+// IPv4Unspecified returns 0.0.0.0, the address of no host, which a
+// socket binds to listen on every IPv4 address.
+func IPv4Unspecified() Addr {
+	return Addr{family: familyIPv4, hi: 0, lo: 0, zone: 0}
+}
+
+// IPv6Unspecified returns ::, the address of no host, which a socket
+// binds to listen on every address of both families.
+func IPv6Unspecified() Addr {
+	return Addr{family: familyIPv6, hi: 0, lo: 0, zone: 0}
+}
+
+// AddrFrom4 returns the IPv4 address of the four bytes, in network
+// order.
+func AddrFrom4(b [4]byte) Addr {
+	v := u64(b[0]) << 24 | u64(b[1]) << 16 | u64(b[2]) << 8 | u64(b[3])
+	return Addr{family: familyIPv4, hi: 0, lo: v, zone: 0}
+}
+
+// AddrFrom16 returns the IPv6 address of the sixteen bytes, in network
+// order, with no zone; an IPv4 address mapped into IPv6 stays IPv6.
+func AddrFrom16(b [16]byte) Addr {
+	hi := u64(0)
+	lo := u64(0)
+	for i := 0; i < 8; i++ {
+		hi = hi << 8 | u64(b[i])
+		lo = lo << 8 | u64(b[i + 8])
+	}
+
+	return Addr{family: familyIPv6, hi: hi, lo: lo, zone: 0}
+}
+
+// Is4 reports whether a is an IPv4 address.
+func (a ref Addr) Is4() bool {
+	return a.family == familyIPv4
+}
+
+// Is6 reports whether a is an IPv6 address, one mapped from IPv4
+// included.
+func (a ref Addr) Is6() bool {
+	return a.family == familyIPv6
+}
+
+// Is4In6 reports whether a is an IPv4 address mapped into IPv6,
+// ::ffff:a.b.c.d.
+func (a ref Addr) Is4In6() bool {
+	return a.Is6() && a.hi == 0 && a.lo >> 32 == mappedMark
+}
+
+// Unmap returns the IPv4 address an IPv4 address mapped into IPv6
+// holds, and a itself otherwise.
+func (a ref Addr) Unmap() Addr {
+	if a.Is4In6() {
+		return Addr{family: familyIPv4, hi: 0, lo: a.lo & low32, zone: 0}
+	}
+
+	return *a
+}
+
+// As4 returns the four bytes of an IPv4 address, or of one mapped into
+// IPv6, and None for any other IPv6 address.
+func (a ref Addr) As4() ([4]byte)? {
+	if !a.Is4() && !a.Is4In6() {
+		return None
+	}
+
+	v := a.lo & low32
+	return Some([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+}
+
+// As16 returns the sixteen bytes of a, an IPv4 address as the IPv6
+// address it maps to.
+func (a ref Addr) As16() [16]byte {
+	hi := a.hi
+	lo := a.lo
+	if a.Is4() {
+		lo = mappedMark << 32 | a.lo
+	}
+
+	b := [16]byte{}
+	for i := 0; i < 8; i++ {
+		b[7 - i] = byte(hi >> (8 * u64(i)))
+		b[15 - i] = byte(lo >> (8 * u64(i)))
+	}
+
+	return b
+}
+
+// Zone returns the zone of an IPv6 address, the name of the interface
+// it is on, en0, and an empty string for none and for an IPv4 address.
+func (a ref Addr) Zone() string {
+	return zoneName(a.zone)
+}
+
+// WithZone returns a with the zone given, or with none for an empty
+// one; an IPv4 address has no zone and is returned as it is.
+func (a ref Addr) WithZone(zone ref string) Addr {
+	if a.Is4() {
+		return *a
+	}
+
+	return Addr{family: a.family, hi: a.hi, lo: a.lo, zone: zoneIndex(zone)}
+}
+
+// IsUnspecified reports whether a is the address of no host, 0.0.0.0 or
+// ::, which a socket listens on to listen on every address.
+func (a ref Addr) IsUnspecified() bool {
+	return a.hi == 0 && a.lo == 0
+}
+
+// IsLoopback reports whether a is this machine's own, 127.0.0.0/8 or
+// ::1, an IPv4 address mapped into IPv6 read as the IPv4 one.
+func (a ref Addr) IsLoopback() bool {
+	u := a.Unmap()
+	if u.Is4() {
+		return u.lo >> 24 == 127
+	}
+
+	return u.hi == 0 && u.lo == 1
+}
+
+// IsMulticast reports whether a is a multicast address, 224.0.0.0/4 or
+// ff00::/8.
+func (a ref Addr) IsMulticast() bool {
+	u := a.Unmap()
+	if u.Is4() {
+		return u.lo >> 28 == 0xe
+	}
+
+	return u.hi >> 56 == 0xff
+}
+
+// IsPrivate reports whether a is in a private network, 10.0.0.0/8,
+// 172.16.0.0/12 and 192.168.0.0/16 of RFC 1918, or fc00::/7 of RFC
+// 4193.
+func (a ref Addr) IsPrivate() bool {
+	u := a.Unmap()
+	if u.Is4() {
+		return u.lo >> 24 == 10 || u.lo >> 20 == 0xac1 || u.lo >> 16 == 0xc0a8
+	}
+
+	return u.hi >> 57 == 0x7e
+}
+
+// IsLinkLocalUnicast reports whether a is a link-local unicast address,
+// 169.254.0.0/16 or fe80::/10, valid only on the link it is on.
+func (a ref Addr) IsLinkLocalUnicast() bool {
+	u := a.Unmap()
+	if u.Is4() {
+		return u.lo >> 16 == 0xa9fe
+	}
+
+	return u.hi >> 54 == 0x3fa
+}
+
+// IsLinkLocalMulticast reports whether a is a link-local multicast
+// address, 224.0.0.0/24 or ff02::/16.
+func (a ref Addr) IsLinkLocalMulticast() bool {
+	u := a.Unmap()
+	if u.Is4() {
+		return u.lo >> 8 == 0xe00000
+	}
+
+	return u.hi >> 48 == 0xff02
+}
+
+// IsGlobalUnicast reports whether a is an address of one host that is
+// neither unspecified, the IPv4 broadcast, loopback, multicast nor
+// link-local; a private address is global unicast, as RFC 4291 counts
+// it.
+func (a ref Addr) IsGlobalUnicast() bool {
+	u := a.Unmap()
+	if u.Is4() && (u.lo == 0 || u.lo == low32) {
+		return false
+	}
+
+	return !u.IsUnspecified() && !u.IsLoopback() && !u.IsMulticast() && !u.IsLinkLocalUnicast()
+}
+
+// String writes a as its text: an IPv4 address in dotted decimal,
+// 192.0.2.1, and an IPv6 address by RFC 5952, its groups in lower case
+// with no leading zeros and its longest run of two or more zero groups,
+// the first of the longest, written ::, 2001:db8::1, an IPv4 address
+// mapped into IPv6 as ::ffff:192.0.2.1, and a zone after a %.
+func (a ref Addr) String() string {
+	out := []byte{}
+	out.Grow(addrTextRoom) // one block, which the string takes over
+	a.appendTo(mut out)
+	return string(out)
+}
+
+// Cmp orders a against o: IPv4 before IPv6, then by the address, then
+// by the zone's name, so that the order does not hang on the order the
+// zones were first named in.
+func (a ref Addr) Cmp(o ref Addr) Ordering {
+	if a.family != o.family {
+		return a.family.Cmp(ref o.family)
+	}
+
+	if a.hi != o.hi {
+		return a.hi.Cmp(ref o.hi)
+	}
+
+	if a.lo != o.lo {
+		return a.lo.Cmp(ref o.lo)
+	}
+
+	if a.zone == o.zone {
+		return Equal
+	}
+
+	return zoneName(a.zone).Cmp(ref zoneName(o.zone))
+}
+
+// ParseAddrPort reads an address and a port, an IPv4 address and the
+// port after a colon, 192.0.2.1:80, or an IPv6 address in brackets,
+// [2001:db8::1]:80, the port a number from 0 to 65535. An IPv4 address
+// in brackets, or an IPv6 one outside them, is refused, as is a port
+// that is not a number: ParseAddrPort("[::1]:http"): invalid port.
+func ParseAddrPort(s ref string) Result<AddrPort, AddrError> {
+	host, port := SplitHostPort(s)?
+	ip := ParseAddr(host).MapErr(func(e AddrError) AddrError { return wrapAddrError("ParseAddrPort", s, e) })?
+	if s[0] == openBracket && ip.Is4() {
+		return Err(addrError2("ParseAddrPort", s, "IPv4 address in brackets"))
+	}
+
+	if s[0] != openBracket && ip.Is6() {
+		return Err(addrError2("ParseAddrPort", s, "IPv6 address without brackets"))
+	}
+
+	number := parsePort(port) ?? return Err(addrError2("ParseAddrPort", s, "invalid port"))
+	return Ok(AddrPort{ip: ip, port: u16(number)})
+}
+
+// AddrPortFrom returns the AddrPort of ip and port.
+func AddrPortFrom(ip Addr, port u16) AddrPort {
+	return AddrPort{ip: ip, port: port}
+}
+
+// Addr returns p's address.
+func (p ref AddrPort) Addr() Addr {
+	return p.ip
+}
+
+// Port returns p's port.
+func (p ref AddrPort) Port() u16 {
+	return p.port
+}
+
+// String writes p as its text, an IPv4 address and its port after a
+// colon, 192.0.2.1:80, and an IPv6 address in brackets, [::1]:80.
+func (p ref AddrPort) String() string {
+	out := []byte{}
+	out.Grow(addrTextRoom)
+	if p.ip.Is6() {
+		out.Push(openBracket)
+		p.ip.appendTo(mut out)
+		out.Push(closeBracket)
+	} else {
+		p.ip.appendTo(mut out)
+	}
+
+	out.Push(colon)
+	pushNumber(mut out, u64(p.port), u64(decimal))
+	return string(out)
+}
+
+// SplitHostPort cuts an address written as a host and a port into the
+// two, 192.0.2.1:80, or [2001:db8::1]:80 for a host that holds a colon,
+// an IPv6 address in brackets, and returns each as a view of s, the
+// host without its brackets; the port may be empty, or a service's name, which
+// LookupPort reads. The host is not read as an address, so a name
+// splits as well. A missing port, a colon in a host without brackets,
+// or a bracket out of place is an Error.
+//
+//	host, port := net.SplitHostPort("[::1]:8080")? // "::1", "8080"
+func SplitHostPort(s ref string) Result<(ref string, ref string), AddrError> {
+	last := s.LastIndexByte(colon) ?? return Err(addrError2("SplitHostPort", s, "missing port in address"))
+	port := s[last + 1:]
+	if s.Len() > 0 && s[0] == openBracket {
+		end := s.IndexByte(closeBracket) ?? return Err(addrError2("SplitHostPort", s, "missing ']' in address"))
+		match {
+			end + 1 == s.Len() => return Err(addrError2("SplitHostPort", s, "missing port in address")),
+			end + 1 != last => return Err(addrError2("SplitHostPort", s, "unexpected characters after ']'")),
+			_ => {},
+		}
+
+		return Ok((s[1:end], port))
+	}
+
+	host := s[:last]
+	match {
+		host.IndexByte(colon).IsSome() => return Err(addrError2("SplitHostPort", s, "too many colons in address")),
+		host.IndexByte(openBracket).IsSome() || host.IndexByte(closeBracket).IsSome() => return Err(addrError2("SplitHostPort", s, "unexpected bracket in address")),
+		_ => {},
+	}
+
+	return Ok((host, port))
+}
+
+// JoinHostPort writes a host and a port as one address, 192.0.2.1:80,
+// or [2001:db8::1]:80 for a host that holds a colon, an IPv6 address in
+// brackets, which SplitHostPort cuts back into the two.
+//
+//	net.JoinHostPort("::1", "8080") // "[::1]:8080"
+func JoinHostPort(host ref string, port ref string) string {
+	out := []byte{}
+	if host.IndexByte(colon).IsSome() {
+		out.Push(openBracket)
+		out.Extend(host.Bytes())
+		out.Push(closeBracket)
+	} else {
+		out.Extend(host.Bytes())
+	}
+
+	out.Push(colon)
+	out.Extend(port.Bytes())
+	return string(out)
+}
+
+// Error returns the error's text.
+func (e ref AddrError) Error() string {
+	return e.msg.Clone()
+}
+
+// parse4 reads s as an IPv4 address in dotted decimal.
+func parse4(s ref string) Result<Addr, AddrError> {
+	v := field4(s, 0)?
+	return Ok(Addr{family: familyIPv4, hi: 0, lo: v, zone: 0})
+}
+
+// field4 reads the dotted decimal from s's offset at to its end as the
+// four bytes of an IPv4 address and returns them as one number, or why
+// it is not one.
+func field4(s ref string, at int) Result<u64, AddrError> {
+	v := u64(0)
+	fields := 0
+	i := at
+	for fields < ipv4Fields {
+		start := i
+		n := u64(0)
+		for i < s.Len() && s[i] >= '0' && s[i] <= '9' {
+			n = n * u64(decimal) + u64(s[i] - '0')
+			i++
+			if i - start > fieldDigits || n > u64(fieldMax) {
+				return Err(addrError(s, "IPv4 field has value >255"))
+			}
+		}
+
+		match {
+			i == start => return Err(addrError(s, "IPv4 field must have at least one digit")),
+			i - start > 1 && s[start] == '0' => return Err(addrError(s, "IPv4 field has octet with leading zero")),
+			_ => {},
+		}
+
+		v = v << 8 | n
+		fields++
+		if fields == ipv4Fields {
+			break
+		}
+
+		match {
+			i == s.Len() => return Err(addrError(s, "IPv4 address too short")),
+			s[i] != dot => return Err(addrError(s, "unexpected character")),
+			_ => i++,
+		}
+	}
+
+	match {
+		i == s.Len() => return Ok(v),
+		s[i] == dot => return Err(addrError(s, "IPv4 address too long")),
+		_ => return Err(addrError(s, "unexpected character")),
+	}
+}
+
+// parse6 reads s as an IPv6 address, with a zone after a %, by RFC
+// 4291's forms: eight groups, a run of zero groups written ::, and the
+// last two groups written as an IPv4 address.
+func parse6(s ref string) Result<Addr, AddrError> {
+	text := s
+	zone := s[0:0] // none, until a % names one
+	if at := s.IndexByte(zoneSign) {
+		text = s[:at]
+		zone = s[at + 1:]
+		if zone.Len() == 0 {
+			return Err(addrError(s, "zone must be a non-empty string"))
+		}
+	}
+
+	b := [16]byte{}
+	filled := 0
+	gap := -1 // the byte the :: stands at, -1 for none
+	i := 0
+	if text.Len() >= 2 && text[0] == colon && text[1] == colon {
+		gap = 0
+		i = 2
+	}
+
+	for i < text.Len() && filled < ipv6Len {
+		start := i
+		g := 0
+		for i < text.Len() {
+			d := hexValue(text[i]) ?? break
+			g = g * hexadecimal + d
+			i++
+			if i - start > groupDigits {
+				return Err(addrError(s, "each colon-separated field must have at most 4 hex digits"))
+			}
+		}
+
+		if i == start {
+			return Err(addrError(s, "each colon-separated field must have at least one digit"))
+		}
+
+		if i < text.Len() && text[i] == dot { // the last two groups as an IPv4 address
+			if gap < 0 && filled != ipv6Len - ipv4Len {
+				return Err(addrError(s, "embedded IPv4 address must replace the final 2 fields of the address"))
+			}
+
+			if filled + ipv4Len > ipv6Len {
+				return Err(addrError(s, "too many hex fields to fit an embedded IPv4 at the end of the address"))
+			}
+
+			v := field4(text, start).MapErr(func(e AddrError) AddrError { return addrError(s, "embedded IPv4 address: " + e.why) })?
+			b[filled] = byte(v >> 24)
+			b[filled + 1] = byte(v >> 16)
+			b[filled + 2] = byte(v >> 8)
+			b[filled + 3] = byte(v)
+			filled += ipv4Len
+			i = text.Len()
+			break
+		}
+
+		b[filled] = byte(g >> 8)
+		b[filled + 1] = byte(g)
+		filled += 2
+		if i == text.Len() {
+			break
+		}
+
+		match {
+			text[i] != colon => return Err(addrError(s, "unexpected character, want colon")),
+			i + 1 == text.Len() => return Err(addrError(s, "colon must be followed by more characters")),
+			_ => i++,
+		}
+
+		if text[i] == colon {
+			if gap >= 0 {
+				return Err(addrError(s, "multiple :: in address"))
+			}
+
+			gap = filled
+			i++
+		}
+	}
+
+	match {
+		i != text.Len() => return Err(addrError(s, "trailing garbage after address")),
+		filled < ipv6Len && gap < 0 => return Err(addrError(s, "address string too short")),
+		filled == ipv6Len && gap >= 0 => return Err(addrError(s, "the :: must expand to at least one field of zeros")),
+		_ => {},
+	}
+
+	if filled < ipv6Len { // the :: stands for the zero groups the others leave
+		n := ipv6Len - filled
+		for j := filled - 1; j >= gap; j-- {
+			b[j + n] = b[j]
+		}
+
+		for j := gap; j < gap + n; j++ {
+			b[j] = 0
+		}
+	}
+
+	return Ok(AddrFrom16(b).WithZone(zone))
+}
+
+// hexValue returns the value of the hexadecimal digit c, None for any
+// other byte.
+func hexValue(c byte) int? {
+	return match {
+		c >= '0' && c <= '9' => Some(int(c - '0')),
+		c >= 'a' && c <= 'f' => Some(int(c - 'a') + 10),
+		c >= 'A' && c <= 'F' => Some(int(c - 'A') + 10),
+		_ => None,
+	}
+}
+
+// appendTo writes a's text after out's bytes.
+func (a ref Addr) appendTo(out mut []byte) {
+	if a.Is4() {
+		append4(out, a.lo)
+		return
+	}
+
+	if a.Is4In6() {
+		out.Extend("::ffff:".Bytes())
+		append4(out, a.lo & low32)
+		appendZone(out, a.zone)
+		return
+	}
+
+	groups := [8]u64{}
+	for i := 0; i < 4; i++ {
+		groups[i] = a.hi >> (48 - 16 * u64(i)) & u64(groupMax)
+		groups[i + 4] = a.lo >> (48 - 16 * u64(i)) & u64(groupMax)
+	}
+
+	// The longest run of two or more zero groups, the first of the
+	// longest, is written ::.
+	runAt := -1
+	runLen := 0
+	for i := 0; i < ipv6Groups; {
+		if groups[i] != 0 {
+			i++
+			continue
+		}
+
+		j := i
+		for j < ipv6Groups && groups[j] == 0 {
+			j++
+		}
+
+		if j - i > runLen && j - i >= 2 {
+			runAt = i
+			runLen = j - i
+		}
+
+		i = j
+	}
+
+	for i := 0; i < ipv6Groups; i++ {
+		if i == runAt {
+			out.Push(colon)
+			out.Push(colon)
+			i += runLen - 1
+			continue
+		}
+
+		if i > 0 && i != runAt + runLen {
+			out.Push(colon)
+		}
+
+		pushNumber(out, groups[i], u64(hexadecimal))
+	}
+
+	appendZone(out, a.zone)
+}
+
+// append4 writes the IPv4 address v in dotted decimal after out's
+// bytes.
+func append4(out mut []byte, v u64) {
+	for shift := 24; shift >= 0; shift -= 8 {
+		pushNumber(out, v >> u64(shift) & u64(fieldMax), u64(decimal))
+		if shift > 0 {
+			out.Push(dot)
+		}
+	}
+}
+
+// appendZone writes the zone at place z after a %, after out's bytes,
+// and nothing for no zone.
+func appendZone(out mut []byte, z u32) {
+	if z == 0 {
+		return
+	}
+
+	out.Push(zoneSign)
+	g := zoneNames.Lock()
+	out.Extend(g.Get()[int(z)].Bytes()) // copied under the lock, with no string of its own between
+}
+
+// pushNumber writes v in the base after out's bytes, with no leading
+// zeros: a field of an IPv4 address, a group of an IPv6 one, a port.
+func pushNumber(out mut []byte, v u64, base u64) {
+	text := [20]byte{}
+	at := len(text)
+	for {
+		at--
+		text[at] = digits[int(v % base)]
+		v /= base
+		if v == 0 {
+			break
+		}
+	}
+
+	out.Extend(ref text[at:])
+}
+
+// zoneIndex returns the place of the zone named name in zoneNames,
+// adding it the first time; an empty name is no zone.
+func zoneIndex(name ref string) u32 {
+	if name.Len() == 0 {
+		return 0
+	}
+
+	g := zoneNames.Lock()
+	names := g.Get()
+	for i, n := range ref names {
+		if n == name {
+			return u32(i)
+		}
+	}
+
+	names.Push(name.Clone())
+	return u32(len(names) - 1)
+}
+
+// zoneName returns the name of the zone at place z, empty for none.
+func zoneName(z u32) string {
+	if z == 0 {
+		return ""
+	}
+
+	g := zoneNames.Lock()
+	return g.Get()[int(z)].Clone()
+}
+
+// addrError returns the Error of ParseAddr for the text s, with why it
+// is not an address.
+func addrError(s ref string, why string) AddrError {
+	return addrError2("ParseAddr", s, why)
+}
+
+// addrError2 returns the Error of the function fn for the text s, with
+// why, in the form fn("s"): why.
+func addrError2(fn string, s ref string, why string) AddrError {
+	out := []byte{}
+	out.Extend(fn.Bytes())
+	out.Extend("(".Bytes())
+	_ = strconv.AppendQuote(mut out, s)
+	out.Extend("): ".Bytes())
+	out.Extend(why.Bytes())
+	return AddrError{msg: string(out), why: why}
+}
+
+// wrapAddrError returns e as an Error of the function fn for the text
+// s, with e's reason.
+func wrapAddrError(fn string, s ref string, e AddrError) AddrError {
+	return addrError2(fn, s, e.why)
+}
+
+// parsePort reads a port, a decimal number from 0 to 65535 with no
+// sign, and None for anything else.
+func parsePort(s ref string) int? {
+	n := strconv.ParseUint(s, decimal).Ok() ?? return None
+	if n > uint(maxPort) {
+		return None
+	}
+
+	return Some(int(n))
+}

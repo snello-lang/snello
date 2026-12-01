@@ -36,6 +36,9 @@
 #include <mswsock.h>
 #include <winternl.h>
 #include <ws2tcpip.h>
+#ifndef SIO_UDP_CONNRESET // mstcpip.h's, which not every set of headers declares
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
 #pragma comment(lib, "ws2_32")
 #pragma comment(lib, "ntdll")
 #else
@@ -264,9 +267,8 @@ SN_HELD_STATIC static int backlog(void) {
 // program the process starts, and read with recv, a count that fits an
 // int at a time.
 #if defined(_WIN32)
-#define NEW_SOCKET(family)                                                                                             \
-    (sn_winsock_start() ? (int)WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0,                                   \
-                                          WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT)                            \
+#define NEW_SOCKET(family, kind)                                                                                       \
+    (sn_winsock_start() ? (int)WSASocketW(family, kind, 0, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT)  \
                         : -1)
 #define CLOSE_SOCKET(s)       closesocket((SOCKET)(s))
 #define READ_SOCKET(s, p, n)  recv((SOCKET)(s), (char *)(p), (int)((n) < INT32_MAX ? (n) : INT32_MAX), 0)
@@ -274,10 +276,10 @@ SN_HELD_STATIC static int backlog(void) {
 #define ACCEPT_SOCKET(s)      ((int)accept((SOCKET)(s), NULL, NULL))
 #define SOCKET_ERROR_OF(code) errno_of_wsa(code)
 #else
-#define NEW_SOCKET(family)   socket(family, SOCK_STREAM | SN_SOCK_FLAGS, 0)
-#define CLOSE_SOCKET(s)      close(s)
-#define READ_SOCKET(s, p, n) read(s, p, n)
-#define SEND_SOCKET(s, p, n) send(s, p, n, SN_NOSIGNAL)
+#define NEW_SOCKET(family, kind) socket(family, (kind) | SN_SOCK_FLAGS, 0)
+#define CLOSE_SOCKET(s)          close(s)
+#define READ_SOCKET(s, p, n)     read(s, p, n)
+#define SEND_SOCKET(s, p, n)     send(s, p, n, SN_NOSIGNAL)
 #if SN_SOCK_FLAGS != 0
 #define ACCEPT_SOCKET(s) accept4(s, NULL, NULL, SN_SOCK_FLAGS)
 #else
@@ -1122,7 +1124,7 @@ SN_HELD_STATIC static int64_t port_of(const struct sockaddr_storage *a) {
 // failure returns the error number and stores the call that failed.
 SN_HELD_STATIC static int64_t listen_on(const struct sockaddr_storage *addr, socklen_t len, bool dual, int64_t *fd,
                                         sn_string *call) {
-    int s = NEW_SOCKET(addr->ss_family);
+    int s = NEW_SOCKET(addr->ss_family, SOCK_STREAM);
     if (s < 0) {
         return fail(s, "socket", call);
     }
@@ -1253,7 +1255,7 @@ SN_HELD int64_t sn_net_dial(sn_string host, int64_t port, int64_t timeout, int64
         return SN_NET_NOT_ADDRESS;
     }
 
-    int s = NEW_SOCKET(addr.ss_family);
+    int s = NEW_SOCKET(addr.ss_family, SOCK_STREAM);
     if (s < 0) {
         return fail(s, "socket", call);
     }
@@ -1424,3 +1426,195 @@ SN_HELD int64_t sn_net_closeConn(int64_t fd) {
     unwatch((int)fd);
     return CLOSE_SOCKET((int)fd) == 0 ? 0 : last_error();
 }
+
+// The calls the Snello code of net makes itself, for UDP, Unix sockets
+// and a connection's options: each is one call of the system, which
+// the Snello code decides around, retries on an interruption or a full
+// buffer, and words the errors of; each returns the system's error
+// number, zero on success, and stores its result through its last
+// parameters. An address is the system's sockaddr as bytes, which the
+// Snello code lays out for each system. A socket made or accepted here
+// is readied for the poller as every socket the runtime makes is,
+// non-blocking, closed on exec and watched, which is the poller's part,
+// the runtime's own.
+
+// readied readies the socket s for the poller, as every socket the
+// runtime makes is, and stores it in out; on a failure it closes s and
+// returns the error number.
+SN_HELD_STATIC static int64_t readied(int s, int64_t *out) {
+    const char *failed = prepare(s);
+    if (failed == NULL) {
+        failed = watch(s, SN_WATCH_READ | SN_WATCH_WRITE);
+    }
+
+    if (failed != NULL) {
+        int code = last_error();
+        unwatch(s);
+        CLOSE_SOCKET(s);
+        return code;
+    }
+
+    *out = s;
+    return 0;
+}
+
+// sn_net_socketOpen makes a socket of the family and kind, readied, and
+// stores its descriptor. On Windows a datagram socket is made not to
+// report a datagram it sent that came back unreachable as a reset of
+// its next read, which a socket of no connection has none of, so that
+// one unreachable peer does not end a server's reads.
+SN_HELD int64_t sn_net_socketOpen(int64_t family, int64_t kind, int64_t *fd) {
+    int s = NEW_SOCKET((int)family, (int)kind);
+    if (s < 0) {
+        return last_error();
+    }
+
+#if defined(_WIN32)
+    if (kind == SOCK_DGRAM) {
+        BOOL report = FALSE;
+        DWORD got = 0;
+        if (WSAIoctl((SOCKET)s, SIO_UDP_CONNRESET, &report, sizeof report, NULL, 0, &got, NULL, NULL) != 0) {
+            int code = last_error();
+            CLOSE_SOCKET(s);
+            return code;
+        }
+    }
+#endif
+    return readied(s, fd);
+}
+
+// sn_net_bindTo binds the socket to the address.
+SN_HELD int64_t sn_net_bindTo(int64_t fd, sn_slice_u8 addr) {
+    return bind((int)fd, (const struct sockaddr *)addr.ptr, (socklen_t)addr.len) == 0 ? 0 : last_error();
+}
+
+// sn_net_listenOn has the socket listen, keeping the system's largest
+// backlog of connections for its accepts.
+SN_HELD int64_t sn_net_listenOn(int64_t fd) { return listen((int)fd, backlog()) == 0 ? 0 : last_error(); }
+
+// sn_net_connectTo starts the socket's connection to the address; a
+// connection still being made is the system's EINPROGRESS, or Windows'
+// would-block, for the Snello code to wait on.
+SN_HELD int64_t sn_net_connectTo(int64_t fd, sn_slice_u8 addr) {
+    return connect((int)fd, (const struct sockaddr *)addr.ptr, (socklen_t)addr.len) == 0 ? 0 : last_error();
+}
+
+// sn_net_acceptFrom accepts a connection waiting on the listening
+// socket, readied, and stores its descriptor; none waiting is the
+// system's would-block, and a connection gone before it could be
+// readied is ECONNABORTED, as one gone before the accept is.
+SN_HELD int64_t sn_net_acceptFrom(int64_t fd, int64_t *out) {
+    int c = ACCEPT_SOCKET((int)fd);
+    if (c < 0) {
+        return last_error();
+    }
+
+    if (prepare(c) != NULL) {
+        CLOSE_SOCKET(c);
+        return ECONNABORTED;
+    }
+
+    return readied(c, out);
+}
+
+// sn_net_receiveFrom reads one datagram, or a connection's bytes, into
+// buf and stores how many, and the sender's address into from, its
+// length in fromLen, when from has room.
+SN_HELD int64_t sn_net_receiveFrom(int64_t fd, sn_slice_u8 *buf, sn_slice_u8 *from, int64_t *n, int64_t *fromLen) {
+    sn_check_slice((sn_slice *)buf);
+    socklen_t len = (socklen_t)from->len;
+    struct sockaddr *sender = from->len > 0 ? (struct sockaddr *)from->ptr : NULL;
+    socklen_t *senderLen = from->len > 0 ? &len : NULL;
+#if defined(_WIN32)
+    int got = recvfrom((SOCKET)fd, (char *)buf->ptr, (int)(buf->len < INT32_MAX ? buf->len : INT32_MAX), 0, sender,
+                       (int *)senderLen);
+#else
+    ssize_t got = recvfrom((int)fd, buf->ptr, (size_t)buf->len, 0, sender, senderLen);
+#endif
+    if (got < 0) {
+        return last_error();
+    }
+
+    *n = (int64_t)got;
+    *fromLen = from->len > 0 ? (int64_t)len : 0;
+    return 0;
+}
+
+// sn_net_sendTo writes buf as one datagram to the address, or to the
+// connected peer for an empty address, and stores how many bytes went.
+SN_HELD int64_t sn_net_sendTo(int64_t fd, sn_slice_u8 buf, sn_slice_u8 to, int64_t *n) {
+    sn_check_slice((sn_slice *)&buf);
+#if defined(_WIN32)
+    int put = sendto((SOCKET)fd, (const char *)buf.ptr, (int)(buf.len < INT32_MAX ? buf.len : INT32_MAX), 0,
+                     to.len > 0 ? (const struct sockaddr *)to.ptr : NULL, (int)to.len);
+#else
+    ssize_t put = sendto((int)fd, buf.ptr, (size_t)buf.len, SN_NOSIGNAL,
+                         to.len > 0 ? (const struct sockaddr *)to.ptr : NULL, (socklen_t)to.len);
+#endif
+    if (put < 0) {
+        return last_error();
+    }
+
+    *n = (int64_t)put;
+    return 0;
+}
+
+// sn_net_sockName stores the socket's own address into out, and its
+// length into n.
+SN_HELD int64_t sn_net_sockName(int64_t fd, sn_slice_u8 *out, int64_t *n) {
+    socklen_t len = (socklen_t)out->len;
+    if (getsockname((int)fd, (struct sockaddr *)out->ptr, &len) != 0) {
+        return last_error();
+    }
+
+    *n = (int64_t)len;
+    return 0;
+}
+
+// sn_net_peerName stores the address of the socket's peer into out,
+// and its length into n; an error says it has none, a connection not
+// made yet.
+SN_HELD int64_t sn_net_peerName(int64_t fd, sn_slice_u8 *out, int64_t *n) {
+    socklen_t len = (socklen_t)out->len;
+    if (getpeername((int)fd, (struct sockaddr *)out->ptr, &len) != 0) {
+        return last_error();
+    }
+
+    *n = (int64_t)len;
+    return 0;
+}
+
+// sn_net_setOption sets the socket's option to the value's bytes.
+SN_HELD int64_t sn_net_setOption(int64_t fd, int64_t level, int64_t name, sn_slice_u8 value) {
+    return setsockopt((int)fd, (int)level, (int)name, (const void *)value.ptr, (socklen_t)value.len) == 0
+               ? 0
+               : last_error();
+}
+
+// sn_net_optionInt stores the socket's option of an int's size, a
+// connection's pending error among them, into value.
+SN_HELD int64_t sn_net_optionInt(int64_t fd, int64_t level, int64_t name, int64_t *value) {
+    int v = 0;
+    socklen_t len = sizeof v;
+    if (getsockopt((int)fd, (int)level, (int)name, (void *)&v, &len) != 0) {
+        return last_error();
+    }
+
+    *value = SOCKET_ERROR_OF(v); // a pending error is the system's own code: read as the common one on Windows
+    return 0;
+}
+
+// sn_net_shutdownSocket ends the socket's reads, its writes, or both.
+SN_HELD int64_t sn_net_shutdownSocket(int64_t fd, int64_t how) {
+    return shutdown((int)fd, (int)how) == 0 ? 0 : last_error();
+}
+
+// sn_net_waitReady parks the task until the poller finds the socket
+// ready to read, or to write, and returns 0, or the code of a deadline
+// passed or a cancel: the scheduler's park, which no Snello code makes.
+SN_HELD int64_t sn_net_waitReady(int64_t fd, int64_t write) { return wait_fd((int)fd, write != 0); }
+
+// sn_net_deadlinePassed reports whether the socket's deadline of its
+// reads, or its writes, has passed, so that an operation fails even
+// with data waiting, as TCP's do.
+SN_HELD bool sn_net_deadlinePassed(int64_t fd, int64_t write) { return passed((int)fd, write != 0); }

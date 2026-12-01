@@ -800,6 +800,22 @@ int64_t sn_net_addrs(int64_t fd, sn_string *local, sn_string *remote);
 int64_t sn_net_read(int64_t fd, sn_slice_u8 *buf, int64_t *n);
 int64_t sn_net_write(int64_t fd, sn_slice_u8 buf, int64_t *n);
 int64_t sn_net_closeConn(int64_t fd);
+int64_t sn_net_socketOpen(int64_t family, int64_t kind, int64_t *fd);
+int64_t sn_net_bindTo(int64_t fd, sn_slice_u8 addr);
+int64_t sn_net_listenOn(int64_t fd);
+int64_t sn_net_connectTo(int64_t fd, sn_slice_u8 addr);
+int64_t sn_net_acceptFrom(int64_t fd, int64_t *out);
+int64_t sn_net_receiveFrom(int64_t fd, sn_slice_u8 *buf, sn_slice_u8 *from, int64_t *n, int64_t *fromLen);
+int64_t sn_net_sendTo(int64_t fd, sn_slice_u8 buf, sn_slice_u8 to, int64_t *n);
+int64_t sn_net_sockName(int64_t fd, sn_slice_u8 *out, int64_t *n);
+int64_t sn_net_peerName(int64_t fd, sn_slice_u8 *out, int64_t *n);
+int64_t sn_net_setOption(int64_t fd, int64_t level, int64_t name, sn_slice_u8 value);
+int64_t sn_net_optionInt(int64_t fd, int64_t level, int64_t name, int64_t *value);
+int64_t sn_net_shutdownSocket(int64_t fd, int64_t how);
+int64_t sn_net_waitReady(int64_t fd, int64_t write);
+bool sn_net_deadlinePassed(int64_t fd, int64_t write);
+int64_t sn_net_interfaceIndex(sn_string name);                                        // in lookup.c
+sn_string sn_net_interfaceName(int64_t index);                                        // in lookup.c
 int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_string *reason); // in lookup.c
 
 // Tasks and channels: this is the whole interface the emitted code

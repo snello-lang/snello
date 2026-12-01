@@ -222,6 +222,7 @@ var handledErrors = map[string]bool{
 	"sync-waits-no-zero.snello":        true,
 	"lazy-not-send.snello":             true,
 	"cond-guard-kept.snello":           true,
+	"net-no-zero.snello":               true,
 	"borrowing-closure-spawned.snello": true,
 	// Package variables, reached from every task.
 	"global-assigned.snello":          true,

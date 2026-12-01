@@ -56,6 +56,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A Cond's Wait takes the lock again before it returns, so the guard it was lent still holds the lock: the lock cannot be taken again while the guard lives | cond-guard-kept |
 | A Cond, a Barrier, a Semaphore and a Lazy hold state no zero value stands in for, so each comes only from its New function | sync-waits-no-zero |
 | A Lazy's value is made in one task and lent to every task after, so its type is Send | lazy-not-send |
+| A UDPConn and a UnixListener own a socket no zero value stands in for, and SplitHostPort's host and port are views of its argument | net-no-zero |
 | The races a task can make: a value used after it was sent, an Arc's value changed, a borrowing closure spawned | use-after-send, mutate-through-arc, borrowing-closure-spawned |
 | 3. A returned borrow has one source | return-two-borrows, return-local-borrow, closure-returned |
 | An iterator over a collection, and every adapter over it, holds the collection's borrow: the collection outlives it and does not change while it lives, and owned data cannot hold it | iter-outlives-source, iter-source-changed, iter-adapter-stored |

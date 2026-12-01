@@ -1,0 +1,87 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+import ("io"; "os"; "strconv"; "sync")
+
+// The characters a line of the services file is written with: a
+// comment from a # to the line's end, and a port and its protocol
+// joined by a slash, "http 80/tcp www".
+const commentSign = "#"
+const protocolSign = "/"
+
+// services is the services file read once, on the first LookupPort of
+// a name, each name and alias mapped to its port by protocol: the key
+// "tcp/http" for the line "http 80/tcp www". A file that cannot be read
+// maps no name, so every name is then an unknown port.
+var services = sync.NewLazy(readServices)
+
+// LookupPort returns the port of a service for a network, "tcp" or
+// "udp", their 4 and 6 forms, or "" for either: a number from 0 to
+// 65535 is its own port, and a name is read from the system's services
+// file, /etc/services, or Windows' drivers\etc\services, of the same
+// form, its names and aliases matched in either case. A name the file
+// does not have is an Error of Kind io.NotExist, "lookup tcp/nosuch:
+// unknown port", and a network other than those an Error of Kind
+// io.Other.
+//
+//	port := net.LookupPort("tcp", "https")? // 443
+func LookupPort(network ref string, service ref string) Result<int, io.Error> {
+	path := network + protocolSign + service
+	protocol := match {
+		network.Len() == 0 => "",
+		network == "tcp" || network == "tcp4" || network == "tcp6" => "tcp",
+		network == "udp" || network == "udp4" || network == "udp6" => "udp",
+		_ => return Err(io.NewError("lookup", path, "unknown network", io.Other)),
+	}
+
+	if strconv.ParseUint(service, decimal).IsOk() {
+		n := parsePort(service) ?? return Err(io.NewError("lookup", path, "invalid port", io.Other))
+		return Ok(n)
+	}
+
+	name := service.ToLower()
+	table := services.Get()
+	for _, p := range []string{"tcp", "udp"} {
+		if protocol.Len() > 0 && protocol != p {
+			continue
+		}
+
+		if port := table.Get(ref (p + protocolSign + name)) {
+			return Ok(*port)
+		}
+	}
+
+	return Err(io.NewError("lookup", path, "unknown port", io.NotExist))
+}
+
+// readServices reads the system's services file into the table each
+// name and alias of a line maps to its port, by protocol; a line of the
+// file that is not "name port/protocol aliases..." is passed over.
+func readServices() map[string]int {
+	table := map[string]int{}
+	text := os.ReadToString(servicesPath()).Ok() ?? return table
+	for line := range text.Lines() {
+		fields := line
+		if at := line.Index(commentSign) {
+			fields = line[:at]
+		}
+
+		words := fields.Fields()
+		if len(words) < 2 {
+			continue
+		}
+
+		portText, protocol := words[1].SplitOnce(protocolSign) ?? continue
+		port := strconv.Atoi(portText).Ok() ?? continue
+		for i := 0; i < len(words); i++ {
+			if i != 1 { // the name and its aliases, around the port
+				table.Insert(protocol.ToLower() + protocolSign + words[i].ToLower(), port)
+			}
+		}
+	}
+
+	return table
+}

@@ -1,0 +1,192 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import ("expect"; "io"; "net"; "os"; "strings"; "time")
+
+// How long a test lets a read wait before its deadline ends it.
+const readWait time.Duration = 20 * time.Millisecond
+
+// TestUDPRoundTrip sends a datagram from a connected socket to a bound
+// one, which answers its sender, on IPv4 and on IPv6.
+func TestUDPRoundTrip() {
+	needIPv6()
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		server := expect.IsOk(net.ListenUDP(ref host, 0))
+		port := int(server.LocalAddr().Port())
+		expect.True(port > 0)
+		client := expect.IsOk(net.DialUDP(ref host, port))
+		expect.Equal(ref expect.IsSome(client.RemoteAddr()), ref server.LocalAddr())
+		expect.Equal(ref expect.IsOk(client.Write("ping".Bytes())), ref 4)
+		buf := make([]byte, 64)
+		n, from := expect.IsOk(server.ReadFrom(mut buf))
+		expect.Equal(buf[:n].Text(), "ping")
+		expect.Equal(ref from, ref client.LocalAddr())
+		expect.Equal(ref expect.IsOk(server.WriteTo("pong".Bytes(), from)), ref 4)
+		got := expect.IsOk(client.Read(mut buf))
+		expect.Equal(buf[:got].Text(), "pong")
+	}
+}
+
+// TestUDPDualStack listens on every address of both families and reads
+// an IPv4 sender's address as the IPv4 address it is.
+func TestUDPDualStack() {
+	server := expect.IsOk(net.ListenUDP("", 0))
+	client := expect.IsOk(net.DialUDP("127.0.0.1", int(server.LocalAddr().Port())))
+	_ = expect.IsOk(client.Write("v4".Bytes()))
+	buf := make([]byte, 8)
+	n, from := expect.IsOk(server.ReadFrom(mut buf))
+	expect.Equal(buf[:n].Text(), "v4")
+	expect.True(from.Addr().Is4())
+	expect.Equal(ref from, ref client.LocalAddr())
+}
+
+// TestUDPCut reads a datagram longer than the buffer as the bytes that
+// fit, the rest dropped, and the next datagram whole.
+func TestUDPCut() {
+	server := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	client := expect.IsOk(net.DialUDP("127.0.0.1", int(server.LocalAddr().Port())))
+	_ = expect.IsOk(client.Write("0123456789".Bytes()))
+	_ = expect.IsOk(client.Write("next".Bytes()))
+	small := make([]byte, 4)
+	n, _ := expect.IsOk(server.ReadFrom(mut small))
+	expect.Equal(small[:n].Text(), "0123")
+	n2, _ := expect.IsOk(server.ReadFrom(mut small))
+	expect.Equal(small[:n2].Text(), "next")
+}
+
+// TestUDPDeadline ends a read no datagram comes for when its deadline
+// passes, with an Error of Kind io.TimedOut, and fails every read after
+// until the deadline is set again.
+func TestUDPDeadline() {
+	c := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	_ = expect.IsOk(c.SetReadDeadline(time.Now().Add(readWait)))
+	buf := make([]byte, 8)
+	e := expect.IsErr(c.ReadFrom(mut buf))
+	expect.True(e.Kind() == io.TimedOut)
+	expect.True(expect.IsErr(c.ReadFrom(mut buf)).Kind() == io.TimedOut)
+	_ = expect.IsOk(c.SetReadDeadline(time.Time{}))
+}
+
+// TestUDPOptions sets the options a UDP socket has, and joins and leaves
+// a multicast group on the interface the system picks.
+func TestUDPOptions() {
+	c := expect.IsOk(net.ListenUDP("", 0))
+	_ = expect.IsOk(c.SetBroadcast(true))
+	_ = expect.IsOk(c.SetTTL(64))
+	_ = expect.IsOk(c.SetMulticastTTL(2))
+	_ = expect.IsOk(c.SetMulticastLoopback(true))
+	group := expect.IsOk(net.ParseAddr("ff02::fb"))
+	if c.JoinGroup(group, "").IsOk() { // a machine with no IPv6 route refuses the join, which is the system's
+		_ = c.LeaveGroup(group, "") // which macOS cannot find with no interface named
+	}
+
+	_ = expect.IsErr(c.JoinGroup(group, "no-such-interface"))
+	four := expect.IsOk(net.ListenUDP("0.0.0.0", 0))
+	mdns := expect.IsOk(net.ParseAddr("224.0.0.251"))
+	_ = expect.IsOk(four.JoinGroup(mdns, ""))
+	_ = expect.IsOk(four.LeaveGroup(mdns, ""))
+}
+
+// TestUDPClosedPeer writes to a port no socket has, then reads on: the
+// read waits for a datagram until its deadline, the peer's absence
+// reported by no read, so a server goes on serving the others.
+func TestUDPClosedPeer() {
+	gone := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	to := gone.LocalAddr()
+	_ = expect.IsOk(gone.Close())
+	c := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	_ = expect.IsOk(c.WriteTo("x".Bytes(), to))
+	_ = expect.IsOk(c.SetReadDeadline(time.Now().Add(readWait)))
+	buf := make([]byte, 8)
+	expect.True(expect.IsErr(c.ReadFrom(mut buf)).Kind() == io.TimedOut)
+}
+
+// TestUDPRefused refuses a port out of range and an address the
+// socket's family cannot reach.
+func TestUDPRefused() {
+	_ = expect.IsErr(net.ListenUDP("127.0.0.1", 70000))
+	_ = expect.IsErr(net.DialUDP("127.0.0.1", -1))
+	c := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	to := expect.IsOk(net.ParseAddrPort("[2001:db8::1]:53"))
+	_ = expect.IsErr(c.WriteTo("x".Bytes(), to))
+	six := expect.IsOk(net.ListenUDP("", 0))
+	_ = expect.IsErr(six.WriteTo("x".Bytes(), expect.IsOk(net.ParseAddrPort("[fe80::1%-1]:53")))) // a zone no interface has
+	unbound := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	_ = expect.IsErr(unbound.Write("x".Bytes())) // no peer to write to
+}
+
+// TestUnixSocket echoes through a Unix socket: a write, the client's
+// CloseWrite, which the server reads as the end, and the reply; the
+// listener's file is removed when the listener goes.
+func TestUnixSocket() {
+	dir := expect.IsOk(os.MkdirTemp(ref os.TempDir(), "unix"))
+	path := dir + "/echo.sock"
+	{
+		l := expect.IsOk(net.ListenUnix(ref path))
+		expect.Equal(l.Addr(), ref path)
+		done := make(chan string, 1)
+		out := done.Clone()
+		spawn func(listener net.UnixListener) {
+			c := expect.IsOk(listener.Accept())
+			text := expect.IsOk(io.ReadAll(mut c))
+			_ = expect.IsOk(c.WriteString(text.Text()))
+			_ = listener // dropped before the test looks for its file
+			out <- string(text)
+		}(l)
+
+		c := expect.IsOk(net.DialUnix(ref path))
+		_ = expect.IsOk(c.WriteString("hello"))
+		_ = expect.IsOk(c.CloseWrite())
+		reply := expect.IsOk(io.ReadAll(mut c))
+		expect.Equal(reply.Text(), "hello")
+		expect.Equal(ref (<-done ?? ""), "hello")
+	}
+
+	expect.True(expect.IsErr(os.Stat(ref path)).Kind() == io.NotExist) // the listener's file, removed with it
+	_ = expect.IsErr(net.DialUnix(ref path)) // nothing listens there now
+	long := strings.Repeat("x", 200) ?? ""
+	_ = expect.IsErr(net.ListenUnix(ref (dir + "/" + long))) // too long for a Unix socket's address
+	zero := expect.IsErr(net.ListenUnix(ref (dir + "/a\x00b")))
+	expect.Contains(ref zero.Error(), "holds a zero byte")
+	_ = os.RemoveAll(ref dir)
+}
+
+// TestConnOptions sets a TCP connection's options and ends its writes,
+// which its peer reads as the end, while the connection still reads.
+func TestConnOptions() {
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	port := l.Port()
+	done := make(chan string, 1)
+	out := done.Clone()
+	spawn func(listener net.Listener) {
+		c := expect.IsOk(listener.Accept())
+		text := expect.IsOk(io.ReadAll(mut c))
+		_ = expect.IsOk(c.WriteString("got " + text.Text()))
+		out <- string(text)
+	}(l)
+
+	c := expect.IsOk(net.Dial("127.0.0.1", port))
+	_ = expect.IsOk(c.SetNoDelay(false))
+	_ = expect.IsOk(c.SetNoDelay(true))
+	_ = expect.IsOk(c.SetKeepAlive(Some(30 * time.Second)))
+	_ = expect.IsOk(c.SetKeepAlive(None))
+	_ = expect.IsOk(c.WriteString("request"))
+	_ = expect.IsOk(c.CloseWrite())
+	reply := expect.IsOk(io.ReadAll(mut c))
+	expect.Equal(reply.Text(), "got request")
+	expect.Equal(ref (<-done ?? ""), "request")
+}
+
+// TestCloseRead ends a connection's reads, which then end at once, as at
+// the other side's end, while the connection is still open.
+func TestCloseRead() {
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	c := expect.IsOk(net.Dial("127.0.0.1", l.Port())) // connected, waiting in the listener's backlog
+	_ = expect.IsOk(c.CloseRead())
+	buf := make([]byte, 4)
+	expect.Equal(ref expect.IsOk(c.Read(mut buf)), ref 0)
+	_ = l
+}

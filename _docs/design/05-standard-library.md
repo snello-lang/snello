@@ -108,7 +108,7 @@ A library function the runtime must provide is declared without a body, as a Go 
 - **The C beside the library is the runtime's own**: the scheduler, the allocator, the channels, the timers, the poller, the signal thread and the panics, which own threads and memory no Snello code runs on, and the event each task parks on in `sync`'s waits, which is the scheduler's park (the `sync` section).
 - **What the library needs and Snello cannot yet express is a language feature to add**, a string lent from a package variable or a block kept for the program's life, never a C helper, since a library a Snello programmer could not have written proves nothing about the language.
 - **A table lookup is the one other native.** Beside a system call, the one native allowed is a lookup of a table the runtime holds, one call that reads an entry: the Unicode tables `mkunicode.go` writes are C data, and `strings`, `unicode/norm` and `unicode/segment` read them through such lookups. A table of numbers a package reads whole is no native but a package array of constants, which the compiler emits as read-only data: the powers of ten `mkpow10.go` writes into `std/strconv/pow10.snello`.
-- **C written before this rule** is still in the runtime and moves into Snello, none of it added to: the sort a slice's `Sort` calls, `sort.c`; `strings`' `repeat`, which doubles inside one buffer, a copy of a slice into itself Snello does not yet write, and the full case mappings the predeclared `ToUpper` and `ToLower` call, `string.c`; `io`'s `reason` and `kindOf`; and `net`'s TCP path, its listen, dial, accept, read and write and the parsing and printing of an address, `net.c` and `lookup.c`.
+- **C written before this rule** stays C, and no package logic is added to it, since new C is the runtime proper or a native of one call: the sort a slice's `Sort` calls, `sort.c`; `strings`' `repeat`, which doubles inside one buffer, a copy of a slice into itself Snello does not yet write, and the full case mappings the predeclared `ToUpper` and `ToLower` call, `string.c`; `io`'s `reason` and `kindOf`; and `net`'s TCP path, its listen, dial, accept, read and write and the parsing and printing of an address, `net.c` and `lookup.c`.
 - **Every new piece of C is justified in review**, as a system call or the runtime proper, in the package section that adds it.
 
 ### The compiler's own functions
@@ -1005,9 +1005,9 @@ Handles on tasks, groups, deadlines and cancellation.
 
 #### `net`
 
-TCP, and, designed and being built on this branch, UDP, Unix sockets and addresses as values.
+TCP, UDP, Unix sockets and addresses as values.
 
-**API.** `Listen`, `Listener` with `Port`, `Addr`, `Accept` and `SetDeadline`, `Dial`, `DialTimeout`, `LookupHost`, `Conn` with `Read`, `Write`, `WriteString`, `Close`, `LocalAddr`, `RemoteAddr`, `SetDeadline`, `SetReadDeadline` and `SetWriteDeadline`, with the scheduler's poller, over IPv4 and IPv6 and by name.
+**API.** `Listen`, `Listener` with `Port`, `Addr`, `Accept` and `SetDeadline`, `Dial`, `DialTimeout`, `LookupHost`, `Conn` with `Read`, `Write`, `WriteString`, `Close`, `LocalAddr`, `RemoteAddr`, `SetDeadline`, `SetReadDeadline`, `SetWriteDeadline`, `CloseRead`, `CloseWrite`, `SetNoDelay` and `SetKeepAlive`, with the scheduler's poller, over IPv4 and IPv6 and by name; `UDPConn` from `ListenUDP` and `DialUDP`; `UnixListener` from `ListenUnix` and a `Conn` from `DialUnix`; `Addr`, `AddrPort`, `AddrError`, `ParseAddr`, `ParseAddrPort`, `AddrFrom4`, `AddrFrom16`, `AddrPortFrom`, `IPv4Unspecified`, `IPv6Unspecified`, `SplitHostPort`, `JoinHostPort` and `LookupPort`.
 
 **Design: addresses.**
 - **An address is a host and a port** from 0 to 65535: the host an IPv4 address, an IPv6 one, with the interface after a `%` where it needs one, or a name, which is looked up; an empty host is every address for `Listen` and this machine for `Dial`, as in Go.
@@ -1039,7 +1039,7 @@ TCP, and, designed and being built on this branch, UDP, Unix sockets and address
 - **The cache server** is a server over a port it prints on standard error, speaking `GET key`, `SET key value`, `QUIT` and `SHUTDOWN` a line at a time, a task per connection holding a clone of an `Arc<RwLock<map>>`, a `GET` under the read lock and a `SET` under the write lock for the one request, and a `Session` whose `Drop` reports the close before the connection's own `Drop` closes the socket, so that the report is on standard output when the client sees the end, which is what lets the suite compare it.
 - **Its accept loop** watches for the stop with a deadline of a tenth of a second on `Accept` and a `select` with a `default`, since there is no select over sockets; a server that stops on a signal is the shape `net` serves. The suite drives the program with a script beside it, `examples/cache-server/cache-server.script`, a section per connection of lines sent and replies expected, the convention for any example that serves.
 
-**Design: the subject completed (designed, being built on this branch).** Every decision, loop, retry, address layout and error text is Snello; the TCP path keeps the C it has, and the new C is natives that are each one system call, each justified in review.
+**Design: the subject completed.** Every decision, loop, retry, address layout and error text is Snello: `addr.snello`, `port.snello` and `socket.snello`, with each system's constants and the layout of its `sockaddr` in `socket_darwin.snello`, `socket_linux.snello` and `socket_windows.snello`. The TCP path keeps the C it has (How the library is built); the new C is the natives below, each one call of the system.
 - **Addresses as values**, in Snello alone: `Addr`, an IPv4 or IPv6 address, a `Copy` value that is `Eq`, `Ord` and `Hash`, sixteen bytes, the family and the zone, an IPv6 address's interface kept as a name in a table of the package's that a name is added to once (Go's `netip.Addr`, Rust's `IpAddr`), with `ParseAddr`, `AddrFrom4`, `AddrFrom16`, `Is4`, `Is6`, `Is4In6`, `Unmap`, `As4`, `As16`, `Zone`, `WithZone`, `IsLoopback`, `IsMulticast`, `IsPrivate`, `IsUnspecified`, `IsLinkLocalUnicast`, `IsGlobalUnicast` and `String`, written and read by RFC 4291 and RFC 5952.
 - **`AddrPort`** (Go's `netip.AddrPort`, Rust's `SocketAddr`) with `AddrPortFrom`, `ParseAddrPort`, `Addr`, `Port` and `String`; `SplitHostPort`, giving views of its argument, and `JoinHostPort`, the port as text, since it may be a service's name; `LookupPort`, the services file read in Snello, `/etc/services`, and on Windows `drivers\etc\services`, of the same format.
 - **UDP**: `UDPConn` (Go's `UDPConn`, Rust's `UdpSocket`) from `ListenUDP(host, port)` or `DialUDP(host, port)`, with `ReadFrom` giving the length and the sender's `AddrPort`, `WriteTo` an `AddrPort`, `Read` and `Write` once connected, `LocalAddr`, `RemoteAddr() AddrPort?`, the three deadlines, `SetBroadcast`, `SetTTL`, `JoinGroup`, `LeaveGroup`, `SetMulticastTTL`, `SetMulticastLoopback`, `Close` and `Drop`; a datagram longer than the buffer is cut, as every system cuts it.
@@ -1047,9 +1047,42 @@ TCP, and, designed and being built on this branch, UDP, Unix sockets and address
 - **On `Conn`**: `CloseRead` and `CloseWrite` (Rust's `shutdown`), `SetNoDelay`, and `SetKeepAlive(idle time.Duration?)`, `None` off, `Some(d)` probing after `d` idle and every `d` after.
 - **Left out by name:** `LookupAddr`, which is a DNS client of its own in Snello, or logic added to the resolver's C, and Rust's `std` has none; datagrams over a Unix socket, which Windows lacks, UDP on loopback serving the need; Go's `netip.Prefix`, Go's alone.
 
+**Design: the new natives, and why each is C.** Each is one call of the system, in `net.c` and `lookup.c`, returning the system's error number, which the Snello code retries on, waits on or words; an address crosses as the system's `sockaddr` in bytes, which the Snello code writes and reads for each system. Two do a step more, and both are the runtime's own: a socket made or accepted is readied for the poller, non-blocking, closed on exec and watched, as every socket the runtime makes is, and a wait parks the task.
+
+| Native | The call | Why C |
+|---|---|---|
+| `socketOpen` | `socket`, `WSASocketW` on Windows | the descriptor joins the poller, the runtime's; on Windows a datagram socket is made by `WSAIoctl` not to report an unreachable peer as a reset of its next read, which would end a server's reads |
+| `bindTo` | `bind` | a system call |
+| `listenOn` | `listen` | a system call, with the backlog the TCP path uses |
+| `connectTo` | `connect` | a system call; the wait for it is `waitReady` |
+| `acceptFrom` | `accept4`, `accept` | a system call; the descriptor joins the poller, and a connection gone before it could be readied is closed and reported as `ECONNABORTED`, which the Snello loop skips as it skips one gone before the accept |
+| `receiveFrom` | `recvfrom` | a system call |
+| `sendTo` | `sendto` | a system call |
+| `sockName` | `getsockname` | a system call |
+| `peerName` | `getpeername` | a system call; a connection woken before it was made has no peer, and waits again |
+| `setOption` | `setsockopt` | a system call |
+| `optionInt` | `getsockopt` | a system call; a pending error read as the common code on Windows |
+| `shutdownSocket` | `shutdown` | a system call |
+| `waitReady` | the poller's park | parking a task is the scheduler's |
+| `deadlinePassed` | the socket's deadline | the deadline's timer is the runtime's |
+| `interfaceIndex` | `if_nametoindex` | a call of the system's library |
+| `interfaceName` | `if_indextoname` | a call of the system's library |
+
 **References.** Go's `net` and `net/netip`, Rust's `std::net` (`UdpSocket`, `IpAddr`, `SocketAddr`, `TcpStream::shutdown`, `set_nodelay`); RFC 6724, RFC 8305.
 
-**Measured.** A socket round trip is 17.8 µs (the `os/signal` section's rows). The batch's UDP and Unix-socket ping-pongs and `ParseAddr` and `Addr.String` are measured against Go's and Rust's before they are done.
+**Measured.** On an Apple M1 MacBook Pro of eight cores, macOS 27.2.1, against Go 1.27.4, the median of three runs, and in the arm64 Linux image on the same machine on four processors; Rust 1.98's `IpAddr` parses and prints the same four texts, the zoned one left out since it has no zone, in 111 ns:
+
+| Row | Snello | Go |
+|---|---|---|
+| a UDP round trip over loopback, Linux image | 3.99 to 4.12 µs | 4.17 µs |
+| a TCP round trip over loopback, Linux image | 4.49 to 4.52 µs | 4.67 µs |
+| a UDP round trip over loopback, macOS | 18.1 to 19.0 µs | 18.5 to 20.1 µs |
+| a TCP round trip over loopback, macOS | 18.3 to 19.6 µs | 19.2 to 19.6 µs |
+| `ParseAddr` and `String` of four texts, a call | 78 ns | 78 ns |
+| `ParseAddr` alone | 27 ns | 37 ns |
+| `String` alone | 48.5 ns | 40.5 ns |
+
+`String` alone is the one row behind: a zoned address takes the zone table's lock to copy its name, where Go's zone is a handle on an interned string; the pair a program makes, parsing and printing, is level. The round trips came ahead of Go when a keeper that leaves its wait on the poller's events stopped waking another worker first (`06-tasks-and-channels.md`, history).
 
 ### Time
 

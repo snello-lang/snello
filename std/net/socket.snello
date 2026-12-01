@@ -1,0 +1,899 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+import ("io"; "os"; "strconv"; "time")
+
+// The numbers of the socket calls every system shares: the families of
+// IPv4 and of a Unix socket, the kinds of a socket, the levels of the
+// options set below and TCP's no-delay, and the ends shutdown takes.
+const afInet = 2
+const afUnix = 1
+const sockStream = 1
+const sockDgram = 2
+const ipprotoIP = 0
+const ipprotoTCP = 6
+const ipprotoIPv6 = 41
+const tcpNoDelay = 1
+const shutReads = 0
+const shutWrites = 1
+
+// errInterrupted is the error number of a call a signal interrupted,
+// the same on every system, which the call is asked again for.
+const errInterrupted = 4
+
+// The sizes of the sockaddrs of IPv4 and IPv6, the room every sockaddr
+// fits in, sockaddr_storage's, and the bytes before a Unix socket's
+// path, its family's.
+const sockaddr4Len = 16
+const sockaddr6Len = 28
+const sockaddrRoom = 128
+const unixPathAt = 2
+
+// The size of a group_req, the room its sockaddr has after the index of
+// the interface; of an ip_mreq, the group's IPv4 address and the
+// interface's; and of an ipv6_mreq, the group's IPv6 address and the
+// interface's index.
+const groupReqLen = 136
+const ipMreqLen = 8
+const ipv6MreqLen = 20
+
+// abstractSign begins the name of a Unix socket in Linux's abstract
+// namespace, which no file holds: "@name".
+const abstractSign byte = '@'
+
+// A UDPConn is a UDP socket, made by ListenUDP, bound to an address, or
+// by DialUDP, also connected to one peer. ReadFrom and WriteTo take and
+// give datagrams of any peer; Read and Write those of the connected
+// peer alone, as an io.Reader and an io.Writer. A datagram is read
+// whole or cut to the buffer given, as every system cuts it. The task
+// parks while a read waits for a datagram, or a write for room, holding
+// no thread, until its deadline passes, an Error of Kind io.TimedOut,
+// or its work is cancelled. It implements Drop: the socket closes when
+// the UDPConn goes out of scope.
+//
+//	c := net.ListenUDP("127.0.0.1", 0)?
+//	n, from := c.ReadFrom(mut buf)?
+//	c.WriteTo(buf[:n], from)?
+struct UDPConn impl Drop, io.Reader, io.Writer {
+	fd     int
+	family int // the socket's family, which the addresses it sends to are written in
+	local  AddrPort
+	remote AddrPort? // the peer DialUDP connected it to
+}
+
+// A UnixListener is a Unix socket listening at a path, made by
+// ListenUnix; its Accept waits for the next connection, a Conn. It
+// implements Drop: the socket closes, and the file at its path is
+// removed, when the UnixListener goes out of scope, so that a server
+// started again can listen at the same path.
+//
+//	l := net.ListenUnix("/tmp/app.sock")?
+//	c := l.Accept()?
+struct UnixListener impl Drop {
+	fd   int
+	path string
+}
+
+// ListenUDP opens a UDP socket bound to host at port and returns it.
+// port is from 0 to 65535, 0 asking the system to pick one, which
+// LocalAddr reports. host is an IP address, "127.0.0.1" or "::1", a
+// name, which is looked up and its first IPv4 address taken, or its
+// first when it has none, or empty for every address of both families
+// where the system has IPv6 and of IPv4 where it has not. host is only
+// read.
+//
+//	c := net.ListenUDP("", 5353)?
+func ListenUDP(host ref string, port int) Result<UDPConn, io.Error> {
+	checkPort("listen", "udp", port)?
+	code := 0
+	if host.Len() > 0 {
+		return bindUDP(AddrPortFrom(resolve("listen", "udp", host, true)?, u16(port)), false, mut code)
+	}
+
+	every := bindUDP(AddrPortFrom(IPv6Unspecified(), u16(port)), true, mut code)
+	if code == errNoFamily || code == errNoProtocol || code == errNoAddress { // a system without IPv6: every IPv4 address
+		return bindUDP(AddrPortFrom(IPv4Unspecified(), u16(port)), false, mut code)
+	}
+
+	return every
+}
+
+// DialUDP opens a UDP socket connected to host at port, its one peer,
+// and returns it: Read and Write then take and give that peer's
+// datagrams, and the system drops those of any other. host is an IP
+// address or a name, whose first address is taken; an empty host is
+// this machine, 127.0.0.1. No datagram is sent: a peer that does not
+// listen is learned at a read, as an Error of Kind io.Refused where the
+// system reports it.
+//
+//	c := net.DialUDP("127.0.0.1", 5353)?
+//	c.Write(query)?
+func DialUDP(host ref string, port int) Result<UDPConn, io.Error> {
+	checkPort("dial", "udp", port)?
+	ip := if host.Len() == 0 { AddrFrom4([4]byte{127, 0, 0, 1}) } else { resolve("dial", "udp", host, false)? }
+	to := AddrPortFrom(ip, u16(port))
+	family := familyOf(ip)
+	fd := openSocket(family, sockDgram, "dial", ref ("udp " + to.String()))?
+	c := UDPConn{fd: fd, family: family, local: to, remote: None}
+	space := [sockaddrRoom]byte{}
+	n := sockaddrOf(to, family, mut space[:]) ?? return Err(addressError("dial", "udp", "zone " + ip.Zone() + ": no such interface"))
+	code := connectTo(c.fd, ref space[:n])
+	if code != 0 {
+		return Err(opError("dial", ref ("udp " + to.String()), "connect", code))
+	}
+
+	c.local = socketName(c.fd) ?? AddrPortFrom(IPv4Unspecified(), 0)
+	c.remote = Some(to)
+	return Ok(c)
+}
+
+// ReadFrom reads one datagram into buf and returns how many bytes it
+// read, at most len(buf), the rest of a longer datagram dropped, and
+// the address of the peer that sent it. The task parks until one comes
+// or the read deadline passes, an Error of Kind io.TimedOut; a passed
+// deadline fails the read even with a datagram waiting.
+//
+//	n, from := c.ReadFrom(mut buf)?
+func (c mut UDPConn) ReadFrom(buf mut []byte) Result<(int, AddrPort), io.Error> {
+	space := [sockaddrRoom]byte{}
+	got := 0
+	size := 0
+	c.receive(buf, mut space[:], mut got, mut size)?
+	from := sockaddrAddrPort(ref space[:size]) ?? AddrPortFrom(IPv4Unspecified(), 0)
+	return Ok((got, from))
+}
+
+// WriteTo writes buf as one datagram to the address to and returns how
+// many bytes it wrote, the length of buf. The task parks while the
+// system's buffer is full, until it has room or the write deadline
+// passes. A datagram longer than the network carries is an Error, as is
+// an address of a family the socket cannot reach: an IPv6 address from
+// a socket bound to an IPv4 one.
+//
+//	c.WriteTo("ping".Bytes(), from)?
+func (c mut UDPConn) WriteTo(buf ref []byte, to AddrPort) Result<int, io.Error> {
+	space := [sockaddrRoom]byte{}
+	n := sockaddrOf(to, c.family, mut space[:]) ?? return Err(addressError("write", "udp", "address " + to.String() + ": not of the socket's family"))
+	return c.send(buf, ref space[:n])
+}
+
+// Read reads one datagram of the connected peer into buf, as ReadFrom
+// does, and returns how many bytes it read: io.Reader's method, for a
+// UDPConn DialUDP made. A UDPConn ListenUDP made reads any peer's.
+func (c mut UDPConn) Read(buf mut []byte) Result<int, io.Error> {
+	got := 0
+	size := 0
+	empty := [0]byte{}
+	c.receive(buf, mut empty[:], mut got, mut size)?
+	return Ok(got)
+}
+
+// Write writes buf as one datagram to the connected peer and returns
+// how many bytes it wrote: io.Writer's method, for a UDPConn DialUDP
+// made; one ListenUDP made has no peer, an Error.
+func (c mut UDPConn) Write(buf ref []byte) Result<int, io.Error> {
+	empty := [0]byte{}
+	return c.send(buf, ref empty[:])
+}
+
+// LocalAddr returns the address the socket is bound to, with the port
+// the system picked for a port of 0.
+func (c ref UDPConn) LocalAddr() AddrPort {
+	return c.local
+}
+
+// RemoteAddr returns the peer DialUDP connected the socket to, and None
+// for one ListenUDP made.
+func (c ref UDPConn) RemoteAddr() AddrPort? {
+	return c.remote
+}
+
+// SetDeadline sets the deadline of the socket's reads and writes both
+// to t: the time after which one that has not finished fails with an
+// Error of Kind io.TimedOut. The zero Time means none.
+func (c mut UDPConn) SetDeadline(t time.Time) Result<(), io.Error> {
+	setSocketDeadline(c.fd, "udp", deadlineReads, t)?
+	return setSocketDeadline(c.fd, "udp", deadlineWrites, t)
+}
+
+// SetReadDeadline sets the deadline of the socket's reads alone to t.
+func (c mut UDPConn) SetReadDeadline(t time.Time) Result<(), io.Error> {
+	return setSocketDeadline(c.fd, "udp", deadlineReads, t)
+}
+
+// SetWriteDeadline sets the deadline of the socket's writes alone to t.
+func (c mut UDPConn) SetWriteDeadline(t time.Time) Result<(), io.Error> {
+	return setSocketDeadline(c.fd, "udp", deadlineWrites, t)
+}
+
+// SetBroadcast lets the socket send to a broadcast address, or stops
+// it; a system refuses such a datagram until it is set.
+func (c mut UDPConn) SetBroadcast(on bool) Result<(), io.Error> {
+	return c.option("set broadcast", solSocket, soBroadcast, if on { 1 } else { 0 })
+}
+
+// SetTTL sets how many hops the socket's datagrams may make, IPv4's
+// time to live and IPv6's hop limit, from 1 to 255.
+func (c mut UDPConn) SetTTL(hops int) Result<(), io.Error> {
+	return c.familyOption("set ttl", ipTTL, ipv6UnicastHops, hops)
+}
+
+// SetMulticastTTL sets how many hops the socket's multicast datagrams
+// may make, 1 by default, the link they are sent on alone.
+func (c mut UDPConn) SetMulticastTTL(hops int) Result<(), io.Error> {
+	return c.familyOption("set multicast ttl", ipMulticastTTL, ipv6MulticastHops, hops)
+}
+
+// SetMulticastLoopback sets whether the socket's multicast datagrams
+// come back to this machine's own members of the group, as they do by
+// default.
+func (c mut UDPConn) SetMulticastLoopback(on bool) Result<(), io.Error> {
+	return c.familyOption("set multicast loopback", ipMulticastLoop, ipv6MulticastLoop, if on { 1 } else { 0 })
+}
+
+// JoinGroup makes the socket a member of the multicast group, so that it
+// reads the group's datagrams, on the interface named iface, or on the
+// one the system picks for an empty name. The group is an address of
+// the socket's family. An interface no name has is an Error.
+//
+//	c := net.ListenUDP("", 5353)?
+//	c.JoinGroup(net.ParseAddr("224.0.0.251")?, "")?
+func (c mut UDPConn) JoinGroup(group Addr, iface ref string) Result<(), io.Error> {
+	return c.membership("join group", true, group, iface)
+}
+
+// LeaveGroup ends the socket's membership of the multicast group on the
+// interface named iface, as JoinGroup began it. With an empty name the
+// system finds the membership, which macOS cannot for an IPv6 group: a
+// program there names the interface to leave one, or closes the socket,
+// which ends every membership it has.
+func (c mut UDPConn) LeaveGroup(group Addr, iface ref string) Result<(), io.Error> {
+	return c.membership("leave group", false, group, iface)
+}
+
+// Close takes the socket and closes it now, and reports a failure to;
+// Drop closes it otherwise.
+func (c UDPConn) Close() Result<(), io.Error> {
+	code := closeConn(c.fd)
+	c.fd = closedFD
+	if code != 0 {
+		return Err(opError("close", ref c.errorPath(), "close", code))
+	}
+
+	return Ok(())
+}
+
+// Drop closes the socket when the UDPConn goes out of scope, unless
+// Close already did.
+func (c mut UDPConn) Drop() {
+	if c.fd >= 0 {
+		closeConn(c.fd)
+	}
+}
+
+// ListenUnix opens a Unix socket listening at path, a file the system
+// makes there, and returns its UnixListener. On Linux a path that
+// begins with @ is a name in the abstract namespace, which no file
+// holds. A path taken already, by a socket or any file, is an Error,
+// "listen unix /tmp/app.sock: bind: address already in use"; so is one
+// too long for the system's address.
+//
+//	l := net.ListenUnix("/tmp/app.sock")?
+func ListenUnix(path ref string) Result<UnixListener, io.Error> {
+	space := [sockaddrRoom]byte{}
+	n := match unixSockaddr(path, mut space[:]) {
+		Ok(n) => n,
+		Err(why) => return Err(addressError("listen", "unix", "path " + path + ": " + why)),
+	}
+
+	where := "unix " + path
+	fd := openSocket(afUnix, sockStream, "listen", ref where)?
+	l := UnixListener{fd: fd, path: path.Clone()}
+	code := bindTo(fd, ref space[:n])
+	if code != 0 {
+		l.path = "" // not this listener's file to remove
+		return Err(opError("listen", ref where, "bind", code))
+	}
+
+	code = listenOn(fd)
+	if code != 0 {
+		return Err(opError("listen", ref where, "listen", code))
+	}
+
+	return Ok(l)
+}
+
+// Accept waits for the next connection to the UnixListener and returns
+// it, a Conn of its own. The task parks meanwhile, holding no thread,
+// until a connection comes or the deadline passes, an Error of Kind
+// io.TimedOut, after which the listener may Accept again.
+func (l mut UnixListener) Accept() Result<Conn, io.Error> {
+	for {
+		if deadlinePassed(l.fd, deadlineReads) {
+			return Err(stopError("accept", "unix " + l.path, timedOut))
+		}
+
+		fd := 0
+		code := acceptFrom(l.fd, mut fd)
+		match {
+			code == 0 => return Ok(Conn{fd: fd, network: "unix", local: l.path.Clone(), remote: ""}),
+			code == errConnAborted => {}, // a client gone before it was accepted, which stops no server
+			_ => {
+				code = again(l.fd, deadlineReads, code)
+				if code != 0 {
+					return Err(callError("accept", "unix " + l.path, "accept", code))
+				}
+			},
+		}
+	}
+}
+
+// Addr returns the path the UnixListener listens at. It is a borrow of
+// the listener's own string, with nothing copied.
+func (l ref UnixListener) Addr() ref string {
+	return ref l.path
+}
+
+// SetDeadline sets the time t after which an Accept that is waiting, or
+// one called later, fails with an Error of Kind io.TimedOut; the zero
+// Time means none.
+func (l mut UnixListener) SetDeadline(t time.Time) Result<(), io.Error> {
+	return setSocketDeadline(l.fd, "unix", deadlineReads, t)
+}
+
+// Drop closes the socket and removes its file when the UnixListener
+// goes out of scope; a name in the abstract namespace has none.
+func (l mut UnixListener) Drop() {
+	closeConn(l.fd)
+	if l.path.Len() > 0 && !abstract(ref l.path) {
+		_ = os.Remove(ref l.path)
+	}
+}
+
+// DialUnix connects to the Unix socket listening at path and returns
+// the connection, which the caller owns. Nothing listening there is an
+// Error of Kind io.Refused, or io.NotExist where no file is. The task
+// parks while the system makes the connection.
+//
+//	c := net.DialUnix("/tmp/app.sock")?
+func DialUnix(path ref string) Result<Conn, io.Error> {
+	space := [sockaddrRoom]byte{}
+	n := match unixSockaddr(path, mut space[:]) {
+		Ok(n) => n,
+		Err(why) => return Err(addressError("dial", "unix", "path " + path + ": " + why)),
+	}
+
+	where := "unix " + path
+	fd := openSocket(afUnix, sockStream, "dial", ref where)?
+	c := Conn{fd: fd, network: "unix", local: "", remote: path.Clone()}
+	code := connectTo(fd, ref space[:n])
+	for code != 0 {
+		match {
+			code == errInterrupted || code == errConnecting || code == errAlready => {
+				waited := waitReady(fd, deadlineWrites)
+				if waited != 0 {
+					return Err(callError("dial", where, "connect", waited))
+				}
+
+				pending := 0
+				code = optionInt(fd, solSocket, soError, mut pending)
+				match {
+					code != 0 => {},
+					pending != 0 => code = pending,
+					!hasPeer(fd) => code = errConnecting, // woken before the connection was made: it waits again
+					_ => {},
+				}
+			},
+			code == errIsConnected => code = 0,
+			_ => return Err(opError("dial", ref where, "connect", code)),
+		}
+	}
+
+	return Ok(c)
+}
+
+// CloseRead ends the connection's reads: a read after it returns 0, as
+// at the other side's end, and what the other side sends after it is
+// dropped. Writes go on.
+func (c mut Conn) CloseRead() Result<(), io.Error> {
+	return c.shut("close read", shutReads)
+}
+
+// CloseWrite ends the connection's writes: the other side reads the end
+// once it has read what came before, while this side still reads what
+// it sends. It is how a client says its request is whole.
+//
+//	c.WriteString(request)?
+//	c.CloseWrite()?
+//	response := io.ReadAll(mut c)?
+func (c mut Conn) CloseWrite() Result<(), io.Error> {
+	return c.shut("close write", shutWrites)
+}
+
+// SetNoDelay turns Nagle's delay off, so that a small write leaves at
+// once, as every TCP Conn has it from the start, or back on, so that
+// small writes are gathered into fewer packets. A Unix connection has no
+// delay to set: an Error.
+func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
+	return setOptionOn(c.fd, "set no delay", ref c.errorPath(), ipprotoTCP, tcpNoDelay, if on { 1 } else { 0 })
+}
+
+// SetKeepAlive sets the probes the system sends on an idle connection,
+// so that a peer gone without a word is found: Some(d) sends the first
+// after d idle and one every d after, a whole number of seconds, at
+// least one, and None sends none.
+//
+//	c.SetKeepAlive(Some(30 * time.Second))?
+func (c mut Conn) SetKeepAlive(idle time.Duration?) Result<(), io.Error> {
+	path := c.errorPath()
+	d := idle ?? return setOptionOn(c.fd, "set keep alive", ref path, solSocket, soKeepAlive, 0)
+	seconds := int(d / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+
+	setOptionOn(c.fd, "set keep alive", ref path, solSocket, soKeepAlive, 1)?
+	setOptionOn(c.fd, "set keep alive", ref path, ipprotoTCP, tcpKeepIdle, seconds)?
+	return setOptionOn(c.fd, "set keep alive", ref path, ipprotoTCP, tcpKeepInterval, seconds)
+}
+
+// bindUDP opens a UDP socket bound to at, taking IPv4's addresses as
+// well when dual is true, and stores the system's error number of a
+// failure in code, so that a listener on every address can tell a
+// system without IPv6.
+func bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
+	family := familyOf(at.Addr())
+	fd := 0
+	*code = socketOpen(family, sockDgram, mut fd)
+	if *code != 0 {
+		return Err(opError("listen", ref ("udp " + at.String()), "socket", *code))
+	}
+
+	c := UDPConn{fd: fd, family: family, local: at, remote: None}
+	if dual {
+		_ = c.option("listen", ipprotoIPv6, ipv6V6Only, 0) // every address of both families: IPv4's mapped into IPv6
+	}
+
+	space := [sockaddrRoom]byte{}
+	n := sockaddrOf(at, family, mut space[:]) ?? return Err(addressError("listen", "udp", "zone " + at.Addr().Zone() + ": no such interface"))
+	*code = bindTo(fd, ref space[:n])
+	if *code != 0 {
+		return Err(opError("listen", ref ("udp " + at.String()), "bind", *code))
+	}
+
+	c.local = socketName(fd) ?? at
+	return Ok(c)
+}
+
+// openSocket makes a socket of the family and kind, readied for the
+// poller, for the operation op on the address path.
+func openSocket(family int, kind int, op string, path ref string) Result<int, io.Error> {
+	fd := 0
+	code := socketOpen(family, kind, mut fd)
+	if code != 0 {
+		return Err(opError(op, path, "socket", code))
+	}
+
+	return Ok(fd)
+}
+
+// resolve reads host as an IP address, or looks it up as a name and
+// takes its first address, the first IPv4 one when four is true, for
+// the operation op on the network.
+func resolve(op string, network string, host ref string, four bool) Result<Addr, io.Error> {
+	if ip := ParseAddr(host).Ok() {
+		return Ok(ip)
+	}
+
+	found := match lookupWithin(host, 0) {
+		Ok(found) => found,
+		Err(e) => return Err(io.NewError(op, network, e.Error(), e.Kind())),
+	}
+
+	if len(found) == 0 {
+		return Err(io.NewError(op, network, "lookup " + host + ": no such host", io.NotExist))
+	}
+
+	at := 0
+	for i, a := range ref found {
+		if !four || a.IndexByte(colon).IsNone() {
+			at = i
+			break
+		}
+	}
+
+	return ParseAddr(ref found[at]).MapErr(func(e AddrError) io.Error { return io.NewError(op, network, e.Error(), io.Other) })
+}
+
+// receive reads one datagram into buf, its sender's sockaddr into from
+// when from has room, parking while none waits.
+func (c mut UDPConn) receive(buf mut []byte, from mut []byte, got mut int, size mut int) Result<(), io.Error> {
+	for {
+		if deadlinePassed(c.fd, deadlineReads) {
+			return Err(stopError("read", c.errorPath(), timedOut))
+		}
+
+		code := receiveFrom(c.fd, buf, from, got, size)
+		match {
+			code == 0 => return Ok(()),
+			code == errMessageSize => { // Windows' word for a datagram cut to the buffer, which the others cut quietly
+				*got = len(buf)
+				return Ok(())
+			},
+			_ => {
+				code = again(c.fd, deadlineReads, code)
+				if code != 0 {
+					return Err(callError("read", c.errorPath(), "recvfrom", code))
+				}
+			},
+		}
+	}
+}
+
+// send writes buf as one datagram to the sockaddr to, or to the peer
+// for an empty one, parking while the system's buffer is full.
+func (c mut UDPConn) send(buf ref []byte, to ref []byte) Result<int, io.Error> {
+	for {
+		if deadlinePassed(c.fd, deadlineWrites) {
+			return Err(stopError("write", c.errorPath(), timedOut))
+		}
+
+		n := 0
+		code := sendTo(c.fd, buf, to, mut n)
+		if code == 0 {
+			return Ok(n)
+		}
+
+		code = again(c.fd, deadlineWrites, code)
+		if code != 0 {
+			return Err(callError("write", c.errorPath(), "sendto", code))
+		}
+	}
+}
+
+// option sets the socket's option, named by level and name, to v, for
+// the operation op.
+func (c mut UDPConn) option(op string, level int, name int, v int) Result<(), io.Error> {
+	return setOptionOn(c.fd, op, ref c.errorPath(), level, name, v)
+}
+
+// familyOption sets the option of the socket's family to v: the one
+// named v4 of an IPv4 socket, the one named v6 of an IPv6 one.
+func (c mut UDPConn) familyOption(op string, v4 int, v6 int, v int) Result<(), io.Error> {
+	if c.family == afInet6 {
+		return c.option(op, ipprotoIPv6, v6, v)
+	}
+
+	return c.option(op, ipprotoIP, v4, v)
+}
+
+// membership joins the group on the interface named iface, or leaves
+// it, as join says: by a group_req, the interface's index and the
+// group's sockaddr, for a named interface, and for an empty name by
+// the family's own request, an ip_mreq or an ipv6_mreq with no
+// interface, which every system lets pick one where some refuse a
+// group_req of none.
+func (c mut UDPConn) membership(op string, join bool, group Addr, iface ref string) Result<(), io.Error> {
+	index := interfaceIndex(iface)
+	if iface.Len() > 0 && index == 0 {
+		return Err(addressError(op, "udp", "interface " + iface + ": no such interface"))
+	}
+
+	family := familyOf(group)
+	level := if family == afInet { ipprotoIP } else { ipprotoIPv6 }
+	req := [groupReqLen]byte{}
+	size := 0
+	name := 0
+	match {
+		iface.Len() > 0 => {
+			putU32(mut req[:], 0, u32(index))
+			space := [sockaddrRoom]byte{}
+			size = sockaddrOf(AddrPortFrom(group, 0), family, mut space[:]) ?? 0
+			for i := 0; i < size; i++ {
+				req[groupOffset + i] = space[i]
+			}
+
+			size = groupReqLen
+			name = if join { mcastJoinGroup } else { mcastLeaveGroup }
+		},
+		family == afInet => {
+			four := group.As4() ?? [4]byte{}
+			for i := 0; i < 4; i++ {
+				req[i] = four[i] // and the interface's address after it, none
+			}
+
+			size = ipMreqLen
+			name = if join { ipAddMembership } else { ipDropMembership }
+		},
+		_ => {
+			sixteen := group.As16()
+			for i := 0; i < 16; i++ {
+				req[i] = sixteen[i] // and the interface's index after it, none
+			}
+
+			size = ipv6MreqLen
+			name = if join { ipv6JoinGroup } else { ipv6LeaveGroup }
+		},
+	}
+
+	code := setOption(c.fd, level, name, ref req[:size])
+	if code != 0 {
+		return Err(opError(op, ref c.errorPath(), "setsockopt", code))
+	}
+
+	return Ok(())
+}
+
+// errorPath names the socket in the Errors it reports: "udp
+// 127.0.0.1:5353", or both ends of a connected one.
+func (c ref UDPConn) errorPath() string {
+	if peer := c.remote {
+		return "udp " + c.local.String() + "->" + peer.String()
+	}
+
+	return "udp " + c.local.String()
+}
+
+// shut ends the connection's reads or its writes, as how says.
+func (c mut Conn) shut(op string, how int) Result<(), io.Error> {
+	code := shutdownSocket(c.fd, how)
+	if code != 0 {
+		return Err(opError(op, ref c.errorPath(), "shutdown", code))
+	}
+
+	return Ok(())
+}
+
+// setOptionOn sets the option of the socket fd, named by level and
+// name, to the int v, reporting a failure for the operation op on path.
+func setOptionOn(fd int, op string, path ref string, level int, name int, v int) Result<(), io.Error> {
+	value := [4]byte{}
+	putU32(mut value[:], 0, u32(v))
+	code := setOption(fd, level, name, ref value[:])
+	if code != 0 {
+		return Err(opError(op, path, "setsockopt", code))
+	}
+
+	return Ok(())
+}
+
+// again decides what a socket call that failed with code does next: it
+// returns 0 for the call to be made again, after an interruption or
+// once the poller finds the socket fd ready toward direction, and
+// otherwise the code to report, the call's own or the wait's.
+func again(fd int, direction int, code int) int {
+	match {
+		code == errInterrupted => return 0,
+		code == errWouldBlock => return waitReady(fd, direction),
+		_ => return code,
+	}
+}
+
+// checkPort refuses a port out of range for the operation op on the
+// network: "listen udp: address 70000: invalid port".
+func checkPort(op string, network string, port int) Result<(), io.Error> {
+	if port < 0 || port > maxPort {
+		return Err(addressError(op, network, "address " + strconv.Itoa(port) + ": invalid port"))
+	}
+
+	return Ok(())
+}
+
+// familyOf returns the family of a socket that reaches ip.
+func familyOf(ip Addr) int {
+	return if ip.Is4() { afInet } else { afInet6 }
+}
+
+// hasPeer reports whether the socket fd is connected to a peer.
+func hasPeer(fd int) bool {
+	space := [sockaddrRoom]byte{}
+	n := 0
+	return peerName(fd, mut space[:], mut n) == 0
+}
+
+// abstract reports whether path is a name in Linux's abstract
+// namespace, which no file holds: "@name", on Linux alone.
+func abstract(path ref string) bool {
+	return abstractNames && path.Len() > 0 && path[0] == abstractSign
+}
+
+// socketName returns the address the socket fd is bound to.
+func socketName(fd int) AddrPort? {
+	space := [sockaddrRoom]byte{}
+	n := 0
+	if sockName(fd, mut space[:], mut n) != 0 {
+		return None
+	}
+
+	return sockaddrAddrPort(ref space[:n])
+}
+
+// sockaddrOf writes the sockaddr of p for a socket of the family into
+// out, an IPv4 address mapped into IPv6 for an IPv6 socket, and returns
+// its length; None when an IPv6 address is for an IPv4 socket, or its
+// zone names no interface.
+func sockaddrOf(p AddrPort, family int, out mut []byte) int? {
+	ip := p.Addr()
+	if family == afInet {
+		four := ip.As4() ?? return None // an IPv4 address, or one mapped into IPv6
+		putFamily(out, afInet, sockaddr4Len)
+		out[2] = byte(p.Port() >> 8)
+		out[3] = byte(p.Port())
+		for i := 0; i < 4; i++ {
+			out[4 + i] = four[i]
+		}
+
+		return Some(sockaddr4Len)
+	}
+
+	zone := ip.Zone()
+	scope := strconv.Atoi(ref zone).Ok() ?? interfaceIndex(ref zone)
+	if zone.Len() > 0 && scope <= 0 {
+		return None
+	}
+
+	putFamily(out, afInet6, sockaddr6Len)
+	out[2] = byte(p.Port() >> 8)
+	out[3] = byte(p.Port())
+	sixteen := ip.As16()
+	for i := 0; i < 16; i++ {
+		out[8 + i] = sixteen[i]
+	}
+
+	putU32(out, 24, u32(scope))
+	return Some(sockaddr6Len)
+}
+
+// sockaddrAddrPort reads the address and port of an IPv4 or IPv6
+// sockaddr, an IPv4 address mapped into IPv6 read as the IPv4 one, and
+// None for another family.
+func sockaddrAddrPort(b ref []byte) AddrPort? {
+	if len(b) < sockaddr4Len {
+		return None // the shortest of either family's
+	}
+
+	family := if sockaddrLength { int(b[1]) } else { int(b[0]) | int(b[1]) << 8 }
+	port := u16(b[2]) << 8 | u16(b[3])
+	if family == afInet {
+		return Some(AddrPortFrom(AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}), port))
+	}
+
+	if family != afInet6 || len(b) < sockaddr6Len {
+		return None
+	}
+
+	sixteen := [16]byte{}
+	for i := 0; i < 16; i++ {
+		sixteen[i] = b[8 + i]
+	}
+
+	ip := AddrFrom16(sixteen)
+	scope := int(b[24]) | int(b[25]) << 8 | int(b[26]) << 16 | int(b[27]) << 24
+	if scope != 0 {
+		name := interfaceName(scope)
+		ip = ip.WithZone(ref (if name.Len() > 0 { name } else { strconv.Itoa(scope) }))
+	}
+
+	return Some(AddrPortFrom(ip.Unmap(), port))
+}
+
+// unixSockaddr writes the sockaddr of the Unix socket at path into out
+// and returns its length, or why it cannot: a path empty or too long
+// for it, or one holding a zero byte, which would end it early. A name
+// in the abstract namespace is written with a zero byte first and none
+// after.
+func unixSockaddr(path ref string, out mut []byte) Result<int, string> {
+	match {
+		path.Len() == 0 => return Err("empty"),
+		path.Len() >= unixPathRoom => return Err("too long"),
+		path.IndexByte(0).IsSome() => return Err("holds a zero byte"),
+		_ => {},
+	}
+
+	named := abstract(path)
+	size := unixPathAt + path.Len() + if named { 0 } else { 1 }
+	putFamily(out, afUnix, size)
+	for i := 0; i < path.Len(); i++ {
+		out[unixPathAt + i] = path[i]
+	}
+
+	if named {
+		out[unixPathAt] = 0
+	} else {
+		out[unixPathAt + path.Len()] = 0
+	}
+
+	return Ok(size)
+}
+
+// putFamily writes a sockaddr's family, and on macOS its length first.
+func putFamily(out mut []byte, family int, size int) {
+	if sockaddrLength {
+		out[0] = byte(size)
+		out[1] = byte(family)
+		return
+	}
+
+	out[0] = byte(family)
+	out[1] = byte(family >> 8)
+}
+
+// putU32 writes v at out's offset at in the processor's order, little
+// endian on every system Snello runs on.
+func putU32(out mut []byte, at int, v u32) {
+	out[at] = byte(v)
+	out[at + 1] = byte(v >> 8)
+	out[at + 2] = byte(v >> 16)
+	out[at + 3] = byte(v >> 24)
+}
+
+// The functions below without a body are the runtime's, each one call
+// of the system and its error number, zero on success, as the ones of
+// net.snello are; waitReady is the poller's park, which no Snello code
+// can make.
+
+// socketOpen makes a socket of the family and kind, non-blocking,
+// closed on exec and watched by the poller, and stores its descriptor.
+func socketOpen(family int, kind int, fd mut int) int
+
+// bindTo binds the socket fd to the sockaddr addr.
+func bindTo(fd int, addr ref []byte) int
+
+// listenOn has the socket fd listen, with the system's largest backlog.
+func listenOn(fd int) int
+
+// connectTo starts the connection of the socket fd to the sockaddr
+// addr; errConnecting says it is being made.
+func connectTo(fd int, addr ref []byte) int
+
+// acceptFrom accepts a connection waiting on the listening socket fd,
+// readied, and stores its descriptor; errWouldBlock says none waits.
+func acceptFrom(fd int, out mut int) int
+
+// receiveFrom reads a datagram into buf, storing its length in n and
+// the sender's sockaddr in from, its length in size, when from has
+// room; errWouldBlock says none waits.
+func receiveFrom(fd int, buf mut []byte, from mut []byte, n mut int, size mut int) int
+
+// sendTo writes buf as one datagram to the sockaddr to, or to the peer
+// for an empty to, storing how many bytes went in n.
+func sendTo(fd int, buf ref []byte, to ref []byte, n mut int) int
+
+// sockName stores the sockaddr the socket fd is bound to in out, its
+// length in n.
+func sockName(fd int, out mut []byte, n mut int) int
+
+// peerName stores the sockaddr of the socket's peer in out, its length
+// in n; an error says it has none.
+func peerName(fd int, out mut []byte, n mut int) int
+
+// setOption sets the socket's option, named by level and name, to the
+// value's bytes.
+func setOption(fd int, level int, name int, value ref []byte) int
+
+// optionInt stores the socket's option of an int's size in value, a
+// connection's pending error among them.
+func optionInt(fd int, level int, name int, value mut int) int
+
+// shutdownSocket ends the reads, or the writes, of the socket fd.
+func shutdownSocket(fd int, how int) int
+
+// waitReady parks the task until the poller finds the socket fd ready
+// toward reads or writes, and returns 0, timedOut, cancelled, or the
+// system's error number.
+func waitReady(fd int, toward int) int
+
+// deadlinePassed reports whether the deadline of the socket's reads,
+// or its writes, has passed.
+func deadlinePassed(fd int, toward int) bool
+
+// interfaceIndex returns the index of the network interface named
+// name, 0 when none has it or name is empty.
+func interfaceIndex(name ref string) int
+
+// interfaceName returns the name of the network interface of the
+// index, empty when none has it.
+func interfaceName(index int) string

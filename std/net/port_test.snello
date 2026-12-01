@@ -1,0 +1,26 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import ("expect"; "io"; "net")
+
+// TestLookupPort finds a port by its number, and by a service's name
+// or alias in either case, for a network or for either, and refuses an
+// unknown name, a port out of range or with a sign, and an unknown
+// network.
+func TestLookupPort() {
+	expect.Equal(ref expect.IsOk(net.LookupPort("tcp", "8080")), ref 8080)
+	expect.Equal(ref expect.IsOk(net.LookupPort("tcp", "http")), ref 80)
+	expect.Equal(ref expect.IsOk(net.LookupPort("tcp6", "HTTPS")), ref 443)
+	expect.Equal(ref expect.IsOk(net.LookupPort("udp", "domain")), ref 53)
+	expect.Equal(ref expect.IsOk(net.LookupPort("", "ssh")), ref 22)
+	unknown := expect.IsErr(net.LookupPort("tcp", "nosuch-service"))
+	expect.True(unknown.Kind() == io.NotExist)
+	expect.Equal(ref unknown.Error(), "lookup tcp/nosuch-service: unknown port")
+	_ = expect.IsErr(net.LookupPort("tcp", "65536"))
+	expect.True(expect.IsErr(net.LookupPort("tcp", "+80")).Kind() == io.NotExist) // a sign makes it a name, which no service has
+	other := expect.IsErr(net.LookupPort("ip", "http"))
+	expect.True(other.Kind() == io.Other)
+}

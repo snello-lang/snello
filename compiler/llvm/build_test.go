@@ -500,23 +500,36 @@ func TestExportCacheEntry(t *testing.T) {
 	}
 }
 
-// TestBuildColdCache builds, with the cache empty, a program whose
+// TestBuildColdCache builds, with the cache empty, programs whose
 // standard packages' modules call each other's functions, as the first
 // build after an install writes every package's module: each package's
 // module is written after those of the packages it calls, whatever
-// order a program's imports name them in.
+// order a program's imports name them in, and whenever a package it
+// calls was read: time's printing calls strconv, which the check of
+// time loads, and net's program had time's module written first, with
+// no declaration of strconv's intDigits.
 func TestBuildColdCache(t *testing.T) {
-	t.Setenv("SNELLO_CACHE", t.TempDir())
-	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"snello\"), strconv.Itoa(42))\n}\n"
-	info := &types.Info{}
-	load := importer.Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(src)}, Standalone: true, Exports: StdExports(platform.Host())}
-	imp, prog, err := importer.LoadProgramFrom(load, info)
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, c := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"imports", "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\tfmt.Println(strings.ToUpper(\"snello\"), strconv.Itoa(42))\n}\n", "SNELLO 42\n"},
+		{"used", "package main\n\nimport (\n\t\"fmt\"\n\t\"net\"\n\t\"time\"\n)\n\nfunc main() {\n\tfmt.Println(net.JoinHostPort(\"::1\", \"80\"), time.Duration(1500) * time.Millisecond)\n}\n", "[::1]:80 1.5s\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("SNELLO_CACHE", t.TempDir())
+			info := &types.Info{}
+			load := importer.Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(c.src)}, Standalone: true, Exports: StdExports(platform.Host())}
+			imp, prog, err := importer.LoadProgramFrom(load, info)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libraries(imp)}
-	if stdout, _, code := execute(t, "cold", program, false, nil, 0); stdout != "SNELLO 42\n" || code != 0 {
-		t.Errorf("printed %q and exited %d, want \"SNELLO 42\\n\" and 0", stdout, code)
+			program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libraries(imp)}
+			if stdout, _, code := execute(t, "cold", program, false, nil, 0); stdout != c.want || code != 0 {
+				t.Errorf("printed %q and exited %d, want %q and 0", stdout, code, c.want)
+			}
+		})
 	}
 }
