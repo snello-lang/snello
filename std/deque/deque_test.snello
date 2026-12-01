@@ -91,7 +91,7 @@ func TestBothEnds() {
 // strings as ints: a grow with the head past the start lays them out
 // straight, and each is moved, not copied.
 func TestWrapAndGrow() {
-	d := deque.WithCapacity<string>(4)
+	d := expect.IsSome(deque.WithCapacity<string>(4))
 	expect.Equal(ref d.Cap(), ref 4)
 	for i := 0; i < 3; i++ {
 		d.PushBack(fmt.Sprint("s", i))
@@ -129,7 +129,7 @@ func TestWrapAndGrow() {
 // lies at the start and a run at the end.
 func TestGrowKeepsOrder() {
 	for _, head := range []int{0, 2, 6} {
-		d := deque.WithCapacity<string>(8)
+		d := expect.IsSome(deque.WithCapacity<string>(8))
 		for i := 0; i < head; i++ { // move the head to where the case wants it
 			d.PushBack("x".Clone())
 			_ = d.PopFront()
@@ -151,20 +151,20 @@ func TestGrowKeepsOrder() {
 }
 
 // A capacity is rounded up to a power of two, at least four, and one no
-// memory can hold is out of memory.
+// address can count is None.
 func TestCapacity() {
-	expect.Equal(ref deque.WithCapacity<int>(0).Cap(), ref 0)
-	expect.Equal(ref deque.WithCapacity<int>(-3).Cap(), ref 0)
-	expect.Equal(ref deque.WithCapacity<int>(5).Cap(), ref 8)
-	expect.Equal(ref deque.WithCapacity<int>(17).Cap(), ref 32)
+	expect.Equal(ref expect.IsSome(deque.WithCapacity<int>(0)).Cap(), ref 0)
+	expect.Equal(ref expect.IsSome(deque.WithCapacity<int>(-3)).Cap(), ref 0)
+	expect.Equal(ref expect.IsSome(deque.WithCapacity<int>(5)).Cap(), ref 8)
+	expect.Equal(ref expect.IsSome(deque.WithCapacity<int>(17)).Cap(), ref 32)
 	d := deque.New<int>()
 	expect.Equal(ref d.Cap(), ref 0)
 	d.PushFront(1)
 	expect.Equal(ref d.Cap(), ref 4)
-	// A room whose bytes no address reaches is out of memory, where the
-	// size would otherwise wrap to a small block written past its end.
-	expect.PanicsWith(func() { _ = deque.WithCapacity<int>(2305843009213693952) }, "out of memory: no buffer holds that many elements")
-	expect.PanicsWith(func() { _ = deque.WithCapacity<string>(4611686018427387905) }, "out of memory: no buffer holds that many elements")
+	// A room whose bytes no address reaches is None, where the size would
+	// otherwise wrap to a small block written past its end.
+	expect.IsNone(deque.WithCapacity<int>(2305843009213693952))
+	expect.IsNone(deque.WithCapacity<string>(4611686018427387905))
 }
 
 // Elements are dropped with the deque, and a popped element is the
@@ -211,7 +211,7 @@ func TestInsertRemove() {
 	expect.IsNone(d.Remove(-1))
 	expect.Equal(ref expect.IsSome(d.Remove(1)), "x")
 	expect.Equal(ref fmt.Sprint(d), "deque[a b]")
-	full := deque.WithCapacity<int>(4)
+	full := expect.IsSome(deque.WithCapacity<int>(4))
 	for i := 0; i < 4; i++ {
 		full.PushBack(i)
 	}
@@ -317,7 +317,7 @@ func TestIterMutContains() {
 // withHead returns a deque of a buffer of eight holding 0 to n-1, its
 // head at the slot head.
 func withHead(head int, n int) deque.Deque<int> {
-	d := deque.WithCapacity<int>(8)
+	d := expect.IsSome(deque.WithCapacity<int>(8))
 	for i := 0; i < head; i++ {
 		d.PushBack(0)
 		_ = d.PopFront()

@@ -85,18 +85,23 @@ func New<T>() Deque<T> {
 
 // WithCapacity returns an empty deque with room for n elements before
 // it grows: one allocation of n rounded up to a power of two, at least
-// four, and none for an n of zero or less. An n no memory can hold
-// panics, out of memory, as any allocation that fails does.
+// four, and none for an n of zero or less. It returns None for an n
+// whose room no address can count, which no memory holds.
 //
-//	d := deque.WithCapacity<int>(100) // Cap() is 128
-func WithCapacity<T>(n int) Deque<T> {
+//	d := deque.WithCapacity<int>(100) ?? deque.New<int>() // Cap() is 128
+func WithCapacity<T>(n int) Deque<T>? {
 	d := New<T>()
 	if n > 0 {
-		d.cap = capacityFor(n)
-		d.buf = rawAlloc<T>(d.cap)
+		c := capacityFor(n)
+		if !rawFits<T>(c) {
+			return None
+		}
+
+		d.cap = c
+		d.buf = rawAlloc<T>(c)
 	}
 
-	return d
+	return Some(d)
 }
 
 // Contains reports whether an element of d is Eq to v, both lent; it
@@ -574,6 +579,12 @@ func capacityFor(n int) int {
 // a deque leaves unread, and returns the first slot's address. The
 // compiler writes it for this package and the btree's.
 func rawAlloc<T>(n int) int
+
+// rawFits reports whether a block of n slots of T can be counted in the
+// address space, the bound rawAlloc's allocation holds a block to, so
+// that a count no memory holds is refused before it is asked for. The
+// compiler writes it.
+func rawFits<T>(n int) bool
 
 // rawFree frees the block of slots at p. The compiler writes it.
 func rawFree(p int)
