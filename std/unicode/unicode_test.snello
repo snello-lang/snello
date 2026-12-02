@@ -6,6 +6,7 @@ package unicode_test
 
 import (
 	"expect"
+	"slices"
 	"testing"
 	"unicode"
 )
@@ -135,6 +136,124 @@ func TestNotACodePoint() {
 	}
 }
 
+// A category's ranges are its code points, a group's its categories',
+// sorted and merged; every code point is in exactly one category.
+func TestCategoryRanges() {
+	upper := expect.IsSome(unicode.CategoryRanges("Lu"))
+	expect.True(sorted(ref upper))
+	expect.Equal(ref upper[0], ref unicode.Range{Low: 'A', High: 'Z'})
+	expect.True(holds(ref upper, 'Ж') && !holds(ref upper, 'ж'))
+	letters := expect.IsSome(unicode.CategoryRanges("L"))
+	expect.True(holds(ref letters, 'ж') && holds(ref letters, '世') && !holds(ref letters, '1'))
+	cased := expect.IsSome(unicode.CategoryRanges("LC"))
+	expect.True(holds(ref cased, 0x01C5) && !holds(ref cased, '世')) // LATIN CAPITAL LETTER D WITH SMALL LETTER Z WITH CARON is Lt; a Han letter is Lo
+	unassigned := expect.IsSome(unicode.CategoryRanges("Cn"))
+	expect.Equal(ref unassigned[len(unassigned)-1], ref unicode.Range{Low: 0x10FFFE, High: unicode.MaxRune})
+	total := 0
+	for _, name := range []string{"Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn"} {
+		for _, each := range expect.IsSome(unicode.CategoryRanges(ref name)) {
+			expect.Equal(ref unicode.Category(each.Low), ref name)
+			expect.Equal(ref unicode.Category(each.High), ref name)
+			total += int(each.High-each.Low) + 1
+		}
+	}
+
+	expect.Equal(ref total, ref int(unicode.MaxRune)+1)
+}
+
+// A script's ranges are its code points, Unknown's those of no script.
+func TestScriptRanges() {
+	greek := expect.IsSome(unicode.ScriptRanges("Greek"))
+	expect.True(sorted(ref greek))
+	expect.True(holds(ref greek, 'λ') && !holds(ref greek, 'l'))
+	expect.True(slices.Equal(ref expect.IsSome(unicode.ScriptRanges("Grek")), ref greek))
+	for _, each := range expect.IsSome(unicode.ScriptRanges("Unknown")) {
+		expect.Equal(ref unicode.Script(each.Low), ref "Unknown")
+		expect.Equal(ref unicode.Script(each.High), ref "Unknown")
+	}
+}
+
+// A name is matched loosely, by its long name or alias too, and a name
+// that is none is None.
+func TestRangeNames() {
+	upper := expect.IsSome(unicode.CategoryRanges("Lu"))
+	for _, name := range []string{"lu", "Uppercase_Letter", "uppercase letter", "is-Uppercase-Letter", "isLu", "Uppercase\tLetter", "\nUPPERCASE\rletter\f"} {
+		expect.True(slices.Equal(ref expect.IsSome(unicode.CategoryRanges(ref name)), ref upper))
+	}
+
+	expect.True(slices.Equal(ref expect.IsSome(unicode.CategoryRanges("digit")), ref expect.IsSome(unicode.CategoryRanges("Nd"))))
+	expect.True(slices.Equal(ref expect.IsSome(unicode.ScriptRanges("Qaai")), ref expect.IsSome(unicode.ScriptRanges("Inherited"))))
+	expect.IsNone(unicode.CategoryRanges("Lx"))
+	expect.IsNone(unicode.CategoryRanges("Greek"))
+	expect.Equal(ref len(expect.IsSome(unicode.ScriptRanges("Katakana_Or_Hiragana"))), ref 0)
+	expect.IsNone(unicode.ScriptRanges("Klingon"))
+	expect.IsNone(unicode.ScriptRanges(""))
+}
+
+// SimpleFold walks each orbit of code points equal ignoring case, in
+// order, and back; a code point alone, or no code point, is itself.
+func TestSimpleFold() {
+	expect.Equal(ref unicode.SimpleFold('K'), ref 'k')
+	expect.Equal(ref unicode.SimpleFold('k'), ref rune(0x212A))
+	expect.Equal(ref unicode.SimpleFold(0x212A), ref 'K')
+	expect.Equal(ref unicode.SimpleFold('S'), ref 's')
+	expect.Equal(ref unicode.SimpleFold('s'), ref rune(0x017F)) // LATIN SMALL LETTER LONG S
+	expect.Equal(ref unicode.SimpleFold('1'), ref '1')
+	expect.Equal(ref unicode.SimpleFold(-1), ref rune(-1))
+	expect.Equal(ref unicode.SimpleFold(0x110000), ref rune(0x110000))
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		next := unicode.SimpleFold(r)
+		if next != r {
+			expect.Equal(ref unicode.CaseFold(next), ref unicode.CaseFold(r))
+		}
+	}
+}
+
+// How long the ranges of every letter, category L, take to gather.
+func BenchmarkCategoryRanges() {
+	n := 0
+	for testing.Loop() {
+		n += len(expect.IsSome(unicode.CategoryRanges("L")))
+	}
+
+	expect.True(n > 0)
+}
+
+// How long the ranges of the Latin script take to gather.
+func BenchmarkScriptRanges() {
+	n := 0
+	for testing.Loop() {
+		n += len(expect.IsSome(unicode.ScriptRanges("Latin")))
+	}
+
+	expect.True(n > 0)
+}
+
+// The letters of ASCII and the six bytes between its two cases, in
+// turn, so that no two calls ask about the same rune.
+func BenchmarkSimpleFold() {
+	n := 0
+	r := rune('A')
+	for testing.Loop() {
+		n += int(unicode.SimpleFold(r))
+		r = 'A' + (r-'A'+7)%58
+	}
+
+	expect.True(n > 0)
+}
+
+// Code points across the first three planes, 7919 apart.
+func BenchmarkSimpleFoldSpread() {
+	n := 0
+	r := rune(1)
+	for testing.Loop() {
+		n += int(unicode.SimpleFold(r))
+		r = (r + 7919) % 0x30000
+	}
+
+	expect.True(n > 0)
+}
+
 // How long IsLetter takes for each rune of a short text.
 func BenchmarkIsLetter() {
 	n := 0
@@ -147,4 +266,27 @@ func BenchmarkIsLetter() {
 	}
 
 	expect.True(n > 0)
+}
+
+// sorted reports whether ranges are in order, each nonempty and none
+// touching the next, as CategoryRanges and ScriptRanges give them.
+func sorted(ranges ref []unicode.Range) bool {
+	for i := 0; i < len(ranges); i++ {
+		if ranges[i].Low > ranges[i].High || i > 0 && ranges[i-1].High+1 >= ranges[i].Low {
+			return false
+		}
+	}
+
+	return true
+}
+
+// holds reports whether one of ranges holds r.
+func holds(ranges ref []unicode.Range, r rune) bool {
+	for _, each := range ranges {
+		if each.Low <= r && r <= each.High {
+			return true
+		}
+	}
+
+	return false
 }

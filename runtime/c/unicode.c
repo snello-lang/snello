@@ -27710,3 +27710,43 @@ int sn_uc_wb(int32_t r) { return value(wb, LEN(wb), r); }
 int sn_uc_sb(int32_t r) { return value(sb, LEN(sb), r); }
 bool sn_uc_extpict(int32_t r) { return value(extpict, LEN(extpict), r) != 0; }
 int sn_uc_incb(int32_t r) { return value(incb, LEN(incb), r); }
+
+// rangeTable returns the table numbered table, SN_UC_CATEGORIES or
+// SN_UC_SCRIPTS, and its length in n. Package unicode asks for those
+// two alone; NULL and 0 answer any other, which nothing asks for.
+static const ucd_range *rangeTable(int64_t table, int64_t *n) {
+    switch (table) {
+    case SN_UC_CATEGORIES:
+        *n = LEN(category);
+        return category;
+    case SN_UC_SCRIPTS:
+        *n = LEN(script);
+        return script;
+    default:
+        *n = 0;
+        return NULL;
+    }
+}
+
+int64_t sn_uc_range_count(int64_t table) {
+    int64_t n;
+    rangeTable(table, &n);
+    return n;
+}
+
+// sn_uc_range_at writes the runes of the entry at of the table into lo
+// and hi and returns its value. An entry the table has not, which the
+// package never asks for, is an empty range of value 0.
+int64_t sn_uc_range_at(int64_t table, int64_t at, int32_t *lo, int32_t *hi) {
+    int64_t n;
+    const ucd_range *t = rangeTable(table, &n);
+    if (at < 0 || at >= n) {
+        *lo = 0;
+        *hi = -1;
+        return 0;
+    }
+
+    *lo = t[at].lo;
+    *hi = t[at].hi;
+    return t[at].v;
+}

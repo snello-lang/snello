@@ -1396,9 +1396,9 @@ func (p *printer) typ(typeNode ast.Type) {
 		p.token(token.SELF, "Self")
 	case *ast.PointerType:
 		p.token(token.MUL, "*")
-		p.typeIn(t.Elem, isOption(t.Elem))
+		p.typeIn(t.Elem, ast.IsOption(t.Elem))
 	case *ast.OptionType:
-		p.typeIn(t.Elem, optionNeedsParens(t.Elem))
+		p.typeIn(t.Elem, ast.OptionNeedsParens(t.Elem))
 		p.token(token.QUESTION, "?")
 	case *ast.RefType:
 		if t.Mut {
@@ -1408,7 +1408,7 @@ func (p *printer) typ(typeNode ast.Type) {
 		}
 
 		p.space()
-		p.typeIn(t.Elem, isOption(t.Elem))
+		p.typeIn(t.Elem, ast.IsOption(t.Elem))
 	case *ast.SliceType:
 		p.token(token.LBRACK, "[")
 		p.token(token.RBRACK, "]")
@@ -1446,42 +1446,6 @@ func (p *printer) typeIn(typeNode ast.Type, parens bool) {
 	p.token(token.LPAREN, "(")
 	p.typ(typeNode)
 	p.token(token.RPAREN, ")")
-}
-
-// optionNeedsParens reports whether typeNode, the type an option holds,
-// needs parentheses before its ?: when the part of it written last, past its
-// ref, mut and * prefixes, is a container or a function, whose element
-// or result would take the ? ([]int? is a slice of options and
-// ref []byte? a borrow of one), and when it is itself an option, T??
-// reading as ??. A prefix's option is put in parentheses by the prefix.
-func optionNeedsParens(typeNode ast.Type) bool {
-	if isOption(typeNode) {
-		return true
-	}
-
-	for {
-		switch x := typeNode.(type) {
-		case *ast.RefType:
-			typeNode = x.Elem
-		case *ast.PointerType:
-			typeNode = x.Elem
-		case *ast.SliceType, *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType:
-			return true
-		default:
-			return false
-		}
-
-		if isOption(typeNode) {
-			return false
-		}
-	}
-}
-
-// isOption reports whether typeNode is an option, which a borrow or a pointer
-// of it puts in parentheses: ref T? is an option of a borrow.
-func isOption(typeNode ast.Type) bool {
-	_, ok := typeNode.(*ast.OptionType)
-	return ok
 }
 
 // chanType prints chan T, chan<- T or <-chan T.

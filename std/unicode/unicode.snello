@@ -9,8 +9,12 @@
 // folding. A rune is a code point, an i32; a value that is not one is
 // in no class, has category Cn and script Unknown, and maps to itself.
 //
-// Every function takes the rune by value, allocates nothing and costs
-// a look-up in the runtime's tables.
+// Every function of one rune takes it by value, allocates nothing and
+// costs a look-up in the runtime's tables. CategoryRanges and
+// ScriptRanges give a whole category's or script's code points as
+// ranges, and SimpleFold the code points equal to one ignoring case,
+// for a program that compiles a class of them, as a regular expression
+// does.
 package unicode
 
 // MaxRune is the largest code point, U+10FFFF.
@@ -19,6 +23,28 @@ const MaxRune rune = 0x10FFFF
 // Version is the version of the Unicode standard the tables are written
 // from.
 const Version string = "18.0.0"
+
+// The runtime's tables CategoryRanges and ScriptRanges read, by number,
+// and the value a table gives a code point it leaves out: Cn, not
+// assigned, in the general categories', and Unknown in the scripts'.
+const categoryTable int = 0
+const scriptTable int = 1
+const unlisted int = 0
+
+// What Unicode's loose matching of a name ignores besides case, rule
+// LM3 of UAX #44: white space, ASCII's tab to carriage return and the
+// space, underscores and hyphens, anywhere, and a leading "is"; and the
+// bit an ASCII capital letter lacks of its small one.
+const looseIgnored = "\t\n\v\f\r _-"
+const loosePrefix = "is"
+const lowerCaseBit byte = 0x20
+
+// A Range is the code points Low to High, both included, as
+// CategoryRanges and ScriptRanges give them.
+struct Range impl Copy, Eq, Hash {
+	Low  rune
+	High rune
+}
 
 // IsLetter reports whether r is a letter: its general category is one
 // of L's, Lu, Ll, Lt, Lm or Lo, so 'a', 'Ж' and '中' are letters and
@@ -183,14 +209,81 @@ func Script(r rune) string
 func ScriptCode(r rune) string
 
 // InScript reports whether r's script is the one named, by its name,
-// Latin, or its four-letter code, Latn; a name that is no script's
-// gives false. name is only read.
+// Latin, or its four-letter code, Latn, spelled exactly; a name that is
+// no script's gives false. It is a check of one rune, made as often as
+// a text has runes, so it compares the two spellings and allocates
+// nothing; ScriptRanges, made once for a class, matches a name loosely
+// and takes the aliases too. name is only read.
 //
 //	unicode.InScript('ж', "Cyrillic") // true
 //	unicode.InScript('ж', "Cyrl")     // true
 //
 // The runtime provides it.
 func InScript(r rune, name ref string) bool
+
+// CategoryRanges returns the code points of a general category, or of a
+// group of them, as ranges sorted by code point, no two touching: Lu
+// the uppercase letters, L every letter, LC the cased letters, Cn every
+// code point Unicode has not assigned. A category is named by its two
+// letters, a group by its one letter, LC excepted, and either by its
+// long name or alias, Uppercase_Letter, Letter, digit. A name is matched
+// as Unicode's loose matching says, so case, white space, underscores,
+// hyphens and a leading "is" are ignored: lu, Uppercase Letter and
+// is-uppercase-letter all name Lu. None for a name that is no
+// category's. name is only read, and the ranges are the caller's.
+//
+//	letters := unicode.CategoryRanges("L")?
+func CategoryRanges(name ref string) ([]Range)? {
+	key := looseKey(name)
+	for at := 0; at < len(categoryKeys); at++ {
+		if categoryKeys[at] == key {
+			categories := categoryMasks[at]
+			return Some(rangesOf(categoryTable, func(category int) bool { return categories&(u32(1)<<u32(category)) != 0 }))
+		}
+	}
+
+	return None
+}
+
+// ScriptRanges returns the code points of a script as ranges sorted by
+// code point, no two touching, Unknown's being those of no script. A
+// script is named by its name, Greek, its four-letter code, Grek, or
+// an alias, Qaai for Inherited, matched as CategoryRanges matches a
+// category, where InScript, a check of one rune, takes the name and the
+// code spelled exactly. A script Unicode names that no code point has,
+// Katakana_Or_Hiragana, which only Script_Extensions uses, gives no
+// ranges; a name that is no script's gives None. name is only read,
+// and the ranges are the caller's.
+//
+//	greek := unicode.ScriptRanges("Greek")?
+func ScriptRanges(name ref string) ([]Range)? {
+	key := looseKey(name)
+	for at := 0; at < len(scriptKeys); at++ {
+		if scriptKeys[at] == key {
+			wanted := scriptValues[at]
+			return Some(rangesOf(scriptTable, func(script int) bool { return script == wanted }))
+		}
+	}
+
+	return None
+}
+
+// SimpleFold returns the next code point of r's orbit: the code points
+// equal to r ignoring case, those whose CaseFold is r's. The next is the
+// smallest one greater than r, or the orbit's smallest after its
+// largest, so that calling it from any member visits the orbit once
+// each and comes back: 'K', 'k', U+212A KELVIN SIGN, then 'K' again. A
+// code point alone in its orbit, and a value that is no code point,
+// give themselves.
+//
+//	unicode.SimpleFold('k') // U+212A
+func SimpleFold(r rune) rune {
+	block := int(r) >> foldBlockShift
+	return match {
+		r < 0 || block >= len(foldIndex) => r,
+		_ => r + rune(foldDeltas[int(foldIndex[block])<<foldBlockShift|int(r)&foldBlockMask]),
+	}
+}
 
 // digit returns the value of r as a decimal digit, 0 to 9, or -1 for a
 // rune that is not one. The runtime provides it.
@@ -199,3 +292,75 @@ func digit(r rune) int
 // numeric writes the numeric value of r as the fraction num / den and
 // reports whether r has one. The runtime provides it.
 func numeric(r rune, num mut i64, den mut i64) bool
+
+// rangeCount returns the number of entries of the runtime's table
+// numbered table, categoryTable or scriptTable, each a range of code
+// points with one value; 0 for a table it has not. The runtime
+// provides it.
+func rangeCount(table int) int
+
+// rangeAt writes the code points of the entry at of the runtime's table
+// numbered table into low and high and returns its value: a general
+// category or a script, in the order the runtime numbers them. The
+// entries are sorted by code point and leave out those of the value
+// unlisted. The runtime provides it.
+func rangeAt(table int, at int, low mut rune, high mut rune) int
+
+// rangesOf returns the code points whose value in the runtime's table
+// numbered table is one wanted takes, sorted and merged, the code points
+// the table leaves out having the value unlisted.
+func rangesOf(table int, wanted func(int) bool) []Range {
+	ranges := []Range{}
+	next := rune(0) // the first code point no entry read so far covers
+	count := rangeCount(table)
+	for at := 0; at < count; at++ {
+		var low rune
+		var high rune
+		value := rangeAt(table, at, mut low, mut high)
+		if low > next && wanted(unlisted) {
+			appendRange(mut ranges, next, low-1)
+		}
+
+		if wanted(value) {
+			appendRange(mut ranges, low, high)
+		}
+
+		next = high + 1
+	}
+
+	if next <= MaxRune && wanted(unlisted) {
+		appendRange(mut ranges, next, MaxRune)
+	}
+
+	return ranges
+}
+
+// appendRange adds low to high to ranges, sorted, joining it to the last
+// range when the two touch.
+func appendRange(ranges mut []Range, low rune, high rune) {
+	last := len(ranges) - 1
+	if last >= 0 && ranges[last].High+1 == low {
+		ranges[last].High = high
+		return
+	}
+
+	ranges.Push(Range{Low: low, High: high})
+}
+
+// looseKey returns name as Unicode's loose matching compares it, rule
+// LM3 of UAX #44: in small letters, without the bytes of looseIgnored,
+// and without a leading "is", as the keys of tables.snello are written.
+func looseKey(name ref string) string {
+	key := []byte{}
+	for i := 0; i < name.Len(); i++ {
+		character := name[i]
+		match {
+			character >= 'A' && character <= 'Z' => key.Push(character | lowerCaseBit),
+			looseIgnored.IndexByte(character).IsSome() => {},
+			_ => key.Push(character),
+		}
+	}
+
+	start := if key.HasPrefix(loosePrefix.Bytes()) { loosePrefix.Len() } else { 0 }
+	return string(key[start:])
+}

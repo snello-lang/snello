@@ -781,13 +781,20 @@ enum {
 // The kinds of full mapping sn_uc_special reads.
 enum { SN_UC_UPPER, SN_UC_LOWER, SN_UC_TITLE, SN_UC_FOLD };
 
+// The tables of ranges sn_uc_range_count and sn_uc_range_at read, by
+// the numbers package unicode's categoryTable and scriptTable give
+// them.
+enum { SN_UC_CATEGORIES, SN_UC_SCRIPTS };
+
 // The lookups of unicode.c the hand-written algorithms read: the
 // category and script of a rune, by number, and their names; a full
 // mapping of SpecialCasing.txt or CaseFolding.txt into out, returning
 // its length, or 0 when the simple mapping holds; the Cased and
 // Case_Ignorable properties; the combining class; a decomposition,
 // canonical alone unless compat, returning its length and setting out;
-// the canonical composition of a pair, or -1; and the break properties.
+// the canonical composition of a pair, or -1; the break properties;
+// and the length and an entry of the category and script tables, each
+// entry a range of runes of one value, the runes of value 0 left out.
 int sn_rune_category(int32_t r);
 const char *sn_category_name(int c);
 int sn_rune_script(int32_t r);
@@ -815,6 +822,8 @@ int sn_uc_wb(int32_t r);
 int sn_uc_sb(int32_t r);
 bool sn_uc_extpict(int32_t r);
 int sn_uc_incb(int32_t r);
+int64_t sn_uc_range_count(int64_t table);
+int64_t sn_uc_range_at(int64_t table, int64_t at, int32_t *lo, int32_t *hi);
 
 // What the net package's runtime calls return beside the system's error
 // numbers, net.snello's codes: a host that is not an IP address but a

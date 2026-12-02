@@ -75,6 +75,12 @@ sn_string sn_unicode_ScriptCode(int32_t r) {
     return SN_STR(code, (int64_t)strlen(code));
 }
 
+int64_t sn_unicode_rangeCount(int64_t table) { return sn_uc_range_count(table); }
+
+int64_t sn_unicode_rangeAt(int64_t table, int64_t at, int32_t *low, int32_t *high) {
+    return sn_uc_range_at(table, at, low, high);
+}
+
 // same reports whether the C string s is the string t.
 static bool same(const char *s, sn_string t) {
     return (int64_t)strlen(s) == t.len && memcmp(s, t.ptr, (size_t)t.len) == 0;

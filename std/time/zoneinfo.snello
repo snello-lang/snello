@@ -5,6 +5,7 @@
 package time
 
 import (
+	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -88,7 +89,7 @@ func readLocal() Location {
 	}
 
 	name := tz.TrimPrefix(tzFilePrefix)
-	if name.HasPrefix("/") {
+	if filepath.IsAbs(name) {
 		return fileZone(name) ?? UTC()
 	}
 

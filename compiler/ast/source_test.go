@@ -39,7 +39,9 @@ func TestSource(t *testing.T) {
 }
 
 // TestWriteSignature writes functions' declarations without their
-// bodies, every part a signature has.
+// bodies, every part a signature has, an option of a container, of a
+// borrow, of a pointer, of an option and of a function in parentheses
+// where the ? would otherwise belong to a part of it.
 func TestWriteSignature(t *testing.T) {
 	for _, c := range []string{
 		"func Area() int",
@@ -49,6 +51,11 @@ func TestWriteSignature(t *testing.T) {
 		"func Printf(format ref string, args ...ref any)",
 		"func Split(s ref string) (string, string)",
 		"func (l ref List<T>) Len() int",
+		"func Ranges(name ref string) ([]Range)?",
+		"func Lend(p (ref []byte)?, q ref (int?), r ref int?, s *(Node?)) *Node?",
+		"func Nested() (int?)?",
+		"func Table() (map[string]int)?",
+		"func Make() (func() int)?",
 	} {
 		f, _, err := parser.ParseFile("t.snello", []byte("package p\n"+c+" {}\n"))
 		if err != nil {

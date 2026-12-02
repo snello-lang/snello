@@ -312,9 +312,9 @@ func WriteType(b *strings.Builder, t Type) {
 		b.WriteString("Self")
 	case *PointerType:
 		b.WriteString("*")
-		WriteType(b, x.Elem)
+		writeTypeIn(b, x.Elem, IsOption(x.Elem))
 	case *OptionType:
-		WriteType(b, x.Elem)
+		writeTypeIn(b, x.Elem, OptionNeedsParens(x.Elem))
 		b.WriteString("?")
 	case *RefType:
 		if x.Mut {
@@ -323,7 +323,7 @@ func WriteType(b *strings.Builder, t Type) {
 			b.WriteString("ref ")
 		}
 
-		WriteType(b, x.Elem)
+		writeTypeIn(b, x.Elem, IsOption(x.Elem))
 	case *SliceType:
 		b.WriteString("[]")
 		WriteType(b, x.Elem)
@@ -367,4 +367,53 @@ func WriteType(b *strings.Builder, t Type) {
 	default:
 		b.WriteString("...")
 	}
+}
+
+// writeTypeIn writes the type t, in parentheses when parens says so, as
+// WriteType writes an option's element or a prefix's option.
+func writeTypeIn(b *strings.Builder, t Type, parens bool) {
+	if parens {
+		b.WriteString("(")
+	}
+
+	WriteType(b, t)
+	if parens {
+		b.WriteString(")")
+	}
+}
+
+// OptionNeedsParens reports whether typeNode, the type an option holds,
+// needs parentheses before its ?: when the part of it written last, past its
+// ref, mut and * prefixes, is a container or a function, whose element
+// or result would take the ? ([]int? is a slice of options and
+// ref []byte? a borrow of one), and when it is itself an option, T??
+// reading as ??. A prefix's option is put in parentheses by the prefix.
+func OptionNeedsParens(typeNode Type) bool {
+	if IsOption(typeNode) {
+		return true
+	}
+
+	for {
+		switch x := typeNode.(type) {
+		case *RefType:
+			typeNode = x.Elem
+		case *PointerType:
+			typeNode = x.Elem
+		case *SliceType, *ArrayType, *MapType, *ChanType, *FuncType:
+			return true
+		default:
+			return false
+		}
+
+		if IsOption(typeNode) {
+			return false
+		}
+	}
+}
+
+// IsOption reports whether typeNode is an option, which a borrow or a pointer
+// of it puts in parentheses: ref T? is an option of a borrow.
+func IsOption(typeNode Type) bool {
+	_, ok := typeNode.(*OptionType)
+	return ok
 }
