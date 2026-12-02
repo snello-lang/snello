@@ -1461,7 +1461,7 @@ func TestMain(m *testing.M) {
 }
 
 // ucd holds the files of Unicode's data the conformance tests read.
-var ucd = filepath.Join("..", "runtime", "testdata", "ucd", "18.0.0")
+var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
 // normAnswers builds normProbe and returns its answers to input, a line
 // each.

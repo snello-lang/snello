@@ -276,7 +276,7 @@ var (
 
 // ucd is the copy of the Unicode Character Database the tables are
 // written from, checked in so that the tests read it offline.
-var ucd = filepath.Join("testdata", "ucd", "18.0.0")
+var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
 // staticFunction matches the line that begins a static function's
 // definition or declaration in the runtime's C, attributes and all,

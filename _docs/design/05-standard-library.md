@@ -565,7 +565,7 @@ Numbers and quoted text, read and written.
 
 Unicode text, whole: its encodings, its character properties, its case, its normalization and its segmentation. Text layout, line breaking and bidirectional ordering, and locale, collation and a language's own casing rules such as Turkish dotted i, are subjects of their own, not this one's.
 
-**The tables.** Every table is written by `runtime/mkunicode.go` from Unicode's own files at 18.0.0, checked in under `runtime/testdata/ucd/18.0.0/` so that the tests read them offline, and every algorithm is tested against the test files Unicode publishes for it, read by the runtime's tests. The meaning of each function is Unicode's, not another language's.
+**The tables.** Every table is written by `runtime/mkunicode.go` from Unicode's own files at 18.0.0, checked in under `resources/ucd/18.0.0/` so that the tests read them offline, and every algorithm is tested against the test files Unicode publishes for it, read by the runtime's tests. The meaning of each function is Unicode's, not another language's.
 
 **`unicode`, the properties.**
 - **The classes by general category:** `IsLetter`, L; `IsTitle`, Lt; `IsMark`, M; `IsNumber`, N; `IsDigit`, Nd; `IsPunct`, P; `IsSymbol`, S; `IsControl`, Cc; `IsGraphic`, L, M, N, P, S or Zs; `IsPrint`, a letter, mark, number, punctuation or symbol or the ASCII space, the table `%q` uses; `IsSpace`, the `White_Space` property, the table `Fields` and `Trim` use.
