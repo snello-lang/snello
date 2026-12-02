@@ -1,0 +1,1768 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package cli reads a program's command line into a struct: its flags,
+// its operands and its subcommands, with the help written from the
+// same declaration.
+//
+//	struct Options @cli.Help("Serve the files of a directory.") {
+//		Port    int           = 8080             @cli.Short('p') @cli.Help("the port to listen on")
+//		Verbose int                              @cli.Short('v') @cli.Count
+//		Timeout time.Duration = 30 * time.Second @cli.Help("how long a request may take")
+//		Root    string                           @cli.Positional @cli.Required
+//	}
+//
+//	match cli.Parse<Options>(ref os.Args) {
+//		Ok(options) => serve(options),
+//		Err(e) => e.Exit(),
+//	}
+//
+// A field is a flag named by its name in kebab case, FailFast is
+// --fail-fast, and given in POSIX's and GNU's forms: -p 9000, -p9000,
+// --port 9000, --port=9000, short flags grouped, -vv, and -- ending the
+// flags. A bool is set by --name and cleared by --no-name; a slice takes
+// each use of its flag; any other flag keeps its last use. A flag not
+// given takes the field's default, then its type's zero value, as a
+// literal that leaves the field out does, unless the field is
+// Required. The values read are strings, bools, numbers, durations, an
+// enum whose variants hold nothing, by the variant's kebab name, an
+// option or a slice of these, and a type that implements Value.
+//
+// Parse never prints, exits or panics: -h and --help, and every mistake
+// on the command line, are an Error, which Exit writes and ends the
+// program with, status 0 for the help and 2 for a mistake.
+package cli
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// The forms of the command line: the dashes before a short and a long
+// flag, what ends the flags, what joins a long flag to its value, the
+// operand that stands for the standard input, and the prefix that
+// clears a bool.
+const shortDash = "-"
+const longDash = "--"
+const endOfFlags = "--"
+const valueSeparator = "="
+const standardInput = "-"
+const negation = "no-"
+
+// helpLong and helpShort are the help's flags, every command's.
+const helpLong = "help"
+const helpShort = 'h'
+
+// The exit statuses Exit ends the program with: the help asked for,
+// and a mistake on the command line.
+const statusHelp = 0
+const statusUsage = 2
+
+// The help's parts: the headings, the indent of each line, the gap
+// between a line's name and its text, and what stands where a short
+// flag is not.
+const usagePrefix = "Usage: "
+const commandsHeading = "Commands:"
+const argumentsHeading = "Arguments:"
+const optionsHeading = "Options:"
+const lineIndent = "  "
+const columnGap = 2
+const noShort = "    "
+const helpLine = "print this help"
+
+// A name is suggested for an unknown one when it is at most
+// suggestDistance edits away.
+const suggestDistance = 2
+
+// Help is a line of help: on a field, its flag's or operand's; on a
+// variant, its subcommand's; on the struct, the line that heads the
+// help.
+type Help string impl FieldAttribute, VariantAttribute, TypeAttribute
+
+// Short is a flag's one-letter form, -p for --port.
+type Short rune impl FieldAttribute
+
+// Name is a flag's or a subcommand's name, in place of the one its
+// field or variant gives in kebab case.
+type Name string impl FieldAttribute, VariantAttribute
+
+// Positional makes a field an operand, filled in the order the fields
+// are declared, a slice last taking every operand left.
+struct Positional impl FieldAttribute {}
+
+// Count makes an integer field count its flag's uses, -vvv for 3.
+struct Count impl FieldAttribute {}
+
+// Subcommand makes a field, an enum whose variants hold nothing or one
+// struct, the command's subcommand: the arguments after its name are
+// read into the variant's struct.
+struct Subcommand impl FieldAttribute {}
+
+// Required makes a field one the command line must give.
+struct Required impl FieldAttribute {}
+
+// Value is a type a flag or an operand reads from its text: Parse
+// returns the value, or why the text is none.
+trait Value {
+	func Parse(text ref string) Result<Self, string>
+}
+
+// A Kind says what an Error is.
+enum Kind impl Copy, Clone, Eq {
+	// HelpRequested: -h or --help was given; the message is the help.
+	HelpRequested
+
+	// UnknownFlag: a flag the command does not have.
+	UnknownFlag
+
+	// UnknownCommand: a subcommand the command does not have.
+	UnknownCommand
+
+	// MissingValue: a flag that takes a value was given none.
+	MissingValue
+
+	// BadValue: a value its flag or operand cannot read, or a value
+	// given to a flag that takes none.
+	BadValue
+
+	// Missing: a required flag, operand or subcommand was not given.
+	Missing
+
+	// Unexpected: an operand more than the command takes.
+	Unexpected
+
+	// Declaration: the struct declares the command line wrongly, two
+	// fields answering to one name; every Parse of it gives this.
+	Declaration
+}
+
+// An Error is what is wrong with a command line, or the help asked for.
+struct Error impl Error, Clone {
+	kind    Kind
+	message string
+	command string // the program's name and the subcommands read, for the hint
+}
+
+// The roles a field takes on the command line.
+enum role impl Copy, Eq {
+	switched   // a bool flag, or an option of one: --name and --no-name
+	counted    // an integer flag counting its uses
+	valued     // a flag with a value, its last use kept
+	listed     // a slice flag, a value for each use
+	operand    // one operand
+	operands   // a slice of operands, every one left
+	subcommand // the subcommand
+}
+
+// A spec is what a field answers to on the command line. Its names are
+// the constants the declaration gives, so building it allocates
+// nothing; the help's texts are made only when the help is asked for.
+struct spec {
+	field     string // the field's name as declared
+	name      string // its Name, empty when the field's name gives it
+	short     rune   // the one-letter form, 0 when it has none
+	role      role
+	required  bool
+	defaulted bool   // the field declares a default
+	fault     string // a mistake in the declaration, empty for none
+}
+
+// A use is where a flag was given: the argument holding its value, and
+// where the value starts in it, or for a bool whether it was set.
+struct use {
+	spec int
+	arg  int
+	at   int
+	on   bool
+}
+
+// A reading is what a command line gave each field of one command.
+struct reading {
+	uses       []use
+	operands   []int // the arguments that are operands, in order
+	subcommand int   // the argument naming the subcommand, -1 for none
+}
+
+// A choice is a subcommand's name and its line of help.
+struct choice {
+	name string
+	help string
+}
+
+// A note is what the help says of a field besides its name: its line
+// of help, the default it writes, and the names it may be.
+struct note {
+	help    string
+	shown   string
+	choices string
+}
+
+// A line is one line of the help: its heading, empty to go on under the
+// one before, the name on its left and the text on its right.
+struct line {
+	heading string
+	left    string
+	right   string
+}
+
+// Parse reads the command line args, the program's name first, as
+// os.Args holds it, into a T: a struct whose fields are its flags, its
+// operands and its subcommand. The name, its last element, is what the
+// help and the messages call the program.
+//
+//	options := cli.Parse<Options>(ref os.Args)
+func Parse<T>(args ref []string) Result<T, Error> {
+	if len(args) == 0 {
+		return parseCommand<T>(args, 0, "", "")
+	}
+
+	return parseCommand<T>(args, 1, filepath.Base(ref args[0]), "")
+}
+
+// Usage returns the help of T, as --help gives it, for the program
+// name.
+func Usage<T>(name ref string) string {
+	return help<T>(name, "")
+}
+
+// Kind says what the Error is.
+func (e ref Error) Kind() Kind {
+	return e.kind
+}
+
+// Error returns the message: what is wrong, or for HelpRequested the
+// help.
+func (e ref Error) Error() string {
+	return e.message.Clone()
+}
+
+// Exit writes the Error and ends the program: the help to the standard
+// output with status 0, and any other message to the standard error,
+// after the program's name, with a line saying how to ask for the help,
+// with status 2. A Declaration error, which the help would give again,
+// goes without that line.
+func (e ref Error) Exit() {
+	match e.kind {
+		HelpRequested => {
+			os.Stdout().WriteString(ref e.message)
+			os.Exit(statusHelp)
+		},
+		_ => {
+			err := os.Stderr()
+			if e.command != "" {
+				err.WriteString(ref e.command)
+				err.WriteString(": ")
+			}
+
+			err.WriteString(ref e.message)
+			err.WriteString("\n")
+			if e.kind != Declaration && e.command != "" {
+				err.WriteString("Run '")
+				err.WriteString(ref e.command)
+				err.WriteString(" --help' for usage.\n")
+			}
+
+			os.Exit(statusUsage)
+		},
+	}
+}
+
+// parseCommand reads args from start into a T, for the command named
+// command, whose help about heads, or T's own when about is empty.
+func parseCommand<T>(args ref []string, start int, command ref string, about ref string) Result<T, Error> {
+	specs := table<T>()
+	declared(ref specs, command)?
+	r := match scan(args, start, ref specs, command) {
+		Ok(r) => r,
+		Err(e) => {
+			if e.kind == HelpRequested {
+				e.message = help<T>(command, about)
+			}
+
+			return Err(e)
+		},
+	}
+
+	return match build<T>(args, ref r, ref specs, command) {
+		Ok(v) => Ok(v),
+		Err(e) => {
+			if e.kind != HelpRequested && r.subcommand >= 0 { // the subcommand's help, asked for after its name, wins over a mistake before it
+				match subcommandHelp<T>(args, ref r, ref specs, command) {
+					Some(asked) => return Err(asked),
+					None => {},
+				}
+			}
+
+			Err(e)
+		},
+	}
+}
+
+// build returns the T the command line given gives, each field read by its
+// role, which the program's compiling decides.
+func build<T>(args ref []string, given ref reading, specs ref []spec, command ref string) Result<T, Error> {
+	return match T {
+		struct => Ok(T{ for f := range fields(T) {
+			[f]: match attr(f, Subcommand) { // decided when the program is compiled, as each field's role is
+				Some(_) => commandValue<f.type>(args, given, ref specs[find(specs, ref f.name)], command)?,
+				None => match attr(f, Count) {
+					Some(_) => countValue<f.type>(given, specs, find(specs, ref f.name), f.default, command)?,
+					None => match attr(f, Positional) {
+						Some(_) => operandValue<f.type>(args, given, specs, find(specs, ref f.name), f.default, command)?,
+						None => flagValue<f.type>(args, given, specs, find(specs, ref f.name), f.default, command)?,
+					},
+				},
+			}
+		} }),
+		_ => Err(unreadable(command)), // refused by table where the program is compiled
+	}
+}
+
+// subcommandHelp returns the help the subcommand of T was asked for,
+// read again when the fields before its name gave an error; None when
+// it was not asked for.
+func subcommandHelp<T>(args ref []string, given ref reading, specs ref []spec, command ref string) Error? {
+	match T {
+		struct => {
+			for f := range fields(T) {
+				match attr(f, Subcommand) {
+					Some(_) => match commandValue<f.type>(args, given, ref specs[find(specs, ref f.name)], command) {
+						Ok(_) => {},
+						Err(e) => {
+							if e.kind == HelpRequested {
+								return Some(e)
+							}
+						},
+					},
+					None => {},
+				}
+			}
+		},
+		_ => {},
+	}
+
+	return None
+}
+
+// table returns what each field of T answers to, one literal of
+// constants a field, refusing where the program is compiled what a
+// field's type and attributes decide alone.
+func table<T>() []spec {
+	count := 0
+	match T {
+		struct => {
+			for f := range fields(T) {
+				count += 1
+			}
+		},
+		_ => refuse("cli.Parse reads the command line into a struct"),
+	}
+
+	specs := make([]spec, 0, count)
+	match T {
+		struct => {
+			for f := range fields(T) {
+				match attr(f, Positional) {
+					Some(_) => {
+						match attr(f, Short) {
+							Some(_) => refuse("cli.Short names a flag, and an operand marked cli.Positional is none"),
+							None => {},
+						}
+
+						match attr(f, Count) {
+							Some(_) => refuse("cli.Count counts a flag's uses, and an operand marked cli.Positional is none"),
+							None => {},
+						}
+
+						match attr(f, Subcommand) {
+							Some(_) => refuse("a field is an operand, cli.Positional, or the subcommand, cli.Subcommand, not both"),
+							None => {},
+						}
+					},
+					None => {},
+				}
+
+				match attr(f, Subcommand) {
+					Some(_) => {
+						match attr(f, Short) {
+							Some(_) => refuse("cli.Short names a flag, and the subcommand, cli.Subcommand, is none"),
+							None => {},
+						}
+
+						match attr(f, Count) {
+							Some(_) => refuse("cli.Count counts a flag's uses, and the subcommand, cli.Subcommand, is none"),
+							None => {},
+						}
+
+						match attr(f, Help) {
+							Some(_) => refuse("cli.Help on the subcommand's field is printed nowhere: write it on each variant"),
+							None => {},
+						}
+					},
+					None => {},
+				}
+
+				specs.Push(spec{
+					field: f.name,
+					name: match attr(f, Name) {
+						Some(n) => string(n),
+						None => "",
+					},
+					short: match attr(f, Short) {
+						Some(c) => rune(c),
+						None => 0,
+					},
+					role: match attr(f, Subcommand) {
+						Some(_) => commandRole<f.type>(),
+						None => match attr(f, Count) {
+							Some(_) => countRole<f.type>(),
+							None => match attr(f, Positional) {
+								Some(_) => operandRole<f.type>(),
+								None => flagRole<f.type>(),
+							},
+						},
+					},
+					required: attr(f, Required).IsSome() || match attr(f, Subcommand) {
+						Some(_) => commandRequired<f.type>(),
+						None => f.default.IsNone() && !hasZero<f.type>(), // a literal could not leave it out either
+					},
+					defaulted: f.default.IsSome(),
+					fault: match attr(f, Subcommand) {
+						Some(_) => commandFault<f.type>(),
+						None => valueFault<f.type>(),
+					},
+				})
+			}
+		},
+		_ => {},
+	}
+
+	return specs
+}
+
+// flagRole returns the role of a flag of type V, by its type.
+func flagRole<V>() role {
+	return match V {
+		bool => switched,
+		E? => match E {
+			bool => switched,
+			_ => {
+				checkValue<E>()
+				valued
+			},
+		},
+		[]E => {
+			checkValue<E>()
+			listed
+		},
+		_ => {
+			checkValue<V>()
+			valued
+		},
+	}
+}
+
+// operandRole returns the role of an operand of type V.
+func operandRole<V>() role {
+	return match V {
+		[]E => {
+			checkValue<E>()
+			operands
+		},
+		E? => {
+			checkValue<E>()
+			operand
+		},
+		_ => {
+			checkValue<V>()
+			operand
+		},
+	}
+}
+
+// countRole returns the role of a counted flag, refusing a type that
+// is no integer.
+func countRole<V>() role {
+	return match V {
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => counted,
+		_ => refuse("cli.Count counts a flag's uses into an integer field"),
+	}
+}
+
+// commandRole returns the role of a subcommand field of type V: an
+// enum, or an option of one, each variant a subcommand.
+func commandRole<V>() role {
+	return match V {
+		E? => match E {
+			enum => subcommand,
+			_ => refuse("cli.Subcommand marks an enum of subcommands, or an option of one"),
+		},
+		enum => subcommand,
+		_ => refuse("cli.Subcommand marks an enum of subcommands, or an option of one"),
+	}
+}
+
+// commandRequired reports whether a subcommand field of type V must be
+// given: unless it is an option, since an enum's zero would choose a
+// subcommand the command line did not name.
+func commandRequired<V>() bool {
+	return match V {
+		E? => false,
+		_ => true,
+	}
+}
+
+// commandFault returns the mistake of the subcommands of a field of
+// type V, an enum or an option of one; empty for none.
+func commandFault<V>() string {
+	return match V {
+		E? => payloadFault<E>(),
+		_ => payloadFault<V>(),
+	}
+}
+
+// payloadFault returns the mistake of a variant of E that holds more
+// than one field, which no command line fills, refusing a field that is
+// no struct where the program is compiled; empty when there is none.
+func payloadFault<E>() string {
+	match E {
+		enum => {
+			for c := range variants(E) {
+				held := 0
+				for f := range fields(c) {
+					held += 1
+					match f.type {
+						struct => {},
+						_ => refuse("a subcommand's variant holds its options as one struct"),
+					}
+				}
+
+				if held > 1 {
+					return "subcommand " + variantName(attr(c, Name), ref c.name) + " holds " + strconv.Itoa(held) + " fields, and a subcommand holds nothing or one struct"
+				}
+			}
+		},
+		_ => {},
+	}
+
+	return variantClash<E>("subcommands")
+}
+
+// valueFault returns the mistake of an enum a value is read as, two
+// variants answering to one name, through an option or a slice; empty
+// for none and for any other type.
+func valueFault<V>() string {
+	return match V {
+		Value => "",
+		E? => valueFault<E>(),
+		[]E => valueFault<E>(),
+		enum => variantClash<V>("choices"),
+		_ => "",
+	}
+}
+
+// A spelling is how a variant is named on the command line: its Name,
+// or its declared name in kebab case.
+struct spelling {
+	text     string
+	kebabbed bool
+	declared string
+}
+
+// variantClash returns the mistake of two variants of E that answer to
+// one name, the things they are named as what; empty for none.
+func variantClash<E>(what ref string) string {
+	spelled := []spelling{}
+	match E {
+		enum => {
+			for c := range variants(E) {
+				spelled.Push(match attr(c, Name) {
+					Some(n) => spelling{text: string(n), kebabbed: false, declared: c.name},
+					None => spelling{text: c.name, kebabbed: true, declared: c.name},
+				})
+			}
+		},
+		_ => {},
+	}
+
+	for i := 1; i < len(spelled); i++ {
+		for j := 0; j < i; j++ {
+			first, second := ref spelled[j], ref spelled[i]
+			if sameName(ref first.text, first.kebabbed, ref second.text, second.kebabbed, 0) {
+				name := if second.kebabbed { kebab(ref second.text) } else { second.text.Clone() }
+				return what + " " + first.declared + " and " + second.declared + " both answer to " + name
+			}
+		}
+	}
+
+	return ""
+}
+
+// hasZero reports whether a field of type V left out has a value to
+// take, its type's zero, which cli makes: every type it reads but one
+// that implements Value.
+func hasZero<V>() bool {
+	return match V {
+		Value => false,
+		time.Duration | string | bool | i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint | f32 | f64 => true,
+		E? => true,
+		[]E => true,
+		enum => true,
+		_ => false,
+	}
+}
+
+// checkValue refuses, where the program is compiled, a type a flag or
+// an operand cannot read.
+func checkValue<V>() {
+	match V {
+		Value => {},
+		time.Duration => {},
+		string | bool | i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint | f32 | f64 => {},
+		enum => {
+			for c := range variants(V) {
+				for f := range fields(c) {
+					refuse("cli reads an enum by its variants' names, so each variant holds nothing")
+				}
+			}
+		},
+		_ => refuse("cli reads strings, bools, numbers, durations, an enum whose variants hold nothing, an option or a slice of these, and a type that implements cli.Value"),
+	}
+}
+
+// find returns the index of the spec of the field named field.
+func find(specs ref []spec, field ref string) int {
+	for i := 0; i < len(specs); i++ {
+		if specs[i].field == field {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// answersTo reports whether the flag of entry is named word.
+func answersTo(entry ref spec, word ref string) bool {
+	if entry.name != "" {
+		return entry.name == word
+	}
+
+	return sameName(ref entry.field, true, word, false, 0)
+}
+
+// sameName reports whether two names are the same once each is written
+// as a flag, a field's in kebab case when firstKebab or secondKebab
+// says so, second from its place from on.
+func sameName(first ref string, firstKebab bool, second ref string, secondKebab bool, from int) bool {
+	i, j := 0, from
+
+	for {
+		x, ni := nameByte(first, firstKebab, i)
+		y, nj := nameByte(second, secondKebab, j)
+		if x != y {
+			return false
+		}
+
+		if x < 0 {
+			return true
+		}
+
+		i, j = ni, nj
+	}
+}
+
+// nameByte returns the byte of a name written as a flag at the place
+// at, and the place after it, -1 at the end. A place counts each byte
+// of the name twice, the second for the dash kebab case writes before
+// it, so that the name is never copied: FailFast is fail-fast,
+// HTTPPort http-port, and port stays port.
+func nameByte(name ref string, kebabbed bool, at int) (int, int) {
+	i := at / 2
+	if i >= len(name) {
+		return (-1, at)
+	}
+
+	c := name[i]
+	if !kebabbed {
+		return (int(c), at+2)
+	}
+
+	if at%2 == 0 && i > 0 && isUpper(c) {
+		before := name[i-1]
+		lowerAfter := i+1 < len(name) && isLower(name[i+1])
+		if isLower(before) || isDigit(before) || isUpper(before) && lowerAfter {
+			return (int('-'), at+1)
+		}
+	}
+
+	return match {
+		isUpper(c) => (int(c-'A'+'a'), 2*i+2),
+		c == '_' => (int('-'), 2*i+2),
+		_ => (int(c), 2*i+2),
+	}
+}
+
+func isUpper(letter byte) bool {
+	return letter >= 'A' && letter <= 'Z'
+}
+
+func isLower(letter byte) bool {
+	return letter >= 'a' && letter <= 'z'
+}
+
+func isDigit(letter byte) bool {
+	return letter >= '0' && letter <= '9'
+}
+
+// kebab returns a name written as a flag, in kebab case.
+func kebab(name ref string) string {
+	var text strings.Builder
+	at := 0
+	for {
+		c, next := nameByte(name, true, at)
+		if c < 0 {
+			return text.String()
+		}
+
+		text.WriteByte(byte(c))
+		at = next
+	}
+}
+
+// longOf returns the flag's name of entry, without its dashes.
+func longOf(entry ref spec) string {
+	if entry.name != "" {
+		return entry.name.Clone()
+	}
+
+	return kebab(ref entry.field)
+}
+
+// placeholderOf returns what the help writes for the value of entry, PORT
+// for --port.
+func placeholderOf(entry ref spec) string {
+	return longOf(entry).ToUpper().ReplaceAll("-", "_")
+}
+
+// describe returns how a message names entry: --port for a flag, <ROOT>
+// for an operand.
+func describe(entry ref spec) string {
+	return match entry.role {
+		operand | operands => "<" + placeholderOf(entry) + ">",
+		_ => longDash + longOf(entry),
+	}
+}
+
+// variantName returns a subcommand's or a choice's name: its Name, or
+// its variant's in kebab case.
+func variantName(name Name?, declared ref string) string {
+	return match name {
+		Some(n) => string(n),
+		None => kebab(declared),
+	}
+}
+
+// isFlag reports whether entry is a flag, not an operand or the
+// subcommand.
+func isFlag(entry ref spec) bool {
+	return match entry.role {
+		operand | operands | subcommand => false,
+		_ => true,
+	}
+}
+
+// declared returns the Declaration error of a table whose fields
+// answer to one name twice, or that holds operands where they cannot
+// be told apart.
+func declared(specs ref []spec, command ref string) Result<(), Error> {
+	afterList, optional, commands, operandsSeen := -1, -1, 0, 0
+	for i := 0; i < len(specs); i++ {
+		s := ref specs[i]
+		if s.fault != "" {
+			return Err(declaration(command, ref s.fault))
+		}
+
+		if s.required && s.defaulted {
+			return Err(declaration(command, ref ("field " + s.field + " is required and declares a default, which it would never take")))
+		}
+
+		match s.role {
+			operand | operands => {
+				if afterList >= 0 {
+					return Err(declaration(command, ref ("operand " + s.field + " follows " + specs[afterList].field + ", which takes every operand left")))
+				}
+
+				if s.required && optional >= 0 {
+					return Err(declaration(command, ref ("operand " + s.field + " is required and follows " + specs[optional].field + ", which may be left out")))
+				}
+
+				if s.role == operands {
+					afterList = i
+				}
+
+				if !s.required && optional < 0 {
+					optional = i
+				}
+
+				operandsSeen += 1
+			},
+			subcommand => commands += 1,
+			_ => {
+				if answersTo(s, helpLong) {
+					return Err(declaration(command, ref ("field " + s.field + " takes --" + longOf(s) + ", which is the help's")))
+				}
+
+				if s.short == helpShort {
+					return Err(declaration(command, ref ("field " + s.field + " takes -h, which is the help's")))
+				}
+
+				for j := 0; j < i; j++ {
+					o := ref specs[j]
+					if !isFlag(o) {
+						continue
+					}
+
+					clashed := match { // the name both answer to, empty for none
+						clash(o, s) || o.role == switched && negates(o, s) => longOf(s),
+						s.role == switched && negates(s, o) => longOf(o),
+						_ => "",
+					}
+
+					if clashed != "" {
+						return Err(declaration(command, ref ("fields " + o.field + " and " + s.field + " both answer to --" + clashed)))
+					}
+
+					if s.short != 0 && o.short == s.short {
+						return Err(declaration(command, ref ("fields " + o.field + " and " + s.field + " both answer to -" + string(s.short))))
+					}
+				}
+			},
+		}
+	}
+
+	if commands > 1 {
+		return Err(declaration(command, "more than one field is a cli.Subcommand, and a command has one"))
+	}
+
+	if commands == 1 && operandsSeen > 0 {
+		return Err(declaration(command, "a command with a subcommand takes no operands of its own, which would read as the subcommand's name"))
+	}
+
+	return Ok(())
+}
+
+// clash reports whether the flags of first and second have one name.
+func clash(first ref spec, second ref spec) bool {
+	return sameName(ref nameText(first), first.name == "", ref nameText(second), second.name == "", 0)
+}
+
+// negates reports whether the --no- form of the bool first is second's
+// name.
+func negates(first ref spec, second ref spec) bool {
+	text, kebabbed, at := ref nameText(second), second.name == "", 0
+	for k := 0; k < len(negation); k++ {
+		c, next := nameByte(text, kebabbed, at)
+		if c != int(negation[k]) {
+			return false
+		}
+
+		at = next
+	}
+
+	return sameName(ref nameText(first), first.name == "", text, kebabbed, at)
+}
+
+// nameText returns the text a spec's flag is named from: its Name, or
+// its field's name.
+func nameText(entry ref spec) ref string {
+	if entry.name != "" {
+		return ref entry.name
+	}
+
+	return ref entry.field
+}
+
+// unreadable returns the error of a field whose type or attributes the
+// program was refused for where it was compiled, so that no run of a
+// program reaches it.
+func unreadable(command ref string) Error {
+	return declaration(command, "a field the command line cannot fill")
+}
+
+// declaration returns a Declaration error.
+func declaration(command ref string, message ref string) Error {
+	return Error{kind: Declaration, message: "cli: " + message, command: command.Clone()}
+}
+
+// scan reads args from start for the command whose fields specs
+// gives: where each flag was used, the operands, and the subcommand's
+// name, after which the arguments are the subcommand's.
+func scan(args ref []string, start int, specs ref []spec, command ref string) Result<reading, Error> {
+	r := reading{uses: make([]use, 0, len(args)), operands: make([]int, 0, len(args)), subcommand: -1}
+	hasCommand := false
+	for k := 0; k < len(specs); k++ {
+		hasCommand = hasCommand || specs[k].role == subcommand
+	}
+
+	ended := false
+	for i := start; i < len(args); i++ {
+		arg := ref args[i]
+		match {
+			ended || arg == standardInput || !arg.HasPrefix(shortDash) => {
+				if hasCommand {
+					r.subcommand = i
+					return Ok(r)
+				}
+
+				r.operands.Push(i)
+			},
+			arg == endOfFlags => ended = true,
+			arg.HasPrefix(longDash) => i = long(args, i, specs, mut r, command)?,
+			_ => i = short(args, i, specs, mut r, command)?,
+		}
+	}
+
+	if hasCommand {
+		return Ok(r)
+	}
+
+	taken, rest := 0, false
+	for k := 0; k < len(specs); k++ {
+		match specs[k].role {
+			operand => taken += 1,
+			operands => rest = true,
+			_ => {},
+		}
+	}
+
+	if !rest && len(r.operands) > taken {
+		return Err(Error{kind: Unexpected, message: "unexpected argument " + strconv.Quote(ref args[r.operands[taken]]), command: command.Clone()})
+	}
+
+	return Ok(r)
+}
+
+// helpRequested returns the Error -h and --help give, whose message
+// the command fills with its help.
+func helpRequested(command ref string) Error {
+	return Error{kind: HelpRequested, message: "", command: command.Clone()}
+}
+
+// long reads the long flag args[position], and its value, and returns the
+// index of the last argument it took.
+func long(args ref []string, position int, specs ref []spec, given mut reading, command ref string) Result<int, Error> {
+	arg := ref args[position]
+	text := arg[len(longDash):]
+	name, at := text, -1
+	match text.IndexByte(valueSeparator[0]) {
+		Some(e) => {
+			name = text[:e]
+			at = len(longDash) + e + 1
+		},
+		None => {},
+	}
+
+	if name == helpLong {
+		return Err(helpRequested(command))
+	}
+
+	k, on := -1, true
+	for j := 0; j < len(specs); j++ {
+		s := ref specs[j]
+		if !isFlag(s) {
+			continue
+		}
+
+		if answersTo(s, name) {
+			k = j
+			break
+		}
+
+		if s.role == switched && name.HasPrefix(negation) && answersTo(s, name[len(negation):]) {
+			k = j
+			on = false
+			break
+		}
+	}
+
+	if k < 0 {
+		return Err(Error{kind: UnknownFlag, message: "unknown flag --" + name + suggestion(name, ref flagNames(specs), longDash), command: command.Clone()})
+	}
+
+	match specs[k].role {
+		switched | counted => {
+			if at >= 0 {
+				return Err(Error{kind: BadValue, message: "flag --" + name + " takes no value, and was given " + strconv.Quote(arg[at:]), command: command.Clone()})
+			}
+
+			given.uses.Push(use{spec: k, arg: position, at: 0, on: on})
+			return Ok(position)
+		},
+		_ => {
+			if at >= 0 {
+				given.uses.Push(use{spec: k, arg: position, at: at, on: true})
+				return Ok(position)
+			}
+
+			if position+1 >= len(args) {
+				return Err(Error{kind: MissingValue, message: "flag --" + name + " needs a value", command: command.Clone()})
+			}
+
+			given.uses.Push(use{spec: k, arg: position + 1, at: 0, on: true})
+			return Ok(position + 1)
+		},
+	}
+}
+
+// short reads the short flags args[position] groups, and the value of the
+// last when it takes one, and returns the index of the last argument
+// it took.
+func short(args ref []string, position int, specs ref []spec, given mut reading, command ref string) Result<int, Error> {
+	arg := ref args[position]
+	for at, c := range arg {
+		if at == 0 {
+			continue
+		}
+
+		if c == helpShort {
+			return Err(helpRequested(command))
+		}
+
+		k := -1
+		for j := 0; j < len(specs); j++ {
+			if specs[j].short != 0 && specs[j].short == c && isFlag(ref specs[j]) {
+				k = j
+				break
+			}
+		}
+
+		if k < 0 {
+			return Err(Error{kind: UnknownFlag, message: unknownShort(specs, arg, c), command: command.Clone()})
+		}
+
+		match specs[k].role {
+			switched | counted => given.uses.Push(use{spec: k, arg: position, at: 0, on: true}),
+			_ => {
+				next := at + len(string(c))
+				if next < len(arg) {
+					given.uses.Push(use{spec: k, arg: position, at: next, on: true})
+					return Ok(position)
+				}
+
+				if position+1 >= len(args) {
+					return Err(Error{kind: MissingValue, message: "flag -" + string(c) + " needs a value", command: command.Clone()})
+				}
+
+				given.uses.Push(use{spec: k, arg: position + 1, at: 0, on: true})
+				return Ok(position + 1)
+			},
+		}
+	}
+
+	return Ok(position)
+}
+
+// unknownShort returns the message for the short flag letter of arg that
+// no field takes, naming the long flag arg is when it is one written
+// with one dash.
+func unknownShort(specs ref []spec, arg ref string, letter rune) string {
+	word := arg[len(shortDash):]
+	for j := 0; j < len(specs); j++ {
+		if isFlag(ref specs[j]) && answersTo(ref specs[j], word) {
+			return "unknown flag " + arg + ": did you mean --" + word + "?"
+		}
+	}
+
+	if len(arg) > len(shortDash)+len(string(letter)) {
+		return "unknown flag -" + string(letter) + " in " + arg
+	}
+
+	return "unknown flag -" + string(letter)
+}
+
+// flagNames returns the long names the command's flags answer to, the
+// help's among them.
+func flagNames(specs ref []spec) []string {
+	known := []string{}
+	for j := 0; j < len(specs); j++ {
+		if isFlag(ref specs[j]) {
+			known.Push(longOf(ref specs[j]))
+		}
+	}
+
+	known.Push(helpLong)
+	return known
+}
+
+// suggestion returns ": did you mean NAME?" for the name among
+// candidates nearest an unknown one, written after prefix; empty when
+// none is near.
+func suggestion(name ref string, candidates ref []string, prefix ref string) string {
+	best, nearest := -1, suggestDistance+1
+	for j := 0; j < len(candidates); j++ {
+		d := distance(name, ref candidates[j])
+		if d < nearest && d < len(name) {
+			best = j
+			nearest = d
+		}
+	}
+
+	if best < 0 {
+		return ""
+	}
+
+	return ": did you mean " + prefix + candidates[best] + "?"
+}
+
+// distance returns the edit distance of first and second: the insertions,
+// deletions and substitutions of bytes that make one the other.
+func distance(first ref string, second ref string) int {
+	row := make([]int, len(second)+1)
+	for j := 0; j <= len(second); j++ {
+		row[j] = j
+	}
+
+	for i := 1; i <= len(first); i++ {
+		diagonal := row[0]
+		row[0] = i
+		for j := 1; j <= len(second); j++ {
+			above := row[j]
+			cost := if first[i-1] == second[j-1] { 0 } else { 1 }
+			row[j] = min(min(row[j]+1, row[j-1]+1), diagonal+cost)
+			diagonal = above
+		}
+	}
+
+	return row[len(second)]
+}
+
+// operandValue returns the value of the operand whose spec is
+// specs[index], of type V: one operand, or a slice of every one left.
+func operandValue<V>(args ref []string, given ref reading, specs ref []spec, index int, fallback V?, command ref string) Result<V, Error> {
+	s := ref specs[index]
+	taken := 0
+	for j := 0; j < index; j++ {
+		if specs[j].role == operand {
+			taken += 1
+		}
+	}
+
+	if taken >= len(given.operands) {
+		return absent<V>(s, fallback, command)
+	}
+
+	return match V {
+		[]E => {
+			values := make([]E, 0, len(given.operands)-taken)
+			for i := taken; i < len(given.operands); i++ {
+				values.Push(read<E>(ref args[given.operands[i]], s, command)?)
+			}
+
+			Ok(values)
+		},
+		E? => Ok(Some(read<E>(ref args[given.operands[taken]], s, command)?)),
+		_ => read<V>(ref args[given.operands[taken]], s, command),
+	}
+}
+
+// countValue returns how many times the flag whose spec is specs[index]
+// was given, as the integer type V.
+func countValue<V>(given ref reading, specs ref []spec, index int, fallback V?, command ref string) Result<V, Error> {
+	n := 0
+	for j := 0; j < len(given.uses); j++ {
+		if given.uses[j].spec == index {
+			n += 1
+		}
+	}
+
+	if n == 0 {
+		return absent<V>(ref specs[index], fallback, command)
+	}
+
+	highest := match V {
+		i8 => int(math.MaxInt8),
+		u8 => int(math.MaxUint8),
+		i16 => int(math.MaxInt16),
+		u16 => int(math.MaxUint16),
+		_ => math.MaxInt, // a count of words, which an i32 or wider holds
+	}
+
+	if n > highest {
+		return Err(Error{kind: BadValue, message: "flag " + describe(ref specs[index]) + " given " + strconv.Itoa(n) + " times, more than its field holds", command: command.Clone()})
+	}
+
+	return match V {
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => Ok(V(n)),
+		_ => Err(unreadable(command)), // refused by countRole where the program is compiled
+	}
+}
+
+// flagValue returns the value of the flag whose spec is specs[index], of
+// type V: a bool or an option of one set and cleared, every use of a
+// slice, or the last use of any other.
+func flagValue<V>(args ref []string, given ref reading, specs ref []spec, index int, fallback V?, command ref string) Result<V, Error> {
+	s := ref specs[index]
+	n, last := 0, -1
+	for j := 0; j < len(given.uses); j++ {
+		if given.uses[j].spec == index {
+			n += 1
+			last = j
+		}
+	}
+
+	if last < 0 {
+		return absent<V>(s, fallback, command)
+	}
+
+	u := ref given.uses[last]
+	return match V {
+		bool => Ok(u.on),
+		E? => match E {
+			bool => Ok(Some(u.on)),
+			_ => Ok(Some(lastValue<E>(args, given, index, s, command)?)),
+		},
+		[]E => {
+			values := make([]E, 0, n)
+			for j := 0; j < len(given.uses); j++ {
+				w := ref given.uses[j]
+				if w.spec == index {
+					values.Push(read<E>(args[w.arg][w.at:], s, command)?)
+				}
+			}
+
+			Ok(values)
+		},
+		_ => lastValue<V>(args, given, index, s, command),
+	}
+}
+
+// lastValue returns the value of the last use of the flag of spec index,
+// reading every use before it, so that a mistake in one the last
+// overrides is still reported.
+func lastValue<V>(args ref []string, given ref reading, index int, entry ref spec, command ref string) Result<V, Error> {
+	var value V? = None
+	for j := 0; j < len(given.uses); j++ {
+		u := ref given.uses[j]
+		if u.spec == index {
+			value = Some(read<V>(args[u.arg][u.at:], entry, command)?)
+		}
+	}
+
+	return match value {
+		Some(v) => Ok(v),
+		None => Err(missing(entry, command, "")),
+	}
+}
+
+// absent returns the value of a field the command line did not give:
+// a Missing error when it is required, else its default, else its
+// type's zero, else a Missing error, for a type with none.
+func absent<V>(entry ref spec, fallback V?, command ref string) Result<V, Error> {
+	if entry.required {
+		return Err(missing(entry, command, ""))
+	}
+
+	match fallback {
+		Some(v) => return Ok(v),
+		None => {},
+	}
+
+	return match zero<V>() {
+		Some(v) => Ok(v),
+		None => Err(missing(entry, command, "")),
+	}
+}
+
+// missing returns the Missing error of the field entry; commands names the
+// subcommands of a subcommand's.
+func missing(entry ref spec, command ref string, commands ref string) Error {
+	what := match entry.role {
+		operand | operands => "argument " + describe(entry),
+		subcommand => "subcommand, one of " + commands,
+		_ => "flag " + describe(entry),
+	}
+
+	return Error{kind: Missing, message: "missing " + what, command: command.Clone()}
+}
+
+// zero returns the zero value of V, the value a field left out of a
+// literal takes, or None for a type the library makes none of.
+func zero<V>() V? {
+	return match V {
+		Value => None,
+		time.Duration => Some(0),
+		string => Some(""),
+		bool => Some(false),
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => Some(0),
+		f32 | f64 => Some(0.0),
+		E? => Some(None),
+		[]E => Some([]E{}),
+		enum => {
+			for c := range variants(V) {
+				return Some(c(for f := range fields(c) { zero<f.type>() ?? return None }))
+			}
+
+			None
+		},
+		_ => None,
+	}
+}
+
+// read returns the value text gives a V, for the flag or the operand entry.
+func read<V>(text ref string, entry ref spec, command ref string) Result<V, Error> {
+	return match V {
+		Value => match V.Parse(text) {
+			Ok(v) => Ok(v),
+			Err(reason) => Err(bad(text, entry, ref reason, command)),
+		},
+		time.Duration => match time.ParseDuration(text) {
+			Ok(d) => Ok(d),
+			Err(e) => Err(bad(text, entry, ref e.Error().TrimPrefix("time: "), command)),
+		},
+		string => Ok(text.Clone()),
+		bool => match strconv.ParseBool(text) {
+			Ok(b) => Ok(b),
+			Err(e) => Err(bad(text, entry, ref e.Msg, command)),
+		},
+		i8 => Ok(i8(signed(text, entry, int(math.MinInt8), int(math.MaxInt8), command)?)),
+		i16 => Ok(i16(signed(text, entry, int(math.MinInt16), int(math.MaxInt16), command)?)),
+		i32 => Ok(i32(signed(text, entry, int(math.MinInt32), int(math.MaxInt32), command)?)),
+		i64 | int => Ok(V(signed(text, entry, math.MinInt, math.MaxInt, command)?)),
+		u8 => Ok(u8(unsigned(text, entry, uint(math.MaxUint8), command)?)),
+		u16 => Ok(u16(unsigned(text, entry, uint(math.MaxUint16), command)?)),
+		u32 => Ok(u32(unsigned(text, entry, uint(math.MaxUint32), command)?)),
+		u64 | uint => Ok(V(unsigned(text, entry, math.MaxUint, command)?)),
+		f32 => match strconv.ParseFloat32(text) {
+			Ok(f) => Ok(f),
+			Err(e) => Err(bad(text, entry, ref e.Msg, command)),
+		},
+		f64 => match strconv.ParseFloat(text) {
+			Ok(f) => Ok(f),
+			Err(e) => Err(bad(text, entry, ref e.Msg, command)),
+		},
+		enum => {
+			for c := range variants(V) {
+				if attr(c, Name).IsSome() && text == variantName(attr(c, Name), ref c.name) || attr(c, Name).IsNone() && sameName(ref c.name, true, text, false, 0) {
+					return Ok(c(for f := range fields(c) { zero<f.type>() ?? return Err(unreadable(command)) })) // a variant with fields is refused by checkValue
+				}
+			}
+
+			Err(bad(text, entry, ref ("expected one of " + choices<V>()), command))
+		},
+		_ => Err(unreadable(command)), // refused by checkValue where the program is compiled
+	}
+}
+
+// signed reads text as an integer from low to high.
+func signed(text ref string, entry ref spec, low int, high int, command ref string) Result<int, Error> {
+	return match strconv.ParseInt(text, 0) {
+		Ok(n) => if n < low || n > high {
+			Err(bad(text, entry, "value out of range", command))
+		} else {
+			Ok(n)
+		},
+		Err(e) => Err(bad(text, entry, ref e.Msg, command)),
+	}
+}
+
+// unsigned reads text as an integer from 0 to high.
+func unsigned(text ref string, entry ref spec, high uint, command ref string) Result<uint, Error> {
+	return match strconv.ParseUint(text, 0) {
+		Ok(n) => if n > high {
+			Err(bad(text, entry, "value out of range", command))
+		} else {
+			Ok(n)
+		},
+		Err(e) => Err(bad(text, entry, ref e.Msg, command)),
+	}
+}
+
+// bad returns the BadValue error of text given to entry.
+func bad(text ref string, entry ref spec, reason ref string, command ref string) Error {
+	return Error{kind: BadValue, message: "invalid value " + strconv.Quote(text) + " for " + describe(entry) + ": " + reason, command: command.Clone()}
+}
+
+// commandValue returns the subcommand the command line names, as V,
+// an enum of subcommands or an option of one.
+func commandValue<V>(args ref []string, given ref reading, entry ref spec, command ref string) Result<V, Error> {
+	return match V {
+		E? => match E {
+			enum => match {
+				given.subcommand >= 0 => Ok(Some(subcommandValue<E>(args, given.subcommand, command)?)),
+				entry.required => Err(missing(entry, command, ref commandNames<E>())),
+				_ => Ok(None),
+			},
+			_ => Err(unreadable(command)), // refused by commandRole where the program is compiled
+		},
+		enum => if given.subcommand < 0 { Err(missing(entry, command, ref commandNames<V>())) } else { subcommandValue<V>(args, given.subcommand, command) },
+		_ => Err(unreadable(command)),
+	}
+}
+
+// subcommandValue returns the variant of E args[at] names, its struct
+// read from the arguments after the name.
+func subcommandValue<E>(args ref []string, at int, command ref string) Result<E, Error> {
+	name := ref args[at]
+	match E {
+		enum => {
+			for c := range variants(E) {
+				if attr(c, Name).IsSome() && name == variantName(attr(c, Name), ref c.name) || attr(c, Name).IsNone() && sameName(ref c.name, true, name, false, 0) {
+					path := command + " " + name
+					about := match attr(c, Help) {
+						Some(h) => string(h),
+						None => "",
+					}
+
+					held := 0
+					for f := range fields(c) {
+						held += 1
+					}
+
+					if held == 0 {
+						none := []spec{}
+						match scan(args, at+1, ref none, ref path) {
+							Ok(_) => {},
+							Err(e) => {
+								if e.kind == HelpRequested {
+									e.message = render(ref []line{line{heading: optionsHeading, left: lineIndent + shortDash + string(helpShort) + ", " + longDash + helpLong, right: helpLine}}, ref path, ref about, "")
+								}
+
+								return Err(e)
+							},
+						}
+					}
+
+					return Ok(c(for f := range fields(c) {
+						match f.type {
+							struct => parseCommand<f.type>(args, at+1, ref path, ref about)?,
+							_ => return Err(unreadable(command)), // refused by payloadFault where the program is compiled
+						}
+					}))
+				}
+			}
+		},
+		_ => {},
+	}
+
+	known := []string{}
+	match E {
+		enum => {
+			for c := range variants(E) {
+				known.Push(variantName(attr(c, Name), ref c.name))
+			}
+		},
+		_ => {},
+	}
+
+	return Err(Error{kind: UnknownCommand, message: "unknown subcommand " + strconv.Quote(name) + suggestion(name, ref known, ""), command: command.Clone()})
+}
+
+// commandNames returns the names of the subcommands of E, joined.
+func commandNames<E>() string {
+	var text strings.Builder
+	match E {
+		enum => {
+			for c := range variants(E) {
+				if text.Len() > 0 {
+					text.WriteString(", ")
+				}
+
+				text.WriteString(ref variantName(attr(c, Name), ref c.name))
+			}
+		},
+		_ => {},
+	}
+
+	return text.String()
+}
+
+// choices returns the names the enum V takes, for the help and a
+// message; empty for any other type.
+func choices<V>() string {
+	return match V {
+		Value => "",
+		enum => commandNames<V>(),
+		_ => "",
+	}
+}
+
+// help returns the help of T for the command named command, headed by
+// about, or by T's own line when about is empty. What a field's type
+// and attributes give is gathered here, a literal of constants a field;
+// helpText writes the lines.
+func help<T>(command ref string, about ref string) string {
+	specs := table<T>()
+	notes := make([]note, 0, len(specs))
+	commands := []choice{}
+	match T {
+		struct => {
+			for f := range fields(T) {
+				match attr(f, Subcommand) {
+					Some(_) => {
+						commandChoices<f.type>(mut commands)
+						notes.Push(note{help: helpOf(attr(f, Help)), shown: "", choices: ""})
+					},
+					None => notes.Push(note{help: helpOf(attr(f, Help)), shown: shownDefault<f.type>(f.default), choices: valueChoices<f.type>()}),
+				}
+			}
+		},
+		_ => {}, // refused by table where the program is compiled
+	}
+
+	heading := if about != "" { about.Clone() } else { aboutOf<T>() }
+	return helpText(ref specs, ref notes, ref commands, command, ref heading)
+}
+
+// commandChoices adds the subcommands of V, an enum or an option of
+// one, with their help.
+func commandChoices<V>(commands mut []choice) {
+	match V {
+		E? => commandChoices<E>(mut commands),
+		enum => {
+			for c := range variants(V) {
+				commands.Push(choice{name: variantName(attr(c, Name), ref c.name), help: helpOf(attr(c, Help))})
+			}
+		},
+		_ => {},
+	}
+}
+
+// aboutOf returns the line of help on T, empty when it has none.
+func aboutOf<T>() string {
+	return match T {
+		struct => helpOf(attr(T, Help)),
+		_ => "",
+	}
+}
+
+// helpOf returns a Help's text, empty for none.
+func helpOf(help Help?) string {
+	return match help {
+		Some(text) => string(text),
+		None => "",
+	}
+}
+
+// helpText writes the help of a command whose fields specs gives, each
+// with its note, and whose subcommands commands gives: its subcommands,
+// its operands, then its flags, each line's text in one column.
+func helpText(specs ref []spec, notes ref []note, commands ref []choice, command ref string, about ref string) string {
+	lines := []line{}
+	var operandsLine strings.Builder
+	for i := 0; i < len(specs); i++ {
+		if specs[i].role == subcommand {
+			operandsLine.WriteString(if specs[i].required { " <COMMAND>" } else { " [COMMAND]" })
+		}
+	}
+
+	for i := 0; i < len(commands); i++ {
+		lines.Push(line{heading: commandsHeading, left: lineIndent + commands[i].name, right: commands[i].help.Clone()})
+	}
+
+	for i := 0; i < len(specs); i++ {
+		s := ref specs[i]
+		if s.role != operand && s.role != operands {
+			continue
+		}
+
+		name := placeholderOf(s)
+		list := if s.role == operands { "..." } else { "" }
+		operandsLine.WriteString(if s.required { " <" + name + ">" + list } else { " [" + name + "]" + list })
+		n := ref notes[i]
+		lines.Push(line{heading: argumentsHeading, left: lineIndent + "<" + name + ">" + list, right: described(ref n.help, ref n.shown, ref n.choices, false)})
+	}
+
+	for i := 0; i < len(specs); i++ {
+		s := ref specs[i]
+		if !isFlag(s) {
+			continue
+		}
+
+		var left strings.Builder
+		left.WriteString(lineIndent)
+		if s.short != 0 {
+			left.WriteString(shortDash)
+			left.WriteRune(s.short)
+			left.WriteString(", ")
+		} else {
+			left.WriteString(noShort)
+		}
+
+		left.WriteString(longDash)
+		left.WriteString(ref longOf(s))
+		match s.role {
+			valued => {
+				left.WriteString(" <")
+				left.WriteString(ref placeholderOf(s))
+				left.WriteString(">")
+			},
+			listed => {
+				left.WriteString(" <")
+				left.WriteString(ref placeholderOf(s))
+				left.WriteString(">...")
+			},
+			counted => left.WriteString("..."),
+			_ => {},
+		}
+
+		n := ref notes[i]
+		lines.Push(line{heading: optionsHeading, left: left.String(), right: described(ref n.help, ref n.shown, ref n.choices, s.required)})
+	}
+
+	lines.Push(line{heading: optionsHeading, left: lineIndent + shortDash + string(helpShort) + ", " + longDash + helpLong, right: helpLine})
+	return render(ref lines, command, about, ref operandsLine.String())
+}
+
+// valueChoices returns the names an enum value takes, through an
+// option or a slice.
+func valueChoices<V>() string {
+	return match V {
+		Value => "",
+		E? => valueChoices<E>(),
+		[]E => valueChoices<E>(),
+		_ => choices<V>(),
+	}
+}
+
+// shownDefault returns the default the help writes for a field of type
+// V: the one it declares, or an enum's first variant, which a field
+// without one takes; empty for a type whose zero goes unsaid.
+func shownDefault<V>(declared V?) string {
+	return match declared {
+		Some(v) => shown<V>(ref v),
+		None => match V {
+			Value => "",
+			enum => {
+				for c := range variants(V) {
+					return variantName(attr(c, Name), ref c.name)
+				}
+
+				""
+			},
+			_ => "",
+		},
+	}
+}
+
+// shown returns a default as the help writes it.
+func shown<V>(value ref V) string {
+	return match V {
+		Value => "",
+		string => value.Clone(),
+		bool => if *value { "true" } else { "" },
+		time.Duration => value.String(),
+		i8 | i16 | i32 | i64 | int => strconv.Itoa(int(*value)),
+		u8 | u16 | u32 | u64 | uint => strconv.FormatUint(uint(*value), 10) ?? "",
+		f32 => strconv.FormatFloat32(*value, -1),
+		f64 => strconv.FormatFloat(*value, -1),
+		E? => match value {
+			Some(e) => shown<E>(e),
+			None => "",
+		},
+		[]E => {
+			var text strings.Builder
+			for i := 0; i < len(value); i++ {
+				if i > 0 {
+					text.WriteString(", ")
+				}
+
+				text.WriteString(ref shown<E>(ref value[i]))
+			}
+
+			text.String()
+		},
+		enum => match value {
+			for c := range variants(V) => variantName(attr(c, Name), ref c.name),
+		},
+		_ => "",
+	}
+}
+
+// described returns a line's help with what it takes after it: its
+// default, the names it may be, and whether it is required.
+func described(help ref string, shownDefault ref string, names ref string, required bool) string {
+	var text strings.Builder
+	text.WriteString(help)
+	if shownDefault != "" {
+		if text.Len() > 0 {
+			text.WriteByte(' ')
+		}
+
+		text.WriteString("[default: ")
+		text.WriteString(shownDefault)
+		text.WriteString("]")
+	}
+
+	if names != "" {
+		if text.Len() > 0 {
+			text.WriteByte(' ')
+		}
+
+		text.WriteString("[possible values: ")
+		text.WriteString(names)
+		text.WriteString("]")
+	}
+
+	if required {
+		if text.Len() > 0 {
+			text.WriteByte(' ')
+		}
+
+		text.WriteString("[required]")
+	}
+
+	return text.String()
+}
+
+// render writes the help: the line that heads it, the usage line with
+// the operands after the options, then the lines under their headings,
+// the texts in one column.
+func render(lines ref []line, command ref string, about ref string, operands ref string) string {
+	var usageLine strings.Builder
+	usageLine.WriteString(usagePrefix)
+	usageLine.WriteString(command)
+	usageLine.WriteString(" [OPTIONS]")
+	usageLine.WriteString(operands)
+	width := 0
+	for i := 0; i < len(lines); i++ {
+		width = max(width, utf8.RuneCountInString(ref lines[i].left))
+	}
+
+	var text strings.Builder
+	if about != "" {
+		text.WriteString(about)
+		text.WriteString("\n\n")
+	}
+
+	text.WriteString(ref usageLine.String())
+	text.WriteString("\n")
+	previous := ""
+	for i := 0; i < len(lines); i++ {
+		l := ref lines[i]
+		if l.heading != previous {
+			text.WriteString("\n")
+			text.WriteString(ref l.heading)
+			text.WriteString("\n")
+			previous = l.heading.Clone()
+		}
+
+		text.WriteString(ref l.left)
+		if l.right != "" {
+			for pad := utf8.RuneCountInString(ref l.left); pad < width+columnGap; pad++ {
+				text.WriteByte(' ')
+			}
+
+			text.WriteString(ref l.right)
+		}
+
+		text.WriteString("\n")
+	}
+
+	return text.String()
+}

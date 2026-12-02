@@ -70,7 +70,7 @@ Written in Snello, under the rule that the library never panics: a mistake a cal
 |---|---|
 | Text and numbers | `fmt` with formats checked at compile time, `strings`, `bytes`, `strconv`, `unicode` with `utf8`, `utf16`, normalization and segmentation, `math`, `math/bits`, `math/rand` |
 | Collections | slices and maps built in, with `slices` and `maps` beside them, `deque`, `btree`, `heap`, `set`, `sort`, `iter`, `arena`, `rc` |
-| Systems | `os`, `os/exec`, `os/signal`, `io`, `bufio`, `path`, `path/filepath`, `time`, `net` with TCP, UDP and Unix sockets |
+| Systems | `os`, `os/exec`, `os/signal`, `io`, `bufio`, `path`, `path/filepath`, `time`, `net` with TCP, UDP and Unix sockets, `cli` for the command line |
 | Concurrency | `sync`, `task` |
 | Data | `encoding/json`, `encoding/hex`, `encoding/base64`, `encoding/binary`, `hash/crc32`, `hash/fnv`, `crypto/rand` |
 | Testing | `testing`, `testing/iotest`, `expect` |
