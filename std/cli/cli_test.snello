@@ -1,0 +1,565 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package cli_test
+
+import (
+	"cli"
+	"expect"
+	"testing"
+	"time"
+)
+
+// The program's name every command line here starts with.
+const program = "/usr/local/bin/serve"
+
+// The help of Options, as --help gives it.
+const serveHelp = "Serve the files of a directory over HTTP.\n\nUsage: serve [OPTIONS] <ROOT> [FILES]...\n\nArguments:\n  <ROOT>                   the directory to serve\n  <FILES>...               the files to serve first\n\nOptions:\n  -p, --port <PORT>        the port to listen on [default: 8080]\n  -v, --verbose...         print more; again for more still\n      --timeout <TIMEOUT>  how long a request may take [default: 30s]\n      --log <LOG>          how each request is written [default: text] [possible values: text, json]\n  -t, --tag <TAG>...       a tag to mark the log with\n      --gzip               compress what is sent [default: true]\n      --limit <LIMIT>      the most requests at once\n  -h, --help               print this help\n"
+
+// The help of the build subcommand.
+const buildHelp = "compile the program\n\nUsage: serve build [OPTIONS] [TARGET]\n\nArguments:\n  <TARGET>               what to build\n\nOptions:\n  -o, --output <OUTPUT>  where to write it [required]\n  -r, --release          optimize\n  -h, --help             print this help\n"
+
+enum Format impl Eq {
+	Text
+	JSON
+}
+
+struct Options @cli.Help("Serve the files of a directory over HTTP.") {
+	Port    int           = 8080             @cli.Short('p') @cli.Help("the port to listen on")
+	Verbose int                              @cli.Short('v') @cli.Count @cli.Help("print more; again for more still")
+	Timeout time.Duration = 30 * time.Second @cli.Help("how long a request may take")
+	Log     Format                           @cli.Help("how each request is written")
+	Tag     []string                         @cli.Short('t') @cli.Help("a tag to mark the log with")
+	Gzip    bool          = true             @cli.Help("compress what is sent")
+	Limit   int?                             @cli.Help("the most requests at once")
+	Root    string                           @cli.Positional @cli.Required @cli.Help("the directory to serve")
+	Files   []string                         @cli.Positional @cli.Help("the files to serve first")
+}
+
+// Every type a flag reads.
+struct Values {
+	I8       i8
+	U8       u8
+	I64      i64
+	U64      u64
+	F32      f32
+	F64      f64
+	On       bool
+	Maybe    bool?
+	Name     string?
+	Sizes    []int
+	Level    Level
+	FailFast bool
+	HTTPPort int
+	Color    Color?
+}
+
+enum Level impl Eq {
+	Low
+	High @cli.Name("very-high")
+}
+
+// A Color is a type that reads itself: a name of the three.
+struct Color impl cli.Value {
+	name string
+}
+
+func Color.Parse(text ref string) Result<Color, string> {
+	return match text {
+		"red" | "green" | "blue" => Ok(Color{name: text.Clone()}),
+		_ => Err("not a color"),
+	}
+}
+
+struct Tool @cli.Help("a tool of subcommands") {
+	Verbose bool    @cli.Short('v')
+	Command Command @cli.Subcommand
+}
+
+enum Command {
+	Build(BuildOptions)   @cli.Help("compile the program")
+	Clean                 @cli.Help("remove what was built")
+	RunTests(TestOptions)
+}
+
+struct BuildOptions {
+	Output  string  @cli.Short('o') @cli.Required @cli.Help("where to write it")
+	Release bool    @cli.Short('r') @cli.Help("optimize")
+	Target  string? @cli.Positional @cli.Help("what to build")
+}
+
+struct TestOptions {
+	Run string?
+}
+
+struct MaybeTool {
+	Command Command? @cli.Subcommand
+}
+
+struct Twice {
+	Port int
+	Spot int @cli.Name("port")
+}
+
+struct TwiceShort {
+	A bool @cli.Short('x')
+	B bool @cli.Short('x')
+}
+
+struct TakesHelp {
+	Help bool
+}
+
+struct TakesH {
+	Hide bool @cli.Short('h')
+}
+
+struct Negated {
+	Cache   bool
+	NoCache bool
+}
+
+struct RequiredDefault {
+	Port int = 80 @cli.Required
+}
+
+struct AfterList {
+	All  []string @cli.Positional
+	Last string   @cli.Positional
+}
+
+struct OperandAndCommand {
+	Root    string  @cli.Positional
+	Command Command @cli.Subcommand
+}
+
+struct Paired {
+	Command Pair @cli.Subcommand
+}
+
+enum Pair {
+	Both(BuildOptions, TestOptions)
+}
+
+struct Empty {}
+
+struct MaybePaired {
+	Command Pair? @cli.Subcommand
+}
+
+struct Painted {
+	Color Color
+}
+
+struct Renamed {
+	Command Verb @cli.Subcommand
+}
+
+enum Verb {
+	Remove  @cli.Name("rm")
+	ListAll
+}
+
+struct Configured {
+	Config  string  @cli.Required
+	Port    int
+	Command Command @cli.Subcommand
+}
+
+struct NoHelp {
+	NoHelp bool
+}
+
+struct RequiredMaybe {
+	Command Command? @cli.Required @cli.Subcommand
+}
+
+struct DupCommands {
+	Command Dup @cli.Subcommand
+}
+
+enum Dup {
+	Erase   @cli.Name("show-all")
+	ShowAll
+}
+
+struct DupChoices {
+	Proto Proto
+}
+
+enum Proto {
+	HTTP
+	Http
+}
+
+struct OptionalFirst {
+	A string? @cli.Positional
+	B string  @cli.Positional @cli.Required
+}
+
+struct TwoCommands {
+	First  Command  @cli.Subcommand
+	Second Command? @cli.Subcommand
+}
+
+struct NegatedLater {
+	NoCache bool
+	Cache   bool
+}
+
+struct Narrow {
+	I16     i16
+	I32     i32
+	U16     u16
+	U32     u32
+	Loud    i8    @cli.Short('l') @cli.Count
+	Quiet   bool  @cli.Name("hush")
+	Painted Color @cli.Positional
+}
+
+struct Wide {
+	Size int  @cli.Name("größe") @cli.Short('ü') @cli.Help("wide")
+	Q    bool @cli.Help("narrow")
+}
+
+struct Shy {
+	Sure bool? @cli.Short('s')
+}
+
+// args returns a command line: the program's name, then words.
+func args(words ref string) []string {
+	line := []string{program}
+	fields := words.Fields()
+	for i := 0; i < len(fields); i++ {
+		line.Push(fields[i].Clone())
+	}
+
+	return line
+}
+
+// parse reads words into Options.
+func parse(words ref string) Result<Options, cli.Error> {
+	return cli.Parse<Options>(ref args(words))
+}
+
+// The example of the package's help: every flag in each of its forms.
+func TestParse() {
+	o := expect.IsOk(parse("-p 9000 -vv --log json --tag a -tb --no-gzip --limit=4 public x.html y.html"))
+	expect.Equal(ref o.Port, ref 9000)
+	expect.Equal(ref o.Verbose, ref 2)
+	expect.True(o.Timeout == 30*time.Second)
+	expect.True(o.Log == JSON)
+	expect.EqualSlice(ref o.Tag, ref []string{"a", "b"})
+	expect.False(o.Gzip)
+	expect.Equal(ref o.Limit, ref Some(4))
+	expect.Equal(ref o.Root, ref "public")
+	expect.EqualSlice(ref o.Files, ref []string{"x.html", "y.html"})
+}
+
+// A flag not given takes its default, then its type's zero.
+func TestDefaults() {
+	o := expect.IsOk(parse("public"))
+	expect.Equal(ref o.Port, ref 8080)
+	expect.Equal(ref o.Verbose, ref 0)
+	expect.True(o.Timeout == 30*time.Second)
+	expect.True(o.Log == Text)
+	expect.Len(ref o.Tag, 0)
+	expect.True(o.Gzip)
+	expect.IsNone(o.Limit)
+	expect.Len(ref o.Files, 0)
+}
+
+// Each form of a value: separate, joined by =, joined to a short flag.
+func TestForms() {
+	expect.Equal(ref expect.IsOk(parse("--port 1 r")).Port, ref 1)
+	expect.Equal(ref expect.IsOk(parse("--port=2 r")).Port, ref 2)
+	expect.Equal(ref expect.IsOk(parse("-p 3 r")).Port, ref 3)
+	expect.Equal(ref expect.IsOk(parse("-p4 r")).Port, ref 4)
+	expect.Equal(ref expect.IsOk(parse("-vvp5 r")).Port, ref 5)
+	expect.True(expect.IsErr(parse("--port= r")).Kind() == cli.BadValue)
+}
+
+// A value taken whatever it starts with, -- ending the flags, - an
+// operand, and flags after operands.
+func TestOperands() {
+	o := expect.IsOk(cli.Parse<Options>(ref []string{program, "--tag", "-x", "r", "--", "-v", "--port"}))
+	expect.EqualSlice(ref o.Tag, ref []string{"-x"})
+	expect.Equal(ref o.Verbose, ref 0)
+	expect.EqualSlice(ref o.Files, ref []string{"-v", "--port"})
+	expect.Equal(ref expect.IsOk(parse("- -p 7")).Root, ref "-")
+	expect.Equal(ref expect.IsOk(parse("r -p 7 f")).Port, ref 7)
+}
+
+// The last use of a flag wins; a bool's --no- form clears it.
+func TestLastWins() {
+	expect.Equal(ref expect.IsOk(parse("--port 80 --port 90 r")).Port, ref 90)
+	expect.True(expect.IsOk(parse("--no-gzip --gzip r")).Gzip)
+	expect.False(expect.IsOk(parse("--gzip --no-gzip r")).Gzip)
+}
+
+// Every type a flag reads, and the names a field and a variant give.
+func TestValues() {
+	v := expect.IsOk(cli.Parse<Values>(ref args("--i8 -128 --u8 0xff --i64 -9 --u64 0b101 --f32 1.5 --f64 2.25 --on --maybe --name n --sizes 1 --sizes 0o10 --level very-high --fail-fast --http-port 1_000 --color red")))
+	expect.Equal(ref v.I8, ref i8(-128))
+	expect.Equal(ref v.U8, ref u8(255))
+	expect.Equal(ref v.I64, ref i64(-9))
+	expect.Equal(ref v.U64, ref u64(5))
+	expect.True(v.F32 == 1.5)
+	expect.True(v.F64 == 2.25)
+	expect.True(v.On)
+	expect.Equal(ref v.Maybe, ref Some(true))
+	expect.Equal(ref v.Name, ref Some("n"))
+	expect.EqualSlice(ref v.Sizes, ref []int{1, 8})
+	expect.True(v.Level == High)
+	expect.True(v.FailFast)
+	expect.Equal(ref v.HTTPPort, ref 1000)
+	expect.Equal(ref expect.IsSome(v.Color).name, ref "red")
+	expect.Equal(ref expect.IsOk(cli.Parse<Values>(ref args("--no-maybe"))).Maybe, ref Some(false))
+	expect.IsNone(expect.IsOk(cli.Parse<Values>(ref args(""))).Maybe)
+}
+
+// A value its flag cannot read is a BadValue error saying why.
+func TestBadValues() {
+	bad := []string{
+		"--i8 128", "invalid value \"128\" for --i8: value out of range",
+		"--u8 -1", "invalid value \"-1\" for --u8: invalid syntax",
+		"--i64 x", "invalid value \"x\" for --i64: invalid syntax",
+		"--f64 1.2.3", "invalid value \"1.2.3\" for --f64: invalid syntax",
+		"--level mid", "invalid value \"mid\" for --level: expected one of low, very-high",
+		"--color pink", "invalid value \"pink\" for --color: not a color",
+		"--on=yes", "flag --on takes no value, and was given \"yes\"",
+	}
+
+	for i := 0; i < len(bad); i += 2 {
+		e := expect.IsErr(cli.Parse<Values>(ref args(ref bad[i])))
+		expect.True(e.Kind() == cli.BadValue)
+		expect.Equal(ref e.Error(), ref bad[i+1])
+	}
+
+	e := expect.IsErr(parse("--timeout 5x r"))
+	expect.Equal(ref e.Error(), ref "invalid value \"5x\" for --timeout: unknown unit \"x\" in duration \"5x\"")
+}
+
+// Each mistake on the command line is an Error of its kind, with its
+// message.
+func TestErrors() {
+	cases := []string{
+		"--prot 9 r", "unknown flag --prot: did you mean --port?",
+		"--zzzzzz r", "unknown flag --zzzzzz",
+		"--hlep", "unknown flag --hlep: did you mean --help?",
+		"-run r", "unknown flag -r in -run",
+		"-x r", "unknown flag -x",
+		"--port", "flag --port needs a value",
+		"r -p", "flag -p needs a value",
+		"", "missing argument <ROOT>",
+		"--no-port r", "unknown flag --no-port",
+	}
+
+	kinds := []cli.Kind{cli.UnknownFlag, cli.UnknownFlag, cli.UnknownFlag, cli.UnknownFlag, cli.UnknownFlag, cli.MissingValue, cli.MissingValue, cli.Missing, cli.UnknownFlag}
+	for i := 0; i < len(cases); i += 2 {
+		e := expect.IsErr(parse(ref cases[i]))
+		expect.Equal(ref e.Error(), ref cases[i+1])
+		expect.True(e.Kind() == kinds[i/2])
+	}
+}
+
+// A long flag written with one dash is answered with its two-dash
+// form; an operand more than the command takes is Unexpected.
+func TestOneDashLong() {
+	e := expect.IsErr(cli.Parse<Values>(ref args("-on")))
+	expect.Equal(ref e.Error(), ref "unknown flag -on: did you mean --on?")
+	more := expect.IsErr(cli.Parse<Values>(ref args("extra")))
+	expect.True(more.Kind() == cli.Unexpected)
+	expect.Equal(ref more.Error(), ref "unexpected argument \"extra\"")
+}
+
+// -h and --help give the help, whatever else is on the line.
+func TestHelp() {
+	for _, words := range []string{"--help", "-h", "-vh", "r --port 1 --help"} {
+		e := expect.IsErr(parse(ref words))
+		expect.True(e.Kind() == cli.HelpRequested)
+		expect.Equal(ref e.Error(), ref serveHelp)
+	}
+
+	expect.Equal(ref cli.Usage<Options>("serve"), ref serveHelp)
+	expect.Equal(ref cli.Usage<Empty>("empty"), ref "Usage: empty [OPTIONS]\n\nOptions:\n  -h, --help  print this help\n")
+}
+
+// A subcommand: the flags before its name the tool's, those after it
+// the subcommand's, each with its help.
+func TestSubcommands() {
+	t := expect.IsOk(cli.Parse<Tool>(ref args("-v build -o out -r main")))
+	expect.True(t.Verbose)
+	match t.Command {
+		Build(b) => {
+			expect.Equal(ref b.Output, ref "out")
+			expect.True(b.Release)
+			expect.Equal(ref b.Target, ref Some("main"))
+		},
+		_ => expect.True(false),
+	}
+
+	clean := expect.IsOk(cli.Parse<Tool>(ref args("clean")))
+	expect.True(match clean.Command {
+		Clean => true,
+		_ => false,
+	})
+
+	tests := expect.IsOk(cli.Parse<Tool>(ref args("run-tests --run Parse")))
+	match tests.Command {
+		RunTests(o) => expect.Equal(ref o.Run, ref Some("Parse")),
+		_ => expect.True(false),
+	}
+
+	help := expect.IsErr(cli.Parse<Tool>(ref args("build --help")))
+	expect.True(help.Kind() == cli.HelpRequested)
+	expect.Equal(ref help.Error(), ref buildHelp)
+	expect.Equal(ref expect.IsErr(cli.Parse<Tool>(ref args("-v"))).Error(), ref "missing subcommand, one of build, clean, run-tests")
+	expect.Equal(ref expect.IsErr(cli.Parse<Tool>(ref args("biuld"))).Error(), ref "unknown subcommand \"biuld\": did you mean build?")
+	expect.Equal(ref expect.IsErr(cli.Parse<Tool>(ref args("build -r"))).Error(), ref "missing flag --output")
+	expect.Equal(ref expect.IsErr(cli.Parse<Tool>(ref args("build -o x -v"))).Error(), ref "unknown flag -v")
+	expect.Equal(ref expect.IsErr(cli.Parse<Tool>(ref args("clean now"))).Error(), ref "unexpected argument \"now\"")
+	bare := expect.IsOk(cli.Parse<MaybeTool>(ref args("")))
+	expect.IsNone(bare.Command)
+	expect.Equal(ref cli.Usage<Tool>("tool"), ref "a tool of subcommands\n\nUsage: tool [OPTIONS] <COMMAND>\n\nCommands:\n  build          compile the program\n  clean          remove what was built\n  run-tests\n\nOptions:\n  -v, --verbose\n  -h, --help     print this help\n")
+}
+
+// A type that reads itself has no zero cli can make, so a field of one
+// left out is missing unless it is an option; a variant's Name names its
+// subcommand.
+func TestNoZero() {
+	e := expect.IsErr(cli.Parse<Painted>(ref args("")))
+	expect.True(e.Kind() == cli.Missing)
+	expect.Equal(ref e.Error(), ref "missing flag --color")
+	expect.Equal(ref expect.IsOk(cli.Parse<Painted>(ref args("--color blue"))).Color.name, ref "blue")
+	removed := expect.IsOk(cli.Parse<Renamed>(ref args("rm")))
+	expect.True(match removed.Command {
+		Remove => true,
+		_ => false,
+	})
+
+	listed := expect.IsOk(cli.Parse<Renamed>(ref args("list-all")))
+	expect.True(match listed.Command {
+		ListAll => true,
+		_ => false,
+	})
+
+	expect.Equal(ref expect.IsErr(cli.Parse<Renamed>(ref args("remove"))).Error(), ref "unknown subcommand \"remove\"")
+}
+
+// A subcommand's help, asked for after its name, wins over a mistake
+// in the flags before it; a subcommand that holds nothing has its help.
+func TestSubcommandHelpFirst() {
+	e := expect.IsErr(cli.Parse<Configured>(ref args("build --help")))
+	expect.True(e.Kind() == cli.HelpRequested)
+	expect.Equal(ref e.Error(), ref buildHelp)
+	bad := expect.IsErr(cli.Parse<Configured>(ref args("--port x build --help")))
+	expect.True(bad.Kind() == cli.HelpRequested)
+	expect.Equal(ref expect.IsErr(cli.Parse<Configured>(ref args("build -o x"))).Error(), ref "missing flag --config")
+	clean := expect.IsErr(cli.Parse<Tool>(ref args("clean --help")))
+	expect.True(clean.Kind() == cli.HelpRequested)
+	expect.Equal(ref clean.Error(), ref "remove what was built\n\nUsage: serve clean [OPTIONS]\n\nOptions:\n  -h, --help  print this help\n")
+}
+
+// A bool named NoHelp is no help flag; Required holds on an optional
+// subcommand; a short form of NUL names no field.
+func TestEdges() {
+	expect.True(expect.IsOk(cli.Parse<NoHelp>(ref args("--no-help"))).NoHelp)
+	expect.True(expect.IsErr(cli.Parse<RequiredMaybe>(ref args(""))).Kind() == cli.Missing)
+	expect.True(expect.IsErr(cli.Parse<Options>(ref []string{program, "-\x00", "5", "r"})).Kind() == cli.UnknownFlag)
+	expect.Equal(ref expect.IsOk(cli.Parse<Shy>(ref args("-s"))).Sure, ref Some(true))
+	empty := expect.IsErr(cli.Parse<Options>(ref []string{}))
+	expect.Equal(ref empty.Error(), ref "missing argument <ROOT>")
+	expect.Equal(ref cli.Usage<MaybeTool>("m"), ref "Usage: m [OPTIONS] [COMMAND]\n\nCommands:\n  build       compile the program\n  clean       remove what was built\n  run-tests\n\nOptions:\n  -h, --help  print this help\n")
+}
+
+// The help's column counts characters, not bytes, so names outside
+// ASCII line up.
+func TestWideNames() {
+	expect.Equal(ref cli.Usage<Wide>("w"), ref "Usage: w [OPTIONS]\n\nOptions:\n  -ü, --größe <GRÖSSE>  wide\n      --q               narrow\n  -h, --help            print this help\n")
+	expect.Equal(ref expect.IsOk(cli.Parse<Wide>(ref args("-ü 3"))).Size, ref 3)
+}
+
+// Every use of a flag is read, the last kept; a slice takes --name=v;
+// a count takes its long form and no value, and no more uses than its
+// field holds; a bool's --no- form follows its Name.
+func TestUses() {
+	e := expect.IsErr(parse("--port abc --port 9 r"))
+	expect.Equal(ref e.Error(), ref "invalid value \"abc\" for --port: invalid syntax")
+	expect.EqualSlice(ref expect.IsOk(parse("--tag=a --tag=b r")).Tag, ref []string{"a", "b"})
+	expect.Equal(ref expect.IsOk(parse("--verbose --verbose r")).Verbose, ref 2)
+	expect.True(expect.IsErr(parse("--verbose=1 r")).Kind() == cli.BadValue)
+	n := expect.IsOk(cli.Parse<Narrow>(ref args("--i16 -32768 --i32 2147483647 --u16 65535 --u32 4294967295 -lll --hush blue")))
+	expect.Equal(ref n.I16, ref i16(-32768))
+	expect.Equal(ref n.I32, ref i32(2147483647))
+	expect.Equal(ref n.U16, ref u16(65535))
+	expect.Equal(ref n.U32, ref u32(4294967295))
+	expect.Equal(ref n.Loud, ref i8(3))
+	expect.True(n.Quiet)
+	expect.False(expect.IsOk(cli.Parse<Narrow>(ref args("--hush --no-hush blue"))).Quiet)
+	for _, words := range []string{"--i16 32768 blue", "--i32 2147483648 blue", "--u16 65536 blue", "--u32 4294967296 blue"} {
+		expect.Contains(ref expect.IsErr(cli.Parse<Narrow>(ref args(ref words))).Error(), "value out of range")
+	}
+
+	many := []string{program, "blue"}
+	for i := 0; i < 128; i++ {
+		many.Push("-l")
+	}
+
+	expect.Equal(ref expect.IsErr(cli.Parse<Narrow>(ref many)).Error(), ref "flag --loud given 128 times, more than its field holds")
+	expect.Equal(ref expect.IsErr(cli.Parse<Narrow>(ref args(""))).Error(), ref "missing argument <PAINTED>")
+	expect.Contains(ref cli.Usage<Narrow>("n"), "Usage: n [OPTIONS] <PAINTED>")
+	expect.Contains(ref cli.Usage<Painted>("p"), "--color <COLOR>  [required]")
+}
+
+// A struct that declares its command line wrongly gives a Declaration
+// error from every Parse, naming the fields.
+func TestDeclaration() {
+	messages := []string{
+		expect.IsErr(cli.Parse<Twice>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<TwiceShort>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<TakesHelp>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<TakesH>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<Negated>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<RequiredDefault>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<AfterList>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<OperandAndCommand>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<Paired>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<MaybePaired>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<DupCommands>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<DupChoices>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<OptionalFirst>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<TwoCommands>(ref args(""))).Error(),
+		expect.IsErr(cli.Parse<NegatedLater>(ref args(""))).Error(),
+	}
+
+	want := []string{
+		"cli: fields Port and Spot both answer to --port",
+		"cli: fields A and B both answer to -x",
+		"cli: field Help takes --help, which is the help's",
+		"cli: field Hide takes -h, which is the help's",
+		"cli: fields Cache and NoCache both answer to --no-cache",
+		"cli: field Port is required and declares a default, which it would never take",
+		"cli: operand Last follows All, which takes every operand left",
+		"cli: a command with a subcommand takes no operands of its own, which would read as the subcommand's name",
+		"cli: subcommand both holds 2 fields, and a subcommand holds nothing or one struct",
+		"cli: subcommand both holds 2 fields, and a subcommand holds nothing or one struct",
+		"cli: subcommands Erase and ShowAll both answer to show-all",
+		"cli: choices HTTP and Http both answer to http",
+		"cli: operand B is required and follows A, which may be left out",
+		"cli: more than one field is a cli.Subcommand, and a command has one",
+		"cli: fields NoCache and Cache both answer to --no-cache",
+	}
+
+	expect.EqualSlice(ref messages, ref want)
+	expect.True(expect.IsErr(cli.Parse<Twice>(ref args(""))).Kind() == cli.Declaration)
+}
+
+func BenchmarkParse() {
+	line := args("-p 9000 -vv --log json --tag a --tag b --no-gzip --limit=4 --timeout 1m public x.html y.html")
+	for testing.Loop() {
+		parse := cli.Parse<Options>(ref line)
+		line[2] = if parse.IsOk() { "9001" } else { "9000" }
+	}
+}

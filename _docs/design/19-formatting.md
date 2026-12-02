@@ -178,7 +178,7 @@ import (
 with `geo` a dependency the module file requires, `require geo https://github.com/acme/geo v1.2.0`.
 
 1. **The standard library**, every path the compiler's library holds.
-2. **Snello's libraries**, the project's packages that are not part of the standard library. Their place among the imports is reserved; the group joins the formatter when the libraries' path, `pkg/` or `lib/`, is decided.
+2. **Snello's libraries**, the project's packages that are not part of the standard library. They are imported under `x`, `"x/http"`; their place among the imports is reserved, and the group joins the formatter with the first `x` library.
 3. **The module's own packages**, every other path.
 4. **Third-party modules**, every path whose first element is a name a `require` line of the module file gives.
 

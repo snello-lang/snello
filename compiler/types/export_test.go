@@ -111,6 +111,76 @@ func Bound(n int) int
 	}
 }
 
+// TestExportForeignMembers checks that a body naming a field, a method
+// and a variant of another package's type reads back as it was checked:
+// a member is written by its type and its name, never as a name of its
+// package's scope, which strconv.Error's Msg, read in a generic body of
+// cli, is not.
+func TestExportForeignMembers(t *testing.T) {
+	sources := map[string]string{
+		"owner": `package owner
+struct Box { Size int }
+func (b ref Box) Twice() int { return b.Size * 2 }
+enum Shape { Dot; Line(n int) }
+`,
+		"user": `package user
+import "owner"
+func Measure<T>(box ref owner.Box, shape ref owner.Shape) int { return match shape { owner.Dot => box.Size, _ => box.Twice() } }
+`,
+	}
+
+	fset := token.NewFileSet()
+	info := &Info{}
+	checked := checkedPackages{}
+	files := make(map[string][]*token.File)
+	for _, path := range []string{"owner", "user"} {
+		file := fset.AddFile(path+".snello", len(sources[path]))
+		f, err := parser.Parse(file, []byte(sources[path]))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		pkg, err := (&Config{Importer: checked, Standard: true}).Check(path, file, f, info)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+
+		checked[path], files[path] = pkg, []*token.File{file}
+	}
+
+	data := make(map[string][]byte)
+	for path, pkg := range checked {
+		d, err := Export(pkg, files[path], info, fset)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+
+		data[path] = d
+	}
+
+	read := &exportImporter{data: data, loaded: make(map[string]*Package), fset: token.NewFileSet(), info: &Info{}}
+	got, err := read.Import("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := describePackage(checked["user"], info, fset.Position, checked)
+	if have := describePackage(got, read.info, read.fset.Position, read.loaded); have != want {
+		t.Errorf("user: read back differs\n%s", firstDifference(want, have))
+	}
+}
+
+// checkedPackages imports the packages a test checked, by path.
+type checkedPackages map[string]*Package
+
+func (imp checkedPackages) Import(path string) (*Package, error) {
+	if pkg, ok := imp[path]; ok {
+		return pkg, nil
+	}
+
+	return nil, ErrNoPackage
+}
+
 // fileNames lists the files' names and sizes.
 func fileNames(files []*token.File) string {
 	var b strings.Builder

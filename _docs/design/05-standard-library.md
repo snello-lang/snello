@@ -35,17 +35,17 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 - **The rule is Rust's.** A package joins the standard library when the language or the runtime needs it, `fmt`, `io`, `os`, `sync`, `time`, `net`, the collections, `arena` and `rc`, or when every program would otherwise write it, `strings`, `strconv`, `sort`, `heap`, `bufio`, `bytes`, `path`, `math`.
 - **A package that speaks a protocol or talks to a service stays out**, so `regexp`, `db` and `net/http` never join, where Go ships the first and the last.
 - **A format joins only when it is the language's own business or the bytes every format is read through.** `encoding/json` joined, since reflection at compile time (`11-reflection-at-compile-time.md`) needed a library that proves it, with no code written per type, and JSON is what every service speaks. `encoding/hex`, `encoding/base64` and `encoding/binary` join as the byte order and the two text forms of bytes that every format is read and written through. CSV, XML, YAML and the rest stay out.
-- **The hashes of cryptography stay out**, `crypto/sha256` and its kin, which are a subject of their own, held to their test vectors and to constant time, under `lib/`.
+- **The hashes of cryptography stay out**, `crypto/sha256` and its kin, which are a subject of their own, held to their test vectors and to constant time, in `x/crypto`.
 - **A package that stays in is held to the industry's reference implementation** and measured against Go's and Rust's before it is done, as every package section below records.
-- **What makes the rule honest** is that a library outside the compiler can be written at all, which needs packages of the program's own and a way to bind C, the subject of `08-packages.md`. `regexp` is to be written under `lib/` as the proof, and any gap it meets is a gap in the core, not a reason to move it in.
+- **What makes the rule honest** is that a library outside the compiler can be written at all, which needs packages of the program's own and a way to bind C, the subject of `08-packages.md`. `regexp` is to be written in `x`, the project's libraries outside the standard library, as the proof, and any gap it meets is a gap in the core, not a reason to move it in.
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `flag`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
+**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
-- `log`: its line is `fmt.Fprintln(os.Stderr(), time.Now(), ...)`, one line over `fmt`, which the `iter` package's one-line rule keeps out, and a logger with levels, prefixes and sinks is a library's under `lib/`, as Rust keeps its `log` out of `std`.
+- `log`: its line is `fmt.Fprintln(os.Stderr(), time.Now(), ...)`, one line over `fmt`, which the `iter` package's one-line rule keeps out, and a logger with levels, prefixes and sinks is a library's in `x`, as Rust keeps its `log` out of `std`.
 - `io/fs`, an abstract file system, waits for a second implementation to abstract over.
 
 ### Go's package map, Snello's signatures
@@ -1298,11 +1298,78 @@ Keys, tokens and nonces need the system's secure source, which `math/rand` must 
 
 **Measured** against Go's `crypto/rand`, nanoseconds a call, a megabyte in microseconds: on an Apple M1, macOS 27.2.1, Go 1.27.4, `Uint64` 39 against Go's 69, a 32-byte `Read` 218 against 252, a megabyte 307 against 315; on Linux 7.0 in Docker on the same machine, four cores, glibc 2.41, whose `getrandom` the vDSO serves, `Uint64` 38 against 49, 32 bytes 128 against 134, a megabyte 2,085 against 2,087, the kernel's generator setting the pace of both. Rust's standard library has no stable secure source to measure, and its `getrandom` crate is a download not made.
 
-#### `flag` (not built yet)
+#### `cli`
 
-Every command-line program parses its flags: Go's `flag`, Rust's `clap`, C's `getopt`.
+A program's command line read into a struct: its flags, its operands and its subcommands, and the help written from the same declaration.
 
-**API.** Flags declared on a `flag.Set`, each returning a handle read after `Parse`, as an `arena.Index` is read, since a package variable is never lent `mut`; `Int`, `String`, `Bool`, `Float`, `Duration`, a usage text, `Parse(args) Result<[]string, Error>` giving the rest.
+```go
+struct Options @cli.Help("Serve the files of a directory over HTTP.") {
+	Port    int           = 8080             @cli.Short('p') @cli.Help("the port to listen on")
+	Verbose int                              @cli.Short('v') @cli.Count @cli.Help("print more; again for more still")
+	Timeout time.Duration = 30 * time.Second @cli.Help("how long a request may take")
+	Log     Format                           @cli.Help("how each request is written")
+	Root    string                           @cli.Positional @cli.Required @cli.Help("the directory to serve")
+}
+
+enum Format {
+	Text
+	JSON
+}
+
+func main() {
+	options := match cli.Parse<Options>(ref os.Args) {
+		Ok(o) => o,
+		Err(e) => {
+			e.Exit()
+			return
+		},
+	}
+
+	serve(options)
+}
+```
+
+`serve -p 9000 -vv --log json public` gives `Options{Port: 9000, Verbose: 2, Timeout: 30 * time.Second, Log: JSON, Root: "public"}`, and `serve --help` prints:
+
+```
+Serve the files of a directory over HTTP.
+
+Usage: serve [OPTIONS] <ROOT>
+
+Arguments:
+  <ROOT>                   the directory to serve
+
+Options:
+  -p, --port <PORT>        the port to listen on [default: 8080]
+  -v, --verbose...         print more; again for more still
+      --timeout <TIMEOUT>  how long a request may take [default: 30s]
+      --log <LOG>          how each request is written [default: text] [possible values: text, json]
+  -h, --help               print this help
+```
+
+**API.**
+- `Parse<T>(args ref []string) Result<T, Error>` reads a command line, the program's name first, as `os.Args` holds it, into a `T`: a struct whose fields are its flags, its operands and its subcommand. The name's last element, `serve` for `/usr/local/bin/serve`, is what the help and the messages call the program.
+- `Usage<T>(name ref string) string`, the help, as `--help` gives it.
+- The attributes, each written after the field, the variant or the type it is for: `Help(string)`, a line of help, on a field, a variant, or the struct, where it heads the help; `Short(rune)`, the field's one-letter form; `Name(string)`, the flag's or the subcommand's name in place of the one its field or variant gives; `Positional`, the field is an operand, not a flag; `Count`, an integer field counts its flag's uses; `Subcommand`, the field is an enum of subcommands; `Required`, the field must be given.
+- `Value`, a trait with the function `Parse(text ref string) Result<Self, string>`, for a type that reads itself.
+- `Error`: `Kind()`, `HelpRequested`, `UnknownFlag`, `UnknownCommand`, `MissingValue`, `BadValue`, `Missing`, `Unexpected` or `Declaration`; `Error()`, the message, which for `HelpRequested` is the help, and for `BadValue` says why the value is none, `invalid value "5x" for --timeout: unknown unit "x" in duration "5x"`; and `Exit()`, which writes the help to the standard output and ends the program with status 0 for `HelpRequested`, and writes `serve: ` and the message, then `Run 'serve --help' for usage.`, to the standard error and ends it with status 2 for every other kind; a `Declaration` error goes without that line, since the help would give it again, and a command line without the program's name goes without the name and the line. A `match` that gives the options ends the arm of `Err` with `e.Exit()` and a `return`, since a function cannot yet say in its signature that it never returns.
+
+**Design.**
+- **The syntax is POSIX's and GNU's.** A short flag is `-` and one character, `-p 9000` or `-p9000`, and short flags that take no value group behind one `-`, `-vv`, `-vx` (POSIX XBD 12.2, guidelines 5 and 6); a long flag is `--` and its name, `--port 9000` or `--port=9000` (GNU `getopt_long`); `--` ends the flags, so that every argument after it is an operand (guideline 10); `-` alone is an operand, which a program reads as the standard input. Flags and operands may be mixed, as GNU's tools and every parser surveyed take them. A flag that takes a value takes the next argument whatever it begins with, `--offset -5`, as `getopt` does. Go's `-name` for a long flag is left out, since it costs the grouping of short flags; a long name is never abbreviated, `--po` for `--port`, which `getopt_long` and Python's `argparse` allow and which breaks a script the day a second flag shares the prefix (Python added `allow_abbrev=False` for it).
+- **The struct is the declaration.** One declaration gives the names, the types, the defaults and the help, checked by the compiler, the way clap's derive, Swift's ArgumentParser and Odin's `core:flags` read a type; the calls of Go's `flag` and clap's builder, and the handles of the first sketch here, which existed only because a set holding a `mut` borrow of a variable freezes the variable, are left out. A field's flag is its name in kebab case, `FailFast` is `--fail-fast`, as clap's derive, argh and Swift's ArgumentParser write it; a variant's subcommand the same, `RunTests` is `run-tests`. The fields reached are those reflection reaches (`11-reflection-at-compile-time.md`, section 3): a program's own struct with exported fields, or one that lists `Reflect`.
+- **A flag not given is a field left out of a literal.** It takes its default, then its type's zero value, the rule of a struct literal (`00-syntax-conventions.md`, Default field values): `false` for a bool, `None` for an option, an empty slice, `0` for a count, and an enum's first variant, which is why `Log` above is `Text` unless `--log` says otherwise. A field the program cannot do without says so with `Required`, and a command line without it is a `Missing` error; a field of a type with no zero value and no default, a `cli.Value` type among them, is required by the same rule, as a literal that leaves it out is refused, and the help marks it `[required]`. A subcommand is required unless its field is an option, since an enum's zero would choose a subcommand the command line did not name, and an option marked `Required` is required too. Go's `flag` takes the zero for every flag left out and cannot require one; clap requires every field that is neither an `Option` nor defaulted. One rule, the language's, and one attribute where the program wants more.
+- **The values read.** A string; a bool, `--verbose` true and `--no-verbose` false for every bool, Swift's `.prefixedNo` and Deno's `negatable`, so that a default of `true` can be turned off; every integer type, through `strconv.ParseInt` and `ParseUint` with base 0, `0o755` and `0x1f` read as written; `f32` and `f64`; `time.Duration`, `30s` or `1m30s`, through `time.ParseDuration`; an enum whose variants hold nothing, a choice by the variant's kebab name, `--log json`, listed in the help as clap lists a `ValueEnum`; `T?` of any of these; `[]T` of any of these, one element for each use of the flag, `-I a -I b`; and a type that implements `cli.Value`, a trait with the function `Parse(text ref string) Result<Self, string>`, for any other value, as Go's `flag.Value` and clap's `value_parser` take one.
+- **The last use of a flag wins**, for a flag that is not a slice or a count: `serve --port 80 --port 90` serves on 90, as Go's `flag`, `argparse` and GNU's tools have it, so that an alias or a script's flags are overridden by a later one; every use is still read, so that a mistake in one the last overrides is reported, `--port abc --port 90`, as Go's `flag`, which sets each in turn, reports it. A count is held to its type: more uses than an `i8` holds is a `BadValue`. clap refuses a second use unless the program says otherwise, and its users ask for git's last-one-wins.
+- **Operands** are the fields marked `Positional`, filled in the order they are declared, a slice last taking every operand left; an operand more than the fields take is an `Unexpected` error.
+- **Subcommands** are a field marked `Subcommand`, of an enum whose variants hold nothing or one struct, the subcommand's own options: `enum Command { Build(BuildOptions) @cli.Help("compile the program"), Clean }`. The flags before the subcommand's name are the struct's, the arguments after it the subcommand's struct's, read by the same rules, so `tool -v build -o out` is `-v` for the tool and `-o out` for `build`. A struct with a subcommand takes no operands of its own, which would leave `tool build` ambiguous.
+- **Help, and errors as values.** `-h` and `--help` are every command's and every subcommand's, and give `Err` of `HelpRequested` with the help of the command they were written after, even where a flag of a command before it holds a mistake: the subcommand is read again for its help when the fields before its name fail. `Parse` never prints, never exits and never panics: a program that wants Go's and clap's behaviour calls `Exit`, and status 2 for a mistake on the command line is Go's, `argparse`'s and clap's. An unknown flag or subcommand names the nearest one known, `unknown flag --prot: did you mean --port?`, by edit distance, as clap, git and cargo do and the Command Line Interface Guidelines ask, and is never taken in its place; `-run`, a long name written with one `-`, is answered `did you mean --run?`.
+- **What is refused when the program is compiled, and what `Parse` reports.** What a field's type and attributes decide alone is refused where `Parse<T>` is used (`11`, section 4, `refuse`), once, by the function that builds the table of the fields: a type the package does not read, an enum value whose variant holds a field, `Count` on a field that is no integer, `Short` or `Count` on an operand or the subcommand, `Help` on the subcommand's field, which nothing prints, `Subcommand` on a field that is no enum or whose variant holds a field that is no struct. The paths that read the values return an error no run reaches where the table refuses, so a mistake is named once. What two fields or a field's value decide, a long or a short name given twice, a bool's `--no-` form another's name, `help` or `h` taken, an operand after a slice, a required operand after one that may be left out, an operand beside a subcommand, a variant holding two structs, two subcommands or two choices of an enum answering to one name, `Required` with a default, is an error of kind `Declaration` that every `Parse<T>` returns, naming the fields, so the first run of the program, or its first test, shows it: the walk decides a part's name against a literal, not two parts against each other.
+- **Memory safe, no collector.** `Parse` borrows the arguments for the call alone; the flags it reads are views into them, and the `T` it returns owns copies of what it keeps, so nothing it returns borrows the command line. The attributes are constants (`11`, section 8).
+- **The help is made when it is asked for.** The table a parse reads holds, for each field, its name as declared, its `Name`, its short form and its role, all constants, so it is built with one allocation; a word on the command line is compared with a field's name in kebab case one byte at a time, `FailFast` against `fail-fast`, with nothing copied. The texts of the help, the placeholders, the defaults written out, the choices, are made only for `--help` and `Usage`, and a message's names only for the message. A first version that made them on every parse took 1,316 ns before reading a word.
+- **`testing` keeps its own reader.** `testing.Main` reads its few flags, `-v`, `-run NAME` and the rest that `snello test` passes on, by hand, as before. Read through `cli`, they cost every test build: `cli.Parse<testing.options>` is an instance of a generic function, which is emitted into each program's own module where the standard library's own code is compiled once per compiler, so `snello test -c` of `std/strings` took 0.33 s against 0.30 and wrote a program of 667 KB against 599, on an Apple M1, macOS 27.2.1, the time in emitting the instance and linking the larger program. `cli` is in the library because every command-line program would otherwise write it.
+- **Not here:** environment variables and configuration files as a flag's source, shell completions, colour, prompts, a flag whose value is optional, `--color[=WHEN]`, a map, groups of exclusive flags, which an enum choice says, and `--version`, since the library knows no version; a program declares a `Version bool` and prints its own.
+
+**Measured** against Go's `flag` on an Apple M1, macOS 27.2.1, Go 1.27.4, the command line `-p 9000 -vv --log json --tag a --tag b --no-gzip --limit=4 --timeout 1m public x.html y.html` read into the nine fields of the example, Go's `FlagSet` declared and parsed on each run, its count, choice, list and option written with `Func`: 745 ns against Go's 810; a command line of one operand, 367 ns, and a struct of one flag, 65 ns. Rust's `clap` is a download not made.
 
 ### Testing
 
