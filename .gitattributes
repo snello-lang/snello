@@ -3,3 +3,13 @@
 # scripts run under sh, the expected outputs are compared byte for
 # byte, and a raw string in a Snello file holds its line endings.
 * text=auto eol=lf
+
+# Until GitHub's Linguist knows Snello, GitHub highlights its files
+# with the grammars of languages it knows: source with the one that
+# colors ownership, match, traits and generic types, snello.mod and
+# snello.lock with those of a module file and a checksum file. The
+# source is left out of the repository's language statistics, which
+# would otherwise count it as that language.
+*.snello    linguist-language=Rust linguist-detectable=false
+snello.mod  linguist-language=go.mod
+snello.lock linguist-language=go.sum
