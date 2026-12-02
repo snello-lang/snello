@@ -73,7 +73,10 @@ var (
 // task computing without a wait on every core, and the main task
 // sleeping 100 ms five times and printing how many tasks were
 // preempted, how many workers there are and how late its wakes were in
-// all.
+// all; and on a line of its own its wakes' count and the preemptions
+// and the workers each wake found. A worker the monitor adds is given a
+// spinner of its own after the wake that found it, so that every
+// worker stays held and each wake needs a preemption or a new worker.
 const (
 	probeOpen = "SN_OPEN_CODE\n"
 	spinners  = `static void spin(void *arg) {
@@ -83,6 +86,7 @@ const (
         x++;
     }
 }
+enum { wakes = 5 };
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 0; i < sn_cores(); i++) {
@@ -90,14 +94,27 @@ int main(int argc, char **argv) {
     }
 
     int64_t late = 0;
-    for (int i = 0; i < 5; i++) {
+    int64_t seen[wakes][2];
+    int64_t spun = sn_cores();
+    for (int i = 0; i < wakes; i++) {
         int64_t start = sn_time_mono();
         sn_sleep(100000000);
         late += (sn_time_mono() - start) / 1000000 - 100;
+        seen[i][0] = sn_sched_preempted();
+        seen[i][1] = sn_sched_workers();
+        for (; spun < seen[i][1]; spun++) {
+            sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        }
     }
 
     printf("preempted %lld, workers %lld of %lld cores, %lld ms late\n", (long long)sn_sched_preempted(),
            (long long)sn_sched_workers(), (long long)sn_cores(), (long long)late);
+    printf("wakes %d:", wakes);
+    for (int i = 0; i < wakes; i++) {
+        printf(" %lld %lld", (long long)seen[i][0], (long long)seen[i][1]);
+    }
+
+    printf("\n");
     return 0;
 }
 `
@@ -2000,7 +2017,10 @@ func symbolLine(line string) (name, section string) {
 // within a second in all on a loaded machine, with the workers as many
 // as the cores; at most one more, where three signals in a row found
 // no point to leave at, as on a thread the system left unrun on a
-// loaded runner, and the monitor started a thread as before.
+// loaded runner, and the monitor started a thread as before. The probe
+// gives an added worker a spinner of its own, so every wake finds every
+// worker held: each must find a task preempted since the wake before, or
+// the one worker added since it.
 func TestPreempted(t *testing.T) {
 	if !opensCode() {
 		t.Skip("the probes' compiler cannot open code to preemption")
@@ -2016,12 +2036,38 @@ func TestPreempted(t *testing.T) {
 	}
 
 	var preempted, workers, cores, late int
-	if _, err := fmt.Sscanf(string(out), "preempted %d, workers %d of %d cores, %d ms late", &preempted, &workers, &cores, &late); err != nil {
+	summary, wakeLine, _ := strings.Cut(string(out), "\n")
+	if _, err := fmt.Sscanf(summary, "preempted %d, workers %d of %d cores, %d ms late", &preempted, &workers, &cores, &late); err != nil {
 		t.Fatalf("unexpected output: %s", out)
 	}
 
-	if preempted < 5 || workers > cores+1 || late > 1000 {
-		t.Fatalf("with a spinner on every core: %s, want five or more preemptions, at most one worker added, and the main task's five wakes within a second of their time in all", out)
+	if workers > cores+1 || late > 1000 {
+		t.Fatalf("with a spinner on every core: %s, want at most one worker added and the main task's wakes within a second of their time in all", out)
+	}
+
+	count, rest, _ := strings.Cut(wakeLine, ":")
+	var wakes int
+	if _, err := fmt.Sscanf(count, "wakes %d", &wakes); err != nil || wakes < 1 {
+		t.Fatalf("unexpected wakes: %s", out)
+	}
+
+	found := strings.Fields(rest)
+	if len(found) != 2*wakes {
+		t.Fatalf("unexpected wakes: %s", out)
+	}
+
+	preemptedBefore, workersBefore := 0, cores
+	for wake := 0; wake < wakes; wake++ {
+		var preemptedThen, workersThen int
+		if _, err := fmt.Sscanf(found[2*wake]+" "+found[2*wake+1], "%d %d", &preemptedThen, &workersThen); err != nil {
+			t.Fatalf("unexpected wakes: %s", out)
+		}
+
+		if preemptedThen == preemptedBefore && workersThen == workersBefore {
+			t.Fatalf("with a spinner on every worker: wake %d found no task preempted and no worker added since the one before: %s", wake+1, out)
+		}
+
+		preemptedBefore, workersBefore = preemptedThen, workersThen
 	}
 }
 
