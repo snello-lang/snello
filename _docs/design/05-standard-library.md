@@ -41,7 +41,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `flag`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
+**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
@@ -1298,11 +1298,69 @@ Keys, tokens and nonces need the system's secure source, which `math/rand` must 
 
 **Measured** against Go's `crypto/rand`, nanoseconds a call, a megabyte in microseconds: on an Apple M1, macOS 27.2.1, Go 1.27.4, `Uint64` 39 against Go's 69, a 32-byte `Read` 218 against 252, a megabyte 307 against 315; on Linux 7.0 in Docker on the same machine, four cores, glibc 2.41, whose `getrandom` the vDSO serves, `Uint64` 38 against 49, 32 bytes 128 against 134, a megabyte 2,085 against 2,087, the kernel's generator setting the pace of both. Rust's standard library has no stable secure source to measure, and its `getrandom` crate is a download not made.
 
-#### `flag` (not built yet)
+#### `cli` (not built yet)
 
-Every command-line program parses its flags: Go's `flag`, Rust's `clap`, C's `getopt`.
+A program's command line read into a struct: its flags, its operands and its subcommands, and the help written from the same declaration.
 
-**API.** Flags declared on a `flag.Set`, each returning a handle read after `Parse`, as an `arena.Index` is read, since a package variable is never lent `mut`; `Int`, `String`, `Bool`, `Float`, `Duration`, a usage text, `Parse(args) Result<[]string, Error>` giving the rest.
+```go
+struct Options @cli.Help("Serve the files of a directory over HTTP.") {
+	Port    int           = 8080             @cli.Short('p') @cli.Help("the port to listen on")
+	Verbose int                              @cli.Short('v') @cli.Count @cli.Help("print more; again for more still")
+	Timeout time.Duration = 30 * time.Second @cli.Help("how long a request may take")
+	Log     Format                           @cli.Help("how each request is written")
+	Root    string                           @cli.Positional @cli.Required @cli.Help("the directory to serve")
+}
+
+enum Format {
+	Text
+	JSON
+}
+
+func main() {
+	match cli.Parse<Options>(ref os.Args) {
+		Ok(options) => serve(options),
+		Err(e) => e.Exit(),
+	}
+}
+```
+
+`serve -p 9000 -vv --log json public` gives `Options{Port: 9000, Verbose: 2, Timeout: 30 * time.Second, Log: JSON, Root: "public"}`, and `serve --help` prints:
+
+```
+Serve the files of a directory over HTTP.
+
+Usage: serve [OPTIONS] <ROOT>
+
+Arguments:
+  <ROOT>                   the directory to serve
+
+Options:
+  -p, --port <PORT>        the port to listen on [default: 8080]
+  -v, --verbose...         print more; again for more still
+      --timeout <TIMEOUT>  how long a request may take [default: 30s]
+      --log <LOG>          how each request is written [default: text] [possible values: text, json]
+  -h, --help               print this help
+```
+
+**API.**
+- `Parse<T>(args ref []string) Result<T, Error>` reads a command line, the program's name first, as `os.Args` holds it, into a `T`: a struct whose fields are its flags, its operands and its subcommand. The name is what the help and the messages call the program.
+- `Usage<T>(name ref string) string`, the help, as `--help` prints it.
+- The attributes, each written after the field, the variant or the type it is for: `Help(string)`, a line of help, on a field, a variant, or the struct, where it heads the help; `Short(rune)`, the field's one-letter form; `Name(string)`, the flag's or the subcommand's name in place of the one its field or variant gives; `Positional`, the field is an operand, not a flag; `Count`, an integer field counts its flag's uses; `Subcommand`, the field is an enum of subcommands; `Required`, the field must be given.
+- `Error`: `Kind()`, `Help`, `UnknownFlag`, `UnknownCommand`, `MissingValue`, `BadValue`, `Missing`, `Unexpected` or `Declaration`; `Error()`, the message, which for `Help` is the help; `Source()`, the `strconv` or `time` error behind a `BadValue`; and `Exit()`, which writes the help to the standard output and ends the program with status 0 for `Help`, and writes the message and `Run 'serve --help' for usage.` to the standard error and ends it with status 2 for every other kind.
+
+**Design.**
+- **The syntax is POSIX's and GNU's.** A short flag is `-` and one character, `-p 9000` or `-p9000`, and short flags that take no value group behind one `-`, `-vv`, `-vx` (POSIX XBD 12.2, guidelines 5 and 6); a long flag is `--` and its name, `--port 9000` or `--port=9000` (GNU `getopt_long`); `--` ends the flags, so that every argument after it is an operand (guideline 10); `-` alone is an operand, which a program reads as the standard input. Flags and operands may be mixed, as GNU's tools and every parser surveyed take them. A flag that takes a value takes the next argument whatever it begins with, `--offset -5`, as `getopt` does. Go's `-name` for a long flag is left out, since it costs the grouping of short flags; a long name is never abbreviated, `--po` for `--port`, which `getopt_long` and Python's `argparse` allow and which breaks a script the day a second flag shares the prefix (Python added `allow_abbrev=False` for it).
+- **The struct is the declaration.** One declaration gives the names, the types, the defaults and the help, checked by the compiler, the way clap's derive, Swift's ArgumentParser and Odin's `core:flags` read a type; the calls of Go's `flag` and clap's builder, and the handles of the first sketch here, which existed only because a set holding a `mut` borrow of a variable freezes the variable, are left out. A field's flag is its name in kebab case, `FailFast` is `--fail-fast`, as clap's derive, argh and Swift's ArgumentParser write it; a variant's subcommand the same, `RunTests` is `run-tests`. The fields reached are those reflection reaches (`11-reflection-at-compile-time.md`, section 3): a program's own struct with exported fields, or one that lists `Reflect`.
+- **A flag not given is a field left out of a literal.** It takes its default, then its type's zero value, the rule of a struct literal (`00-syntax-conventions.md`, Default field values): `false` for a bool, `None` for an option, an empty slice, `0` for a count, and an enum's first variant, which is why `Log` above is `Text` unless `--log` says otherwise. A field the program cannot do without says so with `Required`, and a command line without it is a `Missing` error; a field of a type with no zero value and no default is required by the same rule, as a literal that leaves it out is refused. Go's `flag` takes the zero for every flag left out and cannot require one; clap requires every field that is neither an `Option` nor defaulted. One rule, the language's, and one attribute where the program wants more.
+- **The values read.** A string; a bool, `--verbose` true and `--no-verbose` false for every bool, Swift's `.prefixedNo` and Deno's `negatable`, so that a default of `true` can be turned off; every integer type, through `strconv.ParseInt` and `ParseUint` with base 0, `0o755` and `0x1f` read as written; `f32` and `f64`; `time.Duration`, `30s` or `1m30s`, through `time.ParseDuration`; an enum whose variants hold nothing, a choice by the variant's kebab name, `--log json`, listed in the help as clap lists a `ValueEnum`; `T?` of any of these; `[]T` of any of these, one element for each use of the flag, `-I a -I b`; and a type that implements `cli.Value`, a trait with the function `Parse(text ref string) Result<Self, string>`, for any other value, as Go's `flag.Value` and clap's `value_parser` take one.
+- **The last use of a flag wins**, for a flag that is not a slice or a count: `serve --port 80 --port 90` serves on 90, as Go's `flag`, `argparse` and GNU's tools have it, so that an alias or a script's flags are overridden by a later one. clap refuses a second use unless the program says otherwise, and its users ask for git's last-one-wins.
+- **Operands** are the fields marked `Positional`, filled in the order they are declared, a slice last taking every operand left; an operand more than the fields take is an `Unexpected` error.
+- **Subcommands** are a field marked `Subcommand`, of an enum whose variants hold nothing or one struct, the subcommand's own options: `enum Command { Build(BuildOptions) @cli.Help("compile the program"), Clean }`. The flags before the subcommand's name are the struct's, the arguments after it the subcommand's struct's, read by the same rules, so `tool -v build -o out` is `-v` for the tool and `-o out` for `build`. A struct with a subcommand takes no operands of its own, which would leave `tool build` ambiguous.
+- **Help, and errors as values.** `-h` and `--help` are every command's and every subcommand's, and give `Err` of `Help` with the help of the command they were written after. `Parse` never prints, never exits and never panics: a program that wants Go's and clap's behaviour calls `Exit`, and status 2 for a mistake on the command line is Go's, `argparse`'s and clap's. An unknown flag or subcommand names the nearest one known, `unknown flag --prot: did you mean --port?`, by edit distance, as clap, git and cargo do and the Command Line Interface Guidelines ask, and is never taken in its place; `-run`, a long name written with one `-`, is answered `did you mean --run?`.
+- **What is refused when the program is compiled, and what `Parse` reports.** What a field's type and attributes decide alone is refused where `Parse<T>` is used (`11`, section 4, `refuse`): a type the package does not read, `Count` on a field that is no integer, `Short` or `Count` on an operand, `Subcommand` on a field that is no enum or on an enum with a variant holding more than one field, `Required` with a default. What two fields decide together, a long or a short name given twice, `help` or `h` taken, an operand after a slice, an operand beside a subcommand, is an error of kind `Declaration` that every `Parse<T>` returns, naming both fields, so the first run of the program, or its first test, shows it.
+- **Memory safe, no collector.** `Parse` borrows the arguments for the call alone; the flags it reads are views into them, and the `T` it returns owns copies of what it keeps, so nothing it returns borrows the command line. The attributes are constants (`11`, section 8), and the declaration costs nothing when the program runs: the names a field answers to are compared as the constants they are, in a loop the compiler writes out once per field.
+- **`testing` reads its flags through it.** `testing.Main`'s flags become a struct read by `cli.Parse`, in place of the loop that reads them by hand: a program `snello test -c` builds takes `--run NAME`, `--bench NAME`, `--count N`, `--timeout D`, `-v` and the rest, which `snello test`, whose own flags are unchanged, passes on in that form. The standard library holds one parser, and `testing` is its first user.
+- **Not here:** environment variables and configuration files as a flag's source, shell completions, colour, prompts, a flag whose value is optional, `--color[=WHEN]`, a map, groups of exclusive flags, which an enum choice says, and `--version`, since the library knows no version; a program declares a `Version bool` and prints its own.
 
 ### Testing
 
