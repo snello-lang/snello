@@ -35,9 +35,9 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 - **The rule is Rust's.** A package joins the standard library when the language or the runtime needs it, `fmt`, `io`, `os`, `sync`, `time`, `net`, the collections, `arena` and `rc`, or when every program would otherwise write it, `strings`, `strconv`, `sort`, `heap`, `bufio`, `bytes`, `path`, `math`.
 - **A package that speaks a protocol or talks to a service stays out**, so `regexp`, `db` and `net/http` never join, where Go ships the first and the last.
 - **A format joins only when it is the language's own business or the bytes every format is read through.** `encoding/json` joined, since reflection at compile time (`11-reflection-at-compile-time.md`) needed a library that proves it, with no code written per type, and JSON is what every service speaks. `encoding/hex`, `encoding/base64` and `encoding/binary` join as the byte order and the two text forms of bytes that every format is read and written through. CSV, XML, YAML and the rest stay out.
-- **The hashes of cryptography stay out**, `crypto/sha256` and its kin, which are a subject of their own, held to their test vectors and to constant time, under `lib/`.
+- **The hashes of cryptography stay out**, `crypto/sha256` and its kin, which are a subject of their own, held to their test vectors and to constant time, in `x/crypto`.
 - **A package that stays in is held to the industry's reference implementation** and measured against Go's and Rust's before it is done, as every package section below records.
-- **What makes the rule honest** is that a library outside the compiler can be written at all, which needs packages of the program's own and a way to bind C, the subject of `08-packages.md`. `regexp` is to be written under `lib/` as the proof, and any gap it meets is a gap in the core, not a reason to move it in.
+- **What makes the rule honest** is that a library outside the compiler can be written at all, which needs packages of the program's own and a way to bind C, the subject of `08-packages.md`. `regexp` is to be written in `x`, the project's libraries outside the standard library, as the proof, and any gap it meets is a gap in the core, not a reason to move it in.
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
@@ -45,7 +45,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Left out, each by name:**
 
-- `log`: its line is `fmt.Fprintln(os.Stderr(), time.Now(), ...)`, one line over `fmt`, which the `iter` package's one-line rule keeps out, and a logger with levels, prefixes and sinks is a library's under `lib/`, as Rust keeps its `log` out of `std`.
+- `log`: its line is `fmt.Fprintln(os.Stderr(), time.Now(), ...)`, one line over `fmt`, which the `iter` package's one-line rule keeps out, and a logger with levels, prefixes and sinks is a library's in `x`, as Rust keeps its `log` out of `std`.
 - `io/fs`, an abstract file system, waits for a second implementation to abstract over.
 
 ### Go's package map, Snello's signatures

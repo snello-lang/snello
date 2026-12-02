@@ -10,7 +10,7 @@ The work is planned on GitHub. The pinned [Roadmap](https://github.com/snello-la
 |---|---|
 | `compiler/runtime` | The compiler under `compiler/`, its emitter, the C runtime under `runtime/`, and the tools under `cmd/` |
 | `corelibs` | The standard library under `std/`, written in Snello |
-| `lib` | The libraries that ship outside the compiler under `lib/` |
+| `x` | The project's libraries outside the standard library, imported under `x/`, `"x/http"` |
 
 Comment on an issue before starting it, so two people do not build the same thing. A bug, or a feature that is not planned, starts as a new issue in the same shape.
 
