@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -2499,19 +2500,31 @@ func TestLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bin := buildProgram(t, t.TempDir(), "zone", zoneProbe, false)
-	for _, c := range []struct{ tz, want string }{
+	newYork := filepath.Join(zones, "America", "New_York")
+	const newYorkLocal = "Local\n-0500\n07:00 -0500\n08:00 -0400"
+	const utc = "UTC\nUTC\n12:00 +0000\n12:00 +0000"
+	cases := []struct{ tz, want string }{
 		{"Europe/Paris", "Europe/Paris\nEurope/Paris\n13:00 +0100\n14:00 +0200"},
 		{"europe/paris", "Europe/Paris\nEurope/Paris\n13:00 +0100\n14:00 +0200"},
-		{":" + filepath.Join(zones, "America", "New_York"), "Local\n-0500\n07:00 -0500\n08:00 -0400"},
+		{":" + newYork, newYorkLocal},
 		{"EST5EDT,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0\n-0500\n07:00 -0500\n08:00 -0400"},
-		{"UTC", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-		{"", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-		{"Local", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-		{":Local", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-		{"No/Such_Zone", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-		{"../../etc/passwd", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
-	} {
+		{"UTC", utc},
+		{"", utc},
+		{"Local", utc},
+		{":Local", utc},
+		{"No/Such_Zone", utc},
+		{"../../etc/passwd", utc},
+	}
+
+	if runtime.GOOS == "windows" { // a drive's path with slashes, a verbatim path, \\?\D:\..., and a path rooted on no drive, not absolute
+		cases = append(cases,
+			struct{ tz, want string }{":" + filepath.ToSlash(newYork), newYorkLocal},
+			struct{ tz, want string }{`:\\?\` + newYork, newYorkLocal},
+			struct{ tz, want string }{":" + strings.TrimPrefix(newYork, filepath.VolumeName(newYork)), utc})
+	}
+
+	bin := buildProgram(t, t.TempDir(), "zone", zoneProbe, false)
+	for _, c := range cases {
 		cmd := testproc.Command(bin)
 		cmd.Env = append(os.Environ(), "TZ="+c.tz, "TZDIR="+zones)
 		out, err := cmd.Output()
