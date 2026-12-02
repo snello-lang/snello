@@ -27,8 +27,9 @@
 // named here, whatever toolchain builds the compiler.
 //
 // It reads the files from the directory -ucd names, by default the copy
-// checked in under testdata/ucd/VERSION, which the runtime's tests read
-// as well; -ucd "" fetches them from unicode.org instead.
+// checked in under ../resources/ucd/VERSION, which the runtime's and the
+// library's tests read as well; -ucd "" fetches them from unicode.org
+// instead.
 //
 //	go run mkunicode.go
 //	go run mkunicode.go -ucd /path/to/ucd -o /tmp/unicode.c
@@ -516,12 +517,12 @@ func names(b *bytes.Buffer, name string, values []string) {
 func main() {
 	out := flag.String("o", "c/unicode.c", "the file to write")
 	version := flag.String("version", "18.0.0", "the version of the Unicode Character Database")
-	dir := flag.String("ucd", "", "a directory holding the database's files; testdata/ucd/VERSION when not given, fetched from unicode.org when given empty")
+	dir := flag.String("ucd", "", "a directory holding the database's files; ../resources/ucd/VERSION when not given, fetched from unicode.org when given empty")
 	flag.Parse()
 	given := false
 	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "ucd" })
 	if !given {
-		*dir = filepath.Join("testdata", "ucd", *version)
+		*dir = filepath.Join("..", "resources", "ucd", *version)
 	}
 
 	db := read(*dir, *version)

@@ -1,0 +1,489 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time
+
+import (
+	"fmt"
+	"math"
+)
+
+// The most periods Resolve looks through for the instants a time can
+// be, far more than the changes of offset the two days either side of
+// it have ever held.
+const mostPeriods int = 64
+
+// The separator Zoned's String writes between the clock and the zone.
+const zoneSeparator byte = ' '
+
+// RFC 9557's suffix: the brackets it is written in, the flag that marks
+// a part critical, what joins a tag's key to its value, the tag of the
+// calendar, and the names of the Gregorian calendar it may take.
+const suffixOpen = "["
+const suffixClose = "]"
+const criticalFlag = "!"
+const tagJoin = "="
+const calendarTag = "u-ca"
+const isoCalendar = "iso8601"
+const gregorianCalendar = "gregory"
+
+// A Zoned is an instant read in a zone: its date, its time of day, its
+// offset and its zone's abbreviation are the zone's at that instant.
+// It is made by a Time's In, a PlainDateTime's In, Now().Local(), or
+// ParseInLocation. It holds its Location, shared, so it is Clone and
+// Send and not Copy. Two Zoned are equal when they are the same
+// instant in zones of the same name.
+//
+//	meeting := time.Now().In(ref paris)
+//	fmt.Println(meeting.Hour(), meeting.Format(time.RFC9557))
+struct Zoned impl Clone, Eq, fmt.Stringer {
+	instant  Time
+	location Location
+	offset   int      // seconds east of UTC at the instant
+	kind     int      // the zone's local time type at the instant
+}
+
+// A Civil is what a date and time of day is in a zone: one instant, or
+// none because the zone skips it, the clocks set forward over it, or
+// two because the zone repeats it, the clocks set back. Location's
+// Resolve gives it, for a program that chooses for itself.
+enum Civil {
+	// Unique: the date and time of day is one instant.
+	Unique(at Zoned)
+
+	// Skipped: the zone skips the time; before is the instant as many
+	// seconds before the gap as the time is into it, and after the
+	// instant as many after it, which In takes.
+	Skipped(before Zoned, after Zoned)
+
+	// Repeated: the zone repeats the time; earlier is its first
+	// passing, which In takes, and later its second.
+	Repeated(earlier Zoned, later Zoned)
+}
+
+// In returns t read in the zone loc.
+//
+//	fmt.Println(time.Now().In(ref paris).Hour())
+func (t Time) In(loc ref Location) Zoned {
+	z := loc.zone.Get()
+	p := z.periodAt(t.sec)
+	return Zoned{instant: t, location: loc.Clone(), offset: z.kinds[p.kind].offset, kind: p.kind}
+}
+
+// In returns dt read in the zone loc: the instant its clocks show dt
+// at, or for a time the zone skips the one after the gap by as much as
+// dt is into it, and for one it repeats the earlier, the rule of RFC
+// 5545. Resolve gives both.
+//
+//	start := time.PlainDateTime.Of(2026, time.March, 29, 2, 30, 0, 0)?.In(ref paris)   // 03:30 CEST
+func (dt PlainDateTime) In(loc ref Location) Zoned {
+	local := dt.instant()
+	z := loc.zone.Get()
+	guess := z.kinds[z.periodAt(local.sec).kind].offset
+	p := z.periodAt(local.sec - i64(guess))
+	offset := z.kinds[p.kind].offset
+	at := local.sec - i64(offset)
+	if farFromChange(ref p, at) { // the one answer: no change of offset within a day either side
+		return Zoned{instant: Time{sec: at, nsec: local.nsec, mono: 0}, location: loc.Clone(), offset: offset, kind: p.kind}
+	}
+
+	return match loc.Resolve(dt) {
+		Unique(at) => at,
+		Skipped(_, after) => after,
+		Repeated(earlier, _) => earlier,
+	}
+}
+
+// Resolve returns what dt is in the zone: one instant, the two either
+// side of a gap the zone skips it in, or the two passings of a time it
+// repeats.
+//
+//	match paris.Resolve(dt) {
+//		Unique(at) => use(at),
+//		Skipped(_, after) => use(after),
+//		Repeated(earlier, later) => ask(earlier, later),
+//	}
+func (l ref Location) Resolve(dt PlainDateTime) Civil {
+	local := dt.instant()
+	z := l.zone.Get()
+	earliest, latest, found := i64(0), i64(0), 0
+	gapBefore, gapAfter := 0, 0           // the offsets either side of a gap the time falls in
+	at := local.sec - i64(mostOffset) - 1 // every instant the time can be lies within the offsets a zone may have
+	last := local.sec - i64(leastOffset) + 1
+	previous := period{start: 0, end: 0, kind: -1}
+	for steps := 0; at <= last && steps < mostPeriods; steps++ {
+		p := z.periodAt(at)
+		offset := z.kinds[p.kind].offset
+		candidate := local.sec - i64(offset)
+		match {
+			p.start <= candidate && candidate < p.end => { // the time is this period's
+				earliest = if found == 0 { candidate } else { min(earliest, candidate) }
+				latest = if found == 0 { candidate } else { max(latest, candidate) }
+				found++
+			},
+			previous.kind >= 0 && candidate < p.start && local.sec-i64(z.kinds[previous.kind].offset) >= previous.end => { // between the two: the clocks skipped it
+				gapBefore, gapAfter = z.kinds[previous.kind].offset, offset
+			},
+			_ => {},
+		}
+
+		if p.end == math.MaxInt64 {
+			break
+		}
+
+		previous = p
+		at = p.end
+	}
+
+	return match found {
+		0 => Skipped(Time{sec: local.sec - i64(gapAfter), nsec: local.nsec, mono: 0}.In(l), Time{sec: local.sec - i64(gapBefore), nsec: local.nsec, mono: 0}.In(l)),
+		1 => Unique(Time{sec: earliest, nsec: local.nsec, mono: 0}.In(l)),
+		_ => Repeated(Time{sec: earliest, nsec: local.nsec, mono: 0}.In(l), Time{sec: latest, nsec: local.nsec, mono: 0}.In(l)),
+	}
+}
+
+// StartOfDay returns the first instant of the date in the zone:
+// midnight, or the first time after a gap that swallows it, 01:00 in
+// São Paulo on 18 October 2015; None for a day the zone skips whole,
+// as Samoa skipped 30 December 2011.
+func (d PlainDate) StartOfDay(loc ref Location) Zoned? {
+	return match loc.Resolve(d.At(PlainTime{nsec: 0})) {
+		Unique(at) => Some(at),
+		Repeated(earlier, _) => Some(earlier),
+		Skipped(_, after) => gapEnd(loc, d, ref after),
+	}
+}
+
+// ParseInLocation reads value as layout says, as Parse reads it, and
+// returns the instant it names read in a zone: the zone the value names
+// with %Q, a name of the IANA database or an offset, as RFC 9557 writes
+// it in brackets, else loc. An offset the value gives, %z, says the
+// instant, and must be the named zone's then, unless it is a Z, which
+// RFC 9557 reads as UTC with the local offset unknown; an abbreviation,
+// %Z, must be the zone's then, and chooses between the two passings of
+// a time the zone repeats. A time the value gives with neither, in a
+// gap of the zone's, is read as a PlainDateTime's In reads it.
+//
+// RFC 9557's tags after the zone, [u-ca=iso8601], are passed over,
+// unless one is marked critical, [!x=y], which is refused, as is a
+// critical calendar that is not the Gregorian and a tag that is not the
+// RFC's key=value. The RFC lets a reader
+// keep an offset and a zone that disagree when the zone is not marked
+// critical; ParseInLocation refuses them either way, as Parse is
+// strict.
+//
+//	z := time.ParseInLocation(time.RFC9557, "2026-12-02T11:30:00+01:00[Europe/Paris]", ref time.UTC())?
+func ParseInLocation(layout ref string, value ref string, loc ref Location) Result<Zoned, ParseError> {
+	text := value
+	suffixed := layout.HasSuffix("%Q"+suffixClose) || layout.HasSuffix("%:Q"+suffixClose)
+	for suffixed && text.HasSuffix(suffixClose) { // RFC 9557's tags after the zone's brackets, from the last
+		open := text.LastIndex(suffixOpen) ?? break
+		tag := text[open+1 : text.Len()-1]
+		parts := tag.TrimPrefix(criticalFlag).SplitOnce(tagJoin) ?? break // no tag: the zone's brackets
+		key, tagValue := parts
+		critical := tag.HasPrefix(criticalFlag)
+		match {
+			!isTagKey(key) || !isTagValue(tagValue) => return Err(zonedParseError(layout, value, ref ("the tag [" + tag + "] is not RFC 9557's key=value"))),
+			critical && (key != calendarTag || tagValue != isoCalendar && tagValue != gregorianCalendar) => return Err(zonedParseError(layout, value, ref ("the critical tag [" + tag + "] asks for what is not kept"))),
+			_ => {},
+		}
+
+		text = text[:open]
+	}
+
+	r := readLayout(layout, text, true)?
+	zone := if r.zone == noField { loc.Clone() } else { namedZone(layout, value, ref text[r.zone:r.zoneEnd])? }
+	dt := PlainDateTime{date: dateOf(r.year, r.month, r.day), clock: clockOf(r.hour*secondsPerHour+r.minute*secondsPerMinute+r.second, r.nsec)}
+	z := if r.offsetRead {
+		instant := dt.instant()
+		read := Time{sec: instant.sec - i64(r.offset), nsec: instant.nsec, mono: 0}.In(ref zone)
+		if r.zone != noField && !r.utc {
+			if minutes(read.offset) != r.offset { // to the minute, as an offset is written: an old local mean time has seconds no text holds
+				return Err(zonedParseError(layout, value, ref ("the offset does not agree with " + zone.Name() + ", whose offset is " + read.Format("%:z") + " then")))
+			}
+
+			if read.offset != r.offset { // the zone's own offset, its seconds with it
+				read = Time{sec: instant.sec - i64(read.offset), nsec: instant.nsec, mono: 0}.In(ref zone)
+			}
+		}
+
+		read
+	} else {
+		match zone.Resolve(dt) {
+			Unique(at) => at,
+			Skipped(_, after) => after,
+			Repeated(earlier, later) => if r.abbreviation != noField && later.zoneAbbreviation() == text[r.abbreviation:r.abbreviationEnd] { later } else { earlier }, // the abbreviation says which passing
+		}
+	}
+
+	if r.abbreviation != noField && z.zoneAbbreviation() != text[r.abbreviation:r.abbreviationEnd] {
+		return Err(zonedParseError(layout, value, ref ("the abbreviation " + text[r.abbreviation:r.abbreviationEnd] + " is not " + z.location.Name() + "'s then, " + z.zoneAbbreviation())))
+	}
+
+	return Ok(z)
+}
+
+// Time returns the instant.
+func (z ref Zoned) Time() Time {
+	return z.instant
+}
+
+// Location returns the zone, shared.
+func (z ref Zoned) Location() Location {
+	return z.location.Clone()
+}
+
+// Zone returns the zone's abbreviation at the instant, CET, and its
+// offset in seconds east of UTC, 3600.
+func (z ref Zoned) Zone() (string, int) {
+	return (z.location.zone.Get().kinds[z.kind].abbreviation.Clone(), z.offset)
+}
+
+// Year, Month, Day, Hour, Minute, Second, Nanosecond, Weekday and
+// YearDay return the instant's parts as its zone's clocks show them.
+func (z ref Zoned) Year() int {
+	return z.local().Year()
+}
+
+func (z ref Zoned) Month() Month {
+	return z.local().Month()
+}
+
+func (z ref Zoned) Day() int {
+	return z.local().Day()
+}
+
+func (z ref Zoned) Hour() int {
+	return z.local().Hour()
+}
+
+func (z ref Zoned) Minute() int {
+	return z.local().Minute()
+}
+
+func (z ref Zoned) Second() int {
+	return z.local().Second()
+}
+
+func (z ref Zoned) Nanosecond() int {
+	return int(z.instant.nsec)
+}
+
+func (z ref Zoned) Weekday() Weekday {
+	return z.local().Weekday()
+}
+
+func (z ref Zoned) YearDay() int {
+	return z.local().YearDay()
+}
+
+// ISOWeek returns the year and the week of ISO 8601 the instant is in,
+// in its zone.
+func (z ref Zoned) ISOWeek() (int, int) {
+	return z.local().ISOWeek()
+}
+
+// Date, Clock and DateTime return the date and time of day the zone's
+// clocks show.
+func (z ref Zoned) Date() PlainDate {
+	return z.local().Date()
+}
+
+func (z ref Zoned) Clock() PlainTime {
+	return z.local().Clock()
+}
+
+func (z ref Zoned) DateTime() PlainDateTime {
+	return z.local().DateTime()
+}
+
+// StartOfDay returns the first instant of the instant's day in its
+// zone.
+//
+//	today := time.Now().In(ref paris).StartOfDay()
+func (z ref Zoned) StartOfDay() Zoned {
+	return z.Date().StartOfDay(ref z.location) ?? z.clone()
+}
+
+// Add returns the instant d later, or earlier for a negative d, read
+// in the same zone: an exact span, so 24 hours after noon the day
+// before a change of offset is 11:00 or 13:00 by the clocks.
+func (z ref Zoned) Add(d Duration) Zoned {
+	return z.instant.Add(d).In(ref z.location)
+}
+
+// Sub returns the exact span from other to z.
+func (z ref Zoned) Sub(other ref Zoned) Duration {
+	return z.instant.Sub(other.instant)
+}
+
+// AddDate returns z with years, months and days added on its zone's
+// calendar, as a date's AddDate adds them, the time of day kept: a day
+// after noon is noon the next day whatever its length, and a time of
+// day the zone skips or repeats on the new day is read as In reads it.
+//
+//	sameTimeTomorrow := meeting.AddDate(0, 0, 1)
+func (z ref Zoned) AddDate(years int, months int, days int) Zoned {
+	return z.DateTime().AddDate(years, months, days).In(ref z.location)
+}
+
+// In returns the same instant read in the zone loc.
+func (z ref Zoned) In(loc ref Location) Zoned {
+	return z.instant.In(loc)
+}
+
+// Format returns the instant as layout says, read in its zone: %z its
+// offset, %Z its abbreviation, %Q its name, or its offset for a zone
+// that has none of the database's.
+//
+//	meeting.Format(time.RFC9557)   // 2026-12-02T11:30:00+01:00[Europe/Paris]
+func (z ref Zoned) Format(layout ref string) string {
+	return formatMoment(ref z.moment(), layout)
+}
+
+// String returns the instant read in its zone, its offset and its
+// abbreviation, 2026-12-02 11:30:00 +0100 CET, the nanoseconds past
+// the second when there are any, as a Time's String writes them.
+func (z ref Zoned) String() string {
+	out := make([]byte, 0, expandedYearWidth+fractionLen+32)
+	dt := z.DateTime()
+	year, month, day := dt.date.parts()
+	appendYear(mut out, year)
+	out.Push(dateSeparator)
+	appendTwo(mut out, month)
+	out.Push(dateSeparator)
+	appendTwo(mut out, day)
+	out.Push(dateTimeSeparator)
+	appendClock(mut out, ref dt.clock)
+	out.Push(zoneSeparator)
+	room := make([]byte, 6)
+	written := putOffset(mut room, 0, z.offset, false)
+	out.Extend(ref room[:written])
+	out.Push(zoneSeparator)
+	out.Extend(z.location.zone.Get().kinds[z.kind].abbreviation.Bytes())
+	return string(take(mut out))
+}
+
+// Clone returns the same instant in the same zone, sharing it.
+func (z ref Zoned) Clone() Zoned {
+	return z.clone()
+}
+
+// Eq reports whether two are the same instant in zones of one name.
+func (z ref Zoned) Eq(other ref Zoned) bool {
+	return z.instant == other.instant && z.location == other.location
+}
+
+// zoneAbbreviation returns the zone's abbreviation at the instant,
+// lent.
+func (z ref Zoned) zoneAbbreviation() ref string {
+	return ref z.location.zone.Get().kinds[z.kind].abbreviation
+}
+
+// clone returns z, its zone shared.
+func (z ref Zoned) clone() Zoned {
+	return Zoned{instant: z.instant, location: z.location.Clone(), offset: z.offset, kind: z.kind}
+}
+
+// local returns the instant's clock read as UTC: the Time whose UTC
+// parts are the zone's.
+func (z ref Zoned) local() Time {
+	return Time{sec: z.instant.sec + i64(z.offset), nsec: z.instant.nsec, mono: 0}
+}
+
+// moment takes the instant apart in its zone for Format.
+func (z ref Zoned) moment() moment {
+	m := momentOf(z.local())
+	data := z.location.zone.Get()
+	m.offset = z.offset
+	m.abbreviation = ref data.kinds[z.kind].abbreviation
+	m.zone = if data.named { ref data.name } else { "" }
+	return m
+}
+
+// farFromChange reports whether the instant at lies in the period
+// stretch and a day or more from either of its ends, where no change of offset
+// can make a local time two instants or none.
+func farFromChange(stretch ref period, at i64) bool {
+	return (stretch.start == math.MinInt64 || at >= stretch.start && at-stretch.start >= resolveWindow) && (stretch.end == math.MaxInt64 || at < stretch.end && stretch.end-at > resolveWindow)
+}
+
+// namedZone returns the zone a value names, a name of the database or
+// an offset, +01:00.
+func namedZone(layout ref string, value ref string, name ref string) Result<Location, ParseError> {
+	if name.HasPrefix("+") || name.HasPrefix("-") {
+		r := reading{year: unixYear, weekday: noWeekday, zoned: false, abbreviation: noField, zone: noField}
+		colon := name.Contains(":")
+		wrong, end := parseDirective('z', noFlag, colon, name, 0, mut r)
+		if wrong != textMatches || end != name.Len() {
+			return Err(zonedParseError(layout, value, ref ("no such offset, " + name)))
+		}
+
+		return Ok(FixedZone(name, r.offset))
+	}
+
+	return match loadDatabase(name) { // a zone of the database: Local is the reader's own, no zone a text can name
+		Ok(loc) => Ok(loc),
+		Err(e) => Err(zonedParseError(layout, value, ref e.reason)),
+	}
+}
+
+// zonedParseError returns ParseInLocation's ParseError of value.
+func zonedParseError(layout ref string, value ref string, reason ref string) ParseError {
+	return ParseError{msg: "parsing time " + quote(value) + " as " + quote(layout) + ": " + reason}
+}
+
+// minutes returns an offset in seconds cut to whole minutes toward
+// zero, as %z writes it.
+func minutes(offset int) int {
+	return offset / secondsPerMinute * secondsPerMinute
+}
+
+// gapEnd returns the first instant of date in a zone whose gap
+// swallows its midnight: where the gap ends, which is before the
+// instant after when the gap began the day before; None when the gap
+// swallows the whole day.
+func gapEnd(loc ref Location, date PlainDate, after ref Zoned) Zoned? {
+	first := Time{sec: loc.zone.Get().periodAt(after.instant.sec).start, nsec: 0, mono: 0}.In(loc)
+	if first.Date() == date {
+		return Some(first)
+	}
+
+	return None
+}
+
+// isTagKey reports whether key is an RFC 9557 tag's key: a lower-case
+// letter or an underscore, then lower-case letters, digits,
+// underscores and hyphens.
+func isTagKey(key ref string) bool {
+	if key == "" {
+		return false
+	}
+
+	for i := 0; i < key.Len(); i++ {
+		character := key[i]
+		first := character >= 'a' && character <= 'z' || character == '_'
+		if !first && (i == 0 || !isDigit(character) && character != '-') {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isTagValue reports whether value is an RFC 9557 tag's value: runs of
+// letters and digits joined by single hyphens.
+func isTagValue(value ref string) bool {
+	runEnded := true // at the start, or after a hyphen: a letter or a digit must come
+	for i := 0; i < value.Len(); i++ {
+		character := value[i]
+		match {
+			character == '-' && !runEnded => runEnded = true,
+			character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || isDigit(character) => runEnded = false,
+			_ => return false,
+		}
+	}
+
+	return !runEnded
+}

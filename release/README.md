@@ -26,7 +26,7 @@ The maintainers decide what is released and when. **Nothing is released by a pus
 
 This is the owner's, since it needs the repository's settings; the release workflow itself needs no secret, since it signs and attests under its own identity, and `main` already takes changes through a pull request alone.
 
-1. **Install Mend's Renovate app** on the repository. *Why:* `.github/renovate.json` is read by the app; without it nothing keeps the pinned actions and the image's base current.
+1. **Check that Dependabot's version updates run**, under Insights, Dependency graph, Dependabot, which lists `.github/dependabot.yml`'s three ecosystems; GitHub reads the file from the default branch, with no app to install. *Why:* without it nothing keeps the pinned actions and the image's base current.
 2. **Turn on private vulnerability reporting**, under Settings, Code security; `gh api repos/snello-lang/snello/private-vulnerability-reporting` then answers `{"enabled":true}`. *Why:* [SECURITY.md](../SECURITY.md) sends a reporter to the repository's private form, which exists only once the setting is on.
 
 ## Every release, step by step

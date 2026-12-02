@@ -722,6 +722,24 @@ func main() {
 }
 `
 
+// zoneProbe prints the machine's zone as Local reads it, its name, what
+// %Q writes for it, and the time of a winter and a summer instant there.
+const zoneProbe = `package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func main() {
+	local := time.Local()
+	fmt.Println(local.Name())
+	fmt.Println(time.Unix(1767355200, 0).In(ref local).Format("%Q"))
+	fmt.Println(time.Unix(1767355200, 0).In(ref local).Format("%H:%M %z"))
+	fmt.Println(time.Unix(1782993600, 0).In(ref local).Format("%H:%M %z"))
+}
+`
+
 // TestPackages runs the standard library's own tests, written in
 // Snello in each package's _test.snello files, through the runner
 // snello test uses, under the library's privileges; every package with
@@ -1461,7 +1479,7 @@ func TestMain(m *testing.M) {
 }
 
 // ucd holds the files of Unicode's data the conformance tests read.
-var ucd = filepath.Join("..", "runtime", "testdata", "ucd", "18.0.0")
+var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
 // normAnswers builds normProbe and returns its answers to input, a line
 // each.
@@ -2418,6 +2436,44 @@ func TestCRC32Tables(t *testing.T) {
 
 		if len(words) != want {
 			t.Errorf("%s has %d words, want %d", c.name, len(words), want)
+		}
+	}
+}
+
+// TestLocal runs a program under each form TZ takes and checks the zone
+// Local reads: a name, in any case, named as the database spells it; a
+// file's path, named Local; a POSIX rule, named by its text; UTC; and
+// text that names no zone, which is UTC; none of them stops the
+// program. The zones come from the database under resources/.
+func TestLocal(t *testing.T) {
+	zones, err := filepath.Abs(filepath.Join("..", "resources", "tzdata", "2026f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := buildProgram(t, t.TempDir(), "zone", zoneProbe, false)
+	for _, c := range []struct{ tz, want string }{
+		{"Europe/Paris", "Europe/Paris\nEurope/Paris\n13:00 +0100\n14:00 +0200"},
+		{"europe/paris", "Europe/Paris\nEurope/Paris\n13:00 +0100\n14:00 +0200"},
+		{":" + filepath.Join(zones, "America", "New_York"), "Local\n-0500\n07:00 -0500\n08:00 -0400"},
+		{"EST5EDT,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0\n-0500\n07:00 -0500\n08:00 -0400"},
+		{"UTC", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+		{"", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+		{"Local", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+		{":Local", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+		{"No/Such_Zone", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+		{"../../etc/passwd", "UTC\nUTC\n12:00 +0000\n12:00 +0000"},
+	} {
+		cmd := testproc.Command(bin)
+		cmd.Env = append(os.Environ(), "TZ="+c.tz, "TZDIR="+zones)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Errorf("TZ=%q: %v", c.tz, err)
+			continue
+		}
+
+		if got := strings.TrimSuffix(string(out), "\n"); got != c.want {
+			t.Errorf("TZ=%q:\n%s\nwant\n%s", c.tz, got, c.want)
 		}
 	}
 }

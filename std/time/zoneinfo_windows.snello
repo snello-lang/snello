@@ -1,0 +1,105 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time
+
+import (
+	"encoding/base64"
+	"strings"
+	"unicode/utf16"
+)
+
+// The bytes of the registry's zone key name the system gives, 128
+// UTF-16 units.
+const zoneKeyLen int = 256
+
+// databaseZone returns the database's spelling of the zone named name
+// and its file, from the copy of the IANA database the library holds,
+// matched without regard to case.
+func databaseZone(name ref string) Result<(string, []byte), ZoneError> {
+	canonical := tzdataName(name) ?? return Err(zoneError(name, NotFound, "no such zone in the library's copy of the IANA database"))
+	data := tzdataFile(ref canonical)
+	return Ok((canonical, data))
+}
+
+// systemLocal returns the zone the registry keeps the system's clock
+// in, named by its IANA name, which CLDR's windowsZones gives for the
+// territory 001; None when the system gives none or the name maps to
+// none.
+func systemLocal() Location? {
+	key := make([]byte, zoneKeyLen)
+	if !windowsZoneKey(mut key) {
+		return None
+	}
+
+	end := 0
+	for end+1 < len(key) && (key[end] != 0 || key[end+1] != 0) {
+		end += 2
+	}
+
+	name := windowsZoneName(ref utf16.DecodeBytes(ref key[:end], utf16.LittleEndian))?
+	return match loadDatabase(ref name) {
+		Ok(loc) => Some(loc),
+		Err(_) => None,
+	}
+}
+
+// windowsZoneKey fills key with the registry's zone name in UTF-16, as
+// sn_time_windowsZoneKey has it. The runtime provides it.
+func windowsZoneKey(key mut []byte) bool
+
+// tzdataName returns the library's spelling of the zone named name,
+// matched without regard to case, by a search of the names, which are
+// sorted so; None for a name the copy does not hold.
+func tzdataName(name ref string) string? {
+	lower := name.ToLower()
+	lo, hi := 0, len(tzdataNames)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if tzdataNames[mid].ToLower() < lower {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+
+	if lo < len(tzdataNames) && strings.EqualIgnoreCase(ref tzdataNames[lo], name) {
+		return Some(tzdataNames[lo].Clone())
+	}
+
+	return None
+}
+
+// tzdataFile returns the TZif file of the zone the library spells
+// name, decoded from its base64; empty, which the reader refuses, for a
+// name it does not hold.
+func tzdataFile(name ref string) []byte {
+	for i := 0; i < len(tzdataNames); i++ {
+		if tzdataNames[i] == name {
+			return base64.Std.DecodeString(ref tzdataFiles[tzdataFileOf[i]]) ?? []byte{}
+		}
+	}
+
+	return []byte{}
+}
+
+// windowsZoneName returns the IANA zone CLDR names for the registry's
+// zone key, None for a key it does not map.
+func windowsZoneName(key ref string) string? {
+	lo, hi := 0, len(windowsNames)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if windowsNames[mid] < key {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+
+	if lo < len(windowsNames) && windowsNames[lo] == key {
+		return Some(windowsZones[lo].Clone())
+	}
+
+	return None
+}

@@ -1,0 +1,190 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"math"
+	"time"
+)
+
+// date returns the date of its parts, which exist.
+func date(year int, month time.Month, day int) time.PlainDate {
+	return expect.IsSome(time.PlainDate.Of(year, month, day))
+}
+
+// A date that does not exist is None; one that does has its parts.
+func TestPlainDateOf() {
+	expect.IsNone(time.PlainDate.Of(2026, time.February, 29))
+	expect.IsNone(time.PlainDate.Of(2026, time.April, 31))
+	expect.IsNone(time.PlainDate.Of(2026, time.January, 0))
+	d := date(2024, time.February, 29)
+	expect.Equal(ref d.Year(), ref 2024)
+	expect.True(d.Month() == time.February)
+	expect.Equal(ref d.Day(), ref 29)
+	expect.True(d.Weekday() == time.Thursday)
+	expect.Equal(ref d.YearDay(), ref 60)
+	expect.Equal(ref d.DaysInMonth(), ref 29)
+	expect.True(d.InLeapYear())
+	var zero time.PlainDate
+	expect.Equal(ref zero.String(), ref "1970-01-01")
+}
+
+// The week of ISO 8601 is the one its Thursday is in, so 1 January 2027
+// is in the last week of 2026.
+func TestISOWeek() {
+	year, week := date(2026, time.January, 1).ISOWeek()
+	expect.Equal(ref year, ref 2026)
+	expect.Equal(ref week, ref 1)
+	year, week = date(2027, time.January, 1).ISOWeek()
+	expect.Equal(ref year, ref 2026)
+	expect.Equal(ref week, ref 53)
+	year, week = expect.IsSome(time.Date(2024, time.December, 30, 12, 0, 0, 0)).ISOWeek()
+	expect.Equal(ref year, ref 2025)
+	expect.Equal(ref week, ref 1)
+}
+
+// AddDate adds months on the calendar, clamping the day; AddDays adds
+// days; Add adds a period.
+func TestPlainDateArithmetic() {
+	expect.Equal(ref date(2026, time.January, 31).AddDate(0, 1, 0).String(), ref "2026-02-28")
+	expect.Equal(ref date(2024, time.January, 31).AddDate(0, 1, 0).String(), ref "2024-02-29")
+	expect.Equal(ref date(2026, time.March, 31).AddDate(0, -1, 0).String(), ref "2026-02-28")
+	expect.Equal(ref date(2026, time.December, 31).AddDays(1).String(), ref "2027-01-01")
+	expect.Equal(ref date(1970, time.January, 1).AddDays(-1).String(), ref "1969-12-31")
+	expect.Equal(ref date(2026, time.January, 1).Add(time.Period{Years: 1, Months: 2, Days: 3}).String(), ref "2027-03-04")
+	expect.True(date(2026, time.January, 1).Before(date(2026, time.January, 2)))
+	expect.True(date(2026, time.January, 2).After(date(2026, time.January, 1)))
+	expect.Equal(ref date(2026, time.January, 1).DaysUntil(date(2027, time.January, 1)), ref 365)
+}
+
+// Until counts whole months first, then days, every part of one sign;
+// a date plus the period up to a later one is that date.
+func TestUntil() {
+	cases := []string{
+		"2026-01-31", "2026-02-28", "P28D",
+		"2026-01-31", "2026-03-01", "P1M1D",
+		"1985-09-29", "2026-12-02", "P41Y2M3D",
+		"2026-03-15", "2026-03-15", "P0D",
+		"2026-03-15", "2025-01-10", "-P1Y2M5D",
+		"2024-02-29", "2025-02-28", "P11M30D",
+		"2026-12-02", "2026-11-30", "-P2D",
+	}
+
+	for i := 0; i < len(cases); i += 3 {
+		start := expect.IsOk(time.PlainDate.Parse(time.DateOnly, ref cases[i]))
+		end := expect.IsOk(time.PlainDate.Parse(time.DateOnly, ref cases[i+1]))
+		p := start.Until(end)
+		expect.Equal(ref p.String(), ref cases[i+2])
+		if start.Before(end) {
+			expect.Equal(ref start.Add(p), ref end)
+		}
+	}
+}
+
+// A period is written in ISO 8601: zero as P0D, a negative one with its
+// sign before it, and one of mixed signs with each negative part's.
+func TestPeriodString() {
+	expect.Equal(ref time.Period{}.String(), ref "P0D")
+	expect.Equal(ref time.Period{Years: 1, Days: 3}.String(), ref "P1Y3D")
+	expect.Equal(ref time.Period{Years: -1, Months: -2}.String(), ref "-P1Y2M")
+	expect.Equal(ref time.Period{Months: 1, Days: -3}.String(), ref "P1M-3D")
+	expect.Equal(ref time.Period{Months: 5}.Negated(), ref time.Period{Months: -5})
+	expect.True(time.Period{}.IsZero())
+}
+
+// A year outside 0 to 9999 is written in ISO's expanded form.
+func TestExpandedYears() {
+	expect.Equal(ref date(12345, time.January, 31).String(), ref "+012345-01-31")
+	expect.Equal(ref date(-1, time.March, 1).String(), ref "-000001-03-01")
+	expect.Equal(ref date(0, time.March, 1).String(), ref "0000-03-01")
+	expect.Equal(ref date(9999, time.December, 31).String(), ref "9999-12-31")
+}
+
+// A time of day has its parts, goes around the clock, and is written
+// with its fraction when it has one.
+func TestPlainTime() {
+	expect.IsNone(time.PlainTime.Of(24, 0, 0, 0))
+	expect.IsNone(time.PlainTime.Of(9, 60, 0, 0))
+	t := expect.IsSome(time.PlainTime.Of(23, 30, 15, 500000000))
+	expect.Equal(ref t.Hour(), ref 23)
+	expect.Equal(ref t.Minute(), ref 30)
+	expect.Equal(ref t.Second(), ref 15)
+	expect.Equal(ref t.Nanosecond(), ref 500000000)
+	expect.Equal(ref t.String(), ref "23:30:15.5")
+	expect.Equal(ref t.Add(time.Hour).String(), ref "00:30:15.5")
+	expect.Equal(ref t.Add(-24*time.Hour-time.Minute).String(), ref "23:29:15.5")
+	var zero time.PlainTime
+	expect.Equal(ref zero.String(), ref "00:00:00")
+	expect.True(zero.Before(t))
+}
+
+// A date and time of day moves in days of 24 hours and keeps its time
+// of day across AddDate; Until counts a day only once its time of day
+// is reached.
+func TestPlainDateTime() {
+	dt := expect.IsSome(time.PlainDateTime.Of(2026, time.March, 29, 22, 0, 0, 0))
+	expect.Equal(ref dt.String(), ref "2026-03-29T22:00:00")
+	expect.Equal(ref dt.Add(3*time.Hour).String(), ref "2026-03-30T01:00:00")
+	expect.Equal(ref dt.AddDate(0, 1, 2).String(), ref "2026-05-01T22:00:00")
+	expect.Equal(ref dt.Date().String(), ref "2026-03-29")
+	expect.Equal(ref dt.Clock().String(), ref "22:00:00")
+	later := expect.IsSome(time.PlainDateTime.Of(2026, time.April, 30, 21, 0, 0, 0))
+	p, rest := dt.Until(later)
+	expect.Equal(ref p.String(), ref "P1M")
+	expect.True(rest == 23*time.Hour)
+	expect.IsNone(time.PlainDateTime.Of(2026, time.February, 30, 0, 0, 0, 0))
+	expect.True(dt.Before(later))
+}
+
+// Format and Parse read and write each value by a layout of its own
+// directives.
+func TestPlainLayouts() {
+	d := date(2026, time.January, 31)
+	expect.Equal(ref d.Format("%A, %-d %B %Y"), ref "Saturday, 31 January 2026")
+	expect.Equal(ref expect.IsOk(time.PlainDate.Parse("%d/%m/%Y", "31/01/2026")), ref d)
+	expect.Contains(ref expect.IsErr(time.PlainDate.Parse(time.DateOnly, "2026-02-30")).Error(), "day out of range")
+	t := expect.IsSome(time.PlainTime.Of(9, 5, 0, 0))
+	expect.Equal(ref t.Format("%-I:%M %p"), ref "9:05 AM")
+	expect.Equal(ref expect.IsOk(time.PlainTime.Parse(time.TimeOnly, "09:05:00")), ref t)
+	dt := d.At(t)
+	expect.Equal(ref dt.Format(time.DateTime), ref "2026-01-31 09:05:00")
+	expect.Equal(ref expect.IsOk(time.PlainDateTime.Parse(time.DateTime, "2026-01-31 09:05:00")), ref dt)
+}
+
+// A Time's date, time of day and both are read in UTC, before 1970 as
+// after it.
+func TestTimeParts() {
+	t := time.Unix(-1, 0)
+	expect.Equal(ref t.Date().String(), ref "1969-12-31")
+	expect.Equal(ref t.Clock().String(), ref "23:59:59")
+	expect.Equal(ref t.DateTime().String(), ref "1969-12-31T23:59:59")
+	expect.Equal(ref time.UnixMilli(-1).UnixMilli(), ref i64(-1))
+	expect.Equal(ref time.UnixMicro(1700000000123456).UnixMicro(), ref i64(1700000000123456))
+	expect.Equal(ref time.UnixMilli(1500).Format("%S%.3f"), ref "01.500")
+	expect.Equal(ref time.Unix(0, 0).Format("%Z %z %:z %Q %:Q"), ref "UTC +0000 +00:00 UTC UTC")
+}
+
+// A date or a date and time moved past the years a Time holds is the
+// one given, however far it is moved; the first and the last dates
+// move up to the ends and no further.
+func TestPlainDateTimeEdge() {
+	start := date(2026, time.January, 1)
+	expect.Equal(ref start.AddDays(1<<57), ref start)
+	expect.Equal(ref start.AddDays(-(1 << 57)), ref start)
+	expect.Equal(ref start.AddDays(math.MaxInt), ref start)
+	expect.Equal(ref start.AddDays(math.MinInt), ref start)
+	lastDate := date(292277026595, time.December, 31)
+	expect.Equal(ref lastDate.AddDays(1), ref lastDate)
+	expect.Equal(ref lastDate.AddDays(-1).AddDays(1), ref lastDate)
+	firstDate := date(-292277022399, time.January, 1)
+	expect.Equal(ref firstDate.AddDays(-1), ref firstDate)
+	expect.Equal(ref firstDate.AddDays(1).AddDays(-1), ref firstDate)
+	expect.Equal(ref start.AddDate(0, 0, 1<<57), ref start)
+	last := expect.IsSome(time.PlainDateTime.Of(292277026595, time.December, 31, 23, 0, 0, 0))
+	expect.Equal(ref last.Add(time.Duration(math.MaxInt64)), ref last)
+	first := expect.IsSome(time.PlainDateTime.Of(-292277022399, time.January, 1, 1, 0, 0, 0))
+	expect.Equal(ref first.Add(time.Duration(math.MinInt64)), ref first)
+}

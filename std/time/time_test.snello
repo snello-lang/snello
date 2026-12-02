@@ -551,3 +551,23 @@ func refusalReason(r Result<time.Time, time.ParseError>) string {
 	msg := expect.IsErr(r).Error()
 	return msg[(msg.Index("\": ") ?? 0)+3:].Clone()
 }
+
+// AfterFunc runs its function once the time has passed, again after a
+// Reset, and never after a Stop before it fires; the function is lent
+// the state AfterFunc was given.
+func TestAfterFunc() {
+	fired := make(chan int, 4)
+	timer := time.AfterFunc(5*time.Millisecond, fired.Clone(), func(send mut chan int) { send <- 1 })
+	expect.Equal(ref <-fired, ref Some(1))
+	timer.Reset(5 * time.Millisecond)
+	expect.Equal(ref <-fired, ref Some(1))
+	quiet := make(chan int, 1)
+	stopped := time.AfterFunc(20*time.Millisecond, quiet.Clone(), func(send mut chan int) { send <- 1 })
+	expect.True(stopped.Stop())
+	time.Sleep(40 * time.Millisecond)
+	select {
+	case <-quiet:
+		expect.Fail("a stopped AfterFunc ran its function")
+	default:
+	}
+}

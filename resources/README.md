@@ -1,0 +1,13 @@
+# resources
+
+Data from upstream that Snello's library is built from, each copy pinned to a release, checked in so that a build and its tests read it offline, and regenerated into the library by a generator under `runtime/`. Nothing here is compiled into a program as it is: what the library needs of it is written into `runtime/` or `std/` by the generator, and a test fails when that output differs from what this data gives.
+
+| Directory | What | Source | Release | Written into | Update |
+|---|---|---|---|---|---|
+| `ucd/VERSION/` | The Unicode Character Database's files the tables are read from, and the test files beside them | [unicode.org](https://www.unicode.org/Public/) | 18.0.0 | `runtime/c/unicode.c`, by `runtime/mkunicode.go` | as `runtime/mkunicode.go` says: add the version's files, run `go run mkunicode.go -version VERSION` in `runtime/`, and change the version it, the tests and `unicode.Version` name |
+| `tzdata/VERSION/` | The IANA time zone database's zones, compiled by the release's own `zic`; the tests of `time` load their zones from it | [IANA](https://www.iana.org/time-zones) | 2026f | `std/time/tzdata_windows.snello`, by `runtime/mktzdata.go` | `sh resources/update.sh`, after changing `TZ_VERSION` in it |
+| `cldr/RELEASE/` | CLDR's `windowsZones.xml`, which names the IANA zone of each of the registry's zones Windows keeps its clock in | [Unicode CLDR](https://github.com/unicode-org/cldr/releases) | release-49 | `std/time/tzdata_windows.snello`, by `runtime/mktzdata.go` | `sh resources/update.sh`, after changing `CLDR_RELEASE` in it |
+
+**Keeping it current.** IANA publishes a new release of the time zone database several times a year, whenever a country changes its clocks; Unicode publishes once a year. Each update is a pull request of its own: change the pinned release, run the update, read what the generated files changed, and run `go test ./runtime ./std`. A new release is heard of from its source: IANA announces each on the [tz-announce](https://mm.icann.org/mailman/listinfo/tz-announce) list, which carries release notices alone, and CLDR's appear on [its releases](https://github.com/unicode-org/cldr/releases), which GitHub's watch for releases alone reports; no dependency bot knows either, since neither is a package. `TestTzdataTables` and `TestUnicodeTables` fail when the library's copy is not what the data here gives, so a release brought in is never left out of the library.
+
+**Licences.** The IANA time zone database is in the public domain. The Unicode Character Database and CLDR are under the [Unicode License](https://www.unicode.org/license.txt).

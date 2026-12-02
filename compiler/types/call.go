@@ -111,8 +111,8 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 		c.printFormat(e, exprText(e.Fun), at, c.variadic)
 	}
 
-	if parsed, ok := timeLayout(e, f.obj, sig); ok {
-		c.checkTimeLayout(e, exprText(e.Fun), parsed)
+	if parsed, of, ok := c.timeLayout(e, f.obj, sig); ok {
+		c.checkTimeLayout(e, exprText(e.Fun), parsed, of)
 	}
 
 	if _, ok := e.Fun.(*ast.SelectorExpr); ok && sig.recv != nil {

@@ -1,0 +1,43 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"testing"
+	"time"
+)
+
+// A name is matched without regard to case and the zone named as the
+// database spells it; UTC and the empty name are UTC; a name that is no
+// zone's is Invalid; and the same zone loaded twice is equal, however
+// it was spelt.
+func TestLoadLocation() {
+	tzdir := testing.Setenv("TZDIR", ref zoneDir())
+	expect.Equal(ref expect.IsOk(time.LoadLocation("europe/PARIS")).Name(), ref "Europe/Paris")
+	expect.Equal(ref expect.IsOk(time.LoadLocation("EUROPE/paris")).Name(), ref "Europe/Paris")
+	expect.Equal(ref expect.IsOk(time.LoadLocation("UTC")).Name(), ref "UTC")
+	expect.Equal(ref expect.IsOk(time.LoadLocation("")).Name(), ref "UTC")
+	expect.True(expect.IsErr(time.LoadLocation("Mars/Olympus")).Kind() == time.NotFound)
+	for _, name := range []string{"../zoneinfo/UTC", "/etc/localtime", "Europe//Paris", "Europe/./Paris", "Europe\\Paris"} {
+		expect.True(expect.IsErr(time.LoadLocation(ref name)).Kind() == time.Invalid)
+	}
+
+	expect.True(expect.IsErr(time.LoadLocationFromTZData("x", ref []byte("TZif2"))).Kind() == time.Invalid)
+	expect.True(zone("Europe/Paris") == zone("europe/paris"))
+	_ = tzdir
+}
+
+func BenchmarkLoadLocation() {
+	_ = zone("Europe/Paris")
+	tzdir := testing.Setenv("TZDIR", ref zoneDir())
+	n := 0
+	for testing.Loop() {
+		n += expect.IsOk(time.LoadLocation("Europe/Paris")).Name().Len()
+	}
+
+	_ = tzdir
+	expect.True(n > 0)
+}

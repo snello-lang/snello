@@ -1,0 +1,49 @@
+# Dependabot keeps current what the repository pins: the actions every
+# workflow pins by commit, the digest of the image's Debian base in
+# build/Dockerfile, and the Go the compiler is built with and Go's
+# modules, of which the compiler has none. One pull request a week for
+# each, early on Monday, its commit a Conventional Commit of type ci,
+# ci(deps): bump ..., which commitlint.config.mjs lets through without
+# holding Dependabot's long lines of links to the body's length. The
+# upstream data under resources/ is no package a bot knows; its
+# releases are followed as resources/README.md says.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: UTC
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies]
+
+  - package-ecosystem: docker
+    directory: /build
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: UTC
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: UTC
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies]

@@ -276,7 +276,25 @@ var (
 
 // ucd is the copy of the Unicode Character Database the tables are
 // written from, checked in so that the tests read it offline.
-var ucd = filepath.Join("testdata", "ucd", "18.0.0")
+var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
+
+// TestTzdataTables checks that std/time/tzdata_windows.snello, the
+// library's copy of the time zone database for Windows, is what
+// mktzdata.go writes from the releases under ../resources, so that a
+// release resources/update.sh brought in is never left out of the
+// library, nor the library changed by hand.
+func TestTzdataTables(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "tzdata_windows.snello")
+	if b, err := exec.Command("go", "run", "mktzdata.go", "-o", out).CombinedOutput(); err != nil {
+		t.Fatalf("mktzdata: %v\n%s", err, b)
+	}
+
+	want, _ := os.ReadFile(out)
+	got, _ := os.ReadFile(filepath.Join("..", "std", "time", "tzdata_windows.snello"))
+	if !bytes.Equal(got, want) {
+		t.Fatal("std/time/tzdata_windows.snello is stale: run sh resources/update.sh, or go run mktzdata.go in runtime/")
+	}
+}
 
 // staticFunction matches the line that begins a static function's
 // definition or declaration in the runtime's C, attributes and all,
