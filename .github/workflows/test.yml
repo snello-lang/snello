@@ -180,7 +180,10 @@ jobs:
           load: true
           cache-from: type=gha,scope=${{ runner.arch }}-${{ hashFiles('build/Dockerfile') }}
           cache-to: type=gha,mode=max,scope=${{ runner.arch }}-${{ hashFiles('build/Dockerfile') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.3.0; the Go build cache and Snello's compiled runtime the image's runs write, so a run compiles only what changed
+      # The Go build cache and Snello's compiled runtime the image's runs
+      # write, so a run compiles only what changed. The version stands alone
+      # after the hash, where Dependabot keeps it current.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: runner.os == 'Linux'
         with:
           path: ~/.cache/snello
