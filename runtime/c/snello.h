@@ -465,6 +465,8 @@ bool sn_unicode_IsIDStart(int32_t r);
 bool sn_unicode_IsIDContinue(int32_t r);
 int64_t sn_unicode_digit(int32_t r);
 bool sn_unicode_numeric(int32_t r, int64_t *num, int64_t *den);
+int64_t sn_unicode_rangeCount(int64_t table);
+int64_t sn_unicode_rangeAt(int64_t table, int64_t at, int32_t *low, int32_t *high);
 int64_t sn_unicode__utf8_decode(sn_slice_u8 p, int32_t *r);
 int64_t sn_unicode__utf8_decodeString(sn_string s, int32_t *r);
 bool sn_unicode__utf8_valid(sn_slice_u8 p);

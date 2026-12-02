@@ -722,6 +722,54 @@ func main() {
 }
 `
 
+// rangeProbe answers each line of its input: c NAME with the ranges
+// CategoryRanges gives, s NAME with ScriptRanges', each LOW-HIGH in
+// hexadecimal or none, and fold with every code point SimpleFold moves,
+// FROM:TO.
+const rangeProbe = `package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"unicode"
+)
+
+func printRanges(found ([]unicode.Range)?) {
+	match found {
+		Some(ranges) => {
+			for _, each := range ranges {
+				fmt.Printf("%04X-%04X ", int(each.Low), int(each.High))
+			}
+
+			fmt.Println()
+		},
+		None => fmt.Println("none"),
+	}
+}
+
+func main() {
+	in := os.Stdin()
+	scanner := bufio.NewScanner(mut in)
+	for scanner.Scan() {
+		line := string(scanner.Bytes())
+		match {
+			line == "fold" => {
+				for r := rune(0); r <= unicode.MaxRune; r++ {
+					if unicode.SimpleFold(r) != r {
+						fmt.Printf("%04X:%04X ", int(r), int(unicode.SimpleFold(r)))
+					}
+				}
+
+				fmt.Println()
+			},
+			line.HasPrefix("c ") => printRanges(unicode.CategoryRanges(ref line[2:])),
+			_ => printRanges(unicode.ScriptRanges(ref line[2:])),
+		}
+	}
+}
+`
+
 // zoneProbe prints the machine's zone as Local reads it, its name, what
 // %Q writes for it, and the time of a winter and a summer instant there.
 const zoneProbe = `package main
@@ -2474,6 +2522,181 @@ func TestLocal(t *testing.T) {
 
 		if got := strings.TrimSuffix(string(out), "\n"); got != c.want {
 			t.Errorf("TZ=%q:\n%s\nwant\n%s", c.tz, got, c.want)
+		}
+	}
+}
+
+// TestUnicodeRanges checks CategoryRanges, ScriptRanges and SimpleFold
+// against the database's own files under resources/ucd: every name and
+// alias PropertyValueAliases.txt gives a general category, a group of
+// them or a script, read as Unicode's loose matching reads it, against
+// the code points UnicodeData.txt and Scripts.txt give it, all of them;
+// and every code point's next in its orbit against CaseFolding.txt's
+// simple foldings.
+func TestUnicodeRanges(t *testing.T) {
+	read := func(name string, each func(fields []string, comment string)) {
+		data, err := os.ReadFile(filepath.Join(ucd, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, line := range strings.Split(string(data), "\n") {
+			line, comment, _ := strings.Cut(line, "#")
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+
+			fields := strings.Split(line, ";")
+			for i := range fields {
+				fields[i] = strings.TrimSpace(fields[i])
+			}
+
+			each(fields, comment)
+		}
+	}
+
+	span := func(text string) (rune, rune) {
+		low, high, found := strings.Cut(text, "..")
+		first, _ := strconv.ParseUint(low, 16, 32)
+		if !found {
+			return rune(first), rune(first)
+		}
+
+		last, _ := strconv.ParseUint(high, 16, 32)
+		return rune(first), rune(last)
+	}
+
+	const codePoints = 0x110000
+	category := make([]string, codePoints)
+	start := rune(-1)
+	read("UnicodeData.txt", func(fields []string, _ string) {
+		r, _ := span(fields[0])
+		switch {
+		case strings.HasSuffix(fields[1], ", First>"):
+			start = r
+		case strings.HasSuffix(fields[1], ", Last>"):
+			for c := start; c <= r; c++ {
+				category[c] = fields[2]
+			}
+		default:
+			category[r] = fields[2]
+		}
+	})
+
+	script := make([]string, codePoints)
+	read("Scripts.txt", func(fields []string, _ string) {
+		low, high := span(fields[0])
+		for c := low; c <= high; c++ {
+			script[c] = fields[1]
+		}
+	})
+
+	for c := range category {
+		if category[c] == "" {
+			category[c] = "Cn"
+		}
+
+		if script[c] == "" {
+			script[c] = "Unknown"
+		}
+	}
+
+	expected := func(in func(c int) bool) string {
+		var out strings.Builder
+		for c := 0; c < codePoints; c++ {
+			if !in(c) {
+				continue
+			}
+
+			end := c
+			for end+1 < codePoints && in(end+1) {
+				end++
+			}
+
+			fmt.Fprintf(&out, "%04X-%04X ", c, end)
+			c = end
+		}
+
+		return out.String()
+	}
+
+	loose := strings.NewReplacer(" ", "", "_", "", "-", "")
+	var input strings.Builder
+	var want []string
+	ask := func(kind string, names []string, in func(c int) bool) {
+		ranges := expected(in)
+		for _, name := range names {
+			fmt.Fprintf(&input, "%s %s\n", kind, name)
+			want = append(want, ranges)
+			fmt.Fprintf(&input, "%s is%s\n", kind, strings.ToUpper(loose.Replace(name)))
+			want = append(want, ranges)
+		}
+	}
+
+	read("PropertyValueAliases.txt", func(fields []string, comment string) {
+		switch {
+		case fields[0] == "gc" && strings.TrimSpace(comment) != "":
+			members := map[string]bool{}
+			for _, member := range strings.Split(comment, "|") {
+				members[strings.TrimSpace(member)] = true
+			}
+
+			ask("c", fields[1:], func(c int) bool { return members[category[c]] })
+		case fields[0] == "gc":
+			ask("c", fields[1:], func(c int) bool { return category[c] == fields[1] })
+		case fields[0] == "sc":
+			ask("s", fields[1:], func(c int) bool { return script[c] == fields[2] })
+		}
+	})
+
+	for _, name := range []string{"c Greek", "c Lx", "s Lu", "s Klingon", "c ", "s "} {
+		fmt.Fprintln(&input, name)
+		want = append(want, "none")
+	}
+
+	fold := map[rune]rune{}
+	read("CaseFolding.txt", func(fields []string, _ string) {
+		if fields[1] == "C" || fields[1] == "S" {
+			from, _ := span(fields[0])
+			to, _ := span(fields[2])
+			fold[from] = to
+		}
+	})
+
+	orbits := map[rune][]rune{}
+	for c := rune(0); c < codePoints; c++ {
+		target, ok := fold[c]
+		if !ok {
+			target = c
+		}
+
+		orbits[target] = append(orbits[target], c)
+	}
+
+	var folds strings.Builder
+	for c := rune(0); c < codePoints; c++ {
+		target, ok := fold[c]
+		if !ok {
+			target = c
+		}
+
+		if orbit := orbits[target]; len(orbit) > 1 {
+			at := slices.Index(orbit, c)
+			fmt.Fprintf(&folds, "%04X:%04X ", c, orbit[(at+1)%len(orbit)])
+		}
+	}
+
+	fmt.Fprintln(&input, "fold")
+	want = append(want, folds.String())
+	got := answers(t, buildProgram(t, t.TempDir(), "ranges", rangeProbe, false), input.String())
+	questions := strings.Split(strings.TrimSuffix(input.String(), "\n"), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("%d answers to %d questions", len(got), len(want))
+	}
+
+	for i := range want {
+		if strings.TrimSpace(got[i]) != strings.TrimSpace(want[i]) {
+			t.Errorf("%s:\n got %.200s\nwant %.200s", questions[i], got[i], want[i])
 		}
 	}
 }

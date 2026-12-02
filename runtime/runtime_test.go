@@ -317,13 +317,14 @@ func TestPowersOfTen(t *testing.T) {
 	}
 }
 
-// TestUnicodeTables checks that c/unicode.c is what mkunicode.go writes
-// from the database under testdata, so the tables cannot be edited by
-// hand, and that it and unicode.Version name the database's version, so
-// a move to the next one cannot leave Version behind.
+// TestUnicodeTables checks that c/unicode.c and
+// ../std/unicode/tables.snello are what mkunicode.go writes from the
+// database under ../resources/ucd, so the tables cannot be edited by
+// hand, and that unicode.c and unicode.Version name the database's
+// version, so a move to the next one cannot leave Version behind.
 func TestUnicodeTables(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "unicode.c")
-	if b, err := exec.Command("go", "run", "mkunicode.go", "-ucd", ucd, "-o", out).CombinedOutput(); err != nil {
+	out, tables := filepath.Join(t.TempDir(), "unicode.c"), filepath.Join(t.TempDir(), "tables.snello")
+	if b, err := exec.Command("go", "run", "mkunicode.go", "-ucd", ucd, "-o", out, "-tables", tables).CombinedOutput(); err != nil {
 		t.Fatalf("mkunicode: %v\n%s", err, b)
 	}
 
@@ -331,6 +332,12 @@ func TestUnicodeTables(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join("c", "unicode.c"))
 	if !bytes.Equal(got, want) {
 		t.Fatal("c/unicode.c is stale: run go run mkunicode.go in runtime/")
+	}
+
+	wantTables, _ := os.ReadFile(tables)
+	gotTables, _ := os.ReadFile(filepath.Join("..", "std", "unicode", "tables.snello"))
+	if !bytes.Equal(gotTables, wantTables) {
+		t.Fatal("std/unicode/tables.snello is stale: run go run mkunicode.go in runtime/")
 	}
 
 	src, err := os.ReadFile(filepath.Join("..", "std", "unicode", "unicode.snello"))
