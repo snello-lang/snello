@@ -40,7 +40,7 @@ name: Tests
 
 # A change that touches no code, Markdown anywhere, the design and the
 # book under _docs/, the changelogs, the release's scripts and workflow,
-# every PowerShell script, Renovate's configuration and the code owners,
+# every PowerShell script, Dependabot's configuration and the code owners,
 # runs none of the checks but the scripts' parse and the lints: the
 # first job lists what changed and answers whether code did, and every
 # other job runs only then. The last job, all checks, is the one the
@@ -90,7 +90,8 @@ jobs:
               - '!release/*.sh'
               - '!**/*.ps1'
               - '!.github/workflows/release.yml'
-              - '!.github/renovate.json'
+              - '!.github/dependabot.yml'
+              - '!commitlint.config.mjs'
               - '!.github/CODEOWNERS'
 
   checks:
