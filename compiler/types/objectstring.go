@@ -37,6 +37,11 @@ func ObjectString(obj Object, of *TypeName) string {
 
 		write(b, obj.name, " ", obj.typ.String())
 	case *Const:
+		if obj.length != nil { // [N]E's N, a value each instance gives
+			write(b, obj.name, " ", obj.typ.String(), ", the length of the array the arm matched")
+			break
+		}
+
 		write(b, "const ", obj.name, " ", obj.typ.String())
 		if obj.val.kind != ConstUnknown {
 			write(b, " = ", obj.val.text())

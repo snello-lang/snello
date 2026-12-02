@@ -362,6 +362,8 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 | `json.NewDecoder(r)`, `dec.Decode(&v)` until `io.EOF`, and `dec.Token()` and `dec.More()` for an array read an element at a time | `json.NewDecoder(mut r)`, `dec.Decode<T>()` until `None`; for an array or object `dec.BeginArray()`, `dec.BeginObject()`, `dec.Key()`, `dec.More()`, `dec.EndArray()`, `dec.EndObject()` and `dec.Peek()`, each saying what it reads, in place of one `Token` of any kind; a reader's failure is `dec.IoError()` |
 | A Decoder buffers a value of any size; a bound on the input is `io.LimitReader` or `http.MaxBytesReader` around the reader | A value's text is bounded, 64 MiB by default, `dec.SetLimit(n)` another; past it the value is refused with its offset and every later call returns that error |
 | `json.NewEncoder(w)`, `enc.Encode(v)` | `json.NewEncoder(mut w)`, `enc.Encode(ref v)`, a line break after each value as Go writes it; after a write fails, every later `Encode` returns the failure, as Go's does |
+| `reflect.Value.Len()` and `Index(i)` on an array of any length | the arm `[N]E`, `N` the length as an `int` and `v[i]` each element, written out per type; a reflecting function fills an array its caller made and builds none, so `json.Unmarshal` refuses a fixed array where Go's fills one |
+| A blank field `_` is skipped by `encoding/json` and padding to `encoding/binary` | the same; reflection reaches a blank field of another package's type, which holds only its zero; a struct has one blank field, where Go allows several |
 
 ## Chapter 27: Writing Snello
 
@@ -429,3 +431,20 @@ Unchanged: the checksums themselves, every CRC-32 and FNV-1a value Go's packages
 | No one-call FNV function | `fnv.Sum32(data)` and `fnv.Sum64(data)` |
 | `crc32` on arm64 runs one chain of the CRC instructions | three chains side by side from 504 bytes, about three times as fast on an Apple M1 |
 
+## Chapter 43: Bytes as text and as layouts
+
+Unchanged: the bytes, every hex and base64 text and every layout and varint Go's packages write for the same values.
+
+| In Go | In Snello |
+|---|---|
+| `hex.Encode(dst, src)` and `base64.StdEncoding.Encode(dst, src)` panic when `dst` is short | `Encode` returns `None`, writing nothing; `Decode` an error of kind `ShortBuffer` |
+| `hex.InvalidByteError` says which byte, not where | `hex.Error` has the `Offset` and the `Byte` |
+| `base64.StdEncoding` reads non-zero pad bits, `Zh==` as `f`, unless `.Strict()`, and passes over `\r\n` even then | strict by default: those bits, whitespace and wrong padding are errors with their offset; `base64.Std.Ignoring("\r\n")` reads text in lines |
+| `base64.StdEncoding`, `URLEncoding`, `RawStdEncoding`, `RawURLEncoding` | `base64.Std`, `URL`, `RawStd`, `RawURL` |
+| `binary.BigEndian.Uint32(b)` panics on a short slice | returns `None`; `PutUint32` returns `false` and writes nothing |
+| `binary.ByteOrder`, an interface value | `binary.Order`, an enum, `BigEndian` and `LittleEndian` |
+| `binary.Read(r, order, &v)` reads through reflection when it runs, and returns `io.EOF` at the end | `binary.Read(mut r, order, mut v)` runs code the compiler wrote for the type, three to four times faster, and returns `false` at the end |
+| `binary.Read` into a struct of any fields, `int` refused when it runs | only types with a zero value can be read into; `int`, a string or a slice field is refused when the program is compiled |
+| a `bool` read from any non-zero byte as `true` | `1` or `0`, any other byte an error |
+| `binary.Uvarint(b)` returns `n == 0` for too short and `n < 0` for overflow; `PutUvarint` panics on a short buffer | `Uvarint(ref b)?` returns the value and its length or an error; `AppendUvarint` grows its slice and has no `Put` form |
+| `binary.ReadUvarint(r)` on an `io.ByteReader` | `ReadUvarint(mut r)` on any `io.Reader`, `None` at a clean end |

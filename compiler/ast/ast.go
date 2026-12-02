@@ -822,3 +822,15 @@ func IsExported(name string) bool {
 	r, _ := utf8.DecodeRuneInString(name)
 	return unicode.IsUpper(r)
 }
+
+// Unparen returns the expression inside any parentheses around x, or x.
+func Unparen(x Expr) Expr {
+	for {
+		p, ok := x.(*ParenExpr)
+		if !ok {
+			return x
+		}
+
+		x = p.X
+	}
+}

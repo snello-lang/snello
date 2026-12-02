@@ -1289,6 +1289,18 @@ func writeValue<T>(v ref T, w mut writer) {
 
 			w.out.WriteByte(endArray)
 		},
+		[N]E => {
+			w.out.WriteByte(beginArray)
+			for i := 0; i < N; i++ {
+				if i > 0 {
+					w.out.WriteByte(valueSeparator)
+				}
+
+				writeValue(ref v[i], mut w)
+			}
+
+			w.out.WriteByte(endArray)
+		},
 		map[K]V => match K { // a key is written and read as a string, so it is one or an integer
 			string | i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => {
 				keys := make([]K, 0, len(v))
@@ -1318,16 +1330,21 @@ func writeValue<T>(v ref T, w mut writer) {
 			w.out.WriteByte(beginObject)
 			first := true
 			for f := range fields(T) {
-				if attr(f, Skip).IsNone() && !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
-					if !first {
-						w.out.WriteByte(valueSeparator)
-					}
+				match f.name { // decided when the program is compiled: a blank field holds no data, only its place, and its type is never written
+					"_" => {},
+					_ => {
+						if attr(f, Skip).IsNone() && !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
+							if !first {
+								w.out.WriteByte(valueSeparator)
+							}
 
-					first = false
-					writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
+							first = false
+							writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
 
-					w.out.WriteByte(nameSeparator)
-					writeValue(ref v.[f], mut w)
+							w.out.WriteByte(nameSeparator)
+							writeValue(ref v.[f], mut w)
+						}
+					},
 				}
 			}
 
@@ -1716,6 +1733,20 @@ func fieldKey(name Name?, declared string) string {
 	}
 }
 
+// blankValue returns the zero a blank field holds, of a number or a
+// bool: a blank field is never named or set, so it holds no data that
+// JSON carries, only its place. A blank field of another type is
+// refused, since a reflecting function makes no zero of a type
+// parameter.
+func blankValue<T>() T {
+	return match T {
+		bool => false,
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => 0,
+		f32 | f64 => 0.0,
+		_ => refuse("json reads a blank field of a number or a bool, the zero it holds; one of another type has no zero json can make"),
+	}
+}
+
 // isEmpty reports whether v is a value OmitEmpty leaves out: None, or
 // an empty string, slice or map, which JSON writes as null, "", [] or
 // {}.
@@ -2009,6 +2040,7 @@ func readValue<T>(r mut reader) Result<T, Error> {
 			r.depth -= 1
 			Ok(xs)
 		},
+		[N]E => refuse("json.Unmarshal builds the values it reads, and a reflecting function builds no array in this version: read a slice"),
 		map[K]V => match K { // a key is written and read as a string, so it is one or an integer
 			string | i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => {
 				r.expectByte(beginObject)?
@@ -2043,13 +2075,16 @@ func readValue<T>(r mut reader) Result<T, Error> {
 			r.enterNested()?
 			o := objectState{start: start, keys: []objectKey{}, scanned: false, read: 0, end: 0}
 			v := T{ for f := range fields(T) {
-				[f]: if attr(f, Skip).IsNone() && r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
-					readValue<f.type>(mut r)?
-				} else {
-					match f.type {
-						E? => None,
-						_ => f.default ?? omittedValue<f.type>(attr(f, OmitEmpty).IsSome() || attr(f, Skip).IsSome()) ?? return Err(absentFieldError(start, ref fieldKey(attr(f, Name), f.name), attr(f, Skip).IsSome())),
-					}
+				[f]: match f.name { // decided when the program is compiled: a blank field's type is never read
+					"_" => blankValue<f.type>(),
+					_ => if attr(f, Skip).IsNone() && r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
+						readValue<f.type>(mut r)?
+					} else {
+						match f.type {
+							E? => None,
+							_ => f.default ?? omittedValue<f.type>(attr(f, OmitEmpty).IsSome() || attr(f, Skip).IsSome()) ?? return Err(absentFieldError(start, ref fieldKey(attr(f, Name), f.name), attr(f, Skip).IsSome())),
+						}
+					},
 				}
 			} }
 

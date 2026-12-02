@@ -1197,11 +1197,67 @@ Instants, durations, the calendar, timers and tickers.
 - **Reading** finds a field by its key wherever it is, passes over keys the type lacks, takes a missing field's default or `None` and refuses any other, and refuses a number its field cannot hold and a key given twice, as Go's `encoding/json/v2` does.
 - **Another package's type** is read through the fields it exports, or every field when it lists `Reflect`.
 
-#### `encoding/hex`, `encoding/base64`, `encoding/binary` (not built yet)
+#### `encoding/hex`
 
-The bytes every format is read and written through.
+Bytes as hexadecimal digits, two a byte: hashes, keys and identifiers written as text.
 
-**API.** `hex`: `Encode`, `Decode`, `EncodeToString`, `DecodeString`. `base64`: the standard and URL alphabets with and without padding, `Encode` and `Decode`. `binary`: `LittleEndian` and `BigEndian` with `Uint16` to `Uint64`, their `Put` and `Append` forms, the varints, and `Read` and `Write` of a struct of fixed-size numbers through reflection at compile time, where Go's use reflection at run time.
+**API.**
+- `EncodedLen(n int) int`, `2*n`; `DecodedLen(n int) int`, `n/2`.
+- `Encode(dst mut []byte, src ref []byte) int?` writes the digits of `src` at the start of `dst` and returns how many: `None`, writing nothing, when `dst` is shorter than `EncodedLen(len(src))`. `AppendEncode(dst mut []byte, src ref []byte)` appends them; `EncodeToString(src ref []byte) string` makes a string of them.
+- `Decode(dst mut []byte, src ref []byte) Result<int, Error>`, `AppendDecode(dst mut []byte, src ref []byte) Result<(), Error>` and `DecodeString(s ref string) Result<[]byte, Error>`, the inverses.
+- `Dump(data ref []byte) string`, the view `hexdump -C` prints: an offset, sixteen bytes in hex, the same bytes as text. `NewDumper(w mut W) Dumper<W>`, an `io.Writer` that writes that view as bytes come, with `Close() Result<(), io.Error>` for the last line.
+- `NewEncoder(w mut W) Encoder<W>`, an `io.Writer` writing the digits of what it is given; `NewDecoder(r mut R) Decoder<R>`, an `io.Reader` giving the bytes of the digits it reads.
+- `Error`: `Offset`, the index in the input, `Byte`, the byte that is no digit, and `Kind()`: `InvalidByte`; `OddLength`; `ShortBuffer`, a `dst` without room for what `src` decodes to. A stream `Decoder` gives the bytes before a fault first, then the fault on that Read and every one after it.
+
+**Design.**
+- **Lowercase out, either case in**, as RFC 4648 section 8 has it and Go, Python, Java's `HexFormat` and Rust's `hex` do. Any other byte, whitespace included, is an `InvalidByte` at its offset, which Go's `InvalidByteError` does not say.
+- **No crash on a short buffer.** Go's `Encode` stops the program through its bounds check when `dst` is short; here it is `None` or `ShortBuffer`, and the append forms cannot fail.
+- **Tables.** Encoding reads a byte's two digits at once from a table of the 256 pairs; decoding maps each digit through a 256-byte table with an invalid mark above every digit, so that one test of a pair's `or` finds a bad one. Both go through views cut to their lengths first, so that the loop keeps no bounds test. A vector path is left out: the measured gain begins above 32 digits (Lemire, "Decoding base16 sequences quickly", 2023), and most hex is a short hash.
+- **Not here:** separators and prefixes, `0x` and `:`, which `strings` joins; constant-time decoding for keys, a cryptography library's (`x/crypto`).
+
+**Measured** against Go's `encoding/hex` on an Apple M1, macOS 27.2.1, Go 1.27.4: encoding 16 KB 5.2 µs against 13.2, by a table of the 256 digit pairs; decoding 32 KB of digits 9.0 µs against 13.8, through views cut to their lengths so that the loop keeps no bounds test.
+
+#### `encoding/base64`
+
+Bytes as text in 64 characters, RFC 4648's base64 and its URL-safe form: tokens, data URLs, keys in configuration, attachments.
+
+**API.**
+- `struct Encoding impl Copy`: an alphabet, its padding or none, and the characters a decoder passes over. `Std` and `URL`, padded with `=`, and `RawStd` and `RawURL`, unpadded, are package values.
+- `NewEncoding(alphabet ref string) Encoding?`, `None` unless it is 64 distinct bytes below 128 without `=`, `\r` or `\n`. `e.WithPadding(pad byte) Encoding?`, `None` when `pad` is in the alphabet; `e.WithoutPadding() Encoding`; `e.Ignoring(chars ref string) Encoding?`, a decoder that passes over the bytes of `chars`, `"\r\n"` for MIME's and PEM's lines, `None` when one is in the alphabet or the padding.
+- The forms of `encoding/hex`, as methods: `EncodedLen`, `DecodedLen`, at most the bytes the input decodes to; `Encode(dst mut []byte, src ref []byte) int?`, `AppendEncode`, `EncodeToString`; `Decode(dst mut []byte, src ref []byte) Result<int, Error>`, `AppendDecode`, `DecodeString(s ref string) Result<[]byte, Error>`.
+- `NewEncoder(e Encoding, w mut W) Encoder<W>`, an `io.Writer` with `Close() Result<(), io.Error>`, which writes the last group and its padding; `NewDecoder(e Encoding, r mut R) Decoder<R>`, an `io.Reader`.
+- `Error`: `Offset`, `Byte` for a byte outside the alphabet, and `Kind()`: `InvalidByte`; `Length`, input that ends inside a group; `Padding`, padding missing, misplaced, on an unpadded encoding or followed by more than ignored bytes; `NonZeroPadBits`, the last character carrying bits its group does not use; `ShortBuffer`. A stream `Decoder` reads each byte of text once and keeps no more than a group between reads, and gives the bytes before a fault first, then the fault on that Read and every one after it.
+
+**Design.**
+- **One text per value.** RFC 4648 section 3.5 asks encoders for zero pad bits and lets decoders refuse others, since without that "multiple base-encoded strings can be decoded to the same binary data". A decoder here refuses them, refuses bytes outside the alphabet, whitespace included, and refuses wrong padding, as Rust's `base64` crate (`RequireCanonicalPadding`, no trailing bits), Zig's `std.base64` and `data-encoding` do by default. Go's accepts non-zero pad bits unless asked for `Strict()`, and passes over `\r\n` even then; Chatzigiannis and Chalkias, "Base64 Malleability in Practice" (AsiaCCS 2022), show decoders disagreeing on exactly this. Text that carries line breaks is read with `Ignoring("\r\n")`, said where it is read.
+- **Every error says where.** `Offset` is the index of the byte that failed, or of the group that ended early.
+- **No crash on a short buffer**, as in `encoding/hex`; `Close` is not left to `Drop`, which cannot report a failed write, so an encoder not closed has not written its last group, as Go's.
+- **Tables, as Go's.** Encoding takes three bytes to four characters through a 64-entry table, a group a step; decoding maps eight characters to six bytes through a 256-byte table with an invalid mark, one test over the eight, then a group at a time for the end and to find an error's offset. Chromium's four tables of 32-bit words save the shifts but belong to an alphabet, 4 KB that every `Encoding` would carry and copy, against the 256 bytes of one table; Go's single table is kept. The vector kernels, Muła and Lemire's AVX2 and AVX-512 and simdutf's NEON (Lemire, "Fast Forgiving Base64 Decoding with SIMD Instructions", 2026), are several times faster again; they would be loops the compiler writes, as `hash/crc32`'s are, and are not part of this version.
+- **Not here:** line wrapping on encoding, the web's forgiving decoding (WHATWG Infra, TC39's `Uint8Array.fromBase64`), and constant-time decoding, which belong to the libraries for MIME and PEM, for the web and for cryptography (`x/`).
+
+**Measured** against Go's `encoding/base64` on an Apple M1, macOS 27.2.1, Go 1.27.4, 8 KB: encoding 3.25 µs against 3.84, decoding 3.8 µs against 4.0.
+
+#### `encoding/binary`
+
+Numbers, and structs and arrays of them, as the bytes a file format or a network protocol lays out, in either byte order; and the variable-length integers of protobuf and LEB128.
+
+**API.**
+- `enum Order impl Copy, Eq { LittleEndian, BigEndian }`, and `NativeEndian`, the order of the processor built for, little on every platform Snello builds for; a format names its order, so `NativeEndian` is for data that never leaves the machine.
+- On an order, for 16, 32 and 64 bits: `Uint32(p ref []byte) u32?`, `None` when `p` is shorter than four bytes; `PutUint32(p mut []byte, v u32) bool`, writing nothing and returning `false` when it is; `AppendUint32(p mut []byte, v u32)`. Signed numbers and floats are read through these, `i32(...)`, `math.Float32frombits(...)`.
+- For a value of fixed size, a number, a float, a `bool`, or an array or a struct of them: `Size<T>() int`; `Read<T>(r mut R, order Order, v mut T) Result<bool, io.Error>`, `false` when `r` ends before the value begins, as `io.ReadFull` gives 0, so a loop over records stops cleanly, and `Write<T>(w mut W, order Order, v ref T) Result<(), io.Error>` over a stream; `Decode<T>(p ref []byte, order Order, v mut T) Result<int, io.Error>`, `Encode<T>(p mut []byte, order Order, v ref T) int?` and `Append<T>(p mut []byte, order Order, v ref T)` over bytes.
+- Varints: `AppendUvarint(p mut []byte, v u64)`, `AppendVarint(p mut []byte, v i64)`, `UvarintLen(v u64) int`; `Uvarint(p ref []byte) Result<(u64, int), io.Error>` and `Varint`, the value and the bytes it took; `ReadUvarint(r mut R) Result<u64?, io.Error>` and `ReadVarint`, `None` when the input ends before a varint begins, as `json.Decoder`'s `Decode` gives `None` at the end. `MaxVarintLen64`, ten.
+
+**Design.**
+- **The order is a value.** A format may say its order in its own header, as TIFF's `II` and `MM` do, which an order chosen by type cannot follow without the code twice; a constant order folds away where the call is inlined, as Zig's `readInt` does. binrw and Swift's binary-parsing take an order as a value too; Rust's `byteorder` and zerocopy take it as a type.
+- **Reading fills a value the caller made.** `var h Header` and `binary.Read(mut r, binary.BigEndian, mut h)?`. The caller's type is concrete, so the zero-value rule decides at the call whether it can be made: a struct holding a pointer, a file or a lock has no zero value and cannot be read into, which keeps the package to plain data with no trait to list, where zerocopy asks for `FromBytes` and bytemuck for `Pod`. The function writes each field through `v.[f]` and each element through `v[i]` (`11-reflection-at-compile-time.md`, sections 1 and 2), and builds no value of its own, so a type parameter's missing zero value never stands in its way. A read that fails partway leaves the numbers read so far and the zeros after them: plain data, owning nothing.
+- **The layout is the declaration.** Fields in the order declared, no padding added, so the layout in memory never matters; a blank field, `_ u16` or `_ [6]u8`, one to a struct as the language allows, is skipped on reading and written as zeros, as Go's, and reflection reaches it in another package's type, since it holds only its zero (`11-reflection-at-compile-time.md`, section 3); an array is its elements in order. `int` and `uint` are refused, `write i64 or u64`, since a format states its widths. A `bool` is one byte, `1` or `0`; any other byte is an error, so a byte has one reading. A type of another package is read through the fields it exports, or every field when it lists `Reflect`, as `encoding/json` reads one. Any other type, a string, a slice, an option, an enum, is refused where the function is used with it, naming the field and why.
+- **Written per type by the compiler.** What runs for `Read<Header>` is a read of each field in turn, with the sizes constants. Go's `binary.Read` walks the type's description each call; its maintainer wrote that it "was never intended to be fast, only convenient" (golang/go#34471), and a slice of structs still costs about 0.85 µs a struct (golang/go#66253).
+- **Short input is an error, never a crash.** The single-number forms return `None` or `false`; a stream that ends partway is `UnexpectedEOF`; a short buffer for `Decode` is `UnexpectedEOF` too, for `Encode` `None`. Go's `Uint32` and `PutUvarint` stop the program through a bounds check.
+- **Varints are protobuf's and Go's bytes:** seven bits a byte, low first, ZigZag for signed values. Always refused: input that ends inside one, more than ten bytes, and a tenth byte above 1, as Go, prost, .NET and WebAssembly refuse them, where protobuf's C++ and Java readers drop the extra bits, so the same bytes mean different numbers to different readers. Padding within ten bytes, `0x81 0x00` for 1, is read, as every library surveyed reads it and WebAssembly's linker needs for its relocations. A reader reads at most ten bytes, the bound Go added after CVE-2020-16845; input that ends before a varint begins is `None`, and input that ends inside one is `UnexpectedEOF`. A one-byte varint returns at once, and longer ones take one loop that tests the tenth byte when it comes; the unrolled read prost and protobuf's readers use for ten bytes left measured no faster here and is not used.
+- **Errors are `io.Error`s**, the error of a parser of a file format (`io.NewError`): `UnexpectedEOF` for input that ends early, `Other` for an overflowing varint or a byte that is no `bool`, with the offset in the message.
+- **Not here:** SQLite's, QUIC's, CBOR's and Bitcoin's integer formats, which belong to their protocols, and bulk integer compression, Stream VByte and its kin, another subject.
+
+**Measured** against Go's `encoding/binary` on an Apple M1, macOS 27.2.1, Go 1.27.4: a struct of 65 bytes of every field kind encoded in 52 ns against 168 and decoded in 48 against 208; a varint of one byte read in 4.1 ns against 5.6, of three in 5.4 against 6.6, of ten in 9.1 against 9.4.
 
 #### `hash/fnv`
 

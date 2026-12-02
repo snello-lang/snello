@@ -1,0 +1,620 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package binary writes numbers, and arrays and structs of them, as the
+// bytes a file format or a network protocol lays out, in either byte
+// order, and reads them back; and the variable-length integers of
+// protobuf and LEB128.
+//
+//	struct Header {
+//		Magic   [4]u8
+//		Version u16
+//		_       u16
+//		Length  u32
+//	}
+//
+//	var h Header
+//	binary.Read(mut f, binary.BigEndian, mut h)?
+//	n := binary.BigEndian.Uint32(packet[4:]) ?? return Err(short())
+//
+// A format names its byte order, and a call names it as a value, so an
+// order a header gives is read the same way. A value of fixed size is
+// a number of a stated size, a float, a bool, or an array or a struct
+// of them, laid out field after field in the order declared with
+// nothing between; a blank field is skipped on reading and written as
+// zeros, and a bool is one byte, 1 or 0. The compiler writes the code
+// for each type, so nothing walks a type when the program runs. Read
+// fills a value the caller made, so only a type with a zero value, data
+// that owns nothing, can be read into.
+//
+// No function stops the program: input too short is None, false or an
+// io.Error of Kind UnexpectedEOF, and a byte that is no bool, or a
+// varint too long, is an io.Error saying where.
+package binary
+
+import (
+	"io"
+	"math"
+	"strconv"
+)
+
+// MaxVarintLen64 is the most bytes a varint of 64 bits takes: seven
+// bits a byte, the tenth holding the last bit.
+const MaxVarintLen64 = 10
+
+// varintBits is the bits a byte of a varint holds, varintMore the bit
+// that says another byte follows, and lastVarintByte the most the
+// tenth byte may be.
+const varintBits u64 = 7
+const varintMore byte = 0x80
+const varintValue byte = 0x7f
+const lastVarintByte byte = 1
+
+// bitsPerByte is the bits a byte holds, and signShift the shift that
+// spreads a 64-bit number's sign over every bit.
+const bitsPerByte u64 = 8
+const signShift i64 = 63
+
+// The bytes of each width, and the largest value written alone in a
+// buffer on the stack by Write and Read, larger ones in one allocated.
+const bytes16 = 2
+const bytes32 = 4
+const bytes64 = 8
+const stackValue = 64
+
+// The messages of the errors.
+const unexpectedEnd = "unexpected EOF"
+const notBool = "binary: byte is no bool, neither 0 nor 1, at offset "
+const varintOverflow = "binary: varint overflows 64 bits at offset "
+
+// NativeEndian is the byte order of the processor built for: little on
+// every platform Snello builds for. A format names its order, so it is
+// for data that never leaves the machine.
+var NativeEndian = LittleEndian
+
+// An Order is a byte order: which byte of a number comes first.
+enum Order impl Copy, Eq {
+	// LittleEndian writes the low byte first, as x86-64 and arm64
+	// processors hold a number, and as most file formats do.
+	LittleEndian
+
+	// BigEndian writes the high byte first, network order, as IP, TCP
+	// and most network protocols do.
+	BigEndian
+}
+
+// Uint16 returns the u16 the first two bytes of buf hold in the order,
+// or None when buf is shorter.
+func (order Order) Uint16(buf ref []byte) u16? {
+	if len(buf) < bytes16 {
+		return None
+	}
+
+	b := buf[:bytes16]
+	return match order {
+		LittleEndian => Some(u16(b[0]) | u16(b[1])<<8),
+		BigEndian => Some(u16(b[1]) | u16(b[0])<<8),
+	}
+}
+
+// Uint32 returns the u32 the first four bytes of buf hold in the order,
+// or None when buf is shorter.
+//
+//	length := binary.BigEndian.Uint32(header[4:]) ?? return Err(short())
+func (order Order) Uint32(buf ref []byte) u32? {
+	if len(buf) < bytes32 {
+		return None
+	}
+
+	b := buf[:bytes32]
+	return match order {
+		LittleEndian => Some(u32(b[0]) | u32(b[1])<<8 | u32(b[2])<<16 | u32(b[3])<<24),
+		BigEndian => Some(u32(b[3]) | u32(b[2])<<8 | u32(b[1])<<16 | u32(b[0])<<24),
+	}
+}
+
+// Uint64 returns the u64 the first eight bytes of buf hold in the order,
+// or None when buf is shorter.
+func (order Order) Uint64(buf ref []byte) u64? {
+	if len(buf) < bytes64 {
+		return None
+	}
+
+	b := buf[:bytes64]
+	return match order {
+		LittleEndian => Some(u64(b[0]) | u64(b[1])<<8 | u64(b[2])<<16 | u64(b[3])<<24 | u64(b[4])<<32 | u64(b[5])<<40 | u64(b[6])<<48 | u64(b[7])<<56),
+		BigEndian => Some(u64(b[7]) | u64(b[6])<<8 | u64(b[5])<<16 | u64(b[4])<<24 | u64(b[3])<<32 | u64(b[2])<<40 | u64(b[1])<<48 | u64(b[0])<<56),
+	}
+}
+
+// PutUint16 writes value in the order into the first two bytes of buf and
+// reports whether it did: false, writing nothing, when buf is shorter.
+func (order Order) PutUint16(buf mut []byte, value u16) bool {
+	if len(buf) < bytes16 {
+		return false
+	}
+
+	order.put(mut buf[:bytes16], u64(value))
+	return true
+}
+
+// PutUint32 writes value in the order into the first four bytes of buf and
+// reports whether it did: false, writing nothing, when buf is shorter.
+func (order Order) PutUint32(buf mut []byte, value u32) bool {
+	if len(buf) < bytes32 {
+		return false
+	}
+
+	order.put(mut buf[:bytes32], u64(value))
+	return true
+}
+
+// PutUint64 writes value in the order into the first eight bytes of buf and
+// reports whether it did: false, writing nothing, when buf is shorter.
+func (order Order) PutUint64(buf mut []byte, value u64) bool {
+	if len(buf) < bytes64 {
+		return false
+	}
+
+	order.put(mut buf[:bytes64], value)
+	return true
+}
+
+// AppendUint16 appends value in the order to buf, which grows as Push grows
+// it.
+func (order Order) AppendUint16(buf mut []byte, value u16) {
+	var b [bytes16]byte
+	order.put(mut b[:], u64(value))
+	buf.Extend(ref b[:])
+}
+
+// AppendUint32 appends value in the order to buf, which grows as Push grows
+// it.
+func (order Order) AppendUint32(buf mut []byte, value u32) {
+	var b [bytes32]byte
+	order.put(mut b[:], u64(value))
+	buf.Extend(ref b[:])
+}
+
+// AppendUint64 appends value in the order to buf, which grows as Push grows
+// it.
+func (order Order) AppendUint64(buf mut []byte, value u64) {
+	var b [bytes64]byte
+	order.put(mut b[:], value)
+	buf.Extend(ref b[:])
+}
+
+// Size returns the bytes a value of T is laid out in: a number of a
+// stated size, a float, a bool, or an array or a struct of them, field
+// after field with nothing between. Any other type is refused where
+// Size is used with it.
+func Size<T>() int {
+	return match T {
+		bool | u8 | i8 => 1,
+		u16 | i16 => bytes16,
+		u32 | i32 | f32 => bytes32,
+		u64 | i64 | f64 => bytes64,
+		int | uint => refuse("binary lays out numbers of a stated size: int and uint are 64 bits here and 32 elsewhere, so write i64 or u64"),
+		[N]E => N * Size<E>(),
+		struct => {
+			total := 0
+			for f := range fields(T) {
+				total += Size<f.type>()
+			}
+
+			total
+		},
+		_ => refuse("binary lays out values of a fixed size: numbers of a stated size, floats, bools, and arrays and structs of them"),
+	}
+}
+
+// Append appends value, laid out in the order, to buf, which grows as Push
+// grows it.
+func Append<T>(buf mut []byte, order Order, value ref T) {
+	start := len(buf)
+	size := Size<T>()
+	var small [stackValue]byte
+	match size <= stackValue {
+		true => buf.Extend(ref small[:size]),
+		false => buf.Extend(ref make([]byte, size)),
+	}
+
+	put(mut buf[start:], 0, order, value)
+}
+
+// Encode writes value, laid out in the order, at the start of buf and
+// returns how many bytes it wrote, Size<T>(); None, writing nothing,
+// when buf is shorter than that.
+func Encode<T>(buf mut []byte, order Order, value ref T) int? {
+	size := Size<T>()
+	if len(buf) < size {
+		return None
+	}
+
+	return Some(put(mut buf, 0, order, value))
+}
+
+// Decode reads value from the start of buf, laid out in the order, and
+// returns how many bytes it read, Size<T>(); an io.Error of Kind
+// UnexpectedEOF when buf is shorter than that, or one saying where a
+// byte is no bool. value holds what was read before a fault.
+func Decode<T>(buf ref []byte, order Order, value mut T) Result<int, io.Error> {
+	size := Size<T>()
+	if len(buf) < size {
+		return Err(io.NewError("decode", "", unexpectedEnd, io.UnexpectedEOF))
+	}
+
+	return get(buf, 0, order, value)
+}
+
+// Write writes value to w, laid out in the order, in one write, or
+// returns w's failure.
+//
+//	binary.Write(mut conn, binary.BigEndian, ref header)?
+func Write<W: io.Writer, T>(w mut W, order Order, value ref T) Result<(), io.Error> {
+	size := Size<T>()
+	if size <= stackValue {
+		var small [stackValue]byte
+		put(mut small[:], 0, order, value)
+		return writeAll(mut w, small[:size])
+	}
+
+	buf := make([]byte, size)
+	put(mut buf, 0, order, value)
+	return writeAll(mut w, ref buf)
+}
+
+// Read reads value from r, laid out in the order, and reports whether it
+// did: false when r ends before the value begins, so that a loop over
+// records stops cleanly. r ending partway through is an io.Error of
+// Kind UnexpectedEOF, and a byte that is no bool one saying where; value
+// holds what was read before a fault.
+//
+//	var h Header
+//	if !binary.Read(mut f, binary.BigEndian, mut h)? {
+//		return Err(empty())
+//	}
+func Read<R: io.Reader, T>(r mut R, order Order, value mut T) Result<bool, io.Error> {
+	size := Size<T>()
+	if size <= stackValue {
+		var small [stackValue]byte
+		if io.ReadFull(mut r, mut small[:size])? == 0 && size > 0 {
+			return Ok(false)
+		}
+
+		get(small[:size], 0, order, value)?
+		return Ok(true)
+	}
+
+	buf := make([]byte, size)
+	if io.ReadFull(mut r, mut buf)? == 0 {
+		return Ok(false)
+	}
+
+	get(ref buf, 0, order, value)?
+	return Ok(true)
+}
+
+// AppendUvarint appends value as a varint to buf, which grows as Push grows
+// it: seven bits a byte, the low ones first, the high bit of each byte
+// but the last set.
+func AppendUvarint(buf mut []byte, value u64) {
+	var encoded [MaxVarintLen64]byte
+	length := 0
+	rest := value
+	for rest >= u64(varintMore) {
+		encoded[length] = byte(rest) | varintMore
+		rest >>= varintBits
+		length += 1
+	}
+
+	encoded[length] = byte(rest)
+	buf.Extend(ref encoded[:length+1])
+}
+
+// AppendVarint appends value as a varint to buf by ZigZag: 0, -1, 1, -2 are
+// written as 0, 1, 2, 3, so a small number takes few bytes whatever its
+// sign.
+func AppendVarint(buf mut []byte, value i64) {
+	AppendUvarint(mut buf, zigzag(value))
+}
+
+// UvarintLen returns the bytes AppendUvarint writes value in.
+func UvarintLen(value u64) int {
+	n := 1
+	x := value
+	for x >= u64(varintMore) {
+		x >>= varintBits
+		n += 1
+	}
+
+	return n
+}
+
+// Uvarint reads a varint from the start of buf and returns its value and
+// the bytes it took; an io.Error of Kind UnexpectedEOF when buf ends
+// inside it, or one saying it overflows 64 bits, more than ten bytes or
+// a tenth above 1. Padding within ten bytes, 0x81 0x00 for 1, is read.
+//
+//	length, n := binary.Uvarint(buf)?
+func Uvarint(buf ref []byte) Result<(u64, int), io.Error> {
+	if len(buf) > 0 && buf[0] < varintMore { // one byte, the most common
+		return Ok((u64(buf[0]), 1))
+	}
+
+	value := u64(0)
+	shift := u64(0)
+	for i, c := range buf {
+		if c < varintMore {
+			if i == MaxVarintLen64-1 && c > lastVarintByte {
+				return Err(overflow(i))
+			}
+
+			return Ok((value|u64(c)<<shift, i+1))
+		}
+
+		if i == MaxVarintLen64-1 {
+			return Err(overflow(i))
+		}
+
+		value |= u64(c&varintValue) << shift
+		shift += varintBits
+	}
+
+	return Err(io.NewError("decode", "", unexpectedEnd, io.UnexpectedEOF))
+}
+
+// Varint reads a ZigZag varint from the start of buf, as Uvarint reads
+// one, and returns its value and the bytes it took.
+func Varint(buf ref []byte) Result<(i64, int), io.Error> {
+	value, n := Uvarint(buf)?
+	return Ok((unzigzag(value), n))
+}
+
+// ReadUvarint reads a varint from r, a byte a call, at most ten: None
+// when r ends before it begins, an io.Error of Kind UnexpectedEOF when
+// r ends inside it, or one saying it overflows 64 bits. r is best a
+// bufio.Reader, since each byte is a Read.
+func ReadUvarint<R: io.Reader>(r mut R) Result<u64?, io.Error> {
+	value := u64(0)
+	var one [1]byte
+	for i := 0; i < MaxVarintLen64; i++ {
+		if r.Read(mut one[:])? == 0 {
+			if i == 0 {
+				return Ok(None)
+			}
+
+			return Err(io.NewError("read", "", unexpectedEnd, io.UnexpectedEOF))
+		}
+
+		c := one[0]
+		if i == MaxVarintLen64-1 && c > lastVarintByte {
+			return Err(overflow(i))
+		}
+
+		value |= u64(c&varintValue) << (varintBits * u64(i))
+		if c < varintMore {
+			return Ok(Some(value))
+		}
+	}
+
+	return Err(overflow(MaxVarintLen64 - 1))
+}
+
+// ReadVarint reads a ZigZag varint from r, as ReadUvarint reads one.
+func ReadVarint<R: io.Reader>(r mut R) Result<i64?, io.Error> {
+	match ReadUvarint(mut r)? {
+		Some(value) => return Ok(Some(unzigzag(value))),
+		None => return Ok(None),
+	}
+}
+
+// put writes the bytes of value, the low ones of a u64 a number's width
+// holds, into buf, which is that width, in the order.
+func (order Order) put(buf mut []byte, value u64) {
+	width := len(buf)
+	for i := 0; i < width; i++ {
+		buf[i] = byte(value >> order.shift(i, width))
+	}
+}
+
+// get reads the width bytes of a number from buf at at, in the order.
+func (order Order) get(buf ref []byte, at int, width int) u64 {
+	bytes := buf[at : at+width]
+	value := u64(0)
+	for i := 0; i < width; i++ {
+		value |= u64(bytes[i]) << order.shift(i, width)
+	}
+
+	return value
+}
+
+// shift returns where the i'th byte of a number of width bytes goes in
+// its value, in the order: the low byte first or the high.
+func (order Order) shift(i int, width int) u64 {
+	return match order {
+		LittleEndian => bitsPerByte * u64(i),
+		BigEndian => bitsPerByte * u64(width-1-i),
+	}
+}
+
+// put writes value into buf from at on, which has room for Size<T>() bytes,
+// in the order, and returns the offset after it.
+func put<T>(buf mut []byte, at int, order Order, value ref T) int {
+	return match T {
+		bool => {
+			buf[at] = if value { 1 } else { 0 }
+			at + 1
+		},
+		u8 => {
+			buf[at] = value
+			at + 1
+		},
+		i8 => {
+			buf[at] = byte(value)
+			at + 1
+		},
+		u16 => {
+			order.put(mut buf[at:at+bytes16], u64(value))
+			at + bytes16
+		},
+		i16 => {
+			order.put(mut buf[at:at+bytes16], u64(u16(value)))
+			at + bytes16
+		},
+		u32 => {
+			order.put(mut buf[at:at+bytes32], u64(value))
+			at + bytes32
+		},
+		i32 => {
+			order.put(mut buf[at:at+bytes32], u64(u32(value)))
+			at + bytes32
+		},
+		f32 => {
+			order.put(mut buf[at:at+bytes32], u64(math.Float32bits(value)))
+			at + bytes32
+		},
+		u64 => {
+			order.put(mut buf[at:at+bytes64], value)
+			at + bytes64
+		},
+		i64 => {
+			order.put(mut buf[at:at+bytes64], u64(value))
+			at + bytes64
+		},
+		f64 => {
+			order.put(mut buf[at:at+bytes64], math.Float64bits(value))
+			at + bytes64
+		},
+		[N]E => {
+			next := at
+			for i := 0; i < N; i++ {
+				next = put(mut buf, next, order, ref value[i])
+			}
+
+			next
+		},
+		struct => {
+			next := at
+			for f := range fields(T) {
+				next = match f.name {
+					"_" => next + Size<f.type>(), // a blank field: its bytes stay zero
+					_ => put(mut buf, next, order, ref value.[f]),
+				}
+			}
+
+			next
+		},
+		_ => refuse("binary lays out values of a fixed size: numbers of a stated size, floats, bools, and arrays and structs of them"),
+	}
+}
+
+// get reads value from buf from at on, which holds Size<T>() bytes, in the
+// order, and returns the offset after it, or an io.Error for a byte
+// that is no bool.
+func get<T>(buf ref []byte, at int, order Order, value mut T) Result<int, io.Error> {
+	match T {
+		bool => {
+			*value = match buf[at] {
+				0 => false,
+				1 => true,
+				_ => return Err(io.NewError("decode", "", notBool+strconv.Itoa(at), io.Other)),
+			}
+
+			return Ok(at + 1)
+		},
+		u8 => {
+			*value = buf[at]
+			return Ok(at + 1)
+		},
+		i8 => {
+			*value = i8(buf[at])
+			return Ok(at + 1)
+		},
+		u16 => {
+			*value = u16(order.get(buf, at, bytes16))
+			return Ok(at + bytes16)
+		},
+		i16 => {
+			*value = i16(u16(order.get(buf, at, bytes16)))
+			return Ok(at + bytes16)
+		},
+		u32 => {
+			*value = u32(order.get(buf, at, bytes32))
+			return Ok(at + bytes32)
+		},
+		i32 => {
+			*value = i32(u32(order.get(buf, at, bytes32)))
+			return Ok(at + bytes32)
+		},
+		f32 => {
+			*value = math.Float32frombits(u32(order.get(buf, at, bytes32)))
+			return Ok(at + bytes32)
+		},
+		u64 => {
+			*value = order.get(buf, at, bytes64)
+			return Ok(at + bytes64)
+		},
+		i64 => {
+			*value = i64(order.get(buf, at, bytes64))
+			return Ok(at + bytes64)
+		},
+		f64 => {
+			*value = math.Float64frombits(order.get(buf, at, bytes64))
+			return Ok(at + bytes64)
+		},
+		[N]E => {
+			next := at
+			for i := 0; i < N; i++ {
+				next = get(buf, next, order, mut value[i])?
+			}
+
+			return Ok(next)
+		},
+		struct => {
+			next := at
+			for f := range fields(T) {
+				next = match f.name {
+					"_" => next + Size<f.type>(), // a blank field: its bytes are passed over
+					_ => get(buf, next, order, mut value.[f])?,
+				}
+			}
+
+			return Ok(next)
+		},
+		_ => refuse("binary lays out values of a fixed size: numbers of a stated size, floats, bools, and arrays and structs of them"),
+	}
+}
+
+// zigzag maps a signed number to an unsigned one, small for a number
+// near zero of either sign.
+func zigzag(value i64) u64 {
+	return u64(value<<1) ^ u64(value>>signShift)
+}
+
+// unzigzag inverts zigzag.
+func unzigzag(value u64) i64 {
+	return i64(value>>1) ^ (0 - i64(value&1))
+}
+
+// overflow returns the error of a varint that overflows 64 bits, whose
+// byte at offset at went past them.
+func overflow(at int) io.Error {
+	return io.NewError("decode", "", varintOverflow+strconv.Itoa(at), io.Other)
+}
+
+// writeAll writes every byte of buf to w, or returns w's failure.
+func writeAll<W: io.Writer>(w mut W, buf ref []byte) Result<(), io.Error> {
+	written := 0
+	for written < len(buf) {
+		n := w.Write(buf[written:])?
+		if n == 0 {
+			return Err(io.ShortWrite().WithWritten(written))
+		}
+
+		written += n
+	}
+
+	return Ok(())
+}

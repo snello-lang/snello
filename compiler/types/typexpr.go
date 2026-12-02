@@ -37,6 +37,14 @@ func (c *Checker) typ(e ast.Type) Type {
 		}
 	case *ast.ArrayType:
 		if elem := c.typ(e.Elem); c.storable(elem, "an array", e.Pos()) {
+			if n, named := c.shapeLen(e.Len); named {
+				if n == nil {
+					return Typ[Invalid]
+				}
+
+				return NewShapeArray(elem, n)
+			}
+
 			return NewArray(elem, c.arrayLen(e.Len))
 		}
 	case *ast.MapType:
@@ -364,6 +372,32 @@ func (c *Checker) defaultsFit(f *ast.Field, t Type, defaults bool) bool {
 	}
 
 	return false
+}
+
+// shapeLen reports whether the length names the length of an arm's
+// shape, [N]E's N, and returns the parameter it stands for: in the
+// shape itself, where it makes the shape's array; anywhere else it is
+// refused and nil returned, since N is a value each instance gives and a
+// type whose size changed with the instance is one the function's one
+// check could not know.
+func (c *Checker) shapeLen(length ast.Expr) (*TypeParam, bool) {
+	id, ok := length.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+
+	shapeConst, ok := c.resolve(id.Name).(*Const)
+	if !ok || shapeConst.length == nil {
+		return nil, false
+	}
+
+	c.lookup(id)
+	if !c.shaping {
+		c.errorf(id.Pos(), id.Name+" is the length the arm matched, a value; an array's length is a constant")
+		return nil, true
+	}
+
+	return shapeConst.length, true
 }
 
 // holdsTypeParam reports whether t is a type parameter or holds one.

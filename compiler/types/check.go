@@ -132,6 +132,9 @@ type Checker struct {
 	// kinds holds the kind an arm matched a type parameter as, struct,
 	// enum or tuple, which lets the arm reach its parts.
 	kinds map[*TypeParam]string
+	// shaping says the type being read is an arm's shape, where an
+	// array's length may be the shape's own name, [N]E.
+	shaping bool
 	// refuses says a refuse was checked, which the walk of reach.go
 	// reports where it is reached.
 	refuses bool

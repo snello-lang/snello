@@ -1,0 +1,389 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package base64_test
+
+import (
+	"encoding/base64"
+	"expect"
+	"io"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+// The length of the block the tests turn, past two chunks of the
+// Append functions and the streams, and the sizes of the pieces it is
+// written in.
+const blockLength = 2000
+const pieceLength = 37
+
+// Pieces is a reader that gives its texts one a Read, a text longer
+// than the buffer over several, so that a decoder meets each boundary
+// where a test puts it.
+struct Pieces impl io.Reader {
+	texts []string
+	next  int
+	at    int      // how much of the next text was given
+}
+
+// Read gives the rest of the next text, as much as buf holds, or 0 at
+// the end.
+func (p mut Pieces) Read(buf mut []byte) Result<int, io.Error> {
+	if p.next == len(p.texts) {
+		return Ok(0)
+	}
+
+	text := p.texts[p.next].Bytes()
+	n := min(len(buf), len(text)-p.at)
+	for i := 0; i < n; i++ {
+		buf[i] = text[p.at+i]
+	}
+
+	p.at += n
+	if p.at == len(text) {
+		p.next += 1
+		p.at = 0
+	}
+
+	return Ok(n)
+}
+
+// A Full is a writer with room for room bytes, which takes what fits
+// and fails with how many it took.
+struct Full impl io.Writer {
+	room int
+}
+
+// Write takes what fits and fails when buf does not.
+func (f mut Full) Write(buf ref []byte) Result<int, io.Error> {
+	if len(buf) <= f.room {
+		f.room -= len(buf)
+		return Ok(len(buf))
+	}
+
+	taken := f.room
+	f.room = 0
+	return Err(io.NewError("write", "", "full", io.Other).WithWritten(taken))
+}
+
+// A vector is bytes and their text, by one encoding.
+struct vector {
+	data string
+	text string
+}
+
+// An errorCase is a text that does not decode, and the Error it gives:
+// where, which byte, and why.
+struct errorCase {
+	text   string
+	offset int
+	bad    byte
+	kind   base64.Kind
+}
+
+// block returns the bytes the tests turn.
+func block() []byte {
+	data := make([]byte, blockLength)
+	for i := 0; i < blockLength; i++ {
+		data[i] = byte(i * 7)
+	}
+
+	return data
+}
+
+// RFC 4648's vectors, section 10, padded and raw.
+func TestVectors() {
+	vectors := []vector{
+		vector{data: "", text: ""},
+		vector{data: "f", text: "Zg=="},
+		vector{data: "fo", text: "Zm8="},
+		vector{data: "foo", text: "Zm9v"},
+		vector{data: "foob", text: "Zm9vYg=="},
+		vector{data: "fooba", text: "Zm9vYmE="},
+		vector{data: "foobar", text: "Zm9vYmFy"},
+	}
+
+	for _, v := range vectors {
+		expect.Equal(ref base64.Std.EncodeToString(v.data.Bytes()), ref v.text)
+		expect.Equal(ref string(expect.IsOk(base64.Std.DecodeString(ref v.text))), ref v.data)
+		raw := v.text.TrimRight("=")
+		expect.Equal(ref base64.RawStd.EncodeToString(v.data.Bytes()), ref raw)
+		expect.Equal(ref string(expect.IsOk(base64.RawStd.DecodeString(ref raw))), ref v.data)
+	}
+}
+
+// The URL-safe alphabet writes '-' and '_' for '+' and '/', and the
+// texts are the reference ones for the same bytes.
+func TestAlphabets() {
+	expect.Equal(ref base64.Std.EncodeToString(ref []byte{0xfb, 0xff}), ref "+/8=")
+	expect.Equal(ref base64.URL.EncodeToString(ref []byte{0xfb, 0xff}), ref "-_8=")
+	expect.Equal(ref base64.RawURL.EncodeToString(ref []byte{0xfb, 0xff}), ref "-_8")
+	data := block()
+	expect.Equal(ref base64.Std.EncodeToString(data[:20]), ref "AAcOFRwjKjE4P0ZNVFtiaXB3foU=")
+	expect.Equal(ref base64.RawURL.EncodeToString(data[:22]), ref "AAcOFRwjKjE4P0ZNVFtiaXB3foWMkw")
+	expect.IsErr(base64.Std.DecodeString("-_8="))
+	expect.IsErr(base64.URL.DecodeString("+/8="))
+}
+
+// Every length up to 300 is written and read back, by each encoding,
+// past the eight characters read at once and the group at a time.
+func TestEveryLength() {
+	data := block()
+	encodings := []base64.Encoding{base64.Std, base64.URL, base64.RawStd, base64.RawURL}
+	for _, e := range encodings {
+		for n := 0; n <= 300; n++ {
+			text := e.EncodeToString(data[:n])
+			expect.Equal(ref text.Len(), ref e.EncodedLen(n))
+			back := expect.IsOk(e.DecodeString(ref text))
+			expect.EqualSlice(ref back, data[:n])
+			expect.True(len(back) <= e.DecodedLen(text.Len()))
+		}
+	}
+}
+
+// A text that does not decode is an Error saying why and where: a byte
+// outside the alphabet, whitespace included; a group of one character;
+// padding missing, misplaced, followed by more, or on an encoding
+// without it; bits a short group does not use.
+func TestErrors() {
+	cases := []errorCase{
+		errorCase{text: "Zm9v!A==", offset: 4, bad: '!', kind: base64.InvalidByte},
+		errorCase{text: "Zm9v YmFy", offset: 4, bad: ' ', kind: base64.InvalidByte},
+		errorCase{text: "Zm9vYmFy\n", offset: 8, bad: '\n', kind: base64.InvalidByte},
+		errorCase{text: "Zm9vY", offset: 4, bad: 0, kind: base64.Length},
+		errorCase{text: "Zm8", offset: 3, bad: 0, kind: base64.Padding},
+		errorCase{text: "Zg=", offset: 3, bad: 0, kind: base64.Padding},
+		errorCase{text: "Zg===", offset: 4, bad: 0, kind: base64.Padding},
+		errorCase{text: "Zg==Zg==", offset: 4, bad: 0, kind: base64.Padding},
+		errorCase{text: "=Zg=", offset: 0, bad: 0, kind: base64.Padding},
+		errorCase{text: "Zh==", offset: 1, bad: 0, kind: base64.NonZeroPadBits},
+		errorCase{text: "Zm9=", offset: 2, bad: 0, kind: base64.NonZeroPadBits},
+	}
+
+	for _, c := range cases {
+		e := expect.IsErr(base64.Std.DecodeString(ref c.text))
+		expect.Equal(ref e.Offset, ref c.offset)
+		expect.Equal(ref e.Byte, ref c.bad)
+		expect.True(e.Kind() == c.kind)
+	}
+
+	raw := expect.IsErr(base64.RawStd.DecodeString("Zg=="))
+	expect.True(raw.Kind() == base64.Padding)
+	expect.Equal(ref raw.Offset, ref 2)
+	expect.True(expect.IsErr(base64.RawStd.DecodeString("Zh")).Kind() == base64.NonZeroPadBits)
+	expect.Equal(ref expect.IsErr(base64.Std.DecodeString("Zm9v!A==")).Error(), ref "encoding/base64: invalid byte 0x21 at offset 4")
+	expect.Equal(ref expect.IsErr(base64.Std.DecodeString("Zh==")).Error(), ref "encoding/base64: non-zero pad bits at offset 1")
+}
+
+// An encoding that ignores line breaks reads text cut into lines,
+// with breaks inside a group and inside its padding; other bytes are
+// still refused.
+func TestIgnoring() {
+	mime := expect.IsSome(base64.Std.Ignoring("\r\n"))
+	expect.Equal(ref string(expect.IsOk(mime.DecodeString("Zm9v\r\nYmE=\r\n"))), ref "fooba")
+	expect.Equal(ref string(expect.IsOk(mime.DecodeString("Zm\n9vYg=\n="))), ref "foob")
+	expect.Equal(ref string(expect.IsOk(mime.DecodeString("\r\n"))), ref "")
+	expect.True(expect.IsErr(mime.DecodeString("Zm9v YmE=")).Kind() == base64.InvalidByte)
+	expect.True(expect.IsErr(mime.DecodeString("Zg==\nZg==")).Kind() == base64.Padding)
+	expect.IsNone(base64.Std.Ignoring("A"))
+	expect.IsNone(base64.Std.Ignoring("="))
+	expect.IsNone(base64.Std.Ignoring("\xff"))
+}
+
+// NewEncoding takes 64 distinct bytes below 128 without '=' and line
+// breaks; padding is changed or left out, and never of the alphabet.
+func TestCustom() {
+	crypt := expect.IsSome(base64.NewEncoding("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"))
+	text := crypt.EncodeToString(ref []byte("foobar"))
+	expect.Equal(ref string(expect.IsOk(crypt.DecodeString(ref text))), ref "foobar")
+	expect.IsNone(base64.NewEncoding("short"))
+	expect.IsNone(base64.NewEncoding("AACDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
+	expect.IsNone(base64.NewEncoding("=BCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
+	star := expect.IsSome(base64.Std.WithPadding('*'))
+	expect.Equal(ref star.EncodeToString(ref []byte("f")), ref "Zg**")
+	expect.Equal(ref string(expect.IsOk(star.DecodeString("Zg**"))), ref "f")
+	expect.IsNone(base64.Std.WithPadding('A'))
+	expect.Equal(ref base64.Std.WithoutPadding().EncodeToString(ref []byte("f")), ref "Zg")
+}
+
+// A buffer too short is None or ShortBuffer, and nothing is written to
+// it.
+func TestBuffers() {
+	var small [3]byte
+	expect.IsNone(base64.Std.Encode(mut small[:], ref []byte("f")))
+	expect.Equal(ref small[0], ref byte(0))
+	var room [4]byte
+	expect.Equal(ref expect.IsSome(base64.Std.Encode(mut room[:], ref []byte("f"))), ref 4)
+	expect.EqualSlice(ref room[:], ref []byte("Zg=="))
+	var two [2]byte
+	expect.True(expect.IsErr(base64.Std.Decode(mut two[:], ref []byte("Zm9v"))).Kind() == base64.ShortBuffer)
+	var one [1]byte
+	expect.Equal(ref expect.IsOk(base64.Std.Decode(mut one[:], ref []byte("Zg=="))), ref 1)
+	expect.Equal(ref one[0], ref byte('f'))
+	exact := make([]byte, 8192)
+	expect.Equal(ref expect.IsOk(base64.Std.Decode(mut exact, base64.Std.EncodeToString(ref make([]byte, 8192)).Bytes())), ref 8192)
+}
+
+// The Append functions grow their buffer past a chunk, after what it
+// held; a fault past the first chunk leaves the bytes before it.
+func TestAppend() {
+	data := block()
+	text := []byte("x=")
+	base64.Std.AppendEncode(mut text, ref data)
+	expect.Equal(ref string(text[2:]), ref base64.Std.EncodeToString(ref data))
+	back := []byte{9}
+	expect.IsOk(base64.Std.AppendDecode(mut back, text[2:]))
+	expect.EqualSlice(ref back[1:], ref data)
+
+	text[2+1600] = '!'
+	partial := []byte{}
+	e := expect.IsErr(base64.Std.AppendDecode(mut partial, text[2:]))
+	expect.Equal(ref e.Offset, ref 1600)
+	expect.EqualSlice(ref partial, ref data[:1200])
+}
+
+// Ignored bytes past a chunk inside a group, and a long run of them
+// before any group, are read through: the decoder goes on with the
+// group the next part finishes.
+func TestIgnoredRuns() {
+	mime := expect.IsSome(base64.Std.Ignoring("\r\n"))
+	text := []byte("QQ")
+	for i := 0; i < 1100; i++ {
+		text.Push('\n')
+	}
+
+	text.Extend(ref []byte("=="))
+	out := []byte{}
+	expect.IsOk(mime.AppendDecode(mut out, ref text))
+	expect.EqualSlice(ref out, ref []byte("A"))
+
+	lines := []byte{}
+	for i := 0; i < 5000; i++ {
+		lines.Push('\r')
+	}
+
+	lines.Extend(ref []byte("Zm9vYmFy"))
+	source := strings.NewReader(string(lines))
+	dec := base64.NewDecoder(mime, mut source)
+	expect.Equal(ref string(expect.IsOk(io.ReadAll(mut dec))), ref "foobar")
+}
+
+// A Decoder holds what the text says across its reads: text after the
+// padding is refused when it comes in a later Read too; ignored bytes
+// inside a group are read once, however many; the bytes before a fault
+// are given first and the fault on every Read after; a fault's offset
+// counts across reads.
+func TestDecoderAcrossReads() {
+	after := Pieces{texts: []string{"SGk=", "QQ=="}, next: 0, at: 0}
+	padded := base64.NewDecoder(base64.Std, mut after)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut padded)).Error(), ref "bad padding at offset 4")
+
+	mime := expect.IsSome(base64.Std.Ignoring("\n"))
+	long := []string{"S"}
+	for i := 0; i < 200; i++ {
+		long.Push(strings.Repeat("\n", 4000) ?? "")
+	}
+
+	long.Push("GVsbG8=")
+	spread := Pieces{texts: long, next: 0, at: 0}
+	inside := base64.NewDecoder(mime, mut spread)
+	expect.Equal(ref string(expect.IsOk(io.ReadAll(mut inside))), ref "Hello")
+
+	faulty := strings.NewReader("SGVsbG8h!!!!")
+	dec := base64.NewDecoder(base64.Std, mut faulty)
+	var buf [16]byte
+	expect.Equal(ref expect.IsOk(dec.Read(mut buf[:])), ref 6)
+	expect.Equal(ref string(buf[:6]), ref "Hello!")
+	expect.Contains(ref expect.IsErr(dec.Read(mut buf[:])).Error(), ref "invalid byte 0x21 at offset 8")
+	expect.Contains(ref expect.IsErr(dec.Read(mut buf[:])).Error(), ref "invalid byte 0x21 at offset 8")
+
+	split := Pieces{texts: []string{"SG", "Vs", "b!"}, next: 0, at: 0}
+	apart := base64.NewDecoder(base64.Std, mut split)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut apart)).Error(), ref "at offset 5")
+}
+
+// A Length fault points at the lone character of its group, not at an
+// ignored byte after it; a buffer of DecodedLen is always room enough.
+func TestOffsetsAndRoom() {
+	raw := expect.IsSome(base64.RawStd.Ignoring("\r\n"))
+	e := expect.IsErr(raw.DecodeString("SGVs\r\nb\r\n"))
+	expect.True(e.Kind() == base64.Length)
+	expect.Equal(ref e.Offset, ref 6)
+
+	room := make([]byte, base64.Std.DecodedLen(6))
+	expect.True(expect.IsErr(base64.Std.Decode(mut room, ref []byte("SGVsbG"))).Kind() == base64.Padding)
+}
+
+// An Encoder that fails says how many bytes of the buffer it was given
+// reached the writer whole as text: eight characters are two groups,
+// six bytes.
+func TestEncoderFailure() {
+	full := Full{room: 10}
+	enc := base64.NewEncoder(base64.Std, mut full)
+	e := expect.IsErr(enc.Write(ref []byte("0123456789ab")))
+	expect.Equal(ref e.Written(), ref 6)
+}
+
+// An Encoder writes what EncodeToString gives, in pieces or at once,
+// the last group on Close; a Decoder reads it back through a reader
+// that gives one byte a call.
+func TestStreams() {
+	data := block()
+	encodings := []base64.Encoding{base64.Std, base64.RawURL}
+	for _, e := range encodings {
+		var out strings.Builder
+		{
+			enc := base64.NewEncoder(e, mut out)
+			for at := 0; at < blockLength; at += pieceLength {
+				expect.IsOk(enc.Write(data[at:min(at+pieceLength, blockLength)]))
+			}
+
+			expect.IsOk(enc.Close())
+			expect.IsOk(enc.Close())
+		}
+
+		text := out.String()
+		expect.Equal(ref text, ref e.EncodeToString(ref data))
+		source := strings.NewReader(text.Clone())
+		slow := iotest.OneByteReader(mut source)
+		dec := base64.NewDecoder(e, mut slow)
+		expect.EqualSlice(ref expect.IsOk(io.ReadAll(mut dec)), ref data)
+	}
+}
+
+// A Decoder ignores what its encoding ignores, and reports a fault
+// where the text holds it.
+func TestDecoderErrors() {
+	mime := expect.IsSome(base64.Std.Ignoring("\r\n"))
+	lines := strings.NewReader("Zm9v\r\nYmFy\r\nYg==\r\n")
+	dec := base64.NewDecoder(mime, mut lines)
+	expect.Equal(ref string(expect.IsOk(io.ReadAll(mut dec))), ref "foobarb")
+
+	bad := strings.NewReader("Zm9vYmFy!A==")
+	broken := base64.NewDecoder(base64.Std, mut bad)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut broken)).Error(), ref "invalid byte 0x21 at offset 8")
+
+	short := strings.NewReader("Zm9vY")
+	cut := base64.NewDecoder(base64.Std, mut short)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut cut)).Error(), ref "illegal length")
+}
+
+func BenchmarkEncode() {
+	data := make([]byte, 8192)
+	out := make([]byte, 10924)
+	for testing.Loop() {
+		base64.Std.Encode(mut out, ref data)
+		data[0] = out[1]
+	}
+}
+
+func BenchmarkDecode() {
+	text := []byte(base64.Std.EncodeToString(ref make([]byte, 8192)))
+	out := make([]byte, 8192)
+	for testing.Loop() {
+		base64.Std.Decode(mut out, ref text)
+		text[0] = 'A' + out[1]%8
+	}
+}

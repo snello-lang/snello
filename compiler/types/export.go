@@ -47,7 +47,7 @@ import (
 const (
 	// exportMagic begins every export data and says its version: data of
 	// another version is read as missing, and made again.
-	exportMagic = "snello export 4\n"
+	exportMagic = "snello export 5\n"
 
 	// refNone is a reference to nothing; a reference to an element is
 	// its index in its kind plus one.
@@ -457,6 +457,10 @@ func (w *exportWriter) typeElement(t Type) {
 	case *Array:
 		w.uint(tagArray)
 		w.int(t.len)
+		if t.len == unknownLen { // a shape's array, [N]E: the parameter its length is
+			w.typ(t.lenParam)
+		}
+
 		w.typ(t.elem)
 	case *Map:
 		w.uint(tagMap)
@@ -689,6 +693,10 @@ func (w *exportWriter) noteMembers(t Type, seen map[Type]bool) {
 	case *Slice:
 		w.noteMembers(t.elem, seen)
 	case *Array:
+		if t.lenParam != nil {
+			w.noteMembers(t.lenParam, seen)
+		}
+
 		w.noteMembers(t.elem, seen)
 	case *Chan:
 		w.noteMembers(t.elem, seen)
@@ -938,6 +946,7 @@ func (w *exportWriter) objectElement(obj Object) {
 		w.common(&obj.object)
 		w.constant(obj.val)
 		w.unit(obj.lit)
+		w.typ(paramOrNil(obj.length))
 	case *Func:
 		w.uint(objFunc)
 		w.common(&obj.object)
@@ -996,13 +1005,13 @@ func (w *exportWriter) reference(obj Object) bool {
 
 // used writes an object a body uses, which is one written before, one
 // something else names, one a body declared, or the name of a type
-// parameter, which a match arm binds where the records of types say
-// so; any other could only be written as a copy of itself, and is a
-// mistake of the writer's.
+// parameter or a shape's length, [N]E's N, which a match arm binds
+// where the records of types say so; any other could only be written
+// as a copy of itself, and is a mistake of the writer's.
 func (w *exportWriter) used(obj Object) {
 	_, known := w.objects[obj]
 	_, isMember := w.members[obj]
-	if !known && !isMember && obj.Pkg() == nil && Universe.Lookup(obj.Name()) != obj && !isPkgName(obj) && !isTypeParamName(obj) {
+	if !known && !isMember && obj.Pkg() == nil && Universe.Lookup(obj.Name()) != obj && !isPkgName(obj) && !isTypeParamName(obj) && !isShapeLength(obj) {
 		w.fail("a body uses " + obj.Name() + ", which nothing names")
 	}
 
@@ -1017,6 +1026,13 @@ func isTypeParamName(obj Object) bool {
 
 	_, ok = tn.typ.(*TypeParam)
 	return ok
+}
+
+// isShapeLength reports whether obj is the length of an arm's shape,
+// [N]E's N, which the arm declares and its records of types bind.
+func isShapeLength(obj Object) bool {
+	k, ok := obj.(*Const)
+	return ok && k.length != nil
 }
 
 func isPkgName(obj Object) bool {
@@ -1350,6 +1366,14 @@ func signatureOrNil(s *Signature) Type {
 	}
 
 	return s
+}
+
+func paramOrNil(param *TypeParam) Type {
+	if param == nil {
+		return nil
+	}
+
+	return param
 }
 
 func namedOrNil(n *Named) Type {

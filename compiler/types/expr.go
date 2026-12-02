@@ -121,6 +121,10 @@ func (c *Checker) ident(e *ast.Ident, expected Type) operand {
 
 		return operand{variable, c.refine(obj.typ), obj, nil}
 	case *Const:
+		if obj.length != nil { // [N]E's N: an int each instance gives, folded by the backend, not by the checker
+			return operand{value, obj.typ, obj, nil}
+		}
+
 		c.checkConst(obj) // a top-level constant is checked the first time it is needed
 		if obj.typ == nil {
 			return invalidOperand
@@ -707,7 +711,7 @@ func (c *Checker) sliceExpr(e *ast.SliceExpr) operand {
 	for _, bound := range []ast.Expr{e.Low, e.High} {
 		switch {
 		case bound == nil:
-		case array != nil && c.constantExpr(bound): // known when compiled, so held to the array's length now
+		case array != nil && array.lenParam == nil && c.constantExpr(bound): // known when compiled, so held to the array's length now; a shape's array's length is its instance's, checked as the program runs
 			op, v := c.constValue(bound, nil, "index")
 			switch {
 			case op.mode == invalid:
@@ -781,11 +785,9 @@ func (c *Checker) constantExpr(x ast.Expr) bool {
 	case *ast.BasicLit:
 		return true
 	case *ast.Ident:
-		_, ok := c.resolve(x.Name).(*Const)
-		return ok
+		return isLanguageConstant(c.resolve(x.Name))
 	case *ast.SelectorExpr:
-		_, ok := c.packageObject(x).(*Const)
-		return ok
+		return isLanguageConstant(c.packageObject(x))
 	case *ast.UnaryExpr:
 		return (x.Op == token.SUB || x.Op == token.NOT || x.Op == token.XOR) && c.constantExpr(x.X)
 	case *ast.BinaryExpr:

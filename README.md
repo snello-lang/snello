@@ -72,7 +72,7 @@ Written in Snello, under the rule that the library never panics: a mistake a cal
 | Collections | slices and maps built in, with `slices` and `maps` beside them, `deque`, `btree`, `heap`, `set`, `sort`, `iter`, `arena`, `rc` |
 | Systems | `os`, `os/exec`, `os/signal`, `io`, `bufio`, `path`, `path/filepath`, `time`, `net` with TCP, UDP and Unix sockets |
 | Concurrency | `sync`, `task` |
-| Data | `encoding/json`, `hash/crc32`, `hash/fnv`, `crypto/rand` |
+| Data | `encoding/json`, `encoding/hex`, `encoding/base64`, `encoding/binary`, `hash/crc32`, `hash/fnv`, `crypto/rand` |
 | Testing | `testing`, `testing/iotest`, `expect` |
 
 ### The `snello` command

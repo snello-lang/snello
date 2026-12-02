@@ -188,3 +188,13 @@ func TestObjectString(t *testing.T) {
 		t.Errorf("the library's printing function's type: %q, want func(...ref any)", got)
 	}
 }
+
+// An array shape's length, [N]E's N, is written as the value it is, the
+// length the arm matched, not as a constant.
+func TestShapeLengthString(t *testing.T) {
+	length := NewConst(0, "N", Typ[Int], Constant{})
+	length.length = NewTypeParam(NewTypeName(0, "N", nil), 0)
+	if got, want := ObjectString(length, nil), "N int, the length of the array the arm matched"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

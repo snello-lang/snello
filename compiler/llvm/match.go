@@ -112,22 +112,71 @@ func (e *Emitter) variantMatch(x *ast.MatchExpr) value {
 // being written gives the parameter takes, with what its shape binds;
 // the other arms are not written.
 func (e *Emitter) typeMatch(x *ast.MatchExpr) value {
-	resultType := e.typeOf(x)
-	result := ""
-	if yields(resultType) {
-		result = e.slot(e.irType(resultType, x.Pos()))
-	}
-
 	arm, sub := lower.TypeArm(e.info, x, e.sub(lower.MatchedParam(e.info, x)), e.subst)
 	if arm == nil {
 		e.unsupported(x.Pos(), "a type no arm of this match takes")
 		return unit
 	}
 
+	return e.oneArm(x, arm, sub, nil)
+}
+
+// nameMatch writes a match on a part's name, f.name or c.name, in a
+// copy of a loop over a type's parts, when the copy's name decides it as
+// the checker decides it (types.NameArm): that arm alone, a name it
+// binds given the copy's name; false when the match is left to run
+// time, on something else or with a guard.
+func (e *Emitter) nameMatch(x *ast.MatchExpr) (value, bool) {
+	s, ok := ast.Unparen(x.X).(*ast.SelectorExpr)
+	if !ok || s.Sel.Name != "name" {
+		return unit, false
+	}
+
+	p := lower.PartUsed(e.info, s.X)
+	if p == nil {
+		return unit, false
+	}
+
+	c, ok := e.partCopy[p]
+	if !ok {
+		return unit, false
+	}
+
+	i := types.NameArm(x.Arms, c.Name)
+	if i < 0 {
+		return unit, false
+	}
+
+	arm := x.Arms[i]
+	return e.oneArm(x, arm, e.subst, func() {
+		if pat, binds := arm.Pat.(*ast.IdentPat); binds { // name => ...: the name is the copy's, a constant
+			t := e.typeOf(x.X)
+			place := e.slot(e.irType(t, pat.Pos()))
+			e.store(e.constString(c.Name), place)
+			e.patternBinds(pat, place, t)
+		}
+	}), true
+}
+
+// oneArm writes the arm of a match decided when the program is compiled,
+// with the substitution sub its instance reads types by, after bind, when
+// given, declares the names the arm's pattern binds; the other arms are
+// not written.
+func (e *Emitter) oneArm(x *ast.MatchExpr, arm *ast.MatchArm, sub map[*types.TypeParam]types.Type, bind func()) value {
+	resultType := e.typeOf(x)
+	result := ""
+	if yields(resultType) {
+		result = e.slot(e.irType(resultType, x.Pos()))
+	}
+
 	outer := e.subst
 	e.subst = sub
 	end := e.block("match.end")
 	e.push(false)
+	if bind != nil {
+		bind()
+	}
+
 	e.node(arm.Body, result, resultType)
 	if !e.fn.terminated {
 		e.pop(arm.Pos())

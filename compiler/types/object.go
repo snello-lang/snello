@@ -86,16 +86,33 @@ type keptBy struct {
 	at  token.Position
 }
 
-// A Const is a named constant; true and false, and const declarations.
+// A Const is a named constant; true and false, and const declarations;
+// and the length of an arm's shape, [N]E's N, whose value each instance
+// gives.
 type Const struct {
 	object
-	val Constant // the folded value; unknown for a struct constant, whose fields have theirs, and after an error
-	lit ast.Expr // a struct constant's literal, which a backend writes the constant from
+	val    Constant   // the folded value; unknown for a struct constant, whose fields have theirs, and after an error
+	lit    ast.Expr   // a struct constant's literal, which a backend writes the constant from
+	length *TypeParam // for a shape's length, the parameter bound to the array the arm matched; nil for any other constant
 }
 
 // Literal returns the literal of a struct constant, which has no folded
 // value of its own, or nil for any other constant.
 func (k *Const) Literal() ast.Expr { return k.lit }
+
+// Length returns, for the length of an arm's shape, [N]E's N, the type
+// parameter bound to the array the arm matched, whose length is the
+// constant's value in an instance; nil for any other constant.
+func (k *Const) Length() *TypeParam { return k.length }
+
+// isLanguageConstant reports whether obj is a constant of the language,
+// whose value is known when the program is compiled and lives as long
+// as it: any Const but a shape's length, [N]E's N, a value each
+// instance gives, which a frame holds.
+func isLanguageConstant(obj Object) bool {
+	k, ok := obj.(*Const)
+	return ok && k.length == nil
+}
 
 // A funcDecl is a generic function's declaration: its syntax, or, read
 // from export data, the reader and the unit that hold it, until it is

@@ -191,6 +191,23 @@ struct Ledger {
 	Nested map[u8]map[int]bool
 }
 
+// Fixed arrays, nested, of no elements, beside an option of one and an
+// array of structs: what Marshal writes as JSON arrays.
+struct Pixel {
+	RGB    [3]u8
+	Grid   [2][2]int
+	Empty  [0]string
+	Corner ([2]f64)?
+	Pins   [2]Point
+}
+
+// Blank fields, which hold a place in a layout and no data.
+struct Padded {
+	A u8
+	_ u16
+	B u8
+}
+
 // A skipped field of a type with no empty value and no default, a
 // renamed field the text must hold, and a variant whose named fields
 // are skipped, left out when empty and renamed.
@@ -347,6 +364,29 @@ func TestRoundTrip() {
 	roundTrip<Value>(`{"Object":{"a":{"Array":[{"Number":1},{"Bool":true},"Null",{"String":"x"}]},"b":"Null"}}`)
 	roundTrip<int?>("null")
 	roundTrip<[]i64>("[-9223372036854775808,9223372036854775807]")
+}
+
+// A fixed array is written as a JSON array of its elements, in order:
+// nested ones as arrays of arrays, one of no elements as [], one of
+// structs as an array of objects, and indented as a slice is.
+func TestArrays() {
+	p := Pixel{RGB: [3]u8{1, 2, 3}, Grid: [2][2]int{[2]int{1, 2}, [2]int{3, 4}}, Empty: [0]string{}, Corner: Some([2]f64{0.5, -1.0}), Pins: [2]Point{Point{X: 1, Y: 2}, Point{X: 3, Y: 4}}}
+	expect.Equal(ref expect.IsOk(json.Marshal(ref p)), ref "{\"RGB\":[1,2,3],\"Grid\":[[1,2],[3,4]],\"Empty\":[],\"Corner\":[0.5,-1],\"Pins\":[{\"X\":1,\"Y\":2},{\"X\":3,\"Y\":4}]}")
+	expect.Equal(ref expect.IsOk(json.Marshal(ref [3]string{"a", "b", "c"})), ref "[\"a\",\"b\",\"c\"]")
+	expect.Equal(ref expect.IsOk(json.MarshalIndent(ref [2][1]bool{[1]bool{true}, [1]bool{false}}, "", "  ")), ref "[\n  [\n    true\n  ],\n  [\n    false\n  ]\n]")
+	expect.Equal(ref expect.IsOk(json.Marshal(ref [2]int{7, 8})), ref expect.IsOk(json.Marshal(ref []int{7, 8})))
+}
+
+// A blank field is no member of the object: it is not written, and
+// reading takes its zero, so a text with a "_" key is read as one
+// without it.
+func TestBlankFields() {
+	text := expect.IsOk(json.Marshal(ref Padded{A: 1, B: 2}))
+	expect.Equal(ref text, ref "{\"A\":1,\"B\":2}")
+	back := expect.IsOk(json.Unmarshal<Padded>(ref text))
+	expect.Equal(ref back.A, ref u8(1))
+	expect.Equal(ref back.B, ref u8(2))
+	expect.IsOk(json.Unmarshal<Padded>("{\"A\":1,\"_\":5,\"B\":2}"))
 }
 
 // Reading takes a struct's fields in any order and passes over keys the

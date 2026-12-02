@@ -35,7 +35,7 @@ func Identical(x, y Type) bool {
 		return ok && Identical(x.elem, y.elem)
 	case *Array:
 		y, ok := y.(*Array)
-		return ok && x.len == y.len && Identical(x.elem, y.elem)
+		return ok && x.len == y.len && x.lenParam == y.lenParam && Identical(x.elem, y.elem)
 	case *Map:
 		y, ok := y.(*Map)
 		return ok && Identical(x.key, y.key) && Identical(x.value, y.value)

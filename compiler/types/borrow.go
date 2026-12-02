@@ -172,18 +172,17 @@ func (c *Checker) holdValue(v *Var, path string, t Type, e ast.Expr, pos token.P
 	c.derive(v, path, t, e, pos)
 }
 
-// static reports whether e is a literal or a constant, this package's
-// or another's, time.TimeOnly, whose value outlives every statement.
+// static reports whether e is a literal or a constant of the language,
+// this package's or another's, time.TimeOnly, whose value outlives
+// every statement; a shape's length, [N]E's N, lives in its frame.
 func (c *Checker) static(e ast.Expr) bool {
 	switch e := unparen(e).(type) {
 	case *ast.BasicLit:
 		return true
 	case *ast.Ident:
-		_, ok := c.refersTo(e).(*Const)
-		return ok
+		return isLanguageConstant(c.refersTo(e))
 	case *ast.SelectorExpr:
-		_, ok := c.named(e).(*Const)
-		return ok
+		return isLanguageConstant(c.named(e))
 	}
 
 	return false

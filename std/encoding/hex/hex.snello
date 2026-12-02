@@ -1,0 +1,540 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package hex writes bytes as hexadecimal digits, two a byte, and reads
+// them back: hashes, keys and identifiers written as text.
+//
+//	text := hex.EncodeToString(ref digest)          // "9f86d081..."
+//	key := hex.DecodeString(ref text)?
+//
+// Digits are written in lowercase and read in either case, as RFC 4648
+// section 8 has it. A byte that is no digit, whitespace included, is an
+// Error that says which byte and where. No function stops the program:
+// a buffer too short to write into gives None or an Error, and the
+// Append functions grow theirs.
+//
+// Dump writes the view of bytes hexdump -C prints, and a Dumper writes
+// it as bytes come.
+package hex
+
+import (
+	"io"
+	"strconv"
+)
+
+// digits are the digits written, the value of each its index, and
+// pairs the two digits of each byte, at twice its value.
+const digits = "0123456789abcdef"
+const pairs = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+
+// invalid marks a byte digitValues maps to no digit.
+const invalid byte = 0xff
+
+// digitBits is the bits a digit holds, and lowDigit the mask of the low
+// one in a byte.
+const digitBits byte = 4
+const lowDigit byte = 0x0f
+
+// chunk is the bytes of input an Append function or a stream turns at a
+// time, through a buffer on the stack, so that the output grows once a
+// chunk.
+const chunk = 512
+
+// lineBytes is the bytes a line of a dump shows, and halfLine where its
+// extra space falls; offsetDigits the digits of a line's offset;
+// lineLength the bytes of a whole line: the offset, two spaces, three
+// for each byte and one more after the eighth and the sixteenth, the
+// text between two bars and the line break.
+const lineBytes = 16
+const halfLine = 8
+const offsetDigits = 8
+const lineLength = offsetDigits + 2 + 3*lineBytes + 2 + 1 + lineBytes + 2
+
+// firstShown and lastShown bound the bytes a dump shows as themselves;
+// any other is shown as unshown.
+const firstShown byte = ' '
+const lastShown byte = '~'
+const unshown byte = '.'
+const space byte = ' '
+const bar byte = '|'
+const newline byte = '\n'
+
+// errorPrefix begins every Error's message.
+const errorPrefix = "encoding/hex: "
+
+// digitValues maps a byte to the value of the digit it is, upper or
+// lower case, or to invalid.
+var digitValues = [256]byte{
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+}
+
+// A Kind says why a text did not decode.
+enum Kind impl Copy, Eq {
+	// InvalidByte: the byte at the offset is no hexadecimal digit.
+	InvalidByte
+
+	// OddLength: the text ends inside a byte, one digit short.
+	OddLength
+
+	// ShortBuffer: the buffer given to Decode has no room for every
+	// byte the text decodes to.
+	ShortBuffer
+}
+
+// An Error says why a text did not decode, and where: the offset of the
+// byte that is no digit, of the digit left over at the end, or 0 for a
+// buffer too short. It prints as
+// "encoding/hex: invalid byte 0x67 at offset 1".
+struct Error impl Error, Clone {
+	// Offset is the index in the text where decoding stopped.
+	Offset int
+
+	// Byte is the byte that is no digit, for InvalidByte; 0 for the
+	// other kinds.
+	Byte byte
+
+	kind Kind
+}
+
+// A Dumper writes the dump of the bytes written to it to the writer
+// under it, a line each time sixteen bytes have come, and the last line
+// on Close. It is made with NewDumper, and holds a mut borrow of the
+// writer for as long as it lives.
+//
+//	d := hex.NewDumper(mut os.Stdout())
+//	io.Copy(mut d, mut f)?
+//	d.Close()?
+struct Dumper<W: io.Writer> impl io.Writer {
+	writer mut W
+	line   [lineBytes]byte // the bytes of the line not yet written
+	used   int             // how many of them there are
+	offset int             // the offset of the line's first byte
+	text   []byte          // the line's text, made again in place for each line
+	closed bool
+}
+
+// An Encoder writes the digits of the bytes written to it to the writer
+// under it. It is made with NewEncoder, and holds a mut borrow of the
+// writer for as long as it lives.
+struct Encoder<W: io.Writer> impl io.Writer {
+	writer mut W
+}
+
+// A Decoder reads digits from the reader under it and gives the bytes
+// they stand for. It is made with NewDecoder, and holds a mut borrow of
+// the reader for as long as it lives.
+struct Decoder<R: io.Reader> impl io.Reader {
+	reader mut R
+	held   byte?     // a digit read whose pair has not come yet
+	read   int       // the digits read so far, for an Error's offset
+	fault  io.Error? // the text's fault, given once the bytes before it are, and on every Read after
+}
+
+// EncodedLen returns the digits n bytes are written as: 2*n.
+func EncodedLen(n int) int {
+	return n * 2
+}
+
+// DecodedLen returns the bytes n digits decode to: n/2.
+func DecodedLen(n int) int {
+	return n / 2
+}
+
+// Encode writes the digits of src at the start of dst and returns how
+// many it wrote, EncodedLen(len(src)); None, writing nothing, when dst
+// is shorter than that.
+//
+//	var text [64]byte
+//	n := hex.Encode(mut text[:], ref digest) ?? return
+func Encode(dst mut []byte, src ref []byte) int? {
+	n := EncodedLen(len(src))
+	if len(dst) < n {
+		return None
+	}
+
+	encodeInto(mut dst, src)
+	return Some(n)
+}
+
+// AppendEncode appends the digits of src to dst, which grows as Push
+// grows it.
+func AppendEncode(dst mut []byte, src ref []byte) {
+	var buf [2 * chunk]byte
+	for at := 0; at < len(src); at += chunk {
+		piece := src[at:min(at+chunk, len(src))]
+		encodeInto(mut buf[:], piece)
+		dst.Extend(ref buf[:EncodedLen(len(piece))])
+	}
+}
+
+// EncodeToString returns the digits of src as a string.
+//
+//	text := hex.EncodeToString(ref []byte("Hi"))   // "4869"
+func EncodeToString(src ref []byte) string {
+	out := make([]byte, EncodedLen(len(src)))
+	encodeInto(mut out, src)
+	return string(out)
+}
+
+// Decode writes the bytes the digits of src stand for at the start of
+// dst and returns how many: DecodedLen(len(src)). It returns an Error
+// for a byte that is no digit, for an odd number of digits, and for a
+// dst shorter than DecodedLen(len(src)), which it writes nothing to;
+// after a bad digit, dst holds the bytes decoded before it.
+func Decode(dst mut []byte, src ref []byte) Result<int, Error> {
+	if len(dst) < DecodedLen(len(src)) {
+		return Err(Error{Offset: 0, Byte: 0, kind: ShortBuffer})
+	}
+
+	return decodeInto(mut dst, src)
+}
+
+// AppendDecode appends the bytes the digits of src stand for to dst,
+// which grows as Push grows it, or returns an Error as Decode does,
+// dst holding the bytes decoded before it.
+func AppendDecode(dst mut []byte, src ref []byte) Result<(), Error> {
+	var buf [chunk]byte
+	for at := 0; at < len(src); at += 2 * chunk {
+		piece := src[at:min(at+2*chunk, len(src))]
+		match decodeInto(mut buf[:], piece) {
+			Ok(n) => dst.Extend(ref buf[:n]),
+			Err(e) => {
+				dst.Extend(ref buf[:e.Offset/2])
+				return Err(Error{Offset: at + e.Offset, Byte: e.Byte, kind: e.kind})
+			},
+		}
+	}
+
+	return Ok(())
+}
+
+// DecodeString returns the bytes the digits of s stand for, or an Error
+// as Decode does.
+//
+//	key := hex.DecodeString("4869")?   // [72 105]
+func DecodeString(s ref string) Result<[]byte, Error> {
+	out := make([]byte, DecodedLen(s.Len()))
+	decodeInto(mut out, s.Bytes())?
+	return Ok(out)
+}
+
+// Dump returns the dump of data hexdump -C prints: for each sixteen
+// bytes a line of the offset of the first, eight digits, then each
+// byte's two digits, then the bytes as text between bars, a byte
+// outside the printable ASCII range shown as a dot.
+//
+//	00000000  53 6e 65 6c 6c 6f 20 69  73 20 61 20 63 6f 6d 70  |Snello is a comp|
+func Dump(data ref []byte) string {
+	out := make([]byte, 0, (len(data)+lineBytes-1)/lineBytes*lineLength)
+	for at := 0; at < len(data); at += lineBytes {
+		dumpLine(mut out, at, data[at:min(at+lineBytes, len(data))])
+	}
+
+	return string(out)
+}
+
+// NewDumper returns a Dumper writing to w, which it holds a mut borrow
+// of.
+func NewDumper<W: io.Writer>(w mut W) Dumper<W> {
+	return Dumper<W>{writer: w, line: [lineBytes]byte{}, used: 0, offset: 0, text: make([]byte, 0, lineLength), closed: false}
+}
+
+// Write takes the bytes of buf into the dump, writing each line as it
+// fills, and returns len(buf), or the writer's failure. A Dumper that
+// was closed takes nothing more and returns 0.
+func (d mut Dumper<W>) Write(buf ref []byte) Result<int, io.Error> {
+	if d.closed {
+		return Ok(0)
+	}
+
+	taken := 0
+	for taken < len(buf) {
+		room := lineBytes - d.used
+		n := min(room, len(buf)-taken)
+		for i := 0; i < n; i++ {
+			d.line[d.used+i] = buf[taken+i]
+		}
+
+		d.used += n
+		taken += n
+		if d.used == lineBytes {
+			d.flush()?
+		}
+	}
+
+	return Ok(len(buf))
+}
+
+// Close writes the last line, when bytes are left that did not fill
+// one, and takes nothing more.
+func (d mut Dumper<W>) Close() Result<(), io.Error> {
+	if d.closed {
+		return Ok(())
+	}
+
+	d.closed = true
+	if d.used > 0 {
+		d.flush()?
+	}
+
+	return Ok(())
+}
+
+// NewEncoder returns an Encoder writing to w, which it holds a mut
+// borrow of.
+func NewEncoder<W: io.Writer>(w mut W) Encoder<W> {
+	return Encoder<W>{writer: w}
+}
+
+// Write writes the digits of buf to the writer under the Encoder, and
+// returns len(buf), or the writer's failure, which says how many bytes
+// of buf were written whole, two digits each.
+func (e mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
+	var out [2 * chunk]byte
+	for at := 0; at < len(buf); at += chunk {
+		piece := buf[at:min(at+chunk, len(buf))]
+		encodeInto(mut out[:], piece)
+		match writeAll(mut e.writer, out[:EncodedLen(len(piece))]) {
+			Ok(_) => {},
+			Err(err) => {
+				written := err.Written()
+				return Err(err.WithWritten(at + written/2))
+			},
+		}
+	}
+
+	return Ok(len(buf))
+}
+
+// NewDecoder returns a Decoder reading from r, which it holds a mut
+// borrow of.
+func NewDecoder<R: io.Reader>(r mut R) Decoder<R> {
+	return Decoder<R>{reader: r, held: None, read: 0, fault: None}
+}
+
+// Read fills buf with the bytes the next digits stand for and returns
+// how many, 0 at the end of the digits. A byte that is no digit, and
+// digits that end one short, are an io.Error saying where.
+func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
+	if fault := d.fault {
+		return Err(fault.Clone())
+	}
+
+	if len(buf) == 0 {
+		return Ok(0)
+	}
+
+	var text [2 * chunk]byte
+	want := min(EncodedLen(len(buf)), len(text))
+	start := 0
+	if held := d.held {
+		text[0] = held
+		start = 1
+		d.held = None
+	}
+
+	got := start
+	for got < want {
+		n := d.reader.Read(mut text[got:want])?
+		if n == 0 {
+			break
+		}
+
+		got += n
+		if got >= 2 { // a byte or more decodes now; reading on would wait for bytes that may not come yet
+			break
+		}
+	}
+
+	if got == 0 {
+		return Ok(0)
+	}
+
+	whole := got - got%2
+	if whole == 0 { // the reader ended one digit into a byte
+		fault := match digitValues[text[0]] == invalid {
+			true => streamError(Error{Offset: d.read, Byte: text[0], kind: InvalidByte}),
+			false => streamError(Error{Offset: d.read, Byte: 0, kind: OddLength}),
+		}
+
+		d.fault = Some(fault.Clone())
+		return Err(fault)
+	}
+
+	if whole < got {
+		d.held = Some(text[whole])
+	}
+
+	match decodeInto(mut buf, text[:whole]) {
+		Ok(n) => {
+			d.read += whole
+			return Ok(n)
+		},
+		Err(e) => { // the bytes before the fault are given first, the fault on the next Read
+			good := e.Offset / 2
+			fault := streamError(Error{Offset: d.read + e.Offset, Byte: e.Byte, kind: e.kind})
+			d.fault = Some(fault.Clone())
+			d.read += 2 * good
+			if good > 0 {
+				return Ok(good)
+			}
+
+			return Err(fault)
+		},
+	}
+}
+
+// Error returns the message: "encoding/hex: invalid byte 0x67 at offset
+// 1", "encoding/hex: odd length at offset 3", or "encoding/hex: short
+// buffer".
+func (e ref Error) Error() string {
+	return match e.kind {
+		InvalidByte => errorPrefix + "invalid byte 0x" + string([]byte{digits[int(e.Byte>>digitBits)], digits[int(e.Byte&lowDigit)]}) + " at offset " + strconv.Itoa(e.Offset),
+		OddLength => errorPrefix + "odd length at offset " + strconv.Itoa(e.Offset),
+		ShortBuffer => errorPrefix + "short buffer",
+	}
+}
+
+// Kind returns why the text did not decode.
+func (e ref Error) Kind() Kind {
+	return e.kind
+}
+
+// Clone returns a copy of the Error.
+func (e ref Error) Clone() Error {
+	return Error{Offset: e.Offset, Byte: e.Byte, kind: e.kind}
+}
+
+// flush writes the line the Dumper holds and begins the next.
+func (d mut Dumper<W>) flush() Result<(), io.Error> {
+	d.text.Clear()
+	dumpLine(mut d.text, d.offset, d.line[:d.used])
+	writeAll(mut d.writer, ref d.text)?
+	d.offset += d.used
+	d.used = 0
+	return Ok(())
+}
+
+// encodeInto writes the digits of src at the start of dst, which has
+// room for them.
+func encodeInto(dst mut []byte, src ref []byte) {
+	out := mut dst[:EncodedLen(len(src))]
+	at := 0
+	for _, b := range src {
+		pair := 2 * int(b)
+		out[at] = pairs[pair]
+		out[at+1] = pairs[pair+1]
+		at += 2
+	}
+}
+
+// decodeInto writes the bytes the digits of src stand for at the start
+// of dst, which has room for them, and returns how many, or the Error
+// of the first byte that is no digit, or of an odd count, at its
+// offset in src.
+func decodeInto(dst mut []byte, src ref []byte) Result<int, Error> {
+	count := DecodedLen(len(src))
+	text := src[:2*count]
+	out := mut dst[:count]
+	for i := 0; i < count; i++ {
+		high := digitValues[text[2*i]]
+		low := digitValues[text[2*i+1]]
+		if high|low > lowDigit { // a digit is at most lowDigit, the mark of no digit above it
+			at := match high > lowDigit {
+				true => 2 * i,
+				false => 2*i + 1,
+			}
+
+			return Err(Error{Offset: at, Byte: src[at], kind: InvalidByte})
+		}
+
+		out[i] = high<<digitBits | low
+	}
+
+	if len(src)%2 == 1 {
+		last := len(src) - 1
+		if digitValues[src[last]] == invalid {
+			return Err(Error{Offset: last, Byte: src[last], kind: InvalidByte})
+		}
+
+		return Err(Error{Offset: last, Byte: 0, kind: OddLength})
+	}
+
+	return Ok(count)
+}
+
+// dumpLine appends the line of a dump for line, at most sixteen bytes
+// from offset on, to out: a short line is padded so its text lines up.
+func dumpLine(out mut []byte, offset int, line ref []byte) {
+	for shift := (offsetDigits - 1) * int(digitBits); shift >= 0; shift -= int(digitBits) {
+		out.Push(digits[(offset>>shift)&int(lowDigit)])
+	}
+
+	out.Push(space)
+	out.Push(space)
+	for i := 0; i < lineBytes; i++ {
+		match i < len(line) {
+			true => {
+				out.Push(digits[int(line[i]>>digitBits)])
+				out.Push(digits[int(line[i]&lowDigit)])
+			},
+			false => {
+				out.Push(space)
+				out.Push(space)
+			},
+		}
+
+		out.Push(space)
+		if i == halfLine-1 {
+			out.Push(space)
+		}
+	}
+
+	out.Push(space)
+	out.Push(bar)
+	for _, b := range line {
+		match b >= firstShown && b <= lastShown {
+			true => out.Push(b),
+			false => out.Push(unshown),
+		}
+	}
+
+	out.Push(bar)
+	out.Push(newline)
+}
+
+// writeAll writes every byte of buf to w, or returns w's failure.
+func writeAll<W: io.Writer>(w mut W, buf ref []byte) Result<(), io.Error> {
+	written := 0
+	for written < len(buf) {
+		n := w.Write(buf[written:])?
+		if n == 0 {
+			return Err(io.ShortWrite().WithWritten(written))
+		}
+
+		written += n
+	}
+
+	return Ok(())
+}
+
+// streamError returns the io.Error a Decoder reports for e.
+func streamError(e Error) io.Error {
+	return io.NewError("read", "", e.Error(), io.Other)
+}

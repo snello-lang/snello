@@ -191,6 +191,10 @@ func walkTypes(t Type, f func(Type)) {
 	case *Slice:
 		walkTypes(t.elem, f)
 	case *Array:
+		if t.lenParam != nil {
+			walkTypes(t.lenParam, f)
+		}
+
 		walkTypes(t.elem, f)
 	case *Map:
 		walkTypes(t.key, f)
