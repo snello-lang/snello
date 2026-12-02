@@ -969,11 +969,21 @@ func (w *exportWriter) objectElement(obj Object) {
 }
 
 // reference writes, for an object the package does not declare, what
-// names it, and reports whether it did.
+// names it, and reports whether it did. A method, field or variant is
+// named by its type and its name whatever package declares the type,
+// before another package's object is taken for one of its top-level
+// names: a field of another package's struct, strconv.Error's Msg,
+// is no name of strconv's scope, and a body that reads it would read
+// back as damaged.
 func (w *exportWriter) reference(obj Object) bool {
 	switch m, isMember := w.members[obj]; {
 	case obj.Pkg() == nil && Universe.Lookup(obj.Name()) == obj:
 		w.uint(objUniverse)
+		w.string(obj.Name())
+	case isMember:
+		w.uint(objMember)
+		w.typ(m.owner)
+		w.uint(uint64(m.kind))
 		w.string(obj.Name())
 	case obj.Pkg() != nil && obj.Pkg() != w.pkg:
 		w.uint(objImported)
@@ -985,11 +995,6 @@ func (w *exportWriter) reference(obj Object) bool {
 		w.string(pn.name)
 		w.pos(pn.pos)
 		w.string(pn.path)
-	case isMember:
-		w.uint(objMember)
-		w.typ(m.owner)
-		w.uint(uint64(m.kind))
-		w.string(obj.Name())
 	default:
 		return false
 	}
