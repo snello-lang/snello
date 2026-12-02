@@ -1,0 +1,274 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time
+
+import (
+	"strings"
+	"sync"
+)
+
+// The names LoadLocation takes for UTC and for the local zone, and the
+// name of a local zone that has none of the database's.
+const utcZoneName = "UTC"
+const localZoneName = "Local"
+
+// The variable that names the local zone, the one that names the zone
+// database's directory, and the prefix TZ may mark a file's name with.
+const tzVariable = "TZ"
+const tzdirVariable = "TZDIR"
+const tzFilePrefix = ":"
+
+// The bytes read from a zone file at a time, and those of a file's
+// mode before each name readDir writes.
+const readChunk int = 4096
+const packedModeLen int = 4
+
+// zones holds every zone LoadLocation has loaded, by the database's
+// spelling alone, for the program's life, so that a name spelled so is
+// read from the database once and the map holds one entry a zone,
+// however many spellings a program asks for.
+var zones = sync.NewLazy(func() sync.Mutex<map[string]Location> {
+	return sync.NewMutex(map[string]Location{})
+})
+
+// localZone is the local zone, read once.
+var localZone = sync.NewLazy(readLocal)
+
+// LoadLocation returns the zone of the IANA database named name,
+// Europe/Paris: from the system's database, the files under TZDIR or
+// /usr/share/zoneinfo on Linux and macOS, and from the copy the
+// library holds on Windows. The name is matched without regard to case
+// and the zone named as the database spells it, so europe/paris loads
+// Europe/Paris on every system. "UTC" and "" give UTC and "Local" the
+// local zone. A zone is read once, kept under the database's spelling,
+// and shared by every later load of that spelling; a name in another
+// case is read again, as matching its case takes the database.
+//
+// It returns a ZoneError of kind NotFound for a name the database does
+// not hold, saying where it looked, and of kind Invalid for a name
+// that is no zone's, absolute, with an empty part or a .., or a file
+// that is no zone.
+//
+//	paris := time.LoadLocation("Europe/Paris")?
+func LoadLocation(name ref string) Result<Location, ZoneError> {
+	return match {
+		name == "" || name == utcZoneName => Ok(UTC()),
+		name == localZoneName => Ok(Local()),
+		_ => loadDatabase(name),
+	}
+}
+
+// Local returns the local zone: TZ's when it is set, a name of the
+// database, a file's path after a colon, or a POSIX rule, EST5EDT,
+// M3.2.0,M11.1.0; else the system's, the zone /etc/localtime is on
+// Linux and macOS, named by the database's name it links to, and the
+// registry's on Windows, named by its IANA name. A zone that cannot be
+// read is UTC. It is read once.
+func Local() Location {
+	return localZone.Get().Clone()
+}
+
+// Local returns t read in the local zone.
+func (t Time) Local() Zoned {
+	return t.In(ref Local())
+}
+
+// readLocal reads the local zone, for Local: it names no zone through
+// LoadLocation, whose Local is the zone being read.
+func readLocal() Location {
+	var tz string
+	if !lookupEnv(tzVariable, mut tz) {
+		return systemLocal() ?? UTC()
+	}
+
+	if tz == "" || tz == utcZoneName {
+		return UTC()
+	}
+
+	name := tz.TrimPrefix(tzFilePrefix)
+	if name.HasPrefix("/") {
+		return fileZone(name) ?? UTC()
+	}
+
+	match loadDatabase(name) {
+		Ok(loc) => return loc,
+		Err(_) => {},
+	}
+
+	kinds := []localKind{}
+	if rule := readRule(mut kinds, name) {
+		data := zoneData{name: tz.Clone(), named: false, kinds: kinds, transitions: []i64{}, kindAt: []int{}, rule: Some(rule), cached: period{start: 0, end: 0, kind: 0}}
+		data.cached = data.periodAt(Now().sec)
+		return Location{zone: sync.NewArc(data)}
+	}
+
+	return UTC()
+}
+
+// loadDatabase returns the zone of the database named name, as
+// LoadLocation does but for the names it gives UTC and the local zone,
+// which are no files of the database: the cache under the database's
+// spelling, else the file, read with no lock held, and kept unless
+// another task kept it meanwhile.
+func loadDatabase(name ref string) Result<Location, ZoneError> {
+	if !validZoneName(name) {
+		return Err(zoneError(name, Invalid, "a zone's name is a path below the database's directory, with no empty part, no . or .., and not absolute"))
+	}
+
+	if loaded := cachedZone(name) {
+		return Ok(loaded)
+	}
+
+	canonical, data := databaseZone(name)?
+	loc := Location{zone: sync.NewArc(readTZif(ref canonical, ref data, true)?)}
+	guard := zones.Get().Lock()
+	if kept := guard.Get().Get(ref canonical) {
+		return Ok(kept.Clone())
+	}
+
+	guard.Get()[canonical] = loc.Clone()
+	return Ok(loc)
+}
+
+// cachedZone returns the zone kept under name, or None.
+func cachedZone(name ref string) Location? {
+	guard := zones.Get().Lock()
+	if loaded := guard.Get().Get(name) {
+		return Some(loaded.Clone())
+	}
+
+	return None
+}
+
+// fileZone returns the zone of the TZif file at path, named by the
+// zone of the database the path is below, which %Q writes, or Local,
+// which it does not; None when there is no such file or it is no zone.
+func fileZone(path ref string) Location? {
+	data := readWhole(path)?
+	name := zoneNameOf(path)
+	named := name != localZoneName
+	return match readTZif(ref name, ref data, named) {
+		Ok(z) => Some(Location{zone: sync.NewArc(z)}),
+		Err(_) => None,
+	}
+}
+
+// zoneNameOf returns the name of the zone whose file is at path: the
+// path below a directory named zoneinfo, as the database lays its
+// zones out, or Local.
+func zoneNameOf(path ref string) string {
+	if parts := path.SplitOnce("zoneinfo/") {
+		_, below := parts
+		if validZoneName(below) {
+			return below.Clone()
+		}
+	}
+
+	return localZoneName
+}
+
+// validZoneName reports whether name can be a zone's: a relative path
+// of parts that are neither empty nor . or .., in the letters, digits
+// and marks the database's names use.
+func validZoneName(name ref string) bool {
+	if name == "" || name.HasPrefix("/") || name.Contains("\\") {
+		return false
+	}
+
+	for part := range name.Split("/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+
+	return true
+}
+
+// readWhole reads the file at path, or None when it cannot be read or
+// is too large to be a zone.
+func readWhole(path ref string) ([]byte)? {
+	fd := 0
+	if openFile(path, mut fd) != 0 {
+		return None
+	}
+
+	data := make([]byte, 0, readChunk)
+	chunk := make([]byte, readChunk)
+	for len(data) <= tzifMost {
+		n := 0
+		if readFile(fd, mut chunk, mut n) != 0 {
+			closeFile(fd)
+			return None
+		}
+
+		if n == 0 {
+			closeFile(fd)
+			return Some(data)
+		}
+
+		data.Extend(ref chunk[:n])
+	}
+
+	closeFile(fd)
+	return None
+}
+
+// matchCase returns the path below dir whose parts match name's without
+// regard to case, as the directory spells them, or None.
+func matchCase(dir ref string, name ref string) string? {
+	path := ""
+	for part := range name.Split("/") {
+		entries := make([]byte, 0, readChunk)
+		var op string
+		where := if path == "" { dir.Clone() } else { dir + "/" + path }
+		if readDir(where, mut entries, mut op) != 0 {
+			return None
+		}
+
+		found := entryNamed(ref entries, part)?
+		path = if path == "" { found } else { path + "/" + found }
+	}
+
+	return Some(path)
+}
+
+// entryNamed returns the name among a directory's entries, as readDir
+// writes them, equal to name without regard to case.
+func entryNamed(entries ref []byte, name ref string) string? {
+	at := 0
+	for at+packedModeLen < len(entries) {
+		start := at + packedModeLen
+		end := start
+		for end < len(entries) && entries[end] != 0 {
+			end++
+		}
+
+		entry := string(entries[start:end])
+		if strings.EqualIgnoreCase(ref entry, name) {
+			return Some(entry)
+		}
+
+		at = end + 1
+	}
+
+	return None
+}
+
+// openFile, readFile and closeFile open, read and close a file, with
+// the system's error code, 0 for none; readLink reads a symbolic link,
+// readDir a directory's entries, each four bytes of its mode, its name
+// and a zero byte, and lookupEnv an environment variable. The runtime
+// provides them, through os's own calls, as time cannot import os.
+func openFile(path ref string, descriptor mut int) int
+
+func readFile(descriptor int, buffer mut []byte, count mut int) int
+
+func closeFile(descriptor int) int
+
+func readLink(path ref string, out mut string) int
+
+func readDir(path ref string, out mut []byte, op mut string) int
+
+func lookupEnv(key ref string, value mut string) bool

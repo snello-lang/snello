@@ -1,0 +1,30 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"os"
+	"testing"
+	"time"
+)
+
+// On Linux and macOS a zone is read from the directory TZDIR names: a
+// name it does not hold is NotFound, saying where it looked, and a file
+// there that is no zone is Invalid.
+func TestDatabaseDirectory() {
+	dir := zoneDir()
+	tzdir := testing.Setenv("TZDIR", ref dir)
+	missing := expect.IsErr(time.LoadLocation("Mars/Olympus"))
+	expect.Contains(ref missing.Error(), ref ("no such zone in " + dir))
+	scratch := testing.TempDir()
+	expect.IsOk(os.WriteFile(ref (scratch.Path() + "/Broken"), "garbage, no TZif\n".Bytes(), 0o644))
+	scratchDir := testing.Setenv("TZDIR", scratch.Path())
+	broken := expect.IsErr(time.LoadLocation("Broken"))
+	expect.True(broken.Kind() == time.Invalid)
+	expect.Contains(ref broken.Error(), "not a TZif file")
+	_ = scratchDir
+	_ = tzdir
+}

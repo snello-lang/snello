@@ -22,7 +22,7 @@ func show(t time.Time, layout ref string, value ref string) {
 	_ = t.Format("%Y-%m-%d")
 	_ = t.Format(stamp)
 	_ = t.Format(time.RFC3339)
-	_ = t.Format("%Y-%m-%Q") // ERROR "t.Format: %Q is not a directive"
+	_ = t.Format("%Y-%m-%K") // ERROR "t.Format: %K is not a directive"
 	_ = t.Format(broken)     // ERROR "t.Format: %E is not a directive"
 	_ = t.Format("100%")     // ERROR "t.Format: a % at the end names no directive: %% writes a percent sign"
 	_ = t.Format("%-B")      // ERROR "t.Format: %-B is not a directive: - goes before a number, and %B writes none"

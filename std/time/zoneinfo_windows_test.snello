@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"time"
+)
+
+// On Windows a zone is read from the copy the library holds, whatever
+// TZDIR says: a name the copy does not hold is NotFound, saying so.
+func TestLibraryDatabase() {
+	expect.Equal(ref expect.IsOk(time.LoadLocation("europe/paris")).Name(), ref "Europe/Paris")
+	missing := expect.IsErr(time.LoadLocation("Mars/Olympus"))
+	expect.True(missing.Kind() == time.NotFound)
+	expect.Contains(ref missing.Error(), "the library's copy of the IANA database")
+}

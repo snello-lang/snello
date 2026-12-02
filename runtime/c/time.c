@@ -106,3 +106,29 @@ sn_time sn_time_read(void) {
 // sn_time_Sleep parks the task for d nanoseconds; the worker runs
 // others meanwhile.
 void sn_time_Sleep(int64_t d) { sn_sleep(d); }
+
+// The zones' natives: package time reads the zone database's files and
+// the local zone's settings through os's own calls, one call each, as
+// time cannot import os, which imports it.
+SN_HELD int64_t sn_time_openFile(sn_string path, int64_t *fd) { return sn_os_open(path, fd); }
+SN_HELD int64_t sn_time_readFile(int64_t fd, sn_slice_u8 *buf, int64_t *n) { return sn_os_read(fd, buf, n); }
+SN_HELD int64_t sn_time_closeFile(int64_t fd) { return sn_os_closeFile(fd); }
+SN_HELD int64_t sn_time_readLink(sn_string path, sn_string *out) { return sn_os_readlink(path, out); }
+SN_HELD int64_t sn_time_readDir(sn_string path, sn_slice_u8 *out, sn_string *op) { return sn_os_readDir(path, out, op); }
+SN_HELD bool sn_time_lookupEnv(sn_string key, sn_string *value) { return sn_os_lookupEnv(key, value); }
+
+#if defined(_WIN32)
+// sn_time_windowsZoneKey fills key, 256 bytes, with the name of the
+// registry's zone the system keeps its clock in, Romance Standard
+// Time, in UTF-16 little-endian padded with zeros; false when the
+// system gives none or key is short.
+SN_HELD bool sn_time_windowsZoneKey(sn_slice_u8 *key) {
+    DYNAMIC_TIME_ZONE_INFORMATION info;
+    if (key->len < (int64_t)sizeof info.TimeZoneKeyName || GetDynamicTimeZoneInformation(&info) == TIME_ZONE_ID_INVALID) {
+        return false;
+    }
+
+    memcpy(key->ptr, info.TimeZoneKeyName, sizeof info.TimeZoneKeyName);
+    return true;
+}
+#endif

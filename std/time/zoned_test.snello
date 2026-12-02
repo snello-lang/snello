@@ -1,0 +1,228 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"testing"
+	"time"
+)
+
+// A time Paris skips is two instants either side of the gap, and In
+// takes the one after; a time it repeats is two passings, and In takes
+// the earlier.
+func TestSkippedAndRepeated() {
+	paris := zone("Europe/Paris")
+	match paris.Resolve(local(2026, time.March, 29, 2, 30)) {
+		Skipped(before, after) => {
+			expect.Equal(ref before.String(), ref "2026-03-29 01:30:00 +0100 CET")
+			expect.Equal(ref after.String(), ref "2026-03-29 03:30:00 +0200 CEST")
+		},
+		_ => expect.Fail("02:30 on 29 March 2026 is skipped in Paris"),
+	}
+
+	expect.Equal(ref local(2026, time.March, 29, 2, 30).In(ref paris).String(), ref "2026-03-29 03:30:00 +0200 CEST")
+	match paris.Resolve(local(2026, time.October, 25, 2, 30)) {
+		Repeated(earlier, later) => {
+			expect.Equal(ref earlier.String(), ref "2026-10-25 02:30:00 +0200 CEST")
+			expect.Equal(ref later.String(), ref "2026-10-25 02:30:00 +0100 CET")
+			expect.True(later.Sub(ref earlier) == time.Hour)
+		},
+		_ => expect.Fail("02:30 on 25 October 2026 is repeated in Paris"),
+	}
+
+	match paris.Resolve(local(2026, time.June, 1, 9, 0)) {
+		Unique(at) => expect.Equal(ref at.String(), ref "2026-06-01 09:00:00 +0200 CEST"),
+		_ => expect.Fail("09:00 on 1 June 2026 is one instant in Paris"),
+	}
+}
+
+// A day starts at its first instant: midnight, or after a gap that
+// swallows it, and a day a zone skips whole has no start.
+func TestStartOfDay() {
+	saoPaulo := zone("America/Sao_Paulo")
+	day := expect.IsSome(time.PlainDate.Of(2015, time.October, 18))
+	expect.Equal(ref expect.IsSome(day.StartOfDay(ref saoPaulo)).String(), ref "2015-10-18 01:00:00 -0200 -02")
+	apia := zone("Pacific/Apia")
+	expect.IsNone(expect.IsSome(time.PlainDate.Of(2011, time.December, 30)).StartOfDay(ref apia))
+	expect.Equal(ref expect.IsSome(expect.IsSome(time.PlainDate.Of(2011, time.December, 31)).StartOfDay(ref apia)).Format("%F %H:%M %:z"), ref "2011-12-31 00:00 +14:00")
+	paris := zone("Europe/Paris")
+	expect.Equal(ref at(2026, time.July, 15, 12, 0).In(ref paris).StartOfDay().String(), ref "2026-07-15 00:00:00 +0200 CEST")
+}
+
+// A zone of a half hour writes it; RFC9557 writes a zone's name in its
+// brackets, and an offset where the zone has none of the database's.
+func TestZoneFormats() {
+	kolkata := zone("Asia/Kolkata")
+	expect.Equal(ref at(2026, time.January, 1, 0, 0).In(ref kolkata).Format("%z %:z %Z"), ref "+0530 +05:30 IST")
+	expect.Equal(ref at(2026, time.January, 1, 0, 0).In(ref kolkata).Format("%s"), ref "1767225600") // the instant's seconds, in any zone
+	newYork := zone("America/New_York")
+	expect.Equal(ref at(2026, time.July, 4, 16, 0).In(ref newYork).Format(time.RFC9557), ref "2026-07-04T12:00:00-04:00[America/New_York]")
+	tokyo := time.FixedZone("JST", 9*3600)
+	expect.Equal(ref at(2026, time.July, 4, 0, 0).In(ref tokyo).Format(time.RFC9557), ref "2026-07-04T09:00:00+09:00[+09:00]")
+	expect.Equal(ref at(2026, time.July, 4, 0, 0).In(ref tokyo).Format("%Z %Q"), ref "JST +0900")
+	expect.Equal(ref at(2026, time.July, 4, 0, 0).In(ref time.UTC()).Format(time.RFC9557), ref "2026-07-04T00:00:00+00:00[UTC]")
+}
+
+// A Zoned adds exact spans and calendar days, reads its instant in
+// another zone, and is equal to another of the same instant and zone.
+func TestZonedArithmetic() {
+	paris := zone("Europe/Paris")
+	noon := local(2026, time.March, 28, 12, 0).In(ref paris)
+	expect.Equal(ref noon.AddDate(0, 0, 1).String(), ref "2026-03-29 12:00:00 +0200 CEST")
+	expect.Equal(ref noon.Add(24*time.Hour).String(), ref "2026-03-29 13:00:00 +0200 CEST")
+	expect.True(noon.AddDate(0, 0, 1).Sub(ref noon) == 23*time.Hour)
+	newYork := zone("America/New_York")
+	expect.Equal(ref noon.In(ref newYork).String(), ref "2026-03-28 07:00:00 -0400 EDT")
+	expect.True(noon.In(ref newYork).Time() == noon.Time())
+	expect.True(noon.Clone() == noon)
+	expect.False(noon.In(ref newYork) == noon)
+	expect.Equal(ref noon.Date().String(), ref "2026-03-28")
+	expect.Equal(ref noon.Clock().String(), ref "12:00:00")
+	expect.Equal(ref noon.Location().Name(), ref "Europe/Paris")
+	year, week := noon.ISOWeek()
+	expect.Equal(ref year, ref 2026)
+	expect.Equal(ref week, ref 13)
+}
+
+// ParseInLocation reads RFC 9557's form: the zone the value names, an
+// offset that must agree with it unless it is a Z, a zone marked
+// critical, an offset in brackets, and the tags after the zone.
+func TestParseRFC9557() {
+	paris := zone("Europe/Paris")
+	utc := time.UTC()
+	read := func(text ref string) Result<time.Zoned, time.ParseError> {
+		tzdir := testing.Setenv("TZDIR", ref zoneDir())
+		z := time.ParseInLocation(time.RFC9557, text, ref utc)
+		_ = tzdir
+		return z
+	}
+
+	expect.Equal(ref expect.IsOk(read("2026-12-02T11:30:00+01:00[Europe/Paris]")).String(), ref "2026-12-02 11:30:00 +0100 CET")
+	expect.Equal(ref expect.IsOk(read("2026-12-02T11:30:00+01:00[!Europe/Paris]")).Location().Name(), ref "Europe/Paris")
+	expect.Equal(ref expect.IsOk(read("2026-07-02T09:30:00Z[Europe/Paris]")).String(), ref "2026-07-02 11:30:00 +0200 CEST")
+	expect.Contains(ref expect.IsErr(read("2026-07-02T11:30:00+01:00[Europe/Paris]")).Error(), "the offset does not agree with Europe/Paris, whose offset is +02:00 then")
+	fixed := expect.IsOk(read("2026-07-02T11:30:00+05:30[+05:30]"))
+	expect.Equal(ref fixed.Format("%H:%M %Q"), ref "11:30 +0530")
+	expect.Equal(ref expect.IsOk(read("2026-12-02T11:30:00+01:00[Europe/Paris][u-ca=iso8601][foo=bar]")).Hour(), ref 11)
+	expect.Equal(ref expect.IsOk(read("2026-12-02T11:30:00+01:00[Europe/Paris][!u-ca=gregory]")).Hour(), ref 11)
+	expect.Contains(ref expect.IsErr(read("2026-12-02T11:30:00+01:00[Europe/Paris][!u-ca=hebrew]")).Error(), "the critical tag [!u-ca=hebrew]")
+	expect.Contains(ref expect.IsErr(read("2026-12-02T11:30:00+01:00[Europe/Paris][!foo=bar]")).Error(), "the critical tag [!foo=bar]")
+	expect.Contains(ref expect.IsErr(read("2026-12-02T11:30:00+01:00[Mars/Olympus]")).Error(), "no such zone")
+	round := expect.IsOk(read("2026-03-29T03:30:00+02:00[Europe/Paris]"))
+	expect.Equal(ref round.Format(time.RFC9557), ref "2026-03-29T03:30:00+02:00[Europe/Paris]")
+	expect.True(round.Location() == paris)
+}
+
+// A time with no offset is read in the zone given: a skipped one after
+// its gap, a repeated one at its earlier passing unless an abbreviation
+// says the later, and an abbreviation the zone does not have then is
+// refused.
+func TestParseInLocation() {
+	paris := zone("Europe/Paris")
+	expect.Equal(ref expect.IsOk(time.ParseInLocation(time.DateTime, "2026-03-29 02:30:00", ref paris)).String(), ref "2026-03-29 03:30:00 +0200 CEST")
+	expect.Equal(ref expect.IsOk(time.ParseInLocation(time.DateTime, "2026-10-25 02:30:00", ref paris)).String(), ref "2026-10-25 02:30:00 +0200 CEST")
+	expect.Equal(ref expect.IsOk(time.ParseInLocation("%F %T %Z", "2026-10-25 02:30:00 CET", ref paris)).String(), ref "2026-10-25 02:30:00 +0100 CET")
+	expect.Contains(ref expect.IsErr(time.ParseInLocation("%F %T %Z", "2026-07-25 02:30:00 EST", ref paris)).Error(), "the abbreviation EST is not Europe/Paris's then, CEST")
+	expect.Equal(ref expect.IsOk(time.ParseInLocation(time.RFC3339, "2026-07-02T11:30:00Z", ref paris)).String(), ref "2026-07-02 13:30:00 +0200 CEST")
+}
+
+func BenchmarkZonedFormat() {
+	paris := zone("Europe/Paris")
+	z := at(2026, time.July, 15, 12, 0).In(ref paris)
+	n := 0
+	for testing.Loop() {
+		n += z.Format("%Y-%m-%dT%H:%M:%S%:z %Z").Len()
+	}
+
+	expect.True(n > 0)
+}
+
+func BenchmarkPlainIn() {
+	paris := zone("Europe/Paris")
+	dt := local(2026, time.July, 15, 12, 0)
+	n := 0
+	for testing.Loop() {
+		n += dt.In(ref paris).Hour()
+		dt = dt.Add(time.Minute)
+	}
+
+	expect.True(n > 0)
+}
+
+// A day whose midnight falls in a gap that began the evening before
+// starts where the gap ends: Toronto set its clocks from 23:30 to 00:30
+// on 30 March 1919, so 31 March began at 00:30.
+func TestStartInsideGap() {
+	toronto := zone("America/Toronto")
+	day := expect.IsSome(time.PlainDate.Of(1919, time.March, 31))
+	expect.Equal(ref expect.IsSome(day.StartOfDay(ref toronto)).String(), ref "1919-03-31 00:30:00 -0400 EDT")
+	expect.Equal(ref local(1919, time.March, 31, 0, 30).In(ref toronto).String(), ref "1919-03-31 00:30:00 -0400 EDT")
+}
+
+// An abbreviation and a zone's name are written whole, however long.
+func TestLongNames() {
+	long := "Abbreviation-0123456789-0123456789-0123456789-0123456789-END"
+	expect.Equal(ref time.Unix(0, 0).In(ref time.FixedZone(long, 3600)).Format("%Z"), ref long)
+	comod := zone("America/Argentina/ComodRivadavia")
+	expect.HasSuffix(ref at(2026, time.July, 1, 0, 0).In(ref comod).Format("%c %Q"), "America/Argentina/ComodRivadavia")
+}
+
+// RFC9557's text of a zone whose offset then had seconds, Paris's local
+// mean time and Monrovia's of 1970, reads back as the same instant.
+func TestOffsetSeconds() {
+	for _, name := range []string{"Europe/Paris", "Africa/Monrovia"} {
+		loc := zone(ref name)
+		instant := at(if name == "Europe/Paris" { 1890 } else { 1970 }, time.July, 1, 0, 0).In(ref loc)
+		text := instant.Format(time.RFC9557)
+		tzdir := testing.Setenv("TZDIR", ref zoneDir())
+		back := expect.IsOk(time.ParseInLocation(time.RFC9557, ref text, ref time.UTC()))
+		_ = tzdir
+		expect.True(back.Time() == instant.Time())
+	}
+}
+
+// RFC 9557's tags are read after a layout's zone alone, and one with no
+// key or no value is refused.
+func TestSuffixTags() {
+	utc := time.UTC()
+	expect.Equal(ref expect.IsOk(time.ParseInLocation("%Y-%m-%d [%H=%M]", "2026-01-02 [10=30]", ref utc)).Hour(), ref 10)
+	tzdir := testing.Setenv("TZDIR", ref zoneDir())
+	expect.Contains(ref expect.IsErr(time.ParseInLocation(time.RFC9557, "2026-12-02T11:30:00+01:00[Europe/Paris][=]", ref utc)).Error(), "is not RFC 9557's key=value")
+	expect.Contains(ref expect.IsErr(time.ParseInLocation(time.RFC9557, "2026-12-02T11:30:00+01:00[Local]", ref utc)).Error(), "no such zone")
+	for _, tagged := range []string{"[a b=c d]", "[a=b]]", "[A=b]", "[1a=b]", "[a=-b]", "[a=b-]", "[a=b--c]", "[a=b_c]"} {
+		text := "2026-12-02T11:30:00+01:00[Europe/Paris]" + tagged
+		expect.Contains(ref expect.IsErr(time.ParseInLocation(time.RFC9557, ref text, ref utc)).Error(), "is not RFC 9557's key=value")
+	}
+
+	for _, tagged := range []string{"[u-ca=iso8601]", "[_x-1=A-b-9]", "[a=b][c=d]"} {
+		text := "2026-12-02T11:30:00+01:00[Europe/Paris]" + tagged
+		expect.Equal(ref expect.IsOk(time.ParseInLocation(time.RFC9557, ref text, ref utc)).Hour(), ref 11)
+	}
+
+	_ = tzdir
+}
+
+// A zone that changes its clocks twice in one day, forward at one in
+// the morning and back at eleven at night, skips the first hour and
+// repeats the last.
+func TestTwoChangesInADay() {
+	twice := ruled("XXX0YYY-1,J100/1,J100/23")
+	match twice.Resolve(local(2026, time.April, 10, 1, 30)) {
+		Skipped(before, after) => {
+			expect.Equal(ref before.Format("%H:%M %Z"), ref "00:30 XXX")
+			expect.Equal(ref after.Format("%H:%M %Z"), ref "02:30 YYY")
+		},
+		_ => expect.Fail("01:30 is skipped"),
+	}
+
+	match twice.Resolve(local(2026, time.April, 10, 22, 30)) {
+		Repeated(earlier, later) => {
+			expect.Equal(ref earlier.Format("%H:%M %Z"), ref "22:30 YYY")
+			expect.Equal(ref later.Format("%H:%M %Z"), ref "22:30 XXX")
+		},
+		_ => expect.Fail("22:30 is repeated"),
+	}
+}

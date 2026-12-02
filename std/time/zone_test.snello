@@ -1,0 +1,214 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time_test
+
+import (
+	"expect"
+	"os"
+	"testing"
+	"time"
+)
+
+// The directory resources/update.sh compiles the IANA database's zones
+// into, one release's directory under it, which the tests load their
+// zones from: the copy the library's Windows copy is written from.
+const resourceZones = "../../resources/tzdata"
+
+// zoneDir returns the directory of the release of the database the
+// repository holds.
+func zoneDir() string {
+	entries := expect.IsOk(os.ReadDir(resourceZones))
+	expect.Len(ref entries, 1)
+	return resourceZones + "/" + entries[0].Name()
+}
+
+// zone loads a zone of the test database.
+func zone(name ref string) time.Location {
+	tzdir := testing.Setenv("TZDIR", ref zoneDir()) // set until it is dropped, after the load
+	loc := expect.IsOk(time.LoadLocation(name))
+	_ = tzdir
+	return loc
+}
+
+// at returns the instant of a UTC date and time.
+func at(year int, month time.Month, day int, hour int, min int) time.Time {
+	return expect.IsSome(time.Date(year, month, day, hour, min, 0, 0))
+}
+
+// local returns a date and time of day with no zone.
+func local(year int, month time.Month, day int, hour int, min int) time.PlainDateTime {
+	return expect.IsSome(time.PlainDateTime.Of(year, month, day, hour, min, 0, 0))
+}
+
+// tzif returns a TZif file of version 2 with no transitions, its one
+// local time type UTC's and its footer the POSIX rule given, so that a
+// rule is read and followed as a database's file has it.
+func tzif(rule ref string) []byte {
+	header := func(out mut []byte) {
+		out.Extend("TZif2".Bytes())
+		for i := 0; i < 15; i++ {
+			out.Push(0)
+		}
+
+		for _, n := range []int{0, 0, 0, 0, 1, 4} { // isut, isstd, leaps, times, types, chars
+			out.Push(0)
+			out.Push(0)
+			out.Push(0)
+			out.Push(byte(n))
+		}
+	}
+
+	body := func(out mut []byte) {
+		out.Extend(ref []byte{0, 0, 0, 0, 0, 0})
+		out.Extend("UTC\x00".Bytes())
+	}
+
+	data := []byte{}
+	header(mut data)
+	body(mut data)
+	header(mut data)
+	body(mut data)
+	data.Push('\n')
+	data.Extend(rule.Bytes())
+	data.Push('\n')
+	return data
+}
+
+// ruled returns the zone of a POSIX rule.
+func ruled(rule ref string) time.Location {
+	return expect.IsOk(time.LoadLocationFromTZData(rule, ref tzif(rule)))
+}
+
+// Paris's offset and abbreviation follow its transitions, its footer's
+// rule past them, and its local mean time before them.
+func TestParis() {
+	paris := zone("Europe/Paris")
+	expect.Equal(ref paris.Name(), ref "Europe/Paris")
+	winter := at(2026, time.January, 15, 12, 0).In(ref paris)
+	abbreviation, offset := winter.Zone()
+	expect.Equal(ref abbreviation, ref "CET")
+	expect.Equal(ref offset, ref 3600)
+	expect.Equal(ref winter.Hour(), ref 13)
+	expect.Equal(ref winter.String(), ref "2026-01-15 13:00:00 +0100 CET")
+	summer := at(2026, time.July, 15, 12, 0).In(ref paris)
+	expect.Equal(ref summer.Format("%H %Z %z %:z %Q"), ref "14 CEST +0200 +02:00 Europe/Paris")
+	expect.Equal(ref at(2100, time.July, 1, 12, 0).In(ref paris).Format("%H %Z"), ref "14 CEST")
+	expect.Equal(ref at(2100, time.December, 1, 12, 0).In(ref paris).Format("%H %Z"), ref "13 CET")
+	expect.Equal(ref at(1890, time.January, 1, 12, 0).In(ref paris).Format("%Z %z"), ref "LMT +0009")
+}
+
+// Sydney's daylight time spans the turn of the year, by its transitions
+// and by its footer's rule.
+func TestSouthernHemisphere() {
+	sydney := zone("Australia/Sydney")
+	expect.Equal(ref at(2026, time.January, 15, 0, 0).In(ref sydney).Format("%Z %:z"), ref "AEDT +11:00")
+	expect.Equal(ref at(2026, time.July, 15, 0, 0).In(ref sydney).Format("%Z %:z"), ref "AEST +10:00")
+	expect.Equal(ref at(2100, time.January, 15, 0, 0).In(ref sydney).Format("%Z %:z"), ref "AEDT +11:00")
+	expect.Equal(ref at(2100, time.July, 15, 0, 0).In(ref sydney).Format("%Z %:z"), ref "AEST +10:00")
+}
+
+// A POSIX rule's every form is read and followed: a quoted name, the
+// days Jn, n and Mm.w.d, a change's time of day, and daylight time all
+// year, which version 3 of TZif writes.
+func TestPOSIXRules() {
+	expect.Equal(ref at(2026, time.July, 1, 0, 0).In(ref ruled("<+03>-3")).Format("%Z %z"), ref "+03 +0300")
+	us := ruled("EST5EDT,M3.2.0,M11.1.0")
+	expect.Equal(ref at(2026, time.July, 1, 12, 0).In(ref us).Format("%Z %z"), ref "EDT -0400")
+	expect.Equal(ref at(2026, time.January, 1, 12, 0).In(ref us).Format("%Z %z"), ref "EST -0500")
+	expect.Equal(ref at(2026, time.March, 8, 6, 59).In(ref us).Format("%H:%M %Z"), ref "01:59 EST")
+	expect.Equal(ref at(2026, time.March, 8, 7, 0).In(ref us).Format("%H:%M %Z"), ref "03:00 EDT")
+	expect.Equal(ref at(2026, time.July, 1, 0, 0).In(ref ruled("EST5EDT,0/0,J365/25")).Format("%Z"), ref "EDT")
+	expect.Equal(ref at(2026, time.December, 31, 23, 0).In(ref ruled("EST5EDT,0/0,J365/25")).Format("%Z"), ref "EDT")
+	julian := ruled("XXX3YYY,J60/2,300/2")
+	expect.Equal(ref at(2028, time.March, 1, 4, 59).In(ref julian).Format("%Z"), ref "XXX")
+	expect.Equal(ref at(2028, time.March, 1, 5, 0).In(ref julian).Format("%Z"), ref "YYY")
+	expect.Equal(ref at(2026, time.October, 28, 4, 0).In(ref julian).Format("%Z"), ref "XXX")
+	expect.Equal(ref at(2026, time.October, 28, 2, 0).In(ref julian).Format("%Z"), ref "YYY")
+	expect.True(expect.IsErr(time.LoadLocationFromTZData("x", ref tzif("EST5EDT,M13.1.0,M11.1.0"))).Kind() == time.Invalid)
+	expect.True(expect.IsErr(time.LoadLocationFromTZData("x", ref tzif("E5"))).Kind() == time.Invalid)
+}
+
+func BenchmarkInHour() {
+	paris := zone("Europe/Paris")
+	t := at(2026, time.July, 15, 12, 0)
+	n := 0
+	for testing.Loop() {
+		n += t.In(ref paris).Hour()
+		t = t.Add(time.Second)
+	}
+
+	expect.True(n > 0)
+}
+
+// Two zones are equal when they are one zone: of the database by name,
+// fixed by name and offset, so a fixed zone named UTC is not UTC.
+func TestLocationEquality() {
+	expect.False(time.FixedZone("UTC", 3600) == time.UTC())
+	expect.True(time.FixedZone("X", 3600) == time.FixedZone("X", 3600))
+	expect.False(time.FixedZone("X", 3600) == time.FixedZone("X", 7200))
+	expect.True(zone("Europe/Paris") == zone("Europe/Paris"))
+}
+
+// A fixed zone's offset is held within the 26 hours RFC 9636 lets a
+// zone's be, and a file whose local time type's offset is past them is
+// no zone.
+func TestOffsetRange() {
+	far := time.FixedZone("H", 500*3600)
+	expect.Equal(ref time.Unix(0, 0).In(ref far).Format("%z %:z"), ref "+2559 +25:59")
+	expect.Equal(ref time.Unix(0, 0).In(ref time.FixedZone("W", -500*3600)).Format("%z"), ref "-2459")
+	data := tzif("UTC0")
+	for k := 98; k < 102; k++ { // the 64-bit body's one local time type's offset
+		data[k] = if k == 98 { 0x7f } else { 0xff }
+	}
+
+	bad := expect.IsErr(time.LoadLocationFromTZData("x", ref data))
+	expect.True(bad.Kind() == time.Invalid)
+	expect.Contains(ref bad.Error(), "offset is past the 26 hours")
+}
+
+// A zone file cut short at every length, or with any one byte changed,
+// is refused or read, and read without stopping the program, through
+// In, Format and StartOfDay.
+func TestMalformedTZif() {
+	whole := expect.IsOk(os.ReadFile(ref (zoneDir() + "/Europe/Paris")))
+	read := 0
+	try := func(data ref []byte) int {
+		return match time.LoadLocationFromTZData("x", data) {
+			Ok(loc) => {
+				for _, year := range []int{1850, 1970, 2026, 2100} {
+					_ = at(year, time.July, 1, 0, 0).In(ref loc).Format("%c %Z %z %Q")
+					_ = expect.IsSome(time.PlainDate.Of(year, time.March, 29)).StartOfDay(ref loc)
+				}
+
+				1
+			},
+			Err(_) => 0,
+		}
+	}
+
+	for n := 0; n <= len(whole); n++ {
+		read += try(ref whole[:n])
+	}
+
+	for i := 0; i < len(whole); i++ {
+		changed := whole.Clone()
+		changed[i] ^= 0xff
+		read += try(ref changed)
+	}
+
+	expect.True(read > 0)
+}
+
+// %Q writes a zone's name only for a zone of the database, which a
+// reader can load by it; a zone from a program's own TZif data or of a
+// POSIX rule writes its offset.
+func TestUnnamedZones() {
+	data := expect.IsOk(os.ReadFile(zoneDir() + "/Europe/Paris"))
+	carried := expect.IsOk(time.LoadLocationFromTZData("Europe/Paris", ref data))
+	expect.Equal(ref at(2026, time.July, 1, 0, 0).In(ref carried).Format("%Q %:Q"), ref "+0200 +02:00")
+	expect.Equal(ref at(2026, time.July, 1, 0, 0).In(ref zone("Europe/Paris")).Format("%Q"), ref "Europe/Paris")
+	eastern := ruled("EST5EDT,M3.2.0,M11.1.0")
+	expect.Equal(ref at(2026, time.January, 2, 12, 0).In(ref eastern).Format("%Q %Z"), ref "-0500 EST")
+}

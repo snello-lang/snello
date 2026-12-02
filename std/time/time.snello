@@ -65,9 +65,11 @@ const Hour Duration = 3600000000000
 //	second in as few of three, six or nine digits as hold it, or nothing
 //	%.3f  %.6f  %.9f  a point and the fraction in that many digits
 //
-// The zone, which is always UTC:
+// The zone, UTC for a Time and a Location's for a Zoned; %Q writes the
+// zone's name in the IANA database, or its offset for a zone that has
+// none there, and %:Q that offset with a colon:
 //
-//	%z  +0000        %:z  +00:00        %Z  UTC
+//	%z  +0100        %:z  +01:00        %Z  CET        %Q  Europe/Paris
 //
 // Several at once, and the rest:
 //
@@ -82,9 +84,16 @@ const Hour Duration = 3600000000000
 // Parse reads the same directives, but for those that do not say which
 // day or time it is: %C, %G, %g, %V, %U, %W, %u, %w and %s. It reads
 // %z and %:z as an offset from UTC, or a Z, and gives the moment in
-// UTC; %Z as UTC or GMT.
+// UTC; %Z as UTC or GMT; and no %Q, which ParseInLocation reads. A
+// PlainDate's layout holds the date's directives alone, a PlainTime's
+// the time of day's, and a PlainDateTime's no zone's.
+//
+// RFC3339 and RFC3339Nano are RFC 3339's timestamps, and RFC9557 RFC
+// 9557's, the zone's name in brackets after the offset, the form a time
+// in a zone is exchanged in.
 const RFC3339 string = "%Y-%m-%dT%H:%M:%S%:z"
 const RFC3339Nano string = "%Y-%m-%dT%H:%M:%S%.f%:z"
+const RFC9557 string = "%Y-%m-%dT%H:%M:%S%:z[%:Q]"
 const DateTime string = "%Y-%m-%d %H:%M:%S"
 const DateOnly string = "%Y-%m-%d"
 const TimeOnly string = "%H:%M:%S"
@@ -233,6 +242,7 @@ const notInPlace int = 16 // the text has not the shape read in place: the layou
 // noWeekday is the weekday parse gives for a text that names none, and
 // unixYear the year a reading starts in, where a text without a date is.
 const noWeekday int = -1
+const noField int = -1
 const unixYear int = 1970
 
 // %y writes a year in its century and reads one from the pivot up as
@@ -403,16 +413,21 @@ enum Weekday impl Copy, Clone, Eq {
 
 // A moment is a Time taken apart for Format: the date, the clock, the
 // day of the week and of the year, and the seconds and nanoseconds it
-// was made from.
+// was made from, read in its zone, whose offset, abbreviation and name
+// it lends to %z, %Z and %Q: UTC's for a Time, a Location's for a
+// Zoned.
 struct moment {
-	year   int
-	month  int
-	day    int
-	hour   int
-	minute int
-	second int
-	nsec   int
-	t      Time // for the day of the week and of the year, asked of it only when a directive wants them
+	year         int
+	month        int
+	day          int
+	hour         int
+	minute       int
+	second       int
+	nsec         int
+	localClock   Time       // the local clock read as UTC, for the day of the week and of the year, asked of it only when a directive wants them
+	offset       int        // seconds east of UTC
+	abbreviation ref string
+	zone         ref string // the zone's IANA name, or empty for a zone that has none, which %Q writes as its offset
 }
 
 // A reading is what a layout read so far for Parse: the fields its
@@ -420,18 +435,25 @@ struct moment {
 // directives said besides, the half of a twelve-hour clock, the day of
 // the year and the weekday.
 struct reading {
-	year    int
-	month   int
-	day     int
-	hour    int
-	minute  int
-	second  int
-	nsec    int
-	offset  int
-	yday    int
-	weekday int  // noWeekday for none
-	half    int  // noHalf, morning or afternoon
-	twelve  bool // the hour was read as %I, of a half day
+	year            int
+	month           int
+	day             int
+	hour            int
+	minute          int
+	second          int
+	nsec            int
+	offset          int
+	yday            int
+	weekday         int  // noWeekday for none
+	half            int  // noHalf, morning or afternoon
+	twelve          bool // the hour was read as %I, of a half day
+	zoned           bool // read for ParseInLocation: %Z any abbreviation, %Q a zone
+	offsetRead      bool // %z read an offset, or a Z
+	utc             bool // the offset was a Z, which RFC 9557 reads as UTC with the local offset unknown
+	abbreviation    int  // where %Z's abbreviation starts in the text, noField for none
+	abbreviationEnd int
+	zone            int  // where %Q's name or offset starts, noField for none
+	zoneEnd         int
 }
 
 // A ParseError says why Parse or ParseDuration refused a text. It
@@ -856,44 +878,9 @@ func Date(year int, month Month, day int, hour int, min int, sec int, nsec int) 
 //
 //	t := time.Parse(time.RFC3339, "2026-11-11T21:04:05+02:00")?   // 19:04:05 UTC
 func Parse(layout ref string, value ref string) Result<Time, ParseError> {
-	r := reading{year: unixYear, weekday: noWeekday}
-	at := 0
-	li := 0
-	wrong := notInPlace
-	if layout == RFC3339 || layout == RFC3339Nano { // the layouts programs exchange times in: read in place
-		wrong = parseRFC3339(value, layout == RFC3339Nano, mut at, mut li, mut r)
-	}
-
-	// DateTime read in place; a text it does not take is read by the
-	// layout, which says what is wrong.
-	if layout == DateTime && value.Len() == rfc3339ShortLen && readDateClock(value, dateTimeSeparator, mut r) == textMatches {
-		wrong = textMatches
-		at = rfc3339ShortLen
-	}
-
-	if wrong == notInPlace { // another layout, or a text not of the shape: read by the layout, which says what is wrong
-		wrong = parseInto(layout, value, mut at, mut li, mut r)
-	}
-
-	if wrong == textMatches {
-		wrong = settle(mut r, at, value.Len())
-	}
-
-	if wrong == textMatches && (r.year <= minYear || r.year >= maxYear) {
-		wrong = wrongYear
-	}
-
-	if wrong == textMatches {
-		t := timeOf(r.year, r.month, r.day, r.hour*secondsPerHour+r.minute*secondsPerMinute+r.second, r.nsec)
-		if r.weekday == noWeekday || r.weekday == t.weekdayNumber() {
-			return Ok(Time{sec: t.sec - i64(r.offset), nsec: t.nsec, mono: 0})
-		}
-
-		wrong = wrongWeekday
-	}
-
-	reason := failureMessage(wrong, layout, value, at, li)
-	return Err(ParseError{msg: "parsing time " + quote(value) + " as " + quote(layout) + ": " + reason})
+	r := readLayout(layout, value, false)?
+	t := timeOf(r.year, r.month, r.day, r.hour*secondsPerHour+r.minute*secondsPerMinute+r.second, r.nsec)
+	return Ok(Time{sec: t.sec - i64(r.offset), nsec: t.nsec, mono: 0})
 }
 
 // String returns t as text in UTC: the date, the clock with the
@@ -1179,22 +1166,7 @@ func (t Time) Round(d Duration) Time {
 //	t.Format("%A, %-d %B %Y")          // Wednesday, 11 November 2026
 //	t.Format(time.RFC3339)             // 2026-11-11T21:04:05+00:00
 func (t Time) Format(layout ref string) string {
-	m := momentOf(t)
-	// The layouts programs exchange times in are written in place, with
-	// no layout to read, within the four digits of year they have.
-	if (layout == RFC3339 || layout == RFC3339Nano) && m.year >= 0 && m.year < fourDigitYears {
-		digits := 0
-		if layout == RFC3339Nano {
-			digits = fractionDigits(m.nsec)
-		}
-
-		return rfc3339Text(ref m, digits)
-	}
-
-	out := make([]byte, layout.Len()+formatRoom)
-	written := formatInto(mut out, layout, ref m)
-	out.Truncate(written)
-	return string(take(mut out))
+	return formatMoment(ref momentOf(t), layout)
 }
 
 // Sleep pauses the task for d, and returns at once for a d of zero or
@@ -1242,6 +1214,25 @@ func Tick(d Duration) <-chan Time {
 	}
 
 	return ch
+}
+
+// AfterFunc returns a Timer that calls f on a task of its own once d
+// has passed, and again after each Reset; a Stop before it fires keeps
+// f from running. The task owns state, which it lends f mut at each
+// call, as spawn moves its arguments into a task: a channel to send on,
+// a count to keep. Dropping the Timer stops it, as Stop does, so a
+// program keeps it for as long as f is to run; the task then ends,
+// dropping state. Its channel C is the task's, which receives each
+// firing: a receive from it takes a firing from f, so a program leaves
+// it alone.
+//
+//	reminder := time.AfterFunc(10 * time.Second, done.Clone(), func(send mut chan bool) { send <- true })
+//	defer reminder.Stop()
+func AfterFunc<T: Send>(d Duration, state T, f func(mut T)) Timer {
+	ch := make(chan Time, 1)
+	startTimer(ch.Clone(), d, 0)
+	spawn runEachFiring(ch.Clone(), state, f)
+	return Timer{C: ch.Clone(), w: ch}
 }
 
 // NewTimer returns a Timer that sends the time on its channel C once,
@@ -1506,6 +1497,35 @@ func stopTimer(ch <-chan Time) bool
 // runtime provides it.
 func resetTimer(ch chan<- Time, d Duration, every Duration) bool
 
+// runEachFiring calls f on state each time the timer of fired fires,
+// until the channel ends, when the Timer and the runtime's timer have
+// let go of it.
+func runEachFiring<T: Send>(fired <-chan Time, state T, f func(mut T)) {
+	for _ := range fired {
+		f(mut state)
+	}
+}
+
+// formatMoment writes the moment m as layout says, for the Format of a
+// Time and of every value time takes apart into one.
+func formatMoment(m ref moment, layout ref string) string {
+	// The layouts programs exchange times in are written in place, with
+	// no layout to read, within the four digits of year they have.
+	if (layout == RFC3339 || layout == RFC3339Nano) && m.year >= 0 && m.year < fourDigitYears {
+		digits := 0
+		if layout == RFC3339Nano {
+			digits = fractionDigits(m.nsec)
+		}
+
+		return rfc3339Text(ref m, digits)
+	}
+
+	out := make([]byte, layout.Len()+formatRoom)
+	written := formatInto(mut out, layout, ref m)
+	out.Truncate(written)
+	return string(take(mut out))
+}
+
 // momentOf takes t apart for Format.
 func momentOf(t Time) moment {
 	year, month, day := t.yearMonthDay()
@@ -1518,18 +1538,21 @@ func momentOf(t Time) moment {
 		minute: clock % secondsPerHour / secondsPerMinute,
 		second: clock % secondsPerMinute,
 		nsec: int(t.nsec),
-		t: t,
+		localClock: t,
+		offset: 0,
+		abbreviation: utcName,
+		zone: utcName,
 	}
 }
 
 // weekday is the moment's day of the week, 0 for Monday to 6, and yday
 // its day of the year, 1 to 366.
 func (m ref moment) weekday() int {
-	return m.t.weekdayNumber()
+	return m.localClock.weekdayNumber()
 }
 
 func (m ref moment) yday() int {
-	return m.t.YearDay()
+	return m.localClock.YearDay()
 }
 
 // formatInto writes the moment into out from its start as the layout
@@ -1709,14 +1732,25 @@ func formatDirective(out mut []byte, w int, layout ref string, i int, m ref mome
 			}
 		},
 		'f' => w = putNumber(mut out, w, m.nsec, fractionWidth, flag),
-		'z' => {
-			if colon {
-				w = putText(mut out, w, utcColonOffset)
+		'z' => w = putOffset(mut out, w, m.offset, colon),
+		'Z' => {
+			if len(out)-w < m.abbreviation.Len() { // an abbreviation is as long as its zone writes it
+				widen(mut out, m.abbreviation.Len())
+			}
+
+			w = putText(mut out, w, m.abbreviation)
+		},
+		'Q' => {
+			if m.zone != "" {
+				if len(out)-w < m.zone.Len() {
+					widen(mut out, m.zone.Len())
+				}
+
+				w = putText(mut out, w, m.zone)
 			} else {
-				w = putText(mut out, w, utcOffset)
+				w = putOffset(mut out, w, m.offset, colon)
 			}
 		},
-		'Z' => w = putText(mut out, w, utcName),
 		'B' => w = putText(mut out, w, ref monthName(m.month)),
 		'b' => w = putText(mut out, w, ref monthName(m.month)[0:shortNameLen]),
 		'h' => w = putText(mut out, w, ref monthName(m.month)[0:shortNameLen]),
@@ -1732,7 +1766,7 @@ func formatDirective(out mut []byte, w int, layout ref string, i int, m ref mome
 		'G' => w = putNumber(mut out, w, isoYear(m), yearWidth, flag),
 		'g' => w = putNumber(mut out, w, yearOfCentury(isoYear(m)), twoWidth, flag),
 		'V' => w = putNumber(mut out, w, isoWeek(m), twoWidth, flag),
-		's' => w = putNumber(mut out, w, int(m.t.sec), 1, flag),
+		's' => w = putNumber(mut out, w, int(m.localClock.sec)-m.offset, 1, flag), // the instant's seconds, which no zone changes
 		'n' => w = putByte(mut out, w, '\n'),
 		't' => w = putByte(mut out, w, '\t'),
 		_ => w = putByte(mut out, w, d), // %%; a layout the compiler passed has no other
@@ -1906,12 +1940,35 @@ func rfc3339Text(m ref moment, digits int) string {
 		at += 1 + digits
 	}
 
-	offset := utcColonOffset.Bytes()
-	for k := 0; k < len(offset); k++ {
-		out[at+k] = offset[k]
+	putOffset(mut out, at, m.offset, true)
+	return string(take(mut out))
+}
+
+// putOffset writes into out at at an offset of seconds east of UTC as
+// %z writes it, +0100, or with a colon, +01:00, and returns where out
+// goes on: hours and minutes, the seconds of an old local mean time
+// dropped, as RFC 3339's offset has no place for them.
+func putOffset(out mut []byte, at int, offset int, colon bool) int {
+	if offset == 0 {
+		return putText(mut out, at, if colon { utcColonOffset } else { utcOffset })
 	}
 
-	return string(take(mut out))
+	sign := plusSign
+	if offset < 0 {
+		sign = minusSign
+		offset = -offset
+	}
+
+	out[at] = sign
+	putTwo(mut out, at+1, offset/secondsPerHour)
+	next := at + 3
+	if colon {
+		out[next] = ':'
+		next++
+	}
+
+	putTwo(mut out, next, offset%secondsPerHour/secondsPerMinute)
+	return next + 2
 }
 
 // fractionDigits says how many digits write the fraction of a second
@@ -1980,6 +2037,50 @@ func putByte(out mut []byte, w int, c byte) int {
 // goes on.
 func putText(out mut []byte, w int, s ref string) int {
 	return w + (mut out[w:]).Copy(s.Bytes())
+}
+
+// readLayout reads value as layout says, for Parse and the plain
+// values' Parse: the fields it gives, settled, a date that exists and
+// a weekday that is the date's, or the ParseError that says what is
+// wrong.
+func readLayout(layout ref string, value ref string, zoned bool) Result<reading, ParseError> {
+	r := reading{year: unixYear, weekday: noWeekday, zoned: zoned, abbreviation: noField, zone: noField}
+	at := 0
+	li := 0
+	wrong := notInPlace
+	if layout == RFC3339 || layout == RFC3339Nano { // the layouts programs exchange times in: read in place
+		wrong = parseRFC3339(value, layout == RFC3339Nano, mut at, mut li, mut r)
+	}
+
+	// DateTime read in place; a text it does not take is read by the
+	// layout, which says what is wrong.
+	if layout == DateTime && value.Len() == rfc3339ShortLen && readDateClock(value, dateTimeSeparator, mut r) == textMatches {
+		wrong = textMatches
+		at = rfc3339ShortLen
+	}
+
+	if wrong == notInPlace { // another layout, or a text not of the shape: read by the layout, which says what is wrong
+		wrong = parseInto(layout, value, mut at, mut li, mut r)
+	}
+
+	if wrong == textMatches {
+		wrong = settle(mut r, at, value.Len())
+	}
+
+	if wrong == textMatches && (r.year <= minYear || r.year >= maxYear) {
+		wrong = wrongYear
+	}
+
+	if wrong == textMatches && r.weekday != noWeekday && r.weekday != timeOf(r.year, r.month, r.day, 0, 0).weekdayNumber() {
+		wrong = wrongWeekday
+	}
+
+	if wrong == textMatches {
+		return Ok(r)
+	}
+
+	reason := failureMessage(wrong, layout, value, at, li)
+	return Err(ParseError{msg: "parsing time " + quote(value) + " as " + quote(layout) + ": " + reason})
 }
 
 // parseInto reads value from at as layout says into r, and returns
@@ -2373,7 +2474,9 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 	}
 
 	if d == 'z' {
+		r.offsetRead = true
 		if a < value.Len() && value[a] == 'Z' {
+			r.utc = true
 			return (textMatches, a+1)
 		}
 
@@ -2404,12 +2507,44 @@ func parseDirective(d byte, flag byte, colon bool, value ref string, a int, r mu
 		return (textMatches, a+w)
 	}
 
+	if d == 'Z' && r.zoned { // the zone's abbreviation, which ParseInLocation checks against the zone
+		end := a
+		for end < value.Len() && isAbbreviationByte(value[end]) {
+			end++
+		}
+
+		if end == a {
+			return (wrongField, a)
+		}
+
+		r.abbreviation, r.abbreviationEnd = a, end
+		return (textMatches, end)
+	}
+
 	if d == 'Z' {
 		if !sameWord(value, a, utcName, utcName.Len()) && !sameWord(value, a, gmtName, gmtName.Len()) {
 			return (wrongField, a)
 		}
 
 		return (textMatches, a+utcName.Len())
+	}
+
+	if d == 'Q' && r.zoned { // the zone's name or an offset, marked critical by a !, as RFC 9557 writes it
+		if a < value.Len() && value[a] == '!' {
+			a++
+		}
+
+		end := a
+		for end < value.Len() && isZoneNameByte(value[end]) {
+			end++
+		}
+
+		if end == a {
+			return (wrongField, a)
+		}
+
+		r.zone, r.zoneEnd = a, end
+		return (textMatches, end)
 	}
 
 	if d == 'B' || d == 'b' || d == 'h' {
@@ -2664,9 +2799,22 @@ func sameWord(value ref string, at int, word ref string, n int) bool {
 	return true
 }
 
-// isDigit reports whether c is an ASCII digit.
-func isDigit(c byte) bool {
-	return c >= '0' && c <= '9'
+// isAbbreviationByte reports whether character may be in a zone's abbreviation:
+// a letter, a digit or a sign, CEST and -03 among them.
+func isAbbreviationByte(character byte) bool {
+	return character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' || isDigit(character) || character == '+' || character == '-'
+}
+
+// isZoneNameByte reports whether character may be in a zone's name of the IANA
+// database, America/Argentina/Buenos_Aires and Etc/GMT+5, or in an
+// offset, +01:00.
+func isZoneNameByte(character byte) bool {
+	return isAbbreviationByte(character) || character == '/' || character == '_' || character == ':' || character == '.'
+}
+
+// isDigit reports whether character is an ASCII digit.
+func isDigit(character byte) bool {
+	return character >= '0' && character <= '9'
 }
 
 // writeFraction writes the fraction v/10**digits, .12345, into buf

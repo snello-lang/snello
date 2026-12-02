@@ -1,0 +1,591 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package time
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// The forms ISO 8601 writes a period in: its designator, each part's,
+// the zero period, and the sign before a negative one.
+const periodDesignator = "P"
+const yearDesignator = "Y"
+const monthDesignator = "M"
+const dayDesignator = "D"
+const zeroPeriod = "P0D"
+const negativePeriod = "-"
+
+// periodLen is the room a period's text is made with: its sign, its
+// designators and three parts of a few digits.
+const periodLen int = 24
+
+// The separators of the ISO 8601 forms a plain value is written in,
+// and the digits of a year written in the expanded form, past four.
+const dateSeparator byte = '-'
+const clockSeparator byte = ':'
+const dateClockSeparator byte = 'T'
+const expandedYearWidth int = 6
+
+// nanosecondsPerDay counts a day's nanoseconds, the nanoseconds of the
+// day a PlainTime holds running from zero up to it.
+const nanosecondsPerDay i64 = 86400000000000
+
+// The days since 1970 of the first and the last date a PlainDate
+// holds, 1 January of the year after minYear and 31 December of the
+// year before maxYear.
+const firstDay i64 = -106751991073094
+const lastDay i64 = 106751991166961
+
+// A PlainDate is a day of the calendar, with no time of day and no
+// zone: a birthday, a due date, a holiday, read as itself wherever it
+// is read, where a Time at midnight is a different day west of UTC. It
+// is made by PlainDate.Of, PlainDate.Parse, or a Time's or a Zoned's
+// Date. It is a Copy value that allocates nothing, compares with Cmp,
+// Before and After, and keys a map; its zero value is 1 January 1970.
+//
+//	due := time.PlainDate.Of(2026, time.January, 31)?
+//	fmt.Println(due.AddDate(0, 1, 0))   // 2026-02-28
+struct PlainDate impl Copy, Eq, Ord, Hash, fmt.Stringer {
+	days i64 // since 1 January 1970
+}
+
+// A PlainTime is a time of day to the nanosecond, with no date and no
+// zone: an opening hour, an alarm. It is made by PlainTime.Of,
+// PlainTime.Parse, or a Time's or a Zoned's Clock, and is a Copy value
+// like a PlainDate; its zero value is midnight.
+struct PlainTime impl Copy, Eq, Ord, Hash, fmt.Stringer {
+	nsec i64 // since midnight, from zero up to a day
+}
+
+// A PlainDateTime is a date and a time of day with no zone: the time a
+// spreadsheet or a form gives, which a zone makes an instant of, with
+// In. It is a Copy value like a PlainDate; its zero value is midnight
+// on 1 January 1970.
+struct PlainDateTime impl Copy, Eq, Ord, Hash, fmt.Stringer {
+	date  PlainDate
+	clock PlainTime
+}
+
+// A Period is a span of the calendar in years, months and days, which
+// a date's Until gives and its Add adds: a month is the calendar's
+// month, whatever its days, where a Duration is an exact span of
+// nanoseconds. Its parts are its fields, so Period{Months: 1} is a
+// month; String writes it in ISO 8601, P1Y2M3D.
+struct Period impl Copy, Eq, Hash, fmt.Stringer {
+	Years  int
+	Months int
+	Days   int
+}
+
+// Of returns the date of a year, a month and a day, or None when the
+// month has no such day, 30 February or 31 April, or the year is past
+// those a Time holds. It guesses nothing: a day out of range is not
+// carried into the next month.
+//
+//	due := time.PlainDate.Of(2026, time.January, 31)?
+func PlainDate.Of(year int, month Month, day int) PlainDate? {
+	m := month.Number()
+	if year <= minYear || year >= maxYear || day < 1 || day > daysInMonth(m, year) {
+		return None
+	}
+
+	return Some(dateOf(year, m, day))
+}
+
+// Parse reads value as layout says and returns the date it names. The
+// layout holds a date's directives alone, %Y-%m-%d, which the compiler
+// checks; Parse is strict as time's Parse is, and a date must exist.
+//
+//	d := time.PlainDate.Parse(time.DateOnly, "2026-01-31")?
+func PlainDate.Parse(layout ref string, value ref string) Result<PlainDate, ParseError> {
+	r := readLayout(layout, value, false)?
+	return Ok(dateOf(r.year, r.month, r.day))
+}
+
+// Of returns the time of day of an hour from 0 to 23, a minute and a
+// second from 0 to 59, and nanoseconds below a second, or None for a
+// part out of its range.
+//
+//	opens := time.PlainTime.Of(9, 0, 0, 0)?
+func PlainTime.Of(hour int, minute int, second int, nanosecond int) PlainTime? {
+	if hour < 0 || hour >= hoursPerDay || minute < 0 || minute >= minutesPerHour || second < 0 || second >= secondsPerMinute || nanosecond < 0 || nanosecond >= int(nanosecondsPerSecond) {
+		return None
+	}
+
+	return Some(clockOf(hour*secondsPerHour+minute*secondsPerMinute+second, nanosecond))
+}
+
+// Parse reads value as layout says and returns the time of day it
+// names. The layout holds a clock's directives alone, %H:%M:%S.
+func PlainTime.Parse(layout ref string, value ref string) Result<PlainTime, ParseError> {
+	r := readLayout(layout, value, false)?
+	return Ok(clockOf(r.hour*secondsPerHour+r.minute*secondsPerMinute+r.second, r.nsec))
+}
+
+// Of returns the date and time of day of its parts, as PlainDate.Of
+// and PlainTime.Of take them, or None when either is none.
+//
+//	start := time.PlainDateTime.Of(2026, time.March, 29, 2, 30, 0, 0)?
+func PlainDateTime.Of(year int, month Month, day int, hour int, minute int, second int, nanosecond int) PlainDateTime? {
+	date := PlainDate.Of(year, month, day)?
+	clock := PlainTime.Of(hour, minute, second, nanosecond)?
+	return Some(PlainDateTime{date: date, clock: clock})
+}
+
+// Parse reads value as layout says and returns the date and time of
+// day it names; the layout holds no zone, which a PlainDateTime has
+// not.
+func PlainDateTime.Parse(layout ref string, value ref string) Result<PlainDateTime, ParseError> {
+	r := readLayout(layout, value, false)?
+	return Ok(PlainDateTime{date: dateOf(r.year, r.month, r.day), clock: clockOf(r.hour*secondsPerHour+r.minute*secondsPerMinute+r.second, r.nsec)})
+}
+
+// Year, Month and Day return the date's parts.
+func (d PlainDate) Year() int {
+	year, _, _ := d.parts()
+	return year
+}
+
+func (d PlainDate) Month() Month {
+	_, month, _ := d.parts()
+	return monthOf(month)
+}
+
+func (d PlainDate) Day() int {
+	_, _, day := d.parts()
+	return day
+}
+
+// Weekday returns the day of the week the date is.
+func (d PlainDate) Weekday() Weekday {
+	return d.midnight().Weekday()
+}
+
+// YearDay returns the day of the year the date is, from 1 for 1
+// January to 365, or 366 in a leap year.
+func (d PlainDate) YearDay() int {
+	return d.midnight().YearDay()
+}
+
+// ISOWeek returns the year and the week of ISO 8601 the date is in:
+// weeks run Monday to Sunday, and the first of a year is the one its
+// first Thursday is in, so 1 January may be in the last week of the
+// year before.
+func (d PlainDate) ISOWeek() (int, int) {
+	return d.midnight().ISOWeek()
+}
+
+// DaysInMonth returns how many days the date's month has, 28 to 31.
+func (d PlainDate) DaysInMonth() int {
+	year, month, _ := d.parts()
+	return daysInMonth(month, year)
+}
+
+// InLeapYear reports whether the date's year has 366 days.
+func (d PlainDate) InLeapYear() bool {
+	return isLeap(d.Year())
+}
+
+// AddDays returns the date days after d, or before it for a negative
+// count; d itself when the result would pass the years a Time holds.
+func (d PlainDate) AddDays(days int) PlainDate {
+	moved := PlainDate{days: d.days + i64(days)}
+	if days > 0 && moved.days < d.days || days < 0 && moved.days > d.days || moved.days < firstDay || moved.days > lastDay {
+		return d
+	}
+
+	return moved
+}
+
+// AddDate returns d with years, months and days added, each of which
+// may be negative, as Time's AddDate adds them: the years and months
+// first, the day clamped to the new month's last, then the days. A
+// month after 31 January is 28 February, or 29 in a leap year.
+//
+//	due := start.AddDate(0, 1, 0)
+func (d PlainDate) AddDate(years int, months int, days int) PlainDate {
+	return PlainDate{days: d.midnight().AddDate(years, months, 0).sec / i64(secondsPerDay)}.AddDays(days)
+}
+
+// Add returns d with the period p added, as AddDate adds its parts.
+func (d PlainDate) Add(p Period) PlainDate {
+	return d.AddDate(p.Years, p.Months, p.Days)
+}
+
+// Until returns the period from d up to end, d counted and end not:
+// the months between their months, one fewer when end's day of the
+// month is before d's, as years and months, and then the days left,
+// every part of one sign, negative when end is before d. For a d
+// before end, d.Add(d.Until(end)) is end. From 31 January to 28
+// February is P28D, since the 28th is before the 31st, and to 1 March
+// P1M1D, a month added to 31 January being 28 February.
+//
+//	age := birthday.Until(today).Years
+func (d PlainDate) Until(end PlainDate) Period {
+	startYear, startMonth, startDay := d.parts()
+	endYear, endMonth, endDay := end.parts()
+	months := (endYear*monthsPerYear + endMonth) - (startYear*monthsPerYear + startMonth)
+	days := endDay - startDay
+	match {
+		months > 0 && days < 0 => {
+			months--
+			days = d.AddDate(0, months, 0).DaysUntil(end)
+		},
+		months < 0 && days > 0 => {
+			months++
+			days -= end.DaysInMonth()
+		},
+		_ => {},
+	}
+
+	return Period{Years: months / monthsPerYear, Months: months % monthsPerYear, Days: days}
+}
+
+// DaysUntil returns the days from d to end, negative when end is
+// before d.
+func (d PlainDate) DaysUntil(end PlainDate) int {
+	return int(end.days - d.days)
+}
+
+// At returns the date at the time of day clock.
+func (d PlainDate) At(clock PlainTime) PlainDateTime {
+	return PlainDateTime{date: d, clock: clock}
+}
+
+// Before and After report whether d is a day earlier or later than
+// other; Cmp orders two dates.
+func (d PlainDate) Before(other PlainDate) bool {
+	return d.days < other.days
+}
+
+func (d PlainDate) After(other PlainDate) bool {
+	return d.days > other.days
+}
+
+// Format returns the date as layout says, a date's directives alone,
+// which the compiler checks.
+//
+//	d.Format("%A, %-d %B %Y")   // Saturday, 31 January 2026
+func (d PlainDate) Format(layout ref string) string {
+	return formatMoment(ref momentOf(d.midnight()), layout)
+}
+
+// String returns the date in ISO 8601, 2026-01-31; a year before 0 or
+// past 9999 in ISO 8601's expanded form, its sign and six digits or
+// more, +012345-01-31.
+func (d ref PlainDate) String() string {
+	year, month, day := d.parts()
+	out := make([]byte, 0, expandedYearWidth+7)
+	appendYear(mut out, year)
+	out.Push(dateSeparator)
+	appendTwo(mut out, month)
+	out.Push(dateSeparator)
+	appendTwo(mut out, day)
+	return string(take(mut out))
+}
+
+// Hour, Minute, Second and Nanosecond return the time of day's parts.
+func (t PlainTime) Hour() int {
+	return int(t.nsec / (i64(secondsPerHour) * nanosecondsPerSecond))
+}
+
+func (t PlainTime) Minute() int {
+	return int(t.nsec / (i64(secondsPerMinute) * nanosecondsPerSecond) % i64(minutesPerHour))
+}
+
+func (t PlainTime) Second() int {
+	return int(t.nsec / nanosecondsPerSecond % i64(secondsPerMinute))
+}
+
+func (t PlainTime) Nanosecond() int {
+	return int(t.nsec % nanosecondsPerSecond)
+}
+
+// Add returns the time of day d after t, around the clock: an hour
+// after 23:30 is 00:30.
+func (t PlainTime) Add(d Duration) PlainTime {
+	n := (t.nsec + i64(d)%nanosecondsPerDay) % nanosecondsPerDay
+	if n < 0 {
+		n += nanosecondsPerDay
+	}
+
+	return PlainTime{nsec: n}
+}
+
+// Before and After report whether t is earlier or later in the day
+// than other.
+func (t PlainTime) Before(other PlainTime) bool {
+	return t.nsec < other.nsec
+}
+
+func (t PlainTime) After(other PlainTime) bool {
+	return t.nsec > other.nsec
+}
+
+// Format returns the time of day as layout says, a clock's directives
+// alone.
+func (t PlainTime) Format(layout ref string) string {
+	return formatMoment(ref momentOf(Time{sec: t.nsec / nanosecondsPerSecond, nsec: t.nsec % nanosecondsPerSecond, mono: 0}), layout)
+}
+
+// String returns the time of day in ISO 8601, 09:00:00, with the
+// nanoseconds past the second when there are any, without their
+// trailing zeros, 09:00:00.5.
+func (t ref PlainTime) String() string {
+	out := make([]byte, 0, fractionLen+8)
+	appendClock(mut out, t)
+	return string(take(mut out))
+}
+
+// Date and Clock return the date and the time of day.
+func (dt PlainDateTime) Date() PlainDate {
+	return dt.date
+}
+
+func (dt PlainDateTime) Clock() PlainTime {
+	return dt.clock
+}
+
+// Add returns dt moved by d, in days of 24 hours, since no zone moves
+// its clock; dt itself when the result would pass the years a Time
+// holds.
+func (dt PlainDateTime) Add(d Duration) PlainDateTime {
+	from := dt.instant()
+	moved := from.Add(d)
+	year := moved.Year()
+	if d > 0 && moved.sec < from.sec || d < 0 && moved.sec > from.sec || year <= minYear || year >= maxYear {
+		return dt
+	}
+
+	return PlainDateTime{date: moved.Date(), clock: moved.Clock()}
+}
+
+// AddDate returns dt with years, months and days added, as a date's
+// AddDate adds them; the time of day is kept.
+func (dt PlainDateTime) AddDate(years int, months int, days int) PlainDateTime {
+	return PlainDateTime{date: dt.date.AddDate(years, months, days), clock: dt.clock}
+}
+
+// Until returns the period between the dates of dt and end, as a
+// date's Until does, and the time left past it: a day whose time of
+// day end has not reached is not counted.
+func (dt PlainDateTime) Until(end PlainDateTime) (Period, Duration) {
+	date := end.date
+	match { // a day whose time of day end has not reached is not a whole day
+		end.After(dt) && end.clock.Before(dt.clock) => date = date.AddDays(-1),
+		end.Before(dt) && end.clock.After(dt.clock) => date = date.AddDays(1),
+		_ => {},
+	}
+
+	p := dt.date.Until(date)
+	return (p, end.instant().Sub(dt.instant().addPeriod(p)))
+}
+
+// Before and After report whether dt is earlier or later than other.
+func (dt PlainDateTime) Before(other PlainDateTime) bool {
+	return dt.date.days < other.date.days || dt.date.days == other.date.days && dt.clock.nsec < other.clock.nsec
+}
+
+func (dt PlainDateTime) After(other PlainDateTime) bool {
+	return other.Before(dt)
+}
+
+// Format returns dt as layout says, which holds no zone.
+func (dt PlainDateTime) Format(layout ref string) string {
+	return formatMoment(ref momentOf(dt.instant()), layout)
+}
+
+// String returns dt in ISO 8601, 2026-01-31T09:00:00.
+func (dt ref PlainDateTime) String() string {
+	year, month, day := dt.date.parts()
+	out := make([]byte, 0, expandedYearWidth+7+fractionLen+9)
+	appendYear(mut out, year)
+	out.Push(dateSeparator)
+	appendTwo(mut out, month)
+	out.Push(dateSeparator)
+	appendTwo(mut out, day)
+	out.Push(dateClockSeparator)
+	appendClock(mut out, ref dt.clock)
+	return string(take(mut out))
+}
+
+// IsZero reports whether the period has no years, months or days.
+func (p Period) IsZero() bool {
+	return p.Years == 0 && p.Months == 0 && p.Days == 0
+}
+
+// Negated returns the period with each part's sign turned.
+func (p Period) Negated() Period {
+	return Period{Years: -p.Years, Months: -p.Months, Days: -p.Days}
+}
+
+// String returns the period in ISO 8601, P1Y2M3D, the parts that are
+// zero left out, P0D when every one is; a period whose parts are none
+// of them positive with its sign before it, -P1Y2M, as ISO 8601-2
+// writes it. A period whose parts differ in sign has no form in ISO
+// 8601, and is written with each negative part's sign, P1M-3D.
+func (p ref Period) String() string {
+	if p.IsZero() {
+		return zeroPeriod
+	}
+
+	negative := p.Years <= 0 && p.Months <= 0 && p.Days <= 0
+	sign := if negative { -1 } else { 1 }
+	out := make([]byte, 0, periodLen)
+	if negative {
+		out.Extend(negativePeriod.Bytes())
+	}
+
+	out.Extend(periodDesignator.Bytes())
+	appendPart(mut out, p.Years*sign, yearDesignator)
+	appendPart(mut out, p.Months*sign, monthDesignator)
+	appendPart(mut out, p.Days*sign, dayDesignator)
+	return string(take(mut out))
+}
+
+// Date returns the date t is in, in UTC.
+func (t Time) Date() PlainDate {
+	return PlainDate{days: floorDiv(t.sec, i64(secondsPerDay))}
+}
+
+// Clock returns the time of day t is at, in UTC.
+func (t Time) Clock() PlainTime {
+	return PlainTime{nsec: i64(t.secondsOfDay())*nanosecondsPerSecond + t.nsec}
+}
+
+// DateTime returns the date and time of day t is at, in UTC.
+func (t Time) DateTime() PlainDateTime {
+	return PlainDateTime{date: t.Date(), clock: t.Clock()}
+}
+
+// ISOWeek returns the year and the week of ISO 8601 t is in, in UTC.
+func (t Time) ISOWeek() (int, int) {
+	m := momentOf(t)
+	return (isoYear(ref m), isoWeek(ref m))
+}
+
+// UnixMilli and UnixMicro return t as milliseconds and microseconds
+// since the start of 1970 in UTC, rounded down, as Unix returns its
+// seconds.
+func (t Time) UnixMilli() i64 {
+	return t.sec*1000 + t.nsec/i64(Millisecond)
+}
+
+func (t Time) UnixMicro() i64 {
+	return t.sec*1000000 + t.nsec/i64(Microsecond)
+}
+
+// UnixMilli and UnixMicro return the Time msec milliseconds or usec
+// microseconds after the start of 1970 in UTC, before it for negative
+// counts.
+func UnixMilli(msec i64) Time {
+	return Unix(floorDiv(msec, 1000), floorMod(msec, 1000)*i64(Millisecond))
+}
+
+func UnixMicro(usec i64) Time {
+	return Unix(floorDiv(usec, 1000000), floorMod(usec, 1000000)*i64(Microsecond))
+}
+
+// parts returns the date's year, month number and day.
+func (d PlainDate) parts() (int, int, int) {
+	return d.midnight().yearMonthDay()
+}
+
+// midnight returns the Time of the date's midnight in UTC, through
+// which its calendar is read.
+func (d PlainDate) midnight() Time {
+	return Time{sec: d.days * i64(secondsPerDay), nsec: 0, mono: 0}
+}
+
+// instant returns the Time of dt read in UTC.
+func (dt PlainDateTime) instant() Time {
+	return Time{sec: dt.date.days*i64(secondsPerDay) + dt.clock.nsec/nanosecondsPerSecond, nsec: dt.clock.nsec % nanosecondsPerSecond, mono: 0}
+}
+
+// addPeriod returns t with the period's parts added, as AddDate adds
+// them.
+func (t Time) addPeriod(p Period) Time {
+	return t.AddDate(p.Years, p.Months, p.Days)
+}
+
+// dateOf returns the date of a year, a month number and a day that
+// exist.
+func dateOf(year int, month int, day int) PlainDate {
+	return PlainDate{days: timeOf(year, month, day, 0, 0).sec / i64(secondsPerDay)}
+}
+
+// clockOf returns the time of day seconds after midnight, with nsec
+// nanoseconds past them.
+func clockOf(seconds int, nsec int) PlainTime {
+	return PlainTime{nsec: i64(seconds)*nanosecondsPerSecond + i64(nsec)}
+}
+
+// floorDiv and floorMod divide rounding toward minus infinity, so a
+// time before 1970 is in the day it is in, not the one after.
+func floorDiv(dividend i64, divisor i64) i64 {
+	quotient := dividend / divisor
+	if dividend%divisor != 0 && (dividend < 0) != (divisor < 0) {
+		quotient--
+	}
+
+	return quotient
+}
+
+func floorMod(dividend i64, divisor i64) i64 {
+	return dividend - floorDiv(dividend, divisor)*divisor
+}
+
+// appendYear writes a year in ISO 8601: four digits from 0 to 9999,
+// else the expanded form, its sign and six digits or more.
+func appendYear(out mut []byte, year int) {
+	if year >= 0 && year < fourDigitYears {
+		appendTwo(mut out, year/twoDigitBase)
+		appendTwo(mut out, year%twoDigitBase)
+		return
+	}
+
+	out.Push(if year < 0 { minusSign } else { plusSign })
+	digits := strconv.Itoa(if year < 0 { -year } else { year })
+	for k := digits.Len(); k < expandedYearWidth; k++ {
+		out.Push('0')
+	}
+
+	out.Extend(digits.Bytes())
+}
+
+// appendTwo writes a number from 0 to 99 as two digits.
+func appendTwo(out mut []byte, n int) {
+	out.Push(byte('0' + n/10))
+	out.Push(byte('0' + n%10))
+}
+
+// appendClock writes a time of day in ISO 8601, with the nanoseconds
+// past the second when there are any, without their trailing zeros.
+func appendClock(out mut []byte, t ref PlainTime) {
+	appendTwo(mut out, t.Hour())
+	out.Push(clockSeparator)
+	appendTwo(mut out, t.Minute())
+	out.Push(clockSeparator)
+	appendTwo(mut out, t.Second())
+	if t.Nanosecond() != 0 {
+		buf := make([]byte, fractionLen)
+		w := len(buf)
+		v := u64(t.Nanosecond())
+		writeFraction(mut buf, mut w, mut v, digitsPerSecond)
+		out.Extend(ref buf[w:])
+	}
+}
+
+// appendPart writes a period's part and its designator, nothing for a
+// part that is zero.
+func appendPart(out mut []byte, n int, designator ref string) {
+	if n == 0 {
+		return
+	}
+
+	strconv.AppendInt(mut out, n, 10)
+	out.Extend(designator.Bytes())
+}
