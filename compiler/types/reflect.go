@@ -179,7 +179,9 @@ func (c *Checker) matchArm(arm *ast.MatchArm, tp *TypeParam) armKnown {
 			c.errorf(p.Types[0].Pos(), "an arm names a trait without type arguments in this version: "+ast.SourceType(nt)+" is a generic trait's instance")
 			ta.Type = Typ[Invalid]
 		} else {
+			c.shaping = true
 			ta.Type = c.typ(p.Types[0])
+			c.shaping = false
 		}
 
 		if ta.Type == Typ[Invalid] && tp != nil { // reported: the arm's body reads T as invalid, and says nothing more of it
@@ -293,6 +295,16 @@ func (c *Checker) shapeNames(t ast.Type) []*TypeParam {
 		case *ast.OptionType:
 			walk(t.Elem, false)
 		case *ast.SliceType:
+			walk(t.Elem, false)
+		case *ast.ArrayType:
+			if id, ok := t.Len.(*ast.Ident); ok && !c.inScope(id.Name) { // [N]E: N stands for the length of the array the arm matches
+				n := NewTypeParam(NewTypeName(id.Pos(), id.Name, nil), len(binds))
+				length := NewConst(id.Pos(), id.Name, Typ[Int], Constant{})
+				length.length = n
+				binds = append(binds, n)
+				c.scope.Insert(length)
+			}
+
 			walk(t.Elem, false)
 		case *ast.PointerType:
 			walk(t.Elem, false)
@@ -454,6 +466,9 @@ func unifyShape(s, t Type, params []*TypeParam, binds map[*TypeParam]Type) bool 
 	case *Slice:
 		u, ok := t.(*Slice)
 		return ok && unifyShape(s.elem, u.elem, params, binds)
+	case *Array:
+		u, ok := t.(*Array)
+		return ok && unifyLen(s, u, params, binds) && unifyShape(s.elem, u.elem, params, binds)
 	case *Pointer:
 		u, ok := t.(*Pointer)
 		return ok && unifyShape(s.elem, u.elem, params, binds)
@@ -476,6 +491,23 @@ func unifyShape(s, t Type, params []*TypeParam, binds map[*TypeParam]Type) bool 
 	}
 
 	return Identical(s, t)
+}
+
+// unifyLen reports whether the array has the length of the shape's
+// array, and records in binds what the shape's length parameter stands
+// for: the array itself, whose length an instance reads. A length
+// parameter met twice must stand for one length.
+func unifyLen(shape, array *Array, params []*TypeParam, binds map[*TypeParam]Type) bool {
+	if shape.lenParam == nil || !slices.Contains(params, shape.lenParam) {
+		return shape.len == array.len && shape.lenParam == array.lenParam
+	}
+
+	if had, ok := binds[shape.lenParam].(*Array); ok {
+		return had.len == array.len
+	}
+
+	binds[shape.lenParam] = array
+	return true
 }
 
 // partsCall returns the call and the built-in when x is fields(...) or

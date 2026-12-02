@@ -204,6 +204,12 @@ func (c *Checker) compositeLit(e *ast.CompositeLit, expected Type) operand {
 	case *Slice:
 		c.elements(e.Elts, u.elem)
 	case *Array:
+		if u.lenParam != nil { // [N]E: a type parameter has no zero value, so no array of one is built here
+			c.errorf(e.Lbrace, "a reflecting function builds no array in this version: fill one its caller made, through the borrow it lends")
+			c.looseElements(e.Elts)
+			return invalidOperand
+		}
+
 		if int64(len(e.Elts)) > u.len {
 			c.errorf(e.Lbrace, "too many elements for "+t.String()+": "+strconv.Itoa(len(e.Elts)))
 		}

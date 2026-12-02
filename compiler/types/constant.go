@@ -255,9 +255,13 @@ func (c *Checker) notConstant(x ast.Expr) ast.Expr {
 	case *ast.BasicLit:
 		return nil
 	case *ast.Ident:
-		switch c.resolve(x.Name).(type) {
-		case *Const, nil:
+		switch obj := c.resolve(x.Name).(type) {
+		case nil:
 			return nil
+		case *Const:
+			if obj.length == nil { // [N]E's N is a value each instance gives, no constant of the language
+				return nil
+			}
 		}
 	case *ast.SelectorExpr:
 		if _, ok := c.packageObject(x).(*Const); ok {

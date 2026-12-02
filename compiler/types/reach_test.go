@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/scanner"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // reachLib is a package of reflecting functions the program's types are
@@ -22,6 +24,7 @@ func Show<T>(v ref T) int {
 		int => 1,
 		string => 2,
 		[]E => { s := 0; for _, e := range v { s += Show(e) }; s },
+		[N]E => { s := N; for i := 0; i < N; i++ { s += Show(ref v[i]) }; s },
 		struct => { s := 0; for f := range fields(T) { s += Show(ref v.[f]) }; s },
 		enum => match v { for c := range variants(T) => { s := 0; for f := range fields(c) { s += Show(ref v.[f]) }; s } },
 	}
@@ -59,6 +62,10 @@ func TestReach(t *testing.T) {
 		{"struct L { S ref string }\nfunc f(l ref L) int { return refl.Show(l) }", "refl.Show<L>: a match on T takes no type that holds a borrow: L does"},
 		{"func f() { refl.Grow<[]int>(1) }", "refl.Grow<[]int>, refl.Grow<[][]int>: Grow<[][][]int> holds Grow<[][]int>, which holds Grow<[]int>; the types grow without end"}, // a shape's name, no edge the call graph sees
 		{"func f() int { return refl.Mine() }", ""},
+		// An array of any length takes the shape's arm, nested ones too; a blank field is reached in any package's type, since it holds only its zero.
+		{"struct A { X [3]int; G [2][2]string }\nfunc f() int { return refl.Show(ref A{X: [3]int{1, 2, 3}, G: [2][2]string{[2]string{\"a\", \"b\"}, [2]string{\"c\", \"d\"}}}) }", ""},
+		{"struct P { Port int; _ int }\nfunc f() int { return refl.Show(ref P{Port: 1}) }", ""},
+		{"struct Q { Ch [2]chan int }\nfunc f(q ref Q) int { return refl.Show(q) }", "refl.Show<Q>, refl.Show<[2]chan int>, refl.Show<chan int>: no arm of the match on T takes chan int"},
 		// The paths to a reflecting function: a generic type's method, a trait's default, and a method calling one.
 		{"struct Box<T> { item T }\nfunc (b ref Box<T>) Kind() int { return match T { int => 1, string => 2 } }\nfunc f() int { return Box<bool>{item: true}.Kind() }", ": Box.Kind<bool>: no arm of the match on T takes bool"},
 		{"func f() int { return refl.Kit{N: 1}.Pick<bool>() }", ": refl.Kit.Pick<bool>: no arm of the match on T takes bool"}, // a method of another package, named with its package and type
@@ -136,5 +143,34 @@ func TestReachDepth(t *testing.T) {
 
 			t.Errorf("a chain of %d calls:\n  got  %q\n  want one error containing %q", tt.n, got, tt.want)
 		}
+	}
+}
+
+// NameArm decides a match on a part's name when the program is
+// compiled: the first arm whose literal, alternatives or wildcard fits;
+// none when an arm before it has a guard or a pattern decided only as
+// the program runs.
+func TestNameArm(t *testing.T) {
+	lit := func(s string) ast.Pattern {
+		return &ast.LitPat{Lit: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(s)}}
+	}
+	arm := func(p ast.Pattern) *ast.MatchArm { return &ast.MatchArm{Pat: p} }
+	arms := []*ast.MatchArm{arm(lit("_")), arm(&ast.OrPat{Alts: []ast.Pattern{lit("a"), lit("b")}}), arm(&ast.WildcardPat{})}
+	for _, tt := range []struct {
+		name string
+		arm  int
+	}{{"_", 0}, {"a", 1}, {"b", 1}, {"Port", 2}} {
+		if got := NameArm(arms, tt.name); got != tt.arm {
+			t.Errorf("%s took arm %d, want %d", tt.name, got, tt.arm)
+		}
+	}
+
+	guarded := []*ast.MatchArm{{Pat: lit("x"), Guard: &ast.Ident{Name: "ok"}}, arm(&ast.WildcardPat{})}
+	if got := NameArm(guarded, "y"); got != -1 {
+		t.Errorf("a match with a guard before the arm taken was decided, arm %d", got)
+	}
+
+	if got := NameArm([]*ast.MatchArm{arm(&ast.RangePat{})}, "x"); got != -1 {
+		t.Errorf("a pattern no name is decided by took arm %d", got)
 	}
 }

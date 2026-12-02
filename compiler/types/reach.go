@@ -434,7 +434,23 @@ func (w *reachWalk) decided(x *ast.MatchExpr, sub map[*TypeParam]Type) int {
 		return -1
 	}
 
-	for i, arm := range x.Arms {
+	return decideArm(x.Arms, fits)
+}
+
+// NameArm returns the arm of a match on a part's name, f.name or c.name,
+// that name takes, decided when the program is compiled as the walk of
+// the questions a type answers decides it: the first arm whose pattern,
+// a string literal, several or _, fits; -1 when an arm has a guard or a
+// pattern decided only when the program runs, which leaves the match to
+// run time. The backend writes the arm it returns alone.
+func NameArm(arms []*ast.MatchArm, name string) int {
+	return decideArm(arms, func(p ast.Pattern) (bool, bool) { return nameFits(p, name) })
+}
+
+// decideArm returns the first of arms whose pattern fits says fits, or
+// -1 when one before it has a guard or a pattern fits cannot decide.
+func decideArm(arms []*ast.MatchArm, fits func(ast.Pattern) (bool, bool)) int {
+	for i, arm := range arms {
 		ok, known := fits(arm.Pat)
 		if arm.Guard != nil || !known {
 			return -1
@@ -661,12 +677,13 @@ func (w *reachWalk) walkParts(key *ast.Ident, sub map[*TypeParam]Type, pkg *Pack
 
 // reachable reports, and refuses when not, whether a reflecting function
 // may reach the field f of the type t: one its own package, pkg,
-// declared, an exported one, or one the package that declared it opened, opener,
-// by listing Reflect on the type; and one that holds no borrow. A type
-// declared over another package's struct opens none of its fields. A
-// variant's fields are open where the variant is.
+// declared, an exported one, a blank one, which no code names or sets
+// and which holds its zero value, or one the package that declared it
+// opened, opener, by listing Reflect on the type; and one that holds no
+// borrow. A type declared over another package's struct opens none of
+// its fields. A variant's fields are open where the variant is.
 func (w *reachWalk) reachable(f *Var, t Type, pkg, opener *Package) bool {
-	if f.pkg != pkg && f.pkg != opener && !ast.IsExported(f.name) {
+	if f.pkg != pkg && f.pkg != opener && !ast.IsExported(f.name) && f.name != "_" {
 		if n, ok := t.(*Named); ok && n.obj.pkg != f.pkg { // a type declared over another package's struct: only that package opens its fields
 			w.report(w.where() + "field " + f.name + " of " + t.String() + " is not exported by " + f.pkg.name + ", which declares it; a type declared over its struct opens none of its fields")
 			return false

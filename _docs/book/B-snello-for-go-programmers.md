@@ -362,6 +362,8 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 | `json.NewDecoder(r)`, `dec.Decode(&v)` until `io.EOF`, and `dec.Token()` and `dec.More()` for an array read an element at a time | `json.NewDecoder(mut r)`, `dec.Decode<T>()` until `None`; for an array or object `dec.BeginArray()`, `dec.BeginObject()`, `dec.Key()`, `dec.More()`, `dec.EndArray()`, `dec.EndObject()` and `dec.Peek()`, each saying what it reads, in place of one `Token` of any kind; a reader's failure is `dec.IoError()` |
 | A Decoder buffers a value of any size; a bound on the input is `io.LimitReader` or `http.MaxBytesReader` around the reader | A value's text is bounded, 64 MiB by default, `dec.SetLimit(n)` another; past it the value is refused with its offset and every later call returns that error |
 | `json.NewEncoder(w)`, `enc.Encode(v)` | `json.NewEncoder(mut w)`, `enc.Encode(ref v)`, a line break after each value as Go writes it; after a write fails, every later `Encode` returns the failure, as Go's does |
+| `reflect.Value.Len()` and `Index(i)` on an array of any length | the arm `[N]E`, `N` the length as an `int` and `v[i]` each element, written out per type; a reflecting function fills an array its caller made and builds none, so `json.Unmarshal` refuses a fixed array where Go's fills one |
+| A blank field `_` is skipped by `encoding/json` and padding to `encoding/binary` | the same; reflection reaches a blank field of another package's type, which holds only its zero; a struct has one blank field, where Go allows several |
 
 ## Chapter 27: Writing Snello
 
@@ -428,4 +430,3 @@ Unchanged: the checksums themselves, every CRC-32 and FNV-1a value Go's packages
 | `fnv.New32a()`, `New64a()`, and FNV-1 as `New32()`, `New64()`, and 128-bit ones | `fnv.New32()` and `fnv.New64()`, which are FNV-1a; no FNV-1 and no 128-bit hash |
 | No one-call FNV function | `fnv.Sum32(data)` and `fnv.Sum64(data)` |
 | `crc32` on arm64 runs one chain of the CRC instructions | three chains side by side from 504 bytes, about three times as fast on an Apple M1 |
-

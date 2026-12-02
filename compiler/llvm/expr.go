@@ -107,6 +107,10 @@ func (e *Emitter) expr(x ast.Expr) value {
 			}
 		}
 
+		if v, decided := e.nameMatch(x); decided { // f.name against literals: the copy's arm alone
+			return v
+		}
+
 		return e.matchExpr(x)
 	}
 
@@ -119,6 +123,10 @@ func (e *Emitter) expr(x ast.Expr) value {
 func (e *Emitter) ident(x *ast.Ident) value {
 	switch obj := e.info.Uses[x].(type) {
 	case *types.Const:
+		if length := obj.Length(); length != nil { // [N]E's N: the length of the array the instance's arm matched
+			return e.shapeLen(length, x.Pos())
+		}
+
 		if obj.Pos() == token.NoPos && (obj.Name() == "true" || obj.Name() == "false") {
 			return value{"i1", obj.Name()}
 		}
@@ -140,6 +148,19 @@ func (e *Emitter) ident(x *ast.Ident) value {
 
 	e.unsupported(x.Pos(), "the name "+x.Name+" in this position")
 	return unit
+}
+
+// shapeLen returns the length an arm's shape, [N]E, gives the instance
+// being written: the length of the array its parameter length is bound
+// to.
+func (e *Emitter) shapeLen(length *types.TypeParam, pos token.Pos) value {
+	matched, ok := e.sub(length).(*types.Array)
+	if !ok || matched.LenParam() != nil {
+		e.unsupported(pos, "the length of an array no instance gives")
+		return value{"i64", "0"}
+	}
+
+	return value{"i64", strconv.FormatInt(matched.Len(), 10)}
 }
 
 // varSlot returns the address of the variable v: its slot in this
@@ -666,7 +687,7 @@ func (e *Emitter) constAddr(x ast.Expr) (string, bool) {
 	}
 
 	c, ok := obj.(*types.Const)
-	if !ok {
+	if !ok || c.Length() != nil { // a shape's length has no global: it is lent from a temporary
 		return "", false
 	}
 

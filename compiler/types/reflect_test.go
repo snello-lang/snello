@@ -43,7 +43,13 @@ func TestReflection(t *testing.T) {
 		"trait Show { func (s ref Self) Show() string }\ntrait Loud { func Loud() string }\nfunc f<T>(v ref T) int { return match T { Show => match T { Loud => match T { struct => { var n int; for f := range fields(T) { n += match f.type { int => v.[f], _ => 0 } }; n }, _ => 0 }, _ => 0 }, _ => 0 } }",                                                                                                                                                                          // two trait arms deep
 		"trait Show { func (s ref Self) Show() string }\nfunc f<T>(v ref T) int { return match T { struct => match T { Show => { var n int; for f := range fields(T) { n += match f.type { int => v.[f], _ => 0 } }; n }, _ => 0 }, _ => 0 } }",                                                                                                                                                                                                                                         // a trait arm inside a kind's keeps the kind
 		"trait Kinds<T> { func (s ref Self) Get() T; func (s ref Self) Kind() string { return match T { int => \"int\", []E => \"slice\", _ => \"other\" } } }\nstruct W impl Kinds<int> { n int }\nfunc (w ref W) Get() int { return w.n }\nfunc g(w ref W) string { return w.Kind() }",                                                                                                                                                                                                // a generic trait's parameter, in a default body
-		"func f<T>(v ref T) int { n := 0; match T { struct => { for f := range fields(T) { match f.type { int => { if v.[f] > 0 { n += v.[f] } }, _ => {} } } }, _ => {} }; return n }",                                                                                                                                                                                                                                                                                                 // the field reads as the arm's type
+		"func f<T>(v ref T) int { n := 0; match T { struct => { for f := range fields(T) { match f.type { int => { if v.[f] > 0 { n += v.[f] } }, _ => {} } } }, _ => {} }; return n }",
+		// An array's arm: N an int, the elements read and written through the borrow lent, nested arrays, and an arm naming one array type before it.
+		"func f<T>(v ref T) int { return match T { [4]u8 => 4, [N]E => N + len(v), _ => 0 } }",
+		"func f<T>(v mut T) { match T { [N]E => { for i := 0; i < N; i++ { g(mut v[i]) } }, _ => {} } }\nfunc g<U>(u mut U) {}",
+		"func f<T>() int { return match T { [N][M]E => N * M, _ => 0 } }",
+		"func f<T>(v ref T) int { return match T { [N]E => len(v[1:N]) + len(v[0:2]) + len(v[1:]), _ => 0 } }",                                                                // constant bounds on a shape's array are the instance's, checked as the program runs
+		"func f<T>(v ref T) int { return match T { [N]E => { total := 0; for _, e := range v { total += h(e) }; total * N }, _ => 0 } }\nfunc h<U>(u ref U) int { return 1 }", // the field reads as the arm's type
 	}
 	for _, src := range tests {
 		if got := checkErrors(t, "package p\n"+reflectDecls+src); len(got) != 0 {
@@ -89,6 +95,18 @@ func TestReflectionErrors(t *testing.T) {
 		{"func f<T>(v mut T, w T) { match T { enum => match v { for c := range variants(T) => { *v = w } }, _ => {} } }", "v is borrowed by the arm written for each variant"},
 		{"func f<T>(v T) { match T { enum => match v { for c := range variants(T) => { change(mut v) } }, _ => {} } }\nfunc change<U>(u mut U) {}", "cannot borrow v as mut: v is borrowed as ref by the arm written for each variant"},
 		{"func f<T>(v T) { match T { enum => match v { for c := range variants(T) => { consume(v) } }, _ => {} } }", "is borrowed by the arm written for each variant"},
+		// N is a value each instance gives: no array's length, no constant, no place.
+		{"func f<T>() { match T { [N]E => { var b [N]byte; _ = b }, _ => {} } }", "N is the length the arm matched, a value; an array's length is a constant"},
+		{"func f<T>() { match T { [N]E => { const k = N }, _ => {} } }", "N is not constant"},
+		{"func f<T>() { match T { [N]E => { N = 3 }, _ => {} } }", "cannot assign to N"},
+		{"func f<T>() { match T { [N]E => { m := mut N; _ = m }, _ => {} } }", "mut needs a place"},
+		{"func f<T>() int { match T { [N]E => {}, _ => {} }; return N }", "undefined: N"},
+		{"func f<T>() T? { return match T { [N]E => Some(T{}), _ => None } }", "a reflecting function builds no array in this version"},
+		// N lives in the frame of the instance, so no borrow of it leaves: returned, kept in a struct, stored through a mut, captured.
+		{"func f<T>() ref int { match T { [N]E => { return ref N }, _ => {} }; return ref limit }\nconst limit int = 1", "cannot return a borrow of a temporary: N is dropped when the statement ends"},
+		{"struct Box { r ref int }\nfunc f<T>() Box { match T { [N]E => { return Box{r: ref N} }, _ => {} }; return Box{r: ref limit} }\nconst limit int = 1", "cannot return a borrow of a temporary: N"},
+		{"struct Box { r ref int }\nfunc f<T>(b mut Box) { match T { [N]E => { b.r = ref N }, _ => {} } }", "cannot keep a borrow of a temporary: N"},
+		{"func f<T>() func() int { match T { [N]E => { r := ref N; return func() int { return *r } }, _ => {} }; return func() int { return 0 } }", "cannot keep a borrow of a temporary: N"},
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, "package p\n"+reflectDecls+tt.src)
@@ -130,6 +148,28 @@ func TestChooseArm(t *testing.T) {
 		if i != tt.arm || tt.bound != nil && !Identical(binds[e], tt.bound) {
 			t.Errorf("%s: arm %d with E = %v, want arm %d with %v", tt.t, i, binds[e], tt.arm, tt.bound)
 		}
+	}
+
+	// An array's shape binds its element and its length, the array it
+	// matched; a length met twice must be one length.
+	n := NewTypeParam(NewTypeName(0, "N", nil), 1)
+	shape := []TypeArm{{Type: NewShapeArray(e, n), Binds: []*TypeParam{n, e}}}
+	matched := NewArray(Typ[String], 4)
+	if i, binds := ChooseArm(shape, matched); i != 0 || !Identical(binds[e], Typ[String]) || binds[n].(*Array).Len() != 4 {
+		t.Errorf("[4]string took arm %d with E = %v, N = %v, want the shape with string and [4]string", i, binds[e], binds[n])
+	}
+
+	if got := Subst(NewShapeArray(e, n), map[*TypeParam]Type{e: Typ[Int], n: matched}); !Identical(got, NewArray(Typ[Int], 4)) {
+		t.Errorf("[N]E with E = int and N bound to [4]string is %v, want [4]int", got)
+	}
+
+	square := []TypeArm{{Type: NewShapeArray(NewShapeArray(e, n), n), Binds: []*TypeParam{n, e}}}
+	if i, _ := ChooseArm(square, NewArray(NewArray(Typ[Int], 3), 2)); i != -1 {
+		t.Errorf("[2][3]int took the shape [N][N]E, arm %d, want none", i)
+	}
+
+	if i, _ := ChooseArm(square, NewArray(NewArray(Typ[Int], 2), 2)); i != 0 {
+		t.Errorf("[2][2]int took arm %d, want the shape [N][N]E", i)
 	}
 
 	if i, _ := ChooseArm(arms[:3], Typ[Bool]); i != -1 {

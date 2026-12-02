@@ -320,7 +320,7 @@ func subst(t Type, m map[*TypeParam]Type) Type {
 	case *Slice:
 		return NewSlice(subst(t.elem, m))
 	case *Array:
-		return NewArray(subst(t.elem, m), t.len)
+		return substArray(t, m)
 	case *Map:
 		return NewMap(subst(t.key, m), subst(t.value, m))
 	case *Chan:
@@ -353,6 +353,27 @@ func subst(t Type, m map[*TypeParam]Type) Type {
 	}
 
 	return t
+}
+
+// substArray returns the array t with m's types in place: a shape's
+// array whose length parameter m binds takes the length of the array it
+// is bound to, so [N]E becomes [4]byte in the instance that matched
+// [4]byte.
+func substArray(t *Array, m map[*TypeParam]Type) Type {
+	elem := subst(t.elem, m)
+	if t.lenParam == nil {
+		return NewArray(elem, t.len)
+	}
+
+	if matched, ok := m[t.lenParam].(*Array); ok && matched.lenParam == nil {
+		return NewArray(elem, matched.len)
+	}
+
+	if renamed, ok := m[t.lenParam].(*TypeParam); ok { // an arm's parameter renamed, as an instance's are
+		return NewShapeArray(elem, renamed)
+	}
+
+	return NewShapeArray(elem, t.lenParam)
 }
 
 // paramTypes returns type parameters as a list of types.

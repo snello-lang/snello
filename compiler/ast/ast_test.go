@@ -320,3 +320,16 @@ func TestFamilies(t *testing.T) {
 		t.Error("StructType must not be an Expr")
 	}
 }
+
+// Unparen takes off every pair of parentheses around an expression, and
+// leaves one without any as it is.
+func TestUnparen(t *testing.T) {
+	inner := &Ident{Name: "f"}
+	if got := Unparen(&ParenExpr{X: &ParenExpr{X: inner}}); got != Expr(inner) {
+		t.Errorf("((f)): got %v, want f", got)
+	}
+
+	if got := Unparen(inner); got != Expr(inner) {
+		t.Errorf("f: got %v, want f", got)
+	}
+}

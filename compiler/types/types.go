@@ -21,6 +21,10 @@ import (
 	"github.com/snello-lang/snello/compiler/ast"
 )
 
+// unknownLen is the length of a shape's array, [N]E, whose length its
+// length parameter gives each instance.
+const unknownLen int64 = -1
+
 // BasicKind identifies a predeclared basic type.
 type BasicKind int
 
@@ -187,10 +191,14 @@ type Slice struct {
 	elem Type
 }
 
-// An Array is the type [N]T.
+// An Array is the type [N]T. In the shape of an arm of a match on a
+// type, [N]E, its length is lenParam, which stands for the array the
+// arm matches and gives its length to each instance; len is then
+// unknownLen.
 type Array struct {
-	len  int64
-	elem Type
+	len      int64
+	elem     Type
+	lenParam *TypeParam
 }
 
 // A Map is the type map[K]V.
@@ -291,7 +299,14 @@ func NewResult(val, err Type) *Result { return &Result{val, err} }
 func NewSlice(elem Type) *Slice { return &Slice{elem} }
 
 // NewArray returns the type [len]elem.
-func NewArray(elem Type, len int64) *Array { return &Array{len, elem} }
+func NewArray(elem Type, len int64) *Array { return &Array{len: len, elem: elem} }
+
+// NewShapeArray returns the shape [N]elem of an arm of a match on a
+// type, whose length the type parameter length stands for: it is bound
+// to the array the arm matches, whose length each instance reads.
+func NewShapeArray(elem Type, length *TypeParam) *Array {
+	return &Array{len: unknownLen, elem: elem, lenParam: length}
+}
 
 // NewMap returns the type map[key]value.
 func NewMap(key, value Type) *Map { return &Map{key, value} }
@@ -366,8 +381,13 @@ func (r *Result) Err() Type { return r.err }
 // Elem returns the element type.
 func (s *Slice) Elem() Type { return s.elem }
 
-// Len returns the array length.
+// Len returns the array length, or unknownLen for a shape's array,
+// whose length is its LenParam's.
 func (a *Array) Len() int64 { return a.len }
+
+// LenParam returns the type parameter a shape's array takes its length
+// from, [N]E's N, or nil for an array of a constant length.
+func (a *Array) LenParam() *TypeParam { return a.lenParam }
 
 // Elem returns the element type.
 func (a *Array) Elem() Type { return a.elem }
@@ -624,7 +644,7 @@ func (r *Ref) String() string       { return refString(r) }
 func (o *Option) String() string    { return optionString(o) }
 func (r *Result) String() string    { return "Result<" + r.val.String() + ", " + r.err.String() + ">" }
 func (s *Slice) String() string     { return "[]" + s.elem.String() }
-func (a *Array) String() string     { return "[" + strconv.FormatInt(a.len, 10) + "]" + a.elem.String() }
+func (a *Array) String() string     { return arrayString(a) }
 func (m *Map) String() string       { return "map[" + m.key.String() + "]" + m.value.String() }
 func (c *Chan) String() string      { return chanString(c) }
 func (t *Tuple) String() string     { return "(" + typeList(t.elems) + ")" }
@@ -673,6 +693,16 @@ func optionParens(t Type) string {
 
 // optionString writes the option o as its type is written, elem?.
 func optionString(o *Option) string { return optionOf(o.elem) }
+
+// arrayString writes an array as a program writes it: [4]byte, or a
+// shape's [N]E by its length parameter's name.
+func arrayString(a *Array) string {
+	if a.lenParam != nil {
+		return "[" + a.lenParam.obj.name + "]" + a.elem.String()
+	}
+
+	return "[" + strconv.FormatInt(a.len, 10) + "]" + a.elem.String()
+}
 
 // optionOf writes t?, the type of a value of t that may be missing,
 // with the parentheses the grammar needs: ? binds outside a pointer or

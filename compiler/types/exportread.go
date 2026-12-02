@@ -535,7 +535,13 @@ func (r *exportReader) newType(index int) Type {
 	case tagArray:
 		t := &Array{}
 		r.types[index] = t
-		if t.len = r.int(); t.len < 0 {
+		switch t.len = r.int(); {
+		case t.len == unknownLen: // a shape's array, [N]E
+			t.lenParam, _ = r.typ().(*TypeParam)
+			if t.lenParam == nil {
+				r.fail()
+			}
+		case t.len < 0:
 			r.fail()
 		}
 
@@ -1036,6 +1042,7 @@ func (r *exportReader) readObject(index int) Object {
 	case *Const:
 		o.val = r.constant()
 		o.lit, _ = r.unit().(ast.Expr)
+		o.length, _ = r.typ().(*TypeParam)
 	case *Func:
 		r.function(o)
 	case *Variant:
