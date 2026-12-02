@@ -47,6 +47,10 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 - `log`: its line is `fmt.Fprintln(os.Stderr(), time.Now(), ...)`, one line over `fmt`, which the `iter` package's one-line rule keeps out, and a logger with levels, prefixes and sinks is a library's in `x`, as Rust keeps its `log` out of `std`.
 - `io/fs`, an abstract file system, waits for a second implementation to abstract over.
+- `net/http`, `net/url`, `mime` and `html` speak the web's protocols and formats, and are libraries in `x`, by the rule above.
+- CSV, XML, YAML and every other format but JSON and the byte encodings are libraries in `x`, by the rule for formats above.
+- The hashes of cryptography, `crypto/sha256` and its kin, are a subject of their own, held to constant time and their test vectors, in `x/crypto`; the checksums `hash/fnv` and `hash/crc32` and the secure random bytes of `crypto/rand` are in.
+- `os/user`, `text/tabwriter`, `container/list` and `container/ring` are rarely needed: a linked list is beaten by a slice or `deque` for nearly every use, and a ring buffer is `deque`.
 
 ### Go's package map, Snello's signatures
 
