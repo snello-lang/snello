@@ -464,3 +464,19 @@ Unchanged: `os.Args`, the program's name first; the exit code 2 for a mistake on
 | every flag left out is the zero value; none can be required | a flag left out is a field left out of a literal: its default, then its zero; `@cli.Required` requires it |
 | `flag.Parse()` prints and exits on a mistake | `Parse` returns an `Error`; `e.Exit()` prints it and exits |
 | `flag.Value`, an interface with `Set` and `String` | `cli.Value`, a trait with `Parse(text) Result<Self, string>` |
+
+## Chapter 45: Dates, times and zones
+
+Unchanged: `time.Now()`, `Duration` and its constants, `t.In(loc)`, `time.LoadLocation("Europe/Paris")`, `Timer`, `Ticker`, `Sleep`.
+
+| In Go | In Snello |
+|---|---|
+| a `Time` carries its `*Location`; `==` compares the location too, so `Equal` exists | a `Time` is an instant, `Copy`, its `==` the same instant; `t.In(loc)` gives a `Zoned`, the instant in a zone |
+| no date without a time; `cloud.google.com/go/civil` | `PlainDate`, `PlainTime`, `PlainDateTime` |
+| `time.Date(2026, 2, 30, ...)` is 2 March | `PlainDate.Of(2026, time.February, 30)` and `time.Date` give `None` |
+| 31 January plus a month is 3 March | 28 February, clamped |
+| a time a zone skips or repeats: "the choice ... is not guaranteed" | `In` takes RFC 5545's rule; `Resolve` gives both choices |
+| the layout `2006-01-02 15:04:05`, a typo printed as text | strftime's `%Y-%m-%d %H:%M:%S`, checked by the compiler |
+| `LoadLocation` fails on Windows without `time/tzdata` or `zoneinfo.zip` | the library carries the database on Windows |
+| `LoadLocation` reads the file each call; `europe/paris` loads on macOS alone | a zone read once and shared; names matched without regard to case |
+| `AfterFunc(d, f)` | `AfterFunc(d, state, f)`: the task owns `state` and lends it to `f` |

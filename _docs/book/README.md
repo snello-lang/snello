@@ -52,6 +52,7 @@ The book is written as the language is built: a chapter exists as soon as its fe
 | [42. Checksums: `hash/crc32` and `hash/fnv`](42-checksums.md) | what a checksum catches and what it does not, CRC-32 by either polynomial and FNV-1a, a digest as an `io.Writer`, which to use, and the paths by the processor's instructions |
 | [43. Bytes as text and as layouts: `encoding/hex`, `encoding/base64` and `encoding/binary`](43-encodings.md) | hex and base64 text, strict decoding and errors that say where, byte orders, structs and arrays laid out by code the compiler writes, varints, and how fast each is |
 | [44. Command lines: `cli`](44-command-lines.md) | a program's flags, operands and subcommands read into a struct, the forms a command line takes, the values a field reads, defaults and required fields, the help and the errors, and `cli.Value` |
+| [45. Dates, times and zones: `time`](45-dates-times-and-zones.md) | instants, dates and times without a zone, `Period` and `Until`, zones and `LoadLocation`, times a zone skips or repeats and `Resolve`, the start of a day, layouts the compiler checks, RFC 9557, `ParseInLocation`, `AfterFunc`, and where the zone data comes from |
 | [Appendix A. Keywords and grammar notes](A-keywords-and-grammar.md) | the keywords and the grammar's fine points |
 | [Appendix B. Snello for Go programmers](B-snello-for-go-programmers.md) | per chapter, what carries over from Go and what to unlearn |
 
