@@ -1033,6 +1033,78 @@ func main() {
 			Out: "103742594 1879789169 3783630163 1911167216\ntrue 1731994341 7955033187939370501\ntrue 32 true None\n",
 		},
 		{
+			Name: "array-reflection", // the arm [N]E: a size by N, every element changed through the mut borrow lent, arrays of arrays, a blank field passed over; encoding/binary's layout of the same struct and back, its blank field written as zeros; json writing arrays of arrays
+			Src: `package main
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+)
+
+struct Header {
+	Magic [4]u8
+	Count u16
+	_     u16
+	Grid  [2][3]u32
+}
+
+func size<T>() int {
+	return match T {
+		u8 => 1,
+		u16 => 2,
+		u32 => 4,
+		[N]E => N * size<E>(),
+		struct => {
+			total := 0
+			for f := range fields(T) {
+				total += size<f.type>()
+			}
+
+			total
+		},
+	}
+}
+
+func bump<T>(v mut T) {
+	match T {
+		u8 => *v = *v + 1,
+		u16 => *v = *v + 1,
+		u32 => *v = *v + 1,
+		[N]E => {
+			for i := 0; i < N; i++ {
+				bump(mut v[i])
+			}
+		},
+		struct => {
+			for f := range fields(T) {
+				match f.name {
+					"_" => {},
+					_ => bump(mut v.[f]),
+				}
+			}
+		},
+	}
+}
+
+func main() {
+	var h Header
+	h.Magic = [4]u8{1, 2, 3, 4}
+	h.Count = 7
+	h.Grid[1][2] = 9
+	bump(mut h)
+	fmt.Println(size<Header>(), size<[5]u16>(), binary.Size<Header>(), h.Magic[3], h.Grid[1][2], h.Grid[0][0])
+	out := []byte{}
+	binary.Append(mut out, binary.BigEndian, ref h)
+	var back Header
+	n := binary.Decode(ref out, binary.BigEndian, mut back) ?? 0
+	fmt.Println(len(out), n, back.Magic[0], back.Count, back.Grid[1][2], out[6], out[7])
+	fmt.Println(json.Marshal(ref [2][2]u8{[2]u8{1, 2}, [2]u8{3, 4}}) ?? "")
+}
+`,
+			Out: "32 10 32 5 10 1\n32 32 2 8 10 0 0\n[[1,2],[3,4]]\n",
+		},
+		{
 			Name: "mangled-names", // types whose names would read alike are two, each with its own C struct and its own drop: the tuple of A_x and B and the tuple of A and x_B, a struct named unit and the unit type, and a struct named Box_int and the instance Box<int>
 			Src: `package main
 import "fmt"

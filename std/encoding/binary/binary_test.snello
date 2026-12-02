@@ -1,0 +1,324 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package binary_test
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"expect"
+	"io"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+// The reference bytes of record(), in each order,
+// and the size of a Record.
+const recordBig = "01fec8fed4deadbeeffffffffffffffffb3fc00000c00200000000000000010203ffff00000001ffffffff0102030400000007ffff090800000102030405060708"
+const recordLittle = "01fec8d4feefbeaddefbffffffffffffff0000c03f00000000000002c001000302ffff01000000ffffffff0403020107000000ffff090800000807060504030201"
+const recordSize = 65
+
+// An Inner is a struct inside a Record.
+struct Inner {
+	A i16
+	B [2]u8
+}
+
+// A Record holds every kind of field binary lays out: a bool, numbers
+// of every width and sign, floats, an array, an array of arrays, a
+// struct, and a blank field between; 65 bytes, past the buffer Write
+// and Read keep on the stack.
+struct Record {
+	Flag bool
+	S    i8
+	U    u8
+	W    i16
+	X    u32
+	Y    i64
+	F    f32
+	D    f64
+	Arr  [3]u16
+	Grid [2][2]i32
+	In   Inner
+	_    u16
+	Last u64
+}
+
+// A Small is a record of a few bytes, which Write and Read keep on the
+// stack.
+struct Small impl Eq {
+	Tag  u8
+	Size u32
+}
+
+// A varintCase is a number and the reference bytes of its varint, as
+// protobuf write it.
+struct varintCase {
+	value u64
+	text  string
+}
+
+// A zigzagCase is a signed number and the bytes of its ZigZag varint.
+struct zigzagCase {
+	value i64
+	text  string
+}
+
+// record returns the Record whose reference bytes the tests hold.
+func record() Record {
+	return Record{Flag: true, S: -2, U: 200, W: -300, X: 0xdeadbeef, Y: -5, F: 1.5, D: -2.25, Arr: [3]u16{1, 0x203, 0xffff}, Grid: [2][2]i32{[2]i32{1, -1}, [2]i32{0x01020304, 7}}, In: Inner{A: -1, B: [2]u8{9, 8}}, Last: 0x0102030405060708}
+}
+
+// sameRecord holds r to record() by its bytes, which TestLayout holds
+// to the reference: an array has no == to compare a Record with.
+func sameRecord(r ref Record) {
+	out := make([]byte, recordSize)
+	binary.Encode(mut out, binary.BigEndian, r)
+	expect.EqualSlice(ref out, ref bytesOf(recordBig))
+}
+
+// bytesOf returns the bytes the hex text stands for.
+func bytesOf(text ref string) []byte {
+	return expect.IsOk(hex.DecodeString(text))
+}
+
+// The single numbers, read and written in both orders; short buffers
+// give None and false and are left as they were.
+func TestNumbers() {
+	p := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	expect.Equal(ref expect.IsSome(binary.BigEndian.Uint16(ref p)), ref u16(0x0102))
+	expect.Equal(ref expect.IsSome(binary.LittleEndian.Uint16(ref p)), ref u16(0x0201))
+	expect.Equal(ref expect.IsSome(binary.BigEndian.Uint32(ref p)), ref u32(0x01020304))
+	expect.Equal(ref expect.IsSome(binary.LittleEndian.Uint32(ref p)), ref u32(0x04030201))
+	expect.Equal(ref expect.IsSome(binary.BigEndian.Uint64(ref p)), ref u64(0x0102030405060708))
+	expect.Equal(ref expect.IsSome(binary.LittleEndian.Uint64(ref p)), ref u64(0x0807060504030201))
+	expect.IsNone(binary.BigEndian.Uint32(p[:3]))
+	expect.IsNone(binary.LittleEndian.Uint64(p[:7]))
+	expect.True(binary.NativeEndian == binary.LittleEndian)
+
+	out := make([]byte, 8)
+	expect.True(binary.BigEndian.PutUint32(mut out, 0xa1b2c3d4))
+	expect.True(binary.LittleEndian.PutUint16(mut out[4:], 0xbeef))
+	expect.EqualSlice(ref out, ref []byte{0xa1, 0xb2, 0xc3, 0xd4, 0xef, 0xbe, 0, 0})
+	expect.False(binary.BigEndian.PutUint64(mut out[1:], 1))
+	expect.Equal(ref out[1], ref byte(0xb2))
+
+	grown := []byte{9}
+	binary.BigEndian.AppendUint16(mut grown, 0x0102)
+	binary.LittleEndian.AppendUint32(mut grown, 0x0a0b0c0d)
+	binary.BigEndian.AppendUint64(mut grown, 0x1122334455667788)
+	expect.EqualSlice(ref grown, ref []byte{9, 1, 2, 0x0d, 0x0c, 0x0b, 0x0a, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88})
+}
+
+// A struct is laid out field after field as the reference bytes lay
+// it out, in both orders: nested arrays, a nested struct, the blank
+// field written as zeros.
+func TestLayout() {
+	expect.Equal(ref binary.Size<Record>(), ref recordSize)
+	expect.Equal(ref binary.Size<[3][2]u16>(), ref 12)
+	expect.Equal(ref binary.Size<Small>(), ref 5)
+	r := record()
+	big := make([]byte, recordSize)
+	expect.Equal(ref expect.IsSome(binary.Encode(mut big, binary.BigEndian, ref r)), ref recordSize)
+	expect.EqualSlice(ref big, ref bytesOf(recordBig))
+	little := []byte{}
+	binary.Append(mut little, binary.LittleEndian, ref r)
+	expect.EqualSlice(ref little, ref bytesOf(recordLittle))
+	expect.IsNone(binary.Encode(mut big[:recordSize-1], binary.BigEndian, ref r))
+}
+
+// Decoding reads back the reference bytes; the blank field's bytes are passed
+// over whatever they hold; a short buffer is UnexpectedEOF; a byte that
+// is no bool is an error saying where.
+func TestDecode() {
+	var r Record
+	expect.Equal(ref expect.IsOk(binary.Decode(ref bytesOf(recordBig), binary.BigEndian, mut r)), ref recordSize)
+	sameRecord(ref r)
+	expect.Equal(ref r.Grid[1][0], ref i32(0x01020304))
+	var l Record
+	text := bytesOf(recordLittle)
+	text[55] = 0xaa
+	text[56] = 0xbb
+	expect.IsOk(binary.Decode(ref text, binary.LittleEndian, mut l))
+	sameRecord(ref l)
+
+	var short Record
+	e := expect.IsErr(binary.Decode(text[:recordSize-1], binary.LittleEndian, mut short))
+	expect.True(e.Kind() == io.UnexpectedEOF)
+
+	text[0] = 2
+	bad := expect.IsErr(binary.Decode(ref text, binary.LittleEndian, mut short))
+	expect.Contains(ref bad.Error(), ref "is no bool, neither 0 nor 1, at offset 0")
+}
+
+// Write and Read through a stream, a record of a few bytes on the
+// stack and one of 65 in a buffer allocated; Read reports false at a
+// clean end and UnexpectedEOF partway, and reads through a reader that
+// gives one byte a call.
+func TestStreams() {
+	var out strings.Builder
+	small := Small{Tag: 7, Size: 0x01020304}
+	expect.IsOk(binary.Write(mut out, binary.BigEndian, ref small))
+	expect.IsOk(binary.Write(mut out, binary.BigEndian, ref record()))
+	expect.IsOk(binary.Write(mut out, binary.BigEndian, ref small))
+	text := out.String()
+	expect.Equal(ref text.Len(), ref 5+recordSize+5)
+
+	source := strings.NewReader(text.Clone())
+	slow := iotest.OneByteReader(mut source)
+	var s Small
+	var r Record
+	expect.True(expect.IsOk(binary.Read(mut slow, binary.BigEndian, mut s)))
+	expect.True(s == small)
+	expect.True(expect.IsOk(binary.Read(mut slow, binary.BigEndian, mut r)))
+	sameRecord(ref r)
+	expect.True(expect.IsOk(binary.Read(mut slow, binary.BigEndian, mut s)))
+	expect.False(expect.IsOk(binary.Read(mut slow, binary.BigEndian, mut s)))
+
+	cut := strings.NewReader(text[0:3].Clone())
+	e := expect.IsErr(binary.Read(mut cut, binary.BigEndian, mut s))
+	expect.True(e.Kind() == io.UnexpectedEOF)
+}
+
+// Varints are the reference bytes, protobuf's, unsigned and ZigZag;
+// each is read back with the bytes it took.
+func TestVarints() {
+	cases := []varintCase{
+		varintCase{value: 0, text: "00"},
+		varintCase{value: 1, text: "01"},
+		varintCase{value: 127, text: "7f"},
+		varintCase{value: 128, text: "8001"},
+		varintCase{value: 255, text: "ff01"},
+		varintCase{value: 300, text: "ac02"},
+		varintCase{value: 16384, text: "808001"},
+		varintCase{value: 9223372036854775808, text: "80808080808080808001"},
+		varintCase{value: 18446744073709551615, text: "ffffffffffffffffff01"},
+	}
+
+	for _, c := range cases {
+		want := bytesOf(ref c.text)
+		out := []byte{}
+		binary.AppendUvarint(mut out, c.value)
+		expect.EqualSlice(ref out, ref want)
+		expect.Equal(ref binary.UvarintLen(c.value), ref len(want))
+		value, n := expect.IsOk(binary.Uvarint(ref want))
+		expect.Equal(ref value, ref c.value)
+		expect.Equal(ref n, ref len(want))
+		padded := want.Clone()
+		padded.Extend(ref []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
+		later, taken := expect.IsOk(binary.Uvarint(ref padded))
+		expect.Equal(ref later, ref c.value)
+		expect.Equal(ref taken, ref len(want))
+	}
+
+	signed := []zigzagCase{
+		zigzagCase{value: 0, text: "00"},
+		zigzagCase{value: -1, text: "01"},
+		zigzagCase{value: 1, text: "02"},
+		zigzagCase{value: -64, text: "7f"},
+		zigzagCase{value: 64, text: "8001"},
+		zigzagCase{value: -9223372036854775808, text: "ffffffffffffffffff01"},
+		zigzagCase{value: 9223372036854775807, text: "feffffffffffffffff01"},
+	}
+
+	for _, c := range signed {
+		want := bytesOf(ref c.text)
+		out := []byte{}
+		binary.AppendVarint(mut out, c.value)
+		expect.EqualSlice(ref out, ref want)
+		value, n := expect.IsOk(binary.Varint(ref want))
+		expect.Equal(ref value, ref c.value)
+		expect.Equal(ref n, ref len(want))
+	}
+}
+
+// A varint that ends early is UnexpectedEOF; one past ten bytes, or
+// with a tenth above 1, overflows; padding within ten bytes is read.
+func TestVarintErrors() {
+	expect.True(expect.IsErr(binary.Uvarint(ref []byte{})).Kind() == io.UnexpectedEOF)
+	expect.True(expect.IsErr(binary.Uvarint(ref []byte{0x80, 0x80})).Kind() == io.UnexpectedEOF)
+	eleven := bytesOf("8080808080808080808001")
+	expect.Contains(ref expect.IsErr(binary.Uvarint(ref eleven)).Error(), ref "overflows 64 bits at offset 9")
+	expect.Contains(ref expect.IsErr(binary.Uvarint(ref bytesOf("ffffffffffffffffff02"))).Error(), ref "overflows 64 bits at offset 9")
+	value, n := expect.IsOk(binary.Uvarint(ref []byte{0x81, 0x00}))
+	expect.Equal(ref value, ref u64(1))
+	expect.Equal(ref n, ref 2)
+}
+
+// ReadUvarint reads a byte a call, None at a clean end, UnexpectedEOF
+// partway, and stops at ten bytes.
+func TestReadVarints() {
+	out := []byte{}
+	binary.AppendUvarint(mut out, 300)
+	binary.AppendVarint(mut out, -64)
+	binary.AppendUvarint(mut out, 18446744073709551615)
+	source := strings.NewReader(string(out))
+	expect.Equal(ref expect.IsSome(expect.IsOk(binary.ReadUvarint(mut source))), ref u64(300))
+	expect.Equal(ref expect.IsSome(expect.IsOk(binary.ReadVarint(mut source))), ref i64(-64))
+	expect.Equal(ref expect.IsSome(expect.IsOk(binary.ReadUvarint(mut source))), ref u64(18446744073709551615))
+	expect.IsNone(expect.IsOk(binary.ReadUvarint(mut source)))
+
+	cut := strings.NewReader("\x80\x80")
+	expect.True(expect.IsErr(binary.ReadUvarint(mut cut)).Kind() == io.UnexpectedEOF)
+	long := strings.NewReader("\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01")
+	expect.Contains(ref expect.IsErr(binary.ReadUvarint(mut long)).Error(), ref "overflows 64 bits")
+}
+
+func BenchmarkEncode() {
+	r := record()
+	out := make([]byte, recordSize)
+	for testing.Loop() {
+		binary.Encode(mut out, binary.BigEndian, ref r)
+		r.U = out[3]
+	}
+}
+
+func BenchmarkDecode() {
+	text := bytesOf(recordBig)
+	var r Record
+	for testing.Loop() {
+		binary.Decode(ref text, binary.BigEndian, mut r)
+		text[2] = byte(r.Y)
+	}
+}
+
+func BenchmarkUvarint() {
+	text := bytesOf("ffffffffffffffffff01")
+	total := u64(0)
+	for testing.Loop() {
+		match binary.Uvarint(ref text) {
+			Ok((value, _)) => total += value,
+			Err(_) => {},
+		}
+
+		text[0] = byte(total) | 0x80
+	}
+}
+
+func BenchmarkUvarintOne() {
+	text := []byte{0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	total := u64(0)
+	for testing.Loop() {
+		match binary.Uvarint(ref text) {
+			Ok((value, _)) => total += value,
+			Err(_) => {},
+		}
+
+		text[0] = byte(total) & 0x7f
+	}
+}
+
+func BenchmarkUvarintThree() {
+	text := []byte{0xff, 0xff, 0x05, 0, 0, 0, 0, 0, 0, 0}
+	total := u64(0)
+	for testing.Loop() {
+		match binary.Uvarint(ref text) {
+			Ok((value, _)) => total += value,
+			Err(_) => {},
+		}
+
+		text[0] = byte(total) | 0x80
+	}
+}

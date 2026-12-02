@@ -1,0 +1,823 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package base64 writes bytes as text in 64 characters, RFC 4648's
+// base64 and its URL-safe form, and reads them back: tokens, data URLs,
+// keys in configuration, attachments.
+//
+//	text := base64.Std.EncodeToString(ref data)     // "SGk="
+//	data := base64.Std.DecodeString(ref text)?
+//
+// An Encoding is an alphabet and its padding: Std and URL pad the last
+// group with '=', RawStd and RawURL leave it short. NewEncoding makes
+// one of another alphabet, WithPadding and WithoutPadding change the
+// padding, and Ignoring makes a decoder pass over the characters given,
+// "\r\n" for text cut into lines, as MIME and PEM cut it.
+//
+// Decoding is strict, so that a value has one text: a byte outside the
+// alphabet, whitespace included unless ignored, padding missing,
+// misplaced or on an encoding without it, and a last character with
+// bits its group does not use, are each an Error saying where. No
+// function stops the program: a buffer too short gives None or an
+// Error, and the Append functions grow theirs.
+package base64
+
+import (
+	"io"
+	"strconv"
+)
+
+// The alphabets of RFC 4648: base64's, and the URL-safe one, which
+// writes '-' and '_' for '+' and '/'; and the padding of both.
+const stdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+const padding byte = '='
+
+// alphabetSize is the characters of an alphabet, and sextetBits the
+// bits each stands for; a group is groupBytes bytes written as
+// groupChars characters.
+const alphabetSize = 64
+const sextetBits = 6
+const sextetMask uint = 0x3f
+const groupBytes = 3
+const groupChars = 4
+
+// invalid marks a byte no character of the alphabet is, and skipped
+// one a decoder passes over; every value below firstMark is a
+// character's.
+const invalid byte = 0xff
+const skipped byte = 0xfe
+const firstMark byte = 64
+
+// The highest byte an alphabet, a padding or an ignored character may
+// be, and the line breaks an alphabet may not hold.
+const highestASCII byte = 0x7f
+const carriageReturn byte = '\r'
+const lineFeed byte = '\n'
+
+// chunk is the bytes an Append function, an Encoder or a Decoder turns
+// at a time through a buffer, a multiple of a group.
+const chunk = 768
+
+// errorPrefix begins every Error's message, and hexDigits write a
+// byte in it, hexDigitBits each.
+const errorPrefix = "encoding/base64: "
+const hexDigits = "0123456789abcdef"
+const hexDigitBits byte = 4
+const hexDigitMask byte = 0x0f
+
+// twoUnused are the bits of a short group's second character that two
+// characters leave unused, four, and threeUnused those of the third
+// that three leave, two.
+const twoUnused byte = 0x0f
+const threeUnused byte = 0x03
+
+// Std is the standard alphabet of RFC 4648, padded.
+var Std = build(stdAlphabet, Some(padding))
+
+// URL is the URL-safe alphabet of RFC 4648, padded.
+var URL = build(urlAlphabet, Some(padding))
+
+// RawStd is the standard alphabet without padding.
+var RawStd = build(stdAlphabet, None)
+
+// RawURL is the URL-safe alphabet without padding, as JSON Web Tokens
+// write it.
+var RawURL = build(urlAlphabet, None)
+
+// An Encoding is an alphabet of 64 characters, the padding that fills
+// out the last group or none, and the characters a decoder passes over.
+// It is a plain value, copied as one.
+struct Encoding impl Copy {
+	alphabet [alphabetSize]byte
+	values   [256]byte          // each byte's value in the alphabet, invalid, or skipped
+	pad      byte?
+}
+
+// A Kind says why a text did not decode.
+enum Kind impl Copy, Eq {
+	// InvalidByte: the byte at the offset is not of the alphabet.
+	InvalidByte
+
+	// Length: the text ends one character into a group, which holds
+	// no byte.
+	Length
+
+	// Padding: padding is missing at the end of a padded text,
+	// misplaced, followed by more text, or written on an encoding
+	// without it.
+	Padding
+
+	// NonZeroPadBits: the last character of a short group carries bits
+	// the group does not use, which an encoder writes as zeros, so the
+	// text is not the one the bytes have.
+	NonZeroPadBits
+
+	// ShortBuffer: the buffer given to Decode has no room for every
+	// byte the text may decode to.
+	ShortBuffer
+}
+
+// An Error says why a text did not decode, and where: the offset of the
+// byte at fault, or 0 for a buffer too short. It prints as
+// "encoding/base64: invalid byte 0x21 at offset 4".
+struct Error impl Error, Clone {
+	// Offset is the index in the text where decoding stopped.
+	Offset int
+
+	// Byte is the byte at fault, for InvalidByte; 0 for the other
+	// kinds.
+	Byte byte
+
+	kind Kind
+}
+
+// An Encoder writes the text of the bytes written to it to the writer
+// under it, holding the last group's bytes until it is whole, or until
+// Close writes it short. It is made with NewEncoder, and holds a mut
+// borrow of the writer for as long as it lives. A Drop cannot report a
+// failed write, so an Encoder not closed has not written its last
+// group.
+//
+//	enc := base64.NewEncoder(base64.Std, mut out)
+//	io.Copy(mut enc, mut f)?
+//	enc.Close()?
+struct Encoder<W: io.Writer> impl io.Writer {
+	writer   mut W
+	encoding Encoding
+	held     [groupBytes]byte // the bytes of a group not yet whole
+	count    int              // how many of them there are
+	closed   bool
+}
+
+// A Decoder reads text from the reader under it and gives the bytes it
+// stands for, by the rules of Decode. It is made with NewDecoder, and
+// holds a mut borrow of the reader for as long as it lives.
+struct Decoder<R: io.Reader> impl io.Reader {
+	reader   mut R
+	encoding Encoding
+	held     [groupChars]byte // the characters of a group the text read so far has not finished, padding among them
+	heldAt   [groupChars]int  // where each of them stands in the text
+	count    int              // how many there are
+	read     int              // the bytes of text read so far
+	out      []byte           // bytes decoded and not given, from given on
+	given    int
+	padded   bool             // the text's padding came: only ignored bytes may follow it
+	ended    bool             // the reader has ended
+	fault    io.Error?        // the text's fault, given once the bytes before it are, and on every Read after
+}
+
+// progress is how far a decoding went: the bytes it wrote, the bytes
+// of text it read, whether the text ended, at its padding or its last
+// group, and the fault it stopped at, if any.
+struct progress {
+	written int
+	read    int
+	ended   bool
+	fault   Error?
+}
+
+// NewEncoding returns the padded Encoding of alphabet, 64 distinct
+// bytes below 128 other than '=', '\r' and '\n', or None for any other
+// alphabet.
+//
+//	custom := base64.NewEncoding("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") ?? return
+func NewEncoding(alphabet ref string) Encoding? {
+	if alphabet.Len() != alphabetSize {
+		return None
+	}
+
+	var seen [256]bool
+	for _, c := range alphabet.Bytes() {
+		if c > highestASCII || c == padding || c == carriageReturn || c == lineFeed || seen[c] {
+			return None
+		}
+
+		seen[c] = true
+	}
+
+	return Some(build(alphabet, Some(padding)))
+}
+
+// WithPadding returns e padded with pad, a byte below 128 that is not
+// of the alphabet and not ignored, or None.
+func (e ref Encoding) WithPadding(pad byte) Encoding? {
+	if pad > highestASCII || e.values[pad] != invalid {
+		return None
+	}
+
+	out := *e
+	out.pad = Some(pad)
+	return Some(out)
+}
+
+// WithoutPadding returns e with no padding: the last group of a text is
+// written short, and a decoder refuses padding.
+func (e ref Encoding) WithoutPadding() Encoding {
+	out := *e
+	out.pad = None
+	return out
+}
+
+// Ignoring returns e with a decoder that passes over each byte of
+// chars wherever it stands, or None when one is of the alphabet, the
+// padding, or above 127. An encoder writes none of them.
+//
+//	mime := base64.Std.Ignoring("\r\n") ?? return
+func (e ref Encoding) Ignoring(chars ref string) Encoding? {
+	out := *e
+	for _, c := range chars.Bytes() {
+		if c > highestASCII || e.values[c] < skipped || e.pad == Some(c) {
+			return None
+		}
+
+		out.values[c] = skipped
+	}
+
+	return Some(out)
+}
+
+// EncodedLen returns the characters n bytes are written as: four for
+// each group of three, the last padded to four or left short.
+func (e ref Encoding) EncodedLen(n int) int {
+	if e.pad.IsSome() {
+		return (n + groupBytes - 1) / groupBytes * groupChars
+	}
+
+	return n/groupBytes*groupChars + (n%groupBytes*8+sextetBits-1)/sextetBits
+}
+
+// DecodedLen returns the most bytes n characters decode to, which a
+// buffer for Decode needs.
+func (e ref Encoding) DecodedLen(n int) int {
+	if e.pad.IsSome() {
+		return n / groupChars * groupBytes
+	}
+
+	return n * sextetBits / 8
+}
+
+// Encode writes the text of src at the start of dst and returns how
+// many characters it wrote, EncodedLen(len(src)); None, writing
+// nothing, when dst is shorter than that.
+func (e ref Encoding) Encode(dst mut []byte, src ref []byte) int? {
+	n := e.EncodedLen(len(src))
+	if len(dst) < n {
+		return None
+	}
+
+	e.encodeInto(mut dst, src)
+	return Some(n)
+}
+
+// AppendEncode appends the text of src to dst, which grows as Push
+// grows it.
+func (e ref Encoding) AppendEncode(dst mut []byte, src ref []byte) {
+	var buf [chunk / groupBytes * groupChars]byte
+	for at := 0; at < len(src); at += chunk {
+		piece := src[at:min(at+chunk, len(src))]
+		dst.Extend(ref buf[:e.encodeInto(mut buf[:], piece)])
+	}
+}
+
+// EncodeToString returns the text of src as a string.
+//
+//	base64.URL.EncodeToString(ref []byte{0xfb, 0xff})   // "-_8="
+func (e ref Encoding) EncodeToString(src ref []byte) string {
+	out := make([]byte, e.EncodedLen(len(src)))
+	e.encodeInto(mut out, src)
+	return string(out)
+}
+
+// Decode writes the bytes the text src stands for at the start of dst
+// and returns how many, or an Error saying why and where the text does
+// not decode, after which dst holds the bytes before it. A dst without
+// room for every byte the text may stand for, its padding and trailing
+// ignored bytes counted out, is a ShortBuffer, and nothing is written;
+// DecodedLen(len(src)) is always room enough.
+func (e ref Encoding) Decode(dst mut []byte, src ref []byte) Result<int, Error> {
+	if len(dst) < e.roomFor(src) {
+		return Err(Error{Offset: 0, Byte: 0, kind: ShortBuffer})
+	}
+
+	p := e.decodeText(mut dst, src, true)
+	if fault := p.fault {
+		return Err(fault)
+	}
+
+	return Ok(p.written)
+}
+
+// AppendDecode appends the bytes the text src stands for to dst,
+// which grows once, or returns an Error as Decode does, dst holding
+// the bytes before it.
+func (e ref Encoding) AppendDecode(dst mut []byte, src ref []byte) Result<(), Error> {
+	out := make([]byte, e.roomFor(src))
+	p := e.decodeText(mut out, src, true)
+	dst.Extend(ref out[:p.written])
+	if fault := p.fault {
+		return Err(fault)
+	}
+
+	return Ok(())
+}
+
+// DecodeString returns the bytes the text s stands for, or an Error as
+// Decode does.
+//
+//	base64.Std.DecodeString("SGk=")?   // [72 105]
+func (e ref Encoding) DecodeString(s ref string) Result<[]byte, Error> {
+	out := make([]byte, e.DecodedLen(s.Len()))
+	p := e.decodeText(mut out, s.Bytes(), true)
+	if fault := p.fault {
+		return Err(fault)
+	}
+
+	out.Truncate(p.written)
+	return Ok(out)
+}
+
+// NewEncoder returns an Encoder writing the text of e to w, which it
+// holds a mut borrow of.
+func NewEncoder<W: io.Writer>(encoding Encoding, w mut W) Encoder<W> {
+	return Encoder<W>{writer: w, encoding: encoding, held: [groupBytes]byte{}, count: 0, closed: false}
+}
+
+// Write writes the text of buf, holding the bytes of a group not yet
+// whole for the next Write or Close, and returns len(buf), or the
+// writer's failure, which says how many bytes of buf reached the
+// writer whole as text. An Encoder that was closed takes nothing more and
+// returns 0.
+func (enc mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
+	if enc.closed {
+		return Ok(0)
+	}
+
+	taken := 0
+	if enc.count > 0 { // fill the group held first
+		for enc.count < groupBytes && taken < len(buf) {
+			enc.held[enc.count] = buf[taken]
+			enc.count += 1
+			taken += 1
+		}
+
+		if enc.count < groupBytes {
+			return Ok(len(buf))
+		}
+
+		var group [groupChars]byte
+		enc.encoding.encodeInto(mut group[:], enc.held[:])
+		enc.count = 0
+		match writeAll(mut enc.writer, group[:]) {
+			Ok(_) => {},
+			Err(err) => return Err(err.WithWritten(0)), // no byte of buf has reached the writer whole
+		}
+	}
+
+	var out [chunk / groupBytes * groupChars]byte
+	whole := taken + (len(buf)-taken)/groupBytes*groupBytes
+	for at := taken; at < whole; at += chunk {
+		piece := buf[at:min(at+chunk, whole)]
+		match writeAll(mut enc.writer, out[:enc.encoding.encodeInto(mut out[:], piece)]) {
+			Ok(_) => {},
+			Err(err) => { // the bytes of buf whose characters the writer took, a group of four characters each three
+				characters := err.Written()
+				return Err(err.WithWritten(at + characters/groupChars*groupBytes))
+			},
+		}
+	}
+
+	for at := whole; at < len(buf); at++ {
+		enc.held[enc.count] = buf[at]
+		enc.count += 1
+	}
+
+	return Ok(len(buf))
+}
+
+// Close writes the last group, short and padded when the encoding pads,
+// and takes nothing more.
+func (enc mut Encoder<W>) Close() Result<(), io.Error> {
+	if enc.closed {
+		return Ok(())
+	}
+
+	enc.closed = true
+	if enc.count > 0 {
+		var group [groupChars]byte
+		n := enc.encoding.encodeInto(mut group[:], enc.held[:enc.count])
+		enc.count = 0
+		writeAll(mut enc.writer, group[:n])?
+	}
+
+	return Ok(())
+}
+
+// NewDecoder returns a Decoder reading the text of e from r, which it
+// holds a mut borrow of.
+func NewDecoder<R: io.Reader>(encoding Encoding, r mut R) Decoder<R> {
+	return Decoder<R>{reader: r, encoding: encoding, held: [groupChars]byte{}, heldAt: [groupChars]int{}, count: 0, read: 0, out: make([]byte, 0, chunk), given: 0, padded: false, ended: false, fault: None}
+}
+
+// Read fills buf with the bytes the next text stands for and returns
+// how many, 0 at the end of the text. Text that does not decode is an
+// io.Error saying why and where.
+func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
+	if len(buf) == 0 {
+		return Ok(0)
+	}
+
+	for d.given == len(d.out) {
+		d.out.Clear()
+		d.given = 0
+		if fault := d.fault {
+			return Err(fault.Clone())
+		}
+
+		if d.ended {
+			return Ok(0)
+		}
+
+		d.step()?
+	}
+
+	n := min(len(buf), len(d.out)-d.given)
+	for i := 0; i < n; i++ {
+		buf[i] = d.out[d.given+i]
+	}
+
+	d.given += n
+	return Ok(n)
+}
+
+// Error returns the message: "encoding/base64: invalid byte 0x21 at
+// offset 4", "encoding/base64: illegal length at offset 5",
+// "encoding/base64: bad padding at offset 2", "encoding/base64: non-zero
+// pad bits at offset 3", or "encoding/base64: short buffer".
+func (e ref Error) Error() string {
+	at := " at offset " + strconv.Itoa(e.Offset)
+	return match e.kind {
+		InvalidByte => errorPrefix + "invalid byte 0x" + string([]byte{hexDigits[int(e.Byte>>hexDigitBits)], hexDigits[int(e.Byte&hexDigitMask)]}) + at,
+		Length => errorPrefix + "illegal length" + at,
+		Padding => errorPrefix + "bad padding" + at,
+		NonZeroPadBits => errorPrefix + "non-zero pad bits" + at,
+		ShortBuffer => errorPrefix + "short buffer",
+	}
+}
+
+// Kind returns why the text did not decode.
+func (e ref Error) Kind() Kind {
+	return e.kind
+}
+
+// Clone returns a copy of the Error.
+func (e ref Error) Clone() Error {
+	return Error{Offset: e.Offset, Byte: e.Byte, kind: e.kind}
+}
+
+// at returns the Error moved on by offset, for a text decoded from
+// offset on.
+func (e ref Error) at(offset int) Error {
+	return Error{Offset: offset + e.Offset, Byte: e.Byte, kind: e.kind}
+}
+
+// build returns the Encoding of alphabet, 64 distinct bytes below 128,
+// padded with pad or not.
+func build(alphabet ref string, pad byte?) Encoding {
+	var e Encoding
+	for i := 0; i < 256; i++ {
+		e.values[i] = invalid
+	}
+
+	for i, c := range alphabet.Bytes() {
+		e.alphabet[i] = c
+		e.values[c] = byte(i)
+	}
+
+	e.pad = pad
+	return e
+}
+
+// encodeInto writes the text of src at the start of dst, which has room
+// for it, and returns its length: three bytes to four characters, the
+// last group short and padded when the encoding pads.
+func (e ref Encoding) encodeInto(dst mut []byte, src ref []byte) int {
+	whole := len(src) / groupBytes
+	in := src[:whole*groupBytes]
+	out := mut dst[:whole*groupChars]
+	for g := 0; g < whole; g++ {
+		value := uint(in[3*g])<<16 | uint(in[3*g+1])<<8 | uint(in[3*g+2])
+		out[4*g] = e.alphabet[value>>18&sextetMask]
+		out[4*g+1] = e.alphabet[value>>12&sextetMask]
+		out[4*g+2] = e.alphabet[value>>6&sextetMask]
+		out[4*g+3] = e.alphabet[value&sextetMask]
+	}
+
+	at := whole * groupChars
+	left := len(src) - whole*groupBytes
+	if left == 0 {
+		return at
+	}
+
+	value := uint(src[whole*groupBytes]) << 16
+	if left == 2 {
+		value |= uint(src[whole*groupBytes+1]) << 8
+	}
+
+	dst[at] = e.alphabet[value>>18&sextetMask]
+	dst[at+1] = e.alphabet[value>>12&sextetMask]
+	written := 2
+	if left == 2 {
+		dst[at+2] = e.alphabet[value>>6&sextetMask]
+		written = 3
+	}
+
+	if pad := e.pad {
+		for written < groupChars {
+			dst[at+written] = pad
+			written += 1
+		}
+	}
+
+	return at + written
+}
+
+// decodeText writes the bytes the text src stands for at the start of
+// dst, which has room for them, and returns how far it went. When final
+// is false, src is a part of a longer text: a group src does not hold
+// whole is left unread, for the next part to finish. Eight characters
+// of the alphabet in a row are read as six bytes at once; the rest a
+// group at a time, passing over the skipped characters, finding the
+// end of the text and the offset of a fault.
+func (e ref Encoding) decodeText(dst mut []byte, src ref []byte, final bool) progress {
+	read := 0
+	written := 0
+	for len(src)-read >= 8 && len(dst)-written >= 6 {
+		in := src[read : read+8]
+		var sextets [8]byte
+		for i := 0; i < 8; i++ {
+			sextets[i] = e.values[in[i]]
+		}
+
+		if sextets[0]|sextets[1]|sextets[2]|sextets[3]|sextets[4]|sextets[5]|sextets[6]|sextets[7] >= firstMark {
+			break
+		}
+
+		value := u64(sextets[0])<<42 | u64(sextets[1])<<36 | u64(sextets[2])<<30 | u64(sextets[3])<<24 | u64(sextets[4])<<18 | u64(sextets[5])<<12 | u64(sextets[6])<<6 | u64(sextets[7])
+		out := mut dst[written : written+6]
+		out[0] = byte(value >> 40)
+		out[1] = byte(value >> 32)
+		out[2] = byte(value >> 24)
+		out[3] = byte(value >> 16)
+		out[4] = byte(value >> 8)
+		out[5] = byte(value)
+		read += 8
+		written += 6
+	}
+
+	for read < len(src) {
+		var group [groupChars]byte
+		count := 0
+		at := read
+		padAt := -1
+		for at < len(src) && count < groupChars {
+			c := src[at]
+			value := e.values[c]
+			match {
+				value < firstMark => {
+					group[count] = value
+					count += 1
+				},
+				value == skipped => {},
+				e.pad == Some(c) => {
+					padAt = at
+					break
+				},
+				c == padding && e.pad.IsNone() => return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: at, Byte: 0, kind: Padding})},
+				_ => return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: at, Byte: c, kind: InvalidByte})},
+			}
+
+			at += 1
+		}
+
+		if padAt < 0 && count < groupChars && !final { // the group goes on in the next part; skipped bytes alone are read
+			if count == 0 {
+				return progress{written: written, read: at, ended: false, fault: None}
+			}
+
+			return progress{written: written, read: read, ended: false, fault: None}
+		}
+
+		if padAt < 0 && count == groupChars {
+			dst[written] = group[0]<<2 | group[1]>>4
+			dst[written+1] = group[1]<<4 | group[2]>>2
+			dst[written+2] = group[2]<<6 | group[3]
+			written += groupBytes
+			read = at
+			continue
+		}
+
+		// The last group: short, at the end of the text or at its padding.
+		match count {
+			0 => {
+				if padAt >= 0 {
+					return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: padAt, Byte: 0, kind: Padding})}
+				}
+
+				return progress{written: written, read: at, ended: true, fault: None}
+			},
+			1 => return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: e.lastCharAt(src, read, 1), Byte: 0, kind: Length})},
+			_ => {},
+		}
+
+		match {
+			padAt >= 0 => {
+				end := match e.endPadding(src, padAt, count, final) {
+					Ok(end) => end,
+					Err(fault) => return progress{written: written, read: read, ended: false, fault: Some(fault)},
+				}
+
+				if end < 0 { // the padding goes on in the next part
+					return progress{written: written, read: read, ended: false, fault: None}
+				}
+
+				at = end
+			},
+			e.pad.IsSome() => return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: len(src), Byte: 0, kind: Padding})}, // a padded text's short group without its padding
+			_ => {},
+		}
+
+		if count == 2 && group[1]&twoUnused != 0 || count == 3 && group[2]&threeUnused != 0 { // bits the short group does not use, which an encoder writes as zeros
+			return progress{written: written, read: read, ended: false, fault: Some(Error{Offset: e.lastCharAt(src, read, count), Byte: 0, kind: NonZeroPadBits})}
+		}
+
+		dst[written] = group[0]<<2 | group[1]>>4
+		written += 1
+		if count == 3 {
+			dst[written] = group[1]<<4 | group[2]>>2
+			written += 1
+		}
+
+		return progress{written: written, read: at, ended: true, fault: None}
+	}
+
+	return progress{written: written, read: read, ended: false, fault: None}
+}
+
+// endPadding checks the padding of a short group of count characters
+// that begins at padAt in src: as many padding bytes as the group lacks,
+// with skipped bytes among them, then nothing but skipped bytes to the
+// end. It returns the end of src, or -1 when src is a part that ends
+// inside the padding and final is false.
+func (e ref Encoding) endPadding(src ref []byte, padAt int, count int, final bool) Result<int, Error> {
+	needed := groupChars - count
+	seen := 0
+	at := padAt
+	for at < len(src) {
+		c := src[at]
+		match {
+			e.pad == Some(c) => {
+				seen += 1
+				if seen > needed {
+					return Err(Error{Offset: at, Byte: 0, kind: Padding})
+				}
+			},
+			e.values[c] == skipped => {},
+			_ => return Err(Error{Offset: at, Byte: 0, kind: Padding}),
+		}
+
+		at += 1
+	}
+
+	if seen < needed {
+		if !final {
+			return Ok(-1)
+		}
+
+		return Err(Error{Offset: len(src), Byte: 0, kind: Padding})
+	}
+
+	return Ok(at)
+}
+
+// roomFor returns the most bytes src may decode to: six bits for each
+// byte before its trailing padding and ignored bytes, and for a padded
+// encoding no more than DecodedLen, three bytes for each whole group,
+// which is all a padded text decodes to.
+func (e ref Encoding) roomFor(src ref []byte) int {
+	end := len(src)
+	for end > 0 && (e.values[src[end-1]] == skipped || e.pad == Some(src[end-1])) {
+		end -= 1
+	}
+
+	room := end * sextetBits / 8
+	if e.pad.IsSome() {
+		return min(room, e.DecodedLen(len(src)))
+	}
+
+	return room
+}
+
+// lastCharAt returns the offset of the count'th character of the
+// alphabet in src from start on, passing over skipped bytes.
+func (e ref Encoding) lastCharAt(src ref []byte, start int, count int) int {
+	seen := 0
+	for at := start; at < len(src); at++ {
+		if e.values[src[at]] < firstMark {
+			seen += 1
+			if seen == count {
+				return at
+			}
+		}
+	}
+
+	return start
+}
+
+// step reads the next chunk of text and decodes it after the group the
+// text before it left unfinished: the bytes go to out, a fault to fault,
+// the characters of a group still unfinished to held, so that each byte
+// of text is read once and no more than a group is kept between reads.
+// After the padding, only ignored bytes may follow, to the end.
+func (d mut Decoder<R>) step() Result<(), io.Error> {
+	var chunkText [chunk]byte
+	n := d.reader.Read(mut chunkText[:])?
+	start := d.read
+	d.read += n
+	final := n == 0
+	if d.padded {
+		for i := 0; i < n; i++ {
+			if d.encoding.values[chunkText[i]] != skipped {
+				d.fault = Some(streamError(Error{Offset: start + i, Byte: 0, kind: Padding}))
+				return Ok(())
+			}
+		}
+
+		d.ended = final
+		return Ok(())
+	}
+
+	var text [groupChars + chunk]byte
+	for i := 0; i < d.count; i++ {
+		text[i] = d.held[i]
+	}
+
+	for i := 0; i < n; i++ {
+		text[d.count+i] = chunkText[i]
+	}
+
+	length := d.count + n
+	var decoded [chunk]byte
+	p := d.encoding.decodeText(mut decoded[:], text[:length], final)
+	d.out.Extend(ref decoded[:p.written])
+	if fault := p.fault {
+		at := match fault.Offset < d.count { // a held character, or one of this chunk
+			true => d.heldAt[fault.Offset],
+			false => start + fault.Offset - d.count,
+		}
+
+		d.fault = Some(streamError(Error{Offset: at, Byte: fault.Byte, kind: fault.kind}))
+		return Ok(())
+	}
+
+	kept := 0
+	var keptAt [groupChars]int
+	for i := p.read; i < length; i++ {
+		if d.encoding.values[text[i]] != skipped {
+			keptAt[kept] = match i < d.count {
+				true => d.heldAt[i],
+				false => start + i - d.count,
+			}
+
+			d.held[kept] = text[i]
+			kept += 1
+		}
+	}
+
+	d.heldAt = keptAt
+	d.count = kept
+	d.padded = p.ended && !final
+	d.ended = final
+	return Ok(())
+}
+
+// writeAll writes every byte of buf to w, or returns w's failure.
+func writeAll<W: io.Writer>(w mut W, buf ref []byte) Result<(), io.Error> {
+	written := 0
+	for written < len(buf) {
+		n := w.Write(buf[written:])?
+		if n == 0 {
+			return Err(io.ShortWrite().WithWritten(written))
+		}
+
+		written += n
+	}
+
+	return Ok(())
+}
+
+// streamError returns the io.Error a Decoder reports for e.
+func streamError(e Error) io.Error {
+	return io.NewError("read", "", e.Error(), io.Other)
+}

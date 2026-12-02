@@ -1,0 +1,244 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package hex_test
+
+import (
+	"encoding/hex"
+	"expect"
+	"io"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+// The length of the block the tests turn, past two chunks of the
+// Append functions and the streams, and the sizes of the pieces it is
+// written in.
+const blockLength = 1300
+const pieceLength = 37
+
+// An errorCase is a text that does not decode, and the Error it gives:
+// where, which byte, and why.
+struct errorCase {
+	text   string
+	offset int
+	bad    byte
+	kind   hex.Kind
+}
+
+// block returns the bytes the tests turn: every byte value, over and
+// over.
+func block() []byte {
+	data := make([]byte, blockLength)
+	for i := 0; i < blockLength; i++ {
+		data[i] = byte(i * 7)
+	}
+
+	return data
+}
+
+// The vectors: the empty text, every digit, and both cases read.
+func TestVectors() {
+	expect.Equal(ref hex.EncodeToString(ref []byte{}), ref "")
+	expect.Equal(ref hex.EncodeToString(ref []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}), ref "0123456789abcdef")
+	expect.Equal(ref hex.EncodeToString(ref []byte("Hi")), ref "4869")
+	expect.EqualSlice(ref expect.IsOk(hex.DecodeString("0123456789abcdef")), ref []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef})
+	expect.EqualSlice(ref expect.IsOk(hex.DecodeString("ABCDEF")), ref []byte{0xab, 0xcd, 0xef})
+	expect.EqualSlice(ref expect.IsOk(hex.DecodeString("aBcD")), ref []byte{0xab, 0xcd})
+	expect.Len(ref expect.IsOk(hex.DecodeString("")), 0)
+	expect.Equal(ref hex.EncodedLen(5), ref 10)
+	expect.Equal(ref hex.DecodedLen(10), ref 5)
+	expect.Equal(ref hex.DecodedLen(11), ref 5)
+}
+
+// Every byte value is written as its two digits and read back.
+func TestEveryByte() {
+	data := make([]byte, 256)
+	for i := 0; i < 256; i++ {
+		data[i] = byte(i)
+	}
+
+	text := hex.EncodeToString(ref data)
+	expect.Equal(ref text.Len(), ref 512)
+	expect.Equal(ref text[0:6], ref "000102")
+	expect.Equal(ref text[506:512], ref "fdfeff")
+	expect.EqualSlice(ref expect.IsOk(hex.DecodeString(ref text)), ref data)
+}
+
+// A byte that is no digit is an Error at its offset, whether it is the
+// first or the second digit of its byte; an odd count ends one digit
+// short; a bad last digit is a bad byte, not an odd length.
+func TestErrors() {
+	cases := []errorCase{
+		errorCase{text: "0g", offset: 1, bad: 'g', kind: hex.InvalidByte},
+		errorCase{text: "g0", offset: 0, bad: 'g', kind: hex.InvalidByte},
+		errorCase{text: "00 1", offset: 2, bad: ' ', kind: hex.InvalidByte},
+		errorCase{text: "0011z", offset: 4, bad: 'z', kind: hex.InvalidByte},
+		errorCase{text: "001", offset: 2, bad: 0, kind: hex.OddLength},
+		errorCase{text: "\xff0", offset: 0, bad: 0xff, kind: hex.InvalidByte},
+	}
+
+	for _, c := range cases {
+		e := expect.IsErr(hex.DecodeString(ref c.text))
+		expect.Equal(ref e.Offset, ref c.offset)
+		expect.Equal(ref e.Byte, ref c.bad)
+		expect.True(e.Kind() == c.kind)
+	}
+
+	expect.Equal(ref expect.IsErr(hex.DecodeString("0g")).Error(), ref "encoding/hex: invalid byte 0x67 at offset 1")
+	expect.Equal(ref expect.IsErr(hex.DecodeString("001")).Error(), ref "encoding/hex: odd length at offset 2")
+}
+
+// A buffer too short is None or ShortBuffer, and nothing is written to
+// it; one with room takes the bytes at its start.
+func TestBuffers() {
+	var small [3]byte
+	expect.IsNone(hex.Encode(mut small[:], ref []byte{1, 2}))
+	expect.Equal(ref small[0], ref byte(0))
+
+	var room [6]byte
+	expect.Equal(ref expect.IsSome(hex.Encode(mut room[:], ref []byte{0xab, 0xcd})), ref 4)
+	expect.EqualSlice(ref room[:], ref []byte("abcd\x00\x00"))
+
+	var one [1]byte
+	e := expect.IsErr(hex.Decode(mut one[:], ref []byte("abcd")))
+	expect.True(e.Kind() == hex.ShortBuffer)
+	expect.Equal(ref e.Error(), ref "encoding/hex: short buffer")
+
+	var two [2]byte
+	expect.Equal(ref expect.IsOk(hex.Decode(mut two[:], ref []byte("abcd"))), ref 2)
+	expect.EqualSlice(ref two[:], ref []byte{0xab, 0xcd})
+}
+
+// The Append functions grow their buffer past a chunk, after what it
+// held; a bad digit past the first chunk leaves the bytes before it.
+func TestAppend() {
+	data := block()
+	text := []byte("x=")
+	hex.AppendEncode(mut text, ref data)
+	expect.Equal(ref len(text), ref 2+2*blockLength)
+	expect.Equal(ref string(text[2:]), ref hex.EncodeToString(ref data))
+
+	back := []byte{9}
+	expect.IsOk(hex.AppendDecode(mut back, text[2:]))
+	expect.EqualSlice(ref back[1:], ref data)
+
+	text[2+1200] = 'q'
+	partial := []byte{}
+	e := expect.IsErr(hex.AppendDecode(mut partial, text[2:]))
+	expect.Equal(ref e.Offset, ref 1200)
+	expect.EqualSlice(ref partial, ref data[:600])
+}
+
+// Dump writes the lines hexdump -C prints.
+func TestDump() {
+	expect.Equal(ref hex.Dump(ref []byte("Snello is a compiled language without a collector.")), ref "00000000  53 6e 65 6c 6c 6f 20 69  73 20 61 20 63 6f 6d 70  |Snello is a comp|\n00000010  69 6c 65 64 20 6c 61 6e  67 75 61 67 65 20 77 69  |iled language wi|\n00000020  74 68 6f 75 74 20 61 20  63 6f 6c 6c 65 63 74 6f  |thout a collecto|\n00000030  72 2e                                             |r.|\n")
+	expect.Equal(ref hex.Dump(ref []byte{0, 1, 2, 0x7f, 0x80, 0xff, ' ', '~'}), ref "00000000  00 01 02 7f 80 ff 20 7e                           |...... ~|\n")
+	expect.Equal(ref hex.Dump(ref []byte("0123456789abcdef")), ref "00000000  30 31 32 33 34 35 36 37  38 39 61 62 63 64 65 66  |0123456789abcdef|\n")
+	expect.Equal(ref hex.Dump(ref []byte{}), ref "")
+}
+
+// A Dumper written in pieces writes what Dump writes, the last line on
+// Close, and takes nothing after.
+func TestDumper() {
+	data := block()
+	var out strings.Builder
+	{
+		d := hex.NewDumper(mut out)
+		for at := 0; at < blockLength; at += pieceLength {
+			expect.IsOk(d.Write(data[at:min(at+pieceLength, blockLength)]))
+		}
+
+		expect.IsOk(d.Close())
+		expect.IsOk(d.Close())
+		expect.Equal(ref expect.IsOk(d.Write(ref []byte{1})), ref 0)
+	}
+
+	expect.Equal(ref out.String(), ref hex.Dump(ref data))
+}
+
+// An Encoder writes what EncodeToString gives, in pieces or at once; a
+// Decoder reads it back through a reader that gives one byte a call,
+// so a byte's digits arrive apart.
+func TestStreams() {
+	data := block()
+	var out strings.Builder
+	{
+		enc := hex.NewEncoder(mut out)
+		for at := 0; at < blockLength; at += pieceLength {
+			expect.IsOk(enc.Write(data[at:min(at+pieceLength, blockLength)]))
+		}
+	}
+
+	text := out.String()
+	expect.Equal(ref text, ref hex.EncodeToString(ref data))
+
+	source := strings.NewReader(text.Clone())
+	slow := iotest.OneByteReader(mut source)
+	dec := hex.NewDecoder(mut slow)
+	back := expect.IsOk(io.ReadAll(mut dec))
+	expect.EqualSlice(ref back, ref data)
+}
+
+// A Decoder's bad digit and odd end are errors saying where.
+func TestDecoderErrors() {
+	bad := strings.NewReader("00112g")
+	dec := hex.NewDecoder(mut bad)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut dec)).Error(), ref "invalid byte 0x67 at offset 5")
+
+	odd := strings.NewReader("001")
+	short := hex.NewDecoder(mut odd)
+	expect.Contains(ref expect.IsErr(io.ReadAll(mut short)).Error(), ref "odd length at offset 2")
+}
+
+// A Decoder gives the bytes before a bad digit first, then the fault,
+// and the fault again on every Read after it, never a clean end.
+func TestDecoderFault() {
+	source := strings.NewReader("4869zz")
+	dec := hex.NewDecoder(mut source)
+	var buf [8]byte
+	expect.Equal(ref expect.IsOk(dec.Read(mut buf[:])), ref 2)
+	expect.Equal(ref string(buf[:2]), ref "Hi")
+	expect.Contains(ref expect.IsErr(dec.Read(mut buf[:])).Error(), ref "invalid byte 0x7a at offset 4")
+	expect.Contains(ref expect.IsErr(dec.Read(mut buf[:])).Error(), ref "invalid byte 0x7a at offset 4")
+
+	first := strings.NewReader("zz123")
+	bad := hex.NewDecoder(mut first)
+	expect.Contains(ref expect.IsErr(bad.Read(mut buf[:])).Error(), ref "at offset 0")
+	expect.Contains(ref expect.IsErr(bad.Read(mut buf[:])).Error(), ref "invalid byte 0x7a at offset 0")
+}
+
+// A Decoder reads digits that arrive at once to the end of a large
+// text, through buffers of every size the reader hands it.
+func TestDecoderLarge() {
+	data := block()
+	text := hex.EncodeToString(ref data)
+	source := strings.NewReader(text.Clone())
+	half := iotest.HalfReader(mut source)
+	dec := hex.NewDecoder(mut half)
+	expect.EqualSlice(ref expect.IsOk(io.ReadAll(mut dec)), ref data)
+}
+
+func BenchmarkEncode() {
+	data := make([]byte, 16384)
+	out := make([]byte, 32768)
+	for testing.Loop() {
+		hex.Encode(mut out, ref data)
+		data[0] = out[1]
+	}
+}
+
+func BenchmarkDecode() {
+	text := make([]byte, 32768)
+	for i := 0; i < 32768; i++ {
+		text[i] = '7'
+	}
+
+	out := make([]byte, 16384)
+	for testing.Loop() {
+		hex.Decode(mut out, ref text)
+		text[0] = out[1]%8 + '0'
+	}
+}
