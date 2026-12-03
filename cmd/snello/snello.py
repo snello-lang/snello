@@ -307,7 +307,11 @@ def list_tasks(mem, out):
         try:
             state = mem.number(task + table["state"]) & ~table["woken"]
             sp = mem.word(task + table["sp"])
-            started = sp == NO_ADDRESS or mem.word(sp + table["saved_fp"]) != NO_ADDRESS
+            # A task that waits and has not run yet has no context, or a
+            # fresh one whose frame pointer is zero.
+            started = (
+                sp != NO_ADDRESS and mem.word(sp + table["saved_fp"]) != NO_ADDRESS
+            )
         except Unreadable:
             out(TASK_LINE % (number, UNREADABLE))
             continue

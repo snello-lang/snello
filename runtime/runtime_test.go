@@ -43,13 +43,16 @@ const (
 // where it is 16; footprintSpan is a span's size, which a system whose
 // page is as large gives a class whole whatever is cut of it.
 // allocThreads and allocBlocks are the threads of TestAllocThreads and
-// the blocks each takes of each size.
+// the blocks each takes of each size; queuedTasks is how many tasks
+// TestQueuedTaskHoldsNoStack spawns past busy workers, fewer than a
+// worker's queue holds, so that the spawner never steps aside for them.
 const (
 	footprintRuns  = 3
 	footprintLimit = 640 << 10
 	footprintSpan  = 64 << 10
 	allocThreads   = 8
 	allocBlocks    = 2500
+	queuedTasks    = 200
 )
 
 // wakeRuns is how many processes TestWakeAfterWaitEnds runs its rounds
@@ -2211,6 +2214,67 @@ int main(int argc, char **argv) {
 
 	if most > bound || ran != spawns {
 		t.Fatalf("spawning past busy workers: %s, want the queued tasks within two full rings per worker, an overflow, the workers' displaced tasks and the spawner, and every task run", out)
+	}
+}
+
+// TestQueuedTaskHoldsNoStack has the main task spawn tasks faster than
+// any worker runs them, every other worker held by a task that computes
+// without a wait: a task of a small stack takes it as a worker first
+// runs it, so the tasks spawned and not yet run hold a
+// record each and no stack, and no stack has been cut for them when
+// the last is spawned; given one at its spawn, each would hold 2 KB,
+// and the tasks a spawning loop queues past busy workers a megabyte for
+// every five hundred. Once they have run, one after another, they have
+// used a few stacks between them, each given back as its task ended.
+func TestQueuedTaskHoldsNoStack(t *testing.T) {
+	probe := fmt.Sprintf(`#include "internal.h"
+#include <stdio.h>
+#include <stdatomic.h>
+enum { queued = %d, bounded = 512 };
+static _Atomic int64_t ran, stop;
+static void spin(void *arg) {
+    (void)arg;
+    while (!atomic_load(&stop)) {
+    }
+}
+static void count(void *arg) {
+    (void)arg;
+    atomic_fetch_add(&ran, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    for (int64_t i = 1; i < sn_cores(); i++) {
+        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+    }
+
+    sn_sleep(20000000); // the spinners each on a worker
+    int64_t before = sn_sched_stacks();
+    for (int i = 0; i < queued; i++) {
+        sn_spawn(count, NULL, 0, bounded);
+    }
+
+    int64_t spawned = sn_sched_stacks() - before;
+    while (atomic_load(&ran) < queued) {
+        sn_sleep(1000000);
+    }
+
+    atomic_store(&stop, 1);
+    printf("%%lld %%lld %%lld\n", (long long)spawned, (long long)(sn_sched_stacks() - before), (long long)sn_sched_workers());
+    return 0;
+}
+`, queuedTasks)
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	var spawned, used, workers int
+	if _, err := fmt.Sscanf(string(out), "%d %d %d", &spawned, &used, &workers); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	if spawned > workers || used > queuedTasks/2 {
+		t.Errorf("%d tasks spawned past busy workers: %d stacks cut by the time the last was spawned, %d once all had run, on %d workers; want none cut for a task that has not run, and far fewer stacks than tasks", queuedTasks, spawned, used, workers)
 	}
 }
 

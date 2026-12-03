@@ -232,7 +232,9 @@ function taskList() {
         try {
             state = number(task.add(table.state)) & ~table.woken;
             sp = word(task.add(table.sp));
-            started = sp.compareTo(0) == 0 || word(sp.add(table.saved_fp)).compareTo(0) != 0;
+            // A task that waits and has not run yet has no context, or a
+            // fresh one whose frame pointer is zero.
+            started = sp.compareTo(0) != 0 && word(sp.add(table.saved_fp)).compareTo(0) != 0;
         } catch (e) {
             out.push(shown);
             return;

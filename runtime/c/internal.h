@@ -351,6 +351,7 @@ int64_t sn_sched_workers(void);   // how many workers run tasks, settled before 
 int64_t sn_sched_preempted(void); // how many times a task was taken off its worker, for a test
 int64_t sn_sched_stepped(void);   // how many times a task stepped aside for the task it woke, for a test
 int64_t sn_sched_queued(void);    // how many tasks wait on the queues, for a test
+int64_t sn_sched_stacks(void);    // how many small stacks were cut from their blocks, for a test
 bool sn_wake_claim(sn_task *t);
 void sn_wake_queue(sn_task *t);
 
