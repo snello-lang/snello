@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 )
@@ -33,7 +34,12 @@ import (
 // before any type is written, since the IR type of every function
 // value names the count; a closure in a generic instance that needs
 // more makes Emit write the module again with room for it.
-const minBoxWords = 4
+// adapterPrefix begins the name of the adapter that makes a named
+// function a function value, the function's symbol after it.
+const (
+	minBoxWords   = 4
+	adapterPrefix = "sn_fnval_"
+)
 
 // sizeBoxes sets the box size from the closures the checker recorded:
 // the words of the environment of each closure holding only copies.
@@ -149,7 +155,7 @@ func (e *Emitter) captures(x *ast.FuncLit) []types.Capture {
 // environment.
 func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) value {
 	pair := e.irType(sig, pos)
-	name := "sn_fnval_" + symbol
+	name := e.adapterName(symbol)
 	if !e.state[name] {
 		e.state[name] = true
 		params := []string{"ptr %env"}
@@ -159,7 +165,7 @@ func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) 
 			params = append(params, args[i].typed())
 		}
 
-		e.helper(name, e.resultType(sig.Results(), pos), params, func() {
+		e.helperLinked(e.adapterLinkage(), name, e.resultType(sig.Results(), pos), params, func() {
 			wants := make([]types.Type, len(sig.Params()))
 			for i, p := range sig.Params() {
 				wants[i] = p.Type()
@@ -177,6 +183,43 @@ func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) 
 	}
 
 	return e.insert(value{pair, "zeroinitializer"}, value{"ptr", "@" + name}, 0)
+}
+
+// adapterLinkage is the linkage of the adapter funcValue writes: the
+// module's own in an optimized build, and a helper's in a debug build.
+// A function value passed to a generic function, an iterator's adapter
+// or a sort's order, is called through its pair until the optimizer
+// has written the instance into its caller and sees which function the
+// pair names. With the adapter the module's own, the optimizer writes
+// it in at that call before its loop passes run on the caller, and the
+// loop is optimized with the function's body in it; with an adapter
+// other modules may share, it writes it in after them, and the loop
+// keeps the shape of a loop around a call. The cost is a copy of the
+// adapter, one call, in each module that makes a value of the same
+// function. A debug build optimizes nothing, and shares it.
+func (e *Emitter) adapterLinkage() string {
+	if e.cfg.Debug {
+		return e.helperLinkage()
+	}
+
+	return localLinkage
+}
+
+// adapterName is the name of the adapter funcValue writes for the
+// function symbol: one name in every module where the modules share
+// the adapter, and in an optimized build, where each module has its
+// own, a package's module writes the package's prefix after it. No two
+// functions of a binary then have one name, the program's adapter and a
+// package's of the same function among them: a name the binary holds
+// twice has no place in the table a panic's trace is read from, and a
+// trace would end at the adapter.
+func (e *Emitter) adapterName(symbol string) string {
+	name := adapterPrefix + symbol
+	if e.part == packagePart && !e.cfg.Debug {
+		return name + "$" + lower.StdPrefix(e.pkg)
+	}
+
+	return name
 }
 
 // callValue writes a call of a function value: its function with the
