@@ -762,13 +762,17 @@ func written(n *types.Named, name string) bool {
 
 // helper writes a generated function of the module under name, with
 // the given result type and parameters, its body written by f into a
-// function of its own.
+// function of its own, of a helper's linkage.
 func (e *Emitter) helper(name, result string, params []string, f func()) {
+	e.helperLinked(e.helperLinkage(), name, result, params, f)
+}
+
+// helperLinked is helper for a function of the linkage link.
+func (e *Emitter) helperLinked(link, name, result string, params []string, f func()) {
 	outer := e.begin(nil)
 	e.subprogram(name, "", token.NoPos, "")
 	e.fn.artificial = true // the backend's own code, all at line zero in a debug build
 	f()
-	link := e.helperLinkage()
 	put(&e.helpers, "define ", link, result, " @", name, "(") // straight into the helpers' text, piece by piece
 	for i, p := range params {
 		if i > 0 {

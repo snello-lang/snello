@@ -442,12 +442,13 @@ func (d ref Deque<T>) String() string {
 // walk goes on and for as long as the deque is lent; nothing is copied,
 // and each call is one index into the ring.
 func (it mut Iter<T>) Next() ref T? {
-	if it.i >= it.end {
+	i := it.i
+	if i >= it.end {
 		return None
 	}
 
-	it.i++
-	return it.d.Get(it.i - 1)
+	it.i = i + 1
+	return Some(rawRef<T>(it.d.buf, it.d.slotIndex(i), it.d)) // the slot itself: the walk's ends lie within the deque's, which is lent and so unchanged
 }
 
 // NextBack lends the next element of the walk from the back, or None
@@ -458,8 +459,9 @@ func (it mut Iter<T>) NextBack() ref T? {
 		return None
 	}
 
-	it.end--
-	return it.d.Get(it.end)
+	end := it.end - 1
+	it.end = end
+	return Some(rawRef<T>(it.d.buf, it.d.slotIndex(end), it.d)) // the slot itself, as Next reads it
 }
 
 // Next lends the next element of the walk for changing, from front to

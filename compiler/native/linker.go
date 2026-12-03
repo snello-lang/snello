@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/platform"
@@ -38,9 +37,10 @@ import (
 
 const (
 	// ltoCacheDir is the link-time optimizer's cache, in Snello's cache
-	// directory; an entry unused for trimAfter is removed, looked for at
-	// most once every renewAfter, as the runtime's entries are.
-	ltoCacheDir = "lto"
+	// directory: the linker removes its own files there unused for
+	// trimAfter, looking at most once every trimEvery, as the cache's
+	// trimmer does every other entry.
+	ltoCacheDir = KindLTO
 
 	// importLimit is the most IR instructions a function of one module
 	// may have for ThinLTO to import it into another, where the inliner
@@ -65,12 +65,8 @@ const (
 	clangVersion = "clang version "
 	appleClang   = "Apple clang"
 
-	// trimThinMark is the file whose time says when the cache of
-	// ThinLTO's objects was last looked over for entries to remove;
-	// thinNew begins the name of an entry being made, and thinKeyBytes
-	// is the length of an entry's key, hexadecimal.
-	trimThinMark = "trimmed"
-	thinNew      = "new-"
+	// thinKeyBytes is the length of the key of an entry of ThinLTO's
+	// objects, hexadecimal.
 	thinKeyBytes = 32
 
 	// linkerVersion asks clang's linker to say what it is; the answer
@@ -117,7 +113,12 @@ type linkerAnswer struct {
 // the optimizer's objects whole with its cache on, which then links as
 // without the cache: LLVM's linker for ELF writes those objects empty
 // once its cache is on. A path goes to the linker whole, after
-// -Xlinker, so that a comma in it splits nothing.
+// -Xlinker, so that a comma in it splits nothing. The linker is given
+// the rules the cache's trimmer keeps every other entry by: it removes
+// its files unused for trimAfter, looking at most once every trimEvery;
+// and GNU's, whose policy takes a size in bytes, holds them under
+// cacheBound by its own record of their use, which macOS's linker has
+// no option for, so that there the trimmer's bound alone holds them.
 func ltoCacheFlags(cc string, t platform.Target) []string {
 	root, ok := CacheDir()
 	if !ok {
@@ -126,13 +127,13 @@ func ltoCacheFlags(cc string, t platform.Target) []string {
 
 	dir := filepath.Join(root, ltoCacheDir)
 	after := strconv.FormatInt(int64(trimAfter.Seconds()), 10)
-	every := strconv.FormatInt(int64(renewAfter.Seconds()), 10)
+	every := strconv.FormatInt(int64(trimEvery.Seconds()), 10)
 	var flags []string
 	switch linkerOf(cc, t) {
 	case appleLinker:
 		flags = []string{linkerArg, "-cache_path_lto", linkerArg, dir, linkerArg, "-prune_after_lto", linkerArg, after, linkerArg, "-prune_interval_lto", linkerArg, every}
 	case gnuLinker:
-		flags = []string{linkerArg, "-plugin-opt=cache-dir=" + dir, linkerArg, "-plugin-opt=cache-policy=prune_after=" + after + "s:prune_interval=" + every + "s"}
+		flags = []string{linkerArg, "-plugin-opt=cache-dir=" + dir, linkerArg, "-plugin-opt=cache-policy=prune_after=" + after + "s:prune_interval=" + every + "s:cache_size_bytes=" + strconv.FormatInt(cacheBound, 10)}
 	default:
 		return nil
 	}
@@ -290,7 +291,7 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 		return out, o, err
 	}
 
-	f, err := os.CreateTemp(cache, thinNew+"*.o") // a name no other build of any process has
+	f, err := os.CreateTemp(cache, newObject+"*.o") // a name no other build of any process has
 	if err != nil {
 		o, err := compile(out)
 		return out, o, err
@@ -314,72 +315,7 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 		return out, o, err
 	}
 
-	TrimEntries(cache)
 	return entry, o, nil
-}
-
-// UseEntry reports whether the cache's object entry is there, and
-// renews its time when it is, at most once every renewAfter, so that
-// TrimEntries keeps what builds use.
-func UseEntry(entry string) bool {
-	fi, err := os.Stat(entry)
-	if err != nil {
-		return false
-	}
-
-	if time.Since(fi.ModTime()) > renewAfter {
-		now := time.Now()
-		os.Chtimes(entry, now, now)
-	}
-
-	return true
-}
-
-// TrimEntries removes the entries of the cache directory dir, objects
-// under a key or being made, unused for trimAfter, looking at most once
-// every renewAfter, as the runtime's entries are trimmed; trimThinMark
-// keeps the time of the last look.
-func TrimEntries(dir string) {
-	mark := filepath.Join(dir, trimThinMark)
-	if fi, err := os.Stat(mark); err == nil && time.Since(fi.ModTime()) < renewAfter {
-		return
-	}
-
-	if f, err := os.Create(mark); err == nil {
-		f.Close()
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-
-	for _, e := range entries {
-		if !thinEntry(e.Name()) {
-			continue // the linkers' own cache's, which prunes itself
-		}
-
-		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > trimAfter {
-			os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
-}
-
-// thinEntry reports whether name is one of the build's own entries in
-// the cache of ThinLTO's objects, a module's object under its key or one
-// being made, as against the linkers' own cache's.
-func thinEntry(name string) bool {
-	if strings.HasPrefix(name, thinNew) {
-		return true
-	}
-
-	key, ok := strings.CutSuffix(name, ".o")
-	if !ok || len(key) != thinKeyBytes {
-		return false
-	}
-
-	_, err := hex.DecodeString(key)
-	return err == nil
 }
 
 // commonDir returns the longest directory, ending in a separator, that

@@ -16,6 +16,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
@@ -475,6 +476,19 @@ func TestPackageEntryRepaired(t *testing.T) {
 		if !set.cached(entry, "p") {
 			t.Errorf("without %s: the entry made again is not read", lost)
 		}
+
+		then := time.Now().Add(-2 * time.Hour)
+		if err := os.Chtimes(entry, then, then); err != nil {
+			t.Fatal(err)
+		}
+
+		if !set.cached(entry, "p") {
+			t.Fatalf("without %s: the entry two hours old is not read", lost)
+		}
+
+		if fi, err := os.Stat(entry); err != nil || time.Since(fi.ModTime()) > time.Hour {
+			t.Errorf("a build that read the package's entry left its time as it was: %v", err)
+		}
 	}
 }
 
@@ -508,6 +522,19 @@ func TestExportCacheEntry(t *testing.T) {
 		if _, ok := c.Load("fmt"); ok {
 			t.Errorf("an entry %s than its size says was read", name)
 		}
+	}
+
+	then := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(c.entry("fmt"), then, then); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := c.Load("fmt"); !ok {
+		t.Fatal("an entry two hours old was not read")
+	}
+
+	if fi, err := os.Stat(c.entry("fmt")); err != nil || time.Since(fi.ModTime()) > time.Hour {
+		t.Errorf("a build that read the export data left its entry's time as it was: %v", err)
 	}
 
 	c.Remove("fmt")
@@ -547,5 +574,63 @@ func TestBuildColdCache(t *testing.T) {
 				t.Errorf("printed %q and exited %d, want %q and 0", stdout, code, c.want)
 			}
 		})
+	}
+}
+
+// TestEntryTrimmedBeforeLink removes from the cache, after a build has
+// looked its entries up and before it links, the directories of a kind
+// whose objects the link is given, as the cache's trimmer of another
+// build would: the runtime's, then the standard packages'. The build
+// finds the objects gone at its link, makes the entries again and links
+// once more, and its program runs.
+func TestEntryTrimmedBeforeLink(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("SNELLO_CACHE", cache)
+	const src = "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n)\n\nfunc main() {\n\tfmt.Println(\"kept \" + strconv.Itoa(42))\n}\n"
+	build := func() (string, []byte, error) {
+		info := &types.Info{}
+		load := importer.Load{Names: []string{"main.snello"}, Srcs: [][]byte{[]byte(src)}, Standalone: true, Exports: StdExports(platform.Host())}
+		imp, prog, err := importer.LoadProgramFrom(load, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		program := Program{Files: prog.Files, Syntax: prog.Syntax, Info: info, Libraries: libraries(imp)}
+		return BuildProgram(t.TempDir(), "trimmed", program, platform.Host(), false)
+	}
+
+	if _, out, err := build(); err != nil {
+		t.Fatalf("the first build: %v\n%s", err, out)
+	}
+
+	defer func() { testHookBeforeLink = nil }()
+	for _, kind := range []string{native.KindRuntime, native.KindPackages} {
+		links, removed := 0, 0
+		testHookBeforeLink = func() {
+			links++
+			if links > 1 {
+				return
+			}
+
+			entries, _ := os.ReadDir(filepath.Join(cache, kind))
+			for _, e := range entries {
+				if e.IsDir() && os.RemoveAll(filepath.Join(cache, kind, e.Name())) == nil {
+					removed++
+				}
+			}
+		}
+
+		bin, out, err := build()
+		if err != nil {
+			t.Fatalf("with the entries of %s removed before the link: %v\n%s", kind, err, out)
+		}
+
+		if removed == 0 || links != 2 {
+			t.Errorf("%s: %d entries were removed and the build linked %d times, want some and 2", kind, removed, links)
+		}
+
+		if printed, err := testproc.Command(bin).Output(); err != nil || string(printed) != "kept 42\n" {
+			t.Errorf("%s: the program printed %q, %v", kind, printed, err)
+		}
 	}
 }

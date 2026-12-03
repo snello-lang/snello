@@ -60,8 +60,9 @@ func TestLinkerOf(t *testing.T) {
 
 // ltoCacheFlags names the cache in the cache directory, each option and
 // path after -Xlinker, so that a comma in the path splits nothing, and
-// names none for Windows, for LLVM's linker for ELF and with the cache
-// off.
+// gives the linker the trimmer's rules, five days unused and a look a
+// day, and GNU's the bound too; it names none for Windows, for LLVM's
+// linker for ELF and with the cache off.
 func TestLTOCacheFlags(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "a,b")
 	t.Setenv(CacheEnv, root)
@@ -78,6 +79,19 @@ func TestLTOCacheFlags(t *testing.T) {
 	for i := 0; i < len(flags); i += 2 {
 		if flags[i] != linkerArg {
 			t.Errorf("flag %d of %q is not -Xlinker", i, flags)
+		}
+	}
+
+	for option, want := range map[string]string{"-prune_after_lto": "432000", "-prune_interval_lto": "86400"} {
+		if i := slices.Index(flags, option); i < 0 || i+2 >= len(flags) || flags[i+2] != want {
+			t.Errorf("the macOS link's flags %q do not give %s as %s", flags, option, want)
+		}
+	}
+
+	if host := platform.Host(); linkerOf(Compiler(), host) == gnuLinker {
+		const policy = "-plugin-opt=cache-policy=prune_after=432000s:prune_interval=86400s:cache_size_bytes=5368709120"
+		if flags := ltoCacheFlags(Compiler(), host); !slices.Contains(flags, policy) {
+			t.Errorf("GNU's link's flags %q do not give the policy %s", flags, policy)
 		}
 	}
 
@@ -190,24 +204,6 @@ func TestCommonDir(t *testing.T) {
 	} {
 		if got := commonDir(c.paths); got != c.want {
 			t.Errorf("commonDir(%q) = %q, want %q", c.paths, got, c.want)
-		}
-	}
-}
-
-// thinEntry knows the build's own entries in the cache of ThinLTO's
-// objects, a key's object and one being made, and passes over the
-// linkers' own and anything else.
-func TestThinEntry(t *testing.T) {
-	for name, want := range map[string]bool{
-		"0123456789abcdef0123456789abcdef.o":                 true,
-		thinNew + "12345.o":                                  true,
-		"llvmcache-0638E3F50310D0F560C758560ED0DBD33CDC14F5": false,
-		trimThinMark:                         false,
-		"0123456789abcdef0123456789abcdeg.o": false,
-		"0123.o":                             false,
-	} {
-		if got := thinEntry(name); got != want {
-			t.Errorf("thinEntry(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

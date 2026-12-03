@@ -545,9 +545,18 @@ func TestDebugSupport(t *testing.T) {
 		t.Errorf("the standard library's sources: %v", err)
 	}
 
+	then := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(dir, then, then); err != nil {
+		t.Fatal(err)
+	}
+
 	again, _, err := debugSupport()
 	if err != nil || again != dir {
 		t.Errorf("a second call gave %q, %v; want %q", again, err, dir)
+	}
+
+	if info, err := os.Stat(dir); err != nil || time.Since(info.ModTime()) > time.Hour {
+		t.Errorf("a session that used the support left its time as it was: %v", err)
 	}
 
 	entries, err := os.ReadDir(filepath.Dir(dir))

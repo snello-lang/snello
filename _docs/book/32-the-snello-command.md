@@ -157,6 +157,28 @@ A compiler is shown as the file that would run, found on the path or named by it
 
 A message about a compiler says which variable named it, `CC names /opt/cc, not found`. A target's linker, `ld.lld` for Linux and `lld-link` for Windows, is found beside the clang a build runs or on the path, so LLVM's directory need be on the path only for clang itself, unless `CLANG` names it. The target in a sysroot's variable is spelled as `-target` spells it, the slash an underscore.
 
+## The cache
+
+`snello` keeps what it need not make twice in one directory, its cache, the one `SNELLO_CACHE` names (Environment, above). A build reads from it what an earlier build made, which is why the second build of a program is so much faster than the first. It holds:
+
+- the runtime, compiled once for each compiler and set of options;
+- each standard package, compiled and checked once;
+- the optimized code of a release build's link, so that a build after an edit compiles again only what the edit changed;
+- what `snello debug` gives the debugger, and the copies of the standard library's sources an editor opens when you go to a definition in it;
+- a few small records, such as each compiler's version.
+
+Nothing in the cache is needed. Remove the directory whenever you like, and the next build makes again what it uses, a little slower once. `SNELLO_CACHE=off` builds everything from source each time and keeps nothing.
+
+The cache is kept for you, with no command to run and nothing to set:
+
+- **What you use stays.** A build that reads an entry marks it as used.
+- **What you stopped using goes.** At most once a day, as a build ends, `snello` looks the cache over and removes every entry no build has used for five days, whatever version of `snello` wrote it.
+- **It does not grow without end.** Past 5 GB the look also removes the entries least recently used, until the cache is under it.
+
+Builds running at the same time share the cache safely: a build finds an entry complete or not at all, and an entry removed while a build was about to read it is simply made again.
+
+Give `SNELLO_CACHE` a directory that is for Snello alone. `snello` marks the cache it keeps with a file named `CACHEDIR.TAG`, which backup programs also read to leave a cache out of a backup. It cleans only its own directories in a directory it has marked, and never a directory that held anything else when it first looked: there the cache still works, and only grows. A variable set to the wrong directory by mistake costs you nothing of your own.
+
 ## Version
 
 `snello version` prints the version, the commit it was built from, the channel and the platform:

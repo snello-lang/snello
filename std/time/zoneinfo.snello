@@ -216,8 +216,9 @@ func readWhole(path ref string) ([]byte)? {
 	return None
 }
 
-// matchCase returns the path below dir whose parts match name's without
-// regard to case, as the directory spells them, or None.
+// matchCase returns the path below dir whose parts match name's, as the
+// directory spells them, or None: each part as name spells it where the
+// directory has it so, and else without regard to case.
 func matchCase(dir ref string, name ref string) string? {
 	path := ""
 	for part := range name.Split("/") {
@@ -236,8 +237,11 @@ func matchCase(dir ref string, name ref string) string? {
 }
 
 // entryNamed returns the name among a directory's entries, as readDir
-// writes them, equal to name without regard to case.
+// writes them, that is name: the entry spelled as name is, and else the
+// first equal to it without regard to case, so that a directory holding
+// both spellings gives the one asked for.
 func entryNamed(entries ref []byte, name ref string) string? {
+	var folded string? = None
 	at := 0
 	for at+packedModeLen < len(entries) {
 		start := at + packedModeLen
@@ -247,14 +251,18 @@ func entryNamed(entries ref []byte, name ref string) string? {
 		}
 
 		entry := string(entries[start:end])
-		if strings.EqualIgnoreCase(ref entry, name) {
+		if entry == *name {
 			return Some(entry)
+		}
+
+		if folded.IsNone() && strings.EqualIgnoreCase(ref entry, name) {
+			folded = Some(entry)
 		}
 
 		at = end + 1
 	}
 
-	return None
+	return folded
 }
 
 // openFile, readFile and closeFile open, read and close a file, with

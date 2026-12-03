@@ -12,6 +12,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/stack"
@@ -79,9 +80,18 @@ func TestTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	then := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(kept[0], then, then); err != nil {
+		t.Fatal(err)
+	}
+
 	targets.Clear() // another process's, as far as this one knows
 	if again, err := target(host); err != nil || again != marked {
 		t.Errorf("asked again: %q, %v, want the file's %q", again, err, marked)
+	}
+
+	if fi, err := os.Stat(kept[0]); err != nil || time.Since(fi.ModTime()) > time.Hour {
+		t.Errorf("a build that read the target's answer left its time as it was: %v", err)
 	}
 
 	for _, spoiled := range []string{"garbage \"", "", `"target-cpu"="cut`, "\"target-cpu\"=\"a\"\n\"x\""} {

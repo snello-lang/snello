@@ -44,12 +44,12 @@ import (
 // exportSizeWidth bytes.
 const (
 	packagesDir      = "packages"
-	packagesCacheDir = "packages"
+	packagesCacheDir = native.KindPackages
 	packagesCacheKey = "snello package 2"
 	packageObject    = "object.o"
 	packageExports   = "exports"
 	packageRefs      = "refs"
-	newEntryPattern  = "tmp-*"
+	newEntryPattern  = native.NewEntry + "*"
 	exportCacheKey   = "snello export 2"
 	exportSuffix     = ".export"
 	exportSizeWidth  = 8
@@ -84,6 +84,11 @@ var (
 	Flags      = []string{"-O2"}
 	DebugFlags = []string{"-mllvm", "-enable-tail-merge=false", "-mllvm", "-simplifycfg-sink-common=false", "-mllvm", "-simplifycfg-hoist-common=false", "-mno-outline", "-mllvm", "-hot-cold-static-analysis=false", "-fno-optimize-sibling-calls"}
 )
+
+// testHookBeforeLink, when set, runs before a build links, for a test
+// to remove an entry of the cache the build has looked up, as the
+// cache's trimmer of another build would.
+var testHookBeforeLink func()
 
 // A Program is a checked program as a build takes it: the main
 // package's files and their syntax, what the checker recorded for every
@@ -147,7 +152,12 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 		return "", nil, err
 	}
 
-	return build(dir, name, module, nil, t, debug, bindings)
+	bin, output, err = build(dir, name, module, nil, t, debug, bindings)
+	if entryGone(err) {
+		return build(dir, name, module, nil, t, debug, bindings)
+	}
+
+	return bin, output, err
 }
 
 // BuildProgram is Build for a checked program: its own module, written
@@ -160,12 +170,26 @@ func Build(dir, name string, module []byte, t platform.Target, debug bool, bindi
 // them there and neither writes nor compiles the package, and one that
 // does not writes every package the program loads and compiles those
 // missing, beside the program's module and the runtime. An error in
-// the program's code comes back as an *Error.
+// the program's code comes back as an *Error. An entry of the cache
+// removed between the build's look for it and the link's read of it,
+// by the cache's trimmer or as stale by another build, is made again:
+// the build is run once more, and finds it gone at its look.
 func BuildProgram(dir, name string, prog Program, t platform.Target, debug bool, bindings ...lower.Binding) (bin string, output []byte, err error) {
 	if err := requireCompilers(debug); err != nil {
 		return "", nil, err
 	}
 
+	bin, output, err = buildProgram(dir, name, prog, t, debug, bindings)
+	if entryGone(err) {
+		return buildProgram(dir, name, prog, t, debug, bindings)
+	}
+
+	return bin, output, err
+}
+
+// buildProgram is BuildProgram once the compilers are known to be
+// there.
+func buildProgram(dir, name string, prog Program, t platform.Target, debug bool, bindings []lower.Binding) (bin string, output []byte, err error) {
 	cfg := Config{Debug: debug, Arch: t.Arch, OS: t.OS}
 	args := compileArgs(t, debug)
 	found := map[int]*packageSet{}
@@ -248,7 +272,6 @@ func (c exportCache) Load(path string) ([]byte, bool) {
 // Store keeps the export data of the package at path, after its size.
 func (c exportCache) Store(path string, data []byte) {
 	native.KeepFile(c.entry(path), append(binary.LittleEndian.AppendUint64(nil, uint64(len(data))), data...))
-	native.Trim(c.dir)
 }
 
 // Remove removes the export data kept for the package at path.
@@ -547,7 +570,6 @@ func (p pendingPackage) compile(args []string) (string, []byte, error) {
 		os.RemoveAll(tmp)
 	}
 
-	native.Trim(cache)
 	return filepath.Join(p.entry, packageObject), out, nil
 }
 
@@ -752,9 +774,20 @@ func build(dir, name string, module []byte, set *packageSet, t platform.Target, 
 		inputs = append(inputs, linked...)
 	}
 
+	if testHookBeforeLink != nil {
+		testHookBeforeLink()
+	}
+
 	bin = filepath.Join(dir, t.Executable(name))
 	linked, err := native.Link(cc, t, debug, dir, bin, append(append(inputs, rt...), objs...), bindings)
 	return bin, append(output, linked...), err
+}
+
+// entryGone reports whether err is a link's that found an object of the
+// cache gone, which a build answers by building once more.
+func entryGone(err error) bool {
+	var gone *native.EntryGoneError
+	return errors.As(err, &gone)
 }
 
 // linked is the objects of the packages the build links, those the

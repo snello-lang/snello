@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/platform"
@@ -204,5 +205,55 @@ func TestLinkFileNames(t *testing.T) {
 				t.Errorf("the link writes %s, the object of the runtime's %s", written, name)
 			}
 		}
+	}
+}
+
+// TestEntryGone checks what a link takes for an object of the cache
+// that is gone: a path under the cache's root that is not there, and
+// neither one that is there nor a build's own object outside the root.
+func TestEntryGone(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(CacheEnv, root)
+	now := time.Now()
+	fillCache(t, root, now, []testEntry{{"runtime/entry/", time.Minute, 10}})
+	there := filepath.Join(root, "runtime", "entry", "object.o")
+	own := filepath.Join(t.TempDir(), "program.ll.o")
+	if entryGone([]string{there, own}) {
+		t.Error("an entry that is there, and a build's own object, were taken for an entry gone")
+	}
+
+	if err := os.Remove(there); err != nil {
+		t.Fatal(err)
+	}
+
+	if !entryGone([]string{own, there}) {
+		t.Error("an object of the cache that is gone was not seen")
+	}
+
+	t.Setenv(CacheEnv, CacheOff)
+	if entryGone([]string{there}) {
+		t.Error("with the cache off, an object was taken for an entry of it")
+	}
+}
+
+// TestTableRecordRenewed checks that a link that reads the size kept of
+// a program's table renews the record's time, so that the cache's
+// trimmer keeps it.
+func TestTableRecordRenewed(t *testing.T) {
+	t.Setenv(CacheEnv, t.TempDir())
+	bin := filepath.Join(t.TempDir(), "program")
+	keepTable(bin, platform.Host(), false, 4096)
+	path, ok := tablePath(bin, platform.Host(), false)
+	if !ok {
+		t.Fatal("no record of the table with the cache on")
+	}
+
+	aged(t, path)
+	if parts, ok := lastTable(bin, platform.Host(), false); !ok || parts != 4096 {
+		t.Fatalf("the table kept is %d, %v; want 4096", parts, ok)
+	}
+
+	if !renewed(path) {
+		t.Error("a link that read the table's record left its time as it was")
 	}
 }

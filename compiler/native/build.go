@@ -6,6 +6,8 @@ package native
 
 import (
 	"debug/pe"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,7 +136,7 @@ const (
 	// program's name and target, and a part in tableSlack more, which an
 	// edit that grows the table a little still fits. A first build, or a
 	// table grown past its room, is linked again with its table.
-	tableDir   = "table"
+	tableDir   = KindTable
 	tableSlack = 8
 )
 
@@ -196,6 +198,14 @@ var debugInfo = []string{"-O0", "-g"}
 // cold code, so that the trace of a panic reads the program's code as
 // one section.
 var GCCFlags = []string{"-fno-reorder-functions", "-fno-reorder-blocks-and-partition"}
+
+// An EntryGoneError is a link that failed with an object of the cache
+// gone, removed between the build's look for it and the link's read of
+// it: the build makes the entry again and links once more.
+type EntryGoneError struct{ Err error }
+
+func (e *EntryGoneError) Error() string { return e.Err.Error() }
+func (e *EntryGoneError) Unwrap() error { return e.Err }
 
 // Compiler returns the C compiler to run: the CC environment variable
 // when it is set, as every build tool reads it, else cc.
@@ -329,19 +339,29 @@ func linkBaseFlags(cc string, t platform.Target, debug bool) []string {
 // then each anchor's address is written into the binary, and the
 // bounds of the tasks' stacks with it, in one write. The compilers'
 // output comes back with any error. The link is for the target t, with
-// LLVM's linker for a Linux other than the host.
-func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []string, bindings []lower.Binding) ([]byte, error) {
+// LLVM's linker for a Linux other than the host. A link that fails with
+// an object of the cache gone, one of objs or of ThinLTO's the build
+// took from it, trimmed since the build looked for it, fails with an
+// *EntryGoneError; and the cache is looked over once the link is done
+// (TrimCache).
+func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []string, bindings []lower.Binding) (output []byte, err error) {
 	kept := filepath.Join(dir, keptObject)
 	first := filepath.Join(dir, firstLink)
 	args := append(linkBaseFlags(cc, t, debug), linkLineTables(t)...) // the link writes the line tables of what it optimizes
 	args = append(args, linkerFlags(cc, t)...)
 	plain := withoutLTO(args) // for the final link
-	var output []byte
 	var cmd []string
 	var out []byte
-	var err error
-	var keptDir string                 // where the first link's optimizer writes its objects: a directory of this link's own, so that it holds this link's objects and no other's
-	native := objs                     // what the final link links, and the table is read from: the objects, or the ones the optimizer wrote
+	var keptDir string // where the first link's optimizer writes its objects: a directory of this link's own, so that it holds this link's objects and no other's
+	native := objs     // what the final link links, and the table is read from: the objects, or the ones the optimizer wrote
+	defer func() {
+		if err != nil && (entryGone(objs) || entryGone(native)) {
+			err = &EntryGoneError{Err: err}
+		}
+
+		TrimCache()
+	}()
+
 	whole := !debug && !IsGCC(cc)      // the first link makes the binary, over the runtime's own empty tables
 	own := whole && distributed(cc, t) // the build runs ThinLTO's compiles itself, and the objects are native before any link
 	if own {
@@ -552,6 +572,28 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	return output, nil
 }
 
+// entryGone reports whether one of paths is an entry of the cache, or a
+// file of one, that is no longer there.
+func entryGone(paths []string) bool {
+	root, ok := CacheDir()
+	if !ok {
+		return false
+	}
+
+	root += string(filepath.Separator)
+	for _, path := range paths {
+		if !strings.HasPrefix(path, root) {
+			continue
+		}
+
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // lastTable is the bytes of parts the trace's table of the program bin
 // links, for the target t and a debug build or a release one, took the
 // last build that kept them, and whether one did; with the cache off,
@@ -567,7 +609,7 @@ func lastTable(bin string, t platform.Target, debug bool) (int, bool) {
 		return 0, false
 	}
 
-	used(path)
+	UseEntry(path)
 	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	return n, err == nil && n >= 0
 }
@@ -577,7 +619,6 @@ func lastTable(bin string, t platform.Target, debug bool) (int, bool) {
 func keepTable(bin string, t platform.Target, debug bool, parts int) {
 	if path, ok := tablePath(bin, t, debug); ok && parts >= 0 {
 		KeepFile(path, []byte(strconv.Itoa(parts)))
-		Trim(filepath.Dir(path))
 	}
 }
 

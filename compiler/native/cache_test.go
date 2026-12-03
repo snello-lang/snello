@@ -418,41 +418,6 @@ func TestStaleEntry(t *testing.T) {
 	}
 }
 
-// TestTrim checks that an entry unused for five days is removed, and a
-// directory left being made or set aside for an hour, and nothing else.
-func TestTrim(t *testing.T) {
-	root := t.TempDir()
-	ages := map[string]time.Duration{
-		"fresh":             time.Minute,
-		"old":               6 * 24 * time.Hour,
-		"tmp-recent":        time.Minute,
-		"tmp-abandoned":     2 * time.Hour,
-		"used.stale-1":      2 * time.Hour,
-		"used.stale-recent": time.Minute,
-	}
-
-	for name, age := range ages {
-		dir := filepath.Join(root, name)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		then := time.Now().Add(-age)
-		os.Chtimes(dir, then, then)
-	}
-
-	Trim(root)
-	var left []string
-	entries, _ := os.ReadDir(root)
-	for _, e := range entries {
-		left = append(left, e.Name())
-	}
-
-	if want := []string{"fresh", "tmp-recent", "used.stale-recent"}; !slices.Equal(left, want) {
-		t.Errorf("trim left %v, want %v", left, want)
-	}
-}
-
 // TestCompilerInKey checks, end to end, that two compilers get two
 // entries: the runtime compiled by each, with nothing shared.
 func TestCompilerInKey(t *testing.T) {
@@ -620,5 +585,64 @@ func TestCompilerIDUnusable(t *testing.T) {
 	_, err = CompilerID(launcher)
 	if !errors.As(err, &missing) || !strings.Contains(err.Error(), "cannot run (xcode-select: note: No developer tools were found)") {
 		t.Errorf("a launcher: %v", err)
+	}
+}
+
+// aged sets the time of the cache's entry at path two hours back, as an
+// entry no build has used since, and renewed reports whether a use has
+// since given it a time within the hour.
+func aged(t *testing.T, path string) {
+	t.Helper()
+	then := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(path, then, then); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func renewed(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && time.Since(fi.ModTime()) < renewAfter
+}
+
+// TestRuntimeEntryRenewed checks that a build that takes the runtime's
+// objects from the cache renews their entry's time, and one that reads
+// a compiler's version from its record the record's, so that the
+// cache's trimmer keeps both.
+func TestRuntimeEntryRenewed(t *testing.T) {
+	cc, _ := backendtest.CountingCompiler(t, "cc")
+	root := t.TempDir()
+	t.Setenv(CacheEnv, root)
+	args := append(append([]string{}, Flags...), Debug...)
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	entry := filepath.Dir(objs[0])
+	aged(t, entry)
+	if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if !renewed(entry) {
+		t.Error("a build that used the runtime's entry left its time as it was")
+	}
+
+	records, _ := filepath.Glob(filepath.Join(root, KindCompiler, "*"))
+	if len(records) == 0 {
+		t.Skip("this compiler's version is asked each build, and no record of it is kept")
+	}
+
+	for _, record := range records {
+		aged(t, record)
+	}
+
+	compilerIDs.Clear() // another process's, as far as this one knows
+	if _, err := CompilerID(cc); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.ContainsFunc(records, renewed) {
+		t.Error("a build that read the compiler's record left its time as it was")
 	}
 }

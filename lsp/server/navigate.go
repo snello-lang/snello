@@ -34,7 +34,7 @@ import (
 // markdownMarks are the characters Markdown reads as marks, which a doc
 // comment's text escapes.
 const (
-	stdCopies     = "std"
+	stdCopies     = native.KindStd
 	copyDirMode   = 0o755
 	copyMode      = 0o444
 	copyWritable  = 0o644
@@ -349,10 +349,22 @@ func pathOfFile(file *token.File, src []byte) (string, error) {
 	}
 
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, src) {
+		useStdCopies()
 		return path, nil
 	}
 
-	return path, writeWhole(path, src)
+	err := writeWhole(path, src)
+	useStdCopies()
+	return path, err
+}
+
+// useStdCopies renews the time of this version's copies of the standard
+// library in the cache, one entry of it, so that the cache's trimmer
+// keeps the copies an editor still opens.
+func useStdCopies() {
+	if cache, ok := native.CacheDir(); ok {
+		native.UseEntry(filepath.Join(cache, stdCopies, version.Current))
+	}
 }
 
 // stdPathOf returns the path of the file a check names name: the name,

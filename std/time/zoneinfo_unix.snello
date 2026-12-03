@@ -12,21 +12,25 @@ const localtimePath = "/etc/localtime"
 
 // databaseZone returns the database's spelling of the zone named name
 // and its file, from the directory TZDIR names, else the first of
-// zoneDirectories that holds it: the name as it is, else matched
-// without regard to case.
+// zoneDirectories that holds it. The spelling is read from the
+// directories' own entries, the name as it is where a directory has it
+// so and else matched without regard to case, and the file is opened
+// by that spelling alone: a file system that ignores case would open
+// the name as given and say nothing of the database's, and one shared
+// from such a system into another may answer a name in a spelling it
+// does not hold with a failure it then gives the true spelling too. A
+// directory that cannot be listed still gives a file by its name.
 func databaseZone(name ref string) Result<(string, []byte), ZoneError> {
 	var tzdir string
 	dirs := if lookupEnv(tzdirVariable, mut tzdir) && tzdir != "" { []string{tzdir.Clone()} } else { []string{"/usr/share/zoneinfo", "/usr/share/lib/zoneinfo", "/usr/lib/locale/TZ"} } // TZDIR names one directory, whatever it holds
 	for i := 0; i < len(dirs); i++ {
 		dir := ref dirs[i]
-		if data := readWhole(ref (dir + "/" + name)) { // named as the directory spells it, which a system that ignores case does not give
-			return Ok((matchCase(dir, name) ?? name.Clone(), data))
-		}
-
 		if canonical := matchCase(dir, name) {
 			if data := readWhole(ref (dir + "/" + canonical)) {
 				return Ok((canonical, data))
 			}
+		} else if data := readWhole(ref (dir + "/" + name)) {
+			return Ok((name.Clone(), data))
 		}
 	}
 
