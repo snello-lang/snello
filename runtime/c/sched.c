@@ -102,15 +102,17 @@ enum { few_guards = 4, guards_grow = 16 };
 enum { few_args = 64 };
 
 // A worker's queue holds ring_size tasks, and the worker keeps up to
-// stack_cache stacks of each class that ended tasks gave up, for the
-// tasks it spawns next.
+// stack_cache stacks of each class that the tasks ended on it gave up,
+// for the tasks that start on it next.
 enum { ring_size = 256, stack_cache = 32 }; // a cache of 64 was measured no better
 
 // A worker keeps the records of its last dead_cache ended tasks of each
-// stack class, each with its stack, for the tasks spawned on it next:
-// a spawn then allocates nothing and writes a stack top its worker
-// touched lately. A full cache sends dead_batch to the pool under the
-// pool's lock, and an empty one takes dead_batch from it.
+// stack class, a guarded one with its stack, for the tasks spawned on
+// it next: a spawn then allocates nothing. A full cache sends
+// dead_batch to the pool under the pool's lock, and an empty one takes
+// dead_batch from it. A small stack goes apart, to the cache of stacks
+// of the worker its task ended on, which the next task to start there
+// takes.
 enum { dead_cache = 64, dead_batch = 32 };
 
 // Once main returns, the tasks still ending are waited for while their
@@ -168,7 +170,7 @@ enum {
 };
 
 // In a debug build a small stack is filled with stack_paint as its task
-// is spawned, and read as the task ends for how deep the task wrote.
+// takes it, and read as the task ends for how deep the task wrote.
 enum { stack_paint = 0xA5 };
 
 // In a debug build a worker keeps its last ended_kept ended tasks
@@ -909,13 +911,14 @@ typedef struct worker {
     _Atomic uint32_t qhead, qtail;
     _Atomic(task *) ring[ring_size]; // read by a stealer while the owner writes a neighbour: relaxed atomics make that
                                      // formally clean at no cost
-    // The stacks of its tasks that ended, kept for its next spawns: taken
-    // and given back by the worker's thread alone, with the pool behind
-    // it under its lock, half the cache at a time.
+    // The stacks of the tasks that ended on it, kept for the tasks that
+    // start on it next: taken and given back by the worker's thread
+    // alone, with the pool behind it under its lock, half the cache at a
+    // time.
     void *stacks[stack_classes][stack_cache];
     int nstacks[stack_classes];
-    // The records of its ended tasks, each with its stack, linked through
-    // next: what a spawn on this worker takes first.
+    // The records of its ended tasks, a guarded one with its stack,
+    // linked through next: what a spawn on this worker takes first.
     task *dead[stack_classes];
     int ndead[stack_classes];
     _Atomic uint32_t park;    // the word it sleeps on while it waits for work: set by the wake that takes it off the
@@ -958,7 +961,8 @@ typedef struct preempt_block {
     _Alignas(16) uint8_t landing[landing_bytes];
 } preempt_block;
 
-static _Atomic int64_t preempted; // tasks taken off their workers, for a test
+static _Atomic int64_t preempted;  // tasks taken off their workers, for a test
+static _Atomic int64_t stacks_cut; // small stacks cut from their blocks, for a test
 
 static worker *workers;      // room for workers_most of them, so that no worker's address moves
 static int workers_most;     // what the monitor may grow the workers to
@@ -1105,6 +1109,7 @@ static void keeper_wake(void);
 static worker *idle_take(int k);
 static void idle_wake(worker *taken);
 static void add_worker(void);
+static void task_entry(void);
 static void preempt_start(void);
 static void preempt_thread_start(worker *w);
 static void preempt_worker(worker *w);
@@ -1187,7 +1192,7 @@ SN_HELD_STATIC static bool deadlocked(void) {
 }
 
 // Freed stacks are pooled, a list a class, since making them is the
-// costly part of a spawn: a pooled stack links to the next through its
+// costly part of starting a task: a pooled stack links to the next through its
 // top word, which its task touched. The guarded pool holds
 // guarded_pooled stacks and unmaps those it has no room for; a small
 // stack shares its pages with its neighbours and stays pooled, so that
@@ -1202,7 +1207,7 @@ static sn_qlock pool_mu;          // free as zeroed
 static void *pool[stack_classes]; // the first pooled stack of each class
 static int pooled[stack_classes];
 #ifndef SN_DEBUG
-static task *dead_pool[stack_classes]; // the first pooled record with its stack, of each class, under pool_mu
+static task *dead_pool[stack_classes]; // the first pooled record of each class, under pool_mu
 static int dead_pooled[stack_classes];
 #endif
 static uint8_t *block_next[stack_classes]; // the next stack of the block each class takes from, under pool_mu
@@ -1262,9 +1267,10 @@ SN_HELD_STATIC static void unmap_guarded(void *s) {
 // with its stack: the guarded ones are bounded as their stacks are.
 SN_HELD_STATIC static bool dead_keeps(int c) { return c != guarded || dead_pooled[c] < guarded_pooled; }
 
-// dead_take gives the record of an ended task of stack class c, with
-// its stack, from w's cache, refilled with a batch from the pool when it
-// is empty; NULL when there is none, or for a thread that is no worker.
+// dead_take gives the record of an ended task of stack class c, a
+// guarded one with its stack, from w's cache, refilled with a batch from
+// the pool when it is empty; NULL when there is none, or for a thread
+// that is no worker.
 SN_HELD_STATIC static task *dead_take(worker *w, int c) {
     if (w == NULL) {
         return NULL;
@@ -1293,9 +1299,9 @@ SN_HELD_STATIC static task *dead_take(worker *w, int c) {
     return t;
 }
 
-// dead_keep keeps the record of the ended task t, with its stack, in
-// w's cache; a full cache sends a batch to the pool, and a guarded
-// record the pool has no room for is torn down.
+// dead_keep keeps the record of the ended task t, a guarded one with
+// its stack, in w's cache; a full cache sends a batch to the pool, and
+// a guarded record the pool has no room for is torn down.
 SN_HELD_STATIC static void dead_keep(worker *w, task *t) {
     int c = t->stack_class;
     if (w->ndead[c] == dead_cache) {
@@ -1384,6 +1390,7 @@ SN_HELD_STATIC static void *stack_new(worker *w, int c, const char **failure) {
     block_left[c]--;
     pool_give();
     if (c != guarded) {
+        atomic_fetch_add_explicit(&stacks_cut, 1, memory_order_relaxed);
         return s;
     }
 
@@ -2248,7 +2255,13 @@ SN_HELD_STATIC static void settle(worker *w) {
         w->ended[w->nended % ended_kept] = t; // still marked done, for a wake that comes late
         w->nended++;
 #else
-        dead_keep(w, t); // the record and its stack, for a spawn to come
+        if (t->stack_class !=
+            guarded) { // a small stack, to the worker it ended on, for the next task that starts there
+            stack_free(w, t->stack, t->stack_class);
+            t->stack = NULL;
+        }
+
+        dead_keep(w, t); // the record, and a guarded one's stack with it, for a spawn to come
 #endif
         atomic_fetch_add_explicit(
             &w->ends, 1,
@@ -2289,11 +2302,48 @@ SN_HELD_STATIC static void settle(worker *w) {
     }
 }
 
+// task_context makes the context the task t begins in, at the top of
+// the stack it has: task_entry, which the first switch to it enters.
+SN_HELD_STATIC static void task_context(task *t) {
+    t->sp = make_context((uint8_t *)t->stack + class_size(t->stack_class), task_entry);
+#if defined(_WIN32)
+    set_bounds(t->sp, (uint8_t *)t->stack + class_size(t->stack_class),
+               (uint8_t *)t->stack + (t->stack_class == guarded ? sn_page_size() : 0), t->stack);
+#endif
+}
+
+// task_start gives the task t, spawned with no stack, one of its class
+// from w's cache, which the tasks that ended on w last gave back: a
+// stack that comes from the cache was last written by the processor
+// that is about to run on it. It runs on the scheduler's stack, where
+// no task is running to panic: a system with no memory for a stack
+// ends the program, as it does one with none for a panic's stack.
+SN_HELD_STATIC static void task_start(worker *w, task *t) {
+    const char *failure = NULL;
+    t->stack = stack_new(w, t->stack_class, &failure);
+    if (t->stack == NULL) {
+        fflush(stdout);
+        fputs("fatal error: ", stderr);
+        fputs(failure, stderr);
+        fputs("\n", stderr);
+        exit(2);
+    }
+
+#ifdef SN_DEBUG
+    memset(t->stack, stack_paint, class_size(t->stack_class));
+#endif
+    task_context(t);
+}
+
 // run_task switches the worker to a task, and settles the task when it
 // switches back.
 SN_HELD_STATIC static void run_task(worker *w, task *t) {
     int s = atomic_load(&t->state);
     while (!atomic_compare_exchange_weak(&t->state, &s, RUNNING | (s & WOKEN))) { // a wake kept for its next park stays
+    }
+
+    if (SN_UNLIKELY(t->sp == NULL)) { // spawned and not yet run: it takes its stack here, of the worker that runs it
+        task_start(w, t);
     }
 
     current = t;
@@ -3794,8 +3844,12 @@ SN_HELD_STATIC static void *worker_main(void *arg) {
 
 // sched_entry is where the main thread's scheduler context begins,
 // on the stack the main thread took when the main task first parked:
-// that park is settled first.
+// that park is settled first. The thread runs no task from here until
+// it takes one, as after any switch back, so that a signal that reaches
+// it meanwhile finds none to act on: the main task may by then be
+// running, preempted or being put back on another worker.
 SN_HELD_STATIC static void sched_entry(void) {
+    current = NULL;
     settle(self_worker);
     sched_loop(self_worker);
 }
@@ -3976,6 +4030,8 @@ SN_HELD int64_t sn_sched_stepped(void) {
 
 SN_HELD int64_t sn_sched_queued(void) { return queued_now(); }
 
+SN_HELD int64_t sn_sched_stacks(void) { return atomic_load_explicit(&stacks_cut, memory_order_relaxed); }
+
 SN_HELD int64_t sn_sched_workers(void) { return workers_now(); }
 
 // sn_sched_timer_set has a worker keep time for a timer started at
@@ -4060,7 +4116,7 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     task *t = calloc(1, sizeof *t);
 #else
     task *t = dead_take(w, c);
-    if (t != NULL) { // an ended task's record with its stack: cleared, but for the stack it keeps
+    if (t != NULL) { // an ended task's record: cleared, but for the stack a guarded one keeps
         void *stack = t->stack;
         memset(t, 0, sizeof *t);
         t->stack = stack;
@@ -4079,22 +4135,25 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     }
 
     t->stack_class = c;
-    if (t->stack == NULL) {
-        t->stack = stack_take(w, c); // the spawning thread's worker, or the pool for a thread that is none
+    // A task of a small stack takes it as it first runs (task_start):
+    // until then it holds its record alone, so that the tasks a spawning
+    // loop queues faster than the workers run them hold a record each
+    // and no stack, and the stacks a program holds are those of the
+    // tasks that have started. A guarded stack is taken here, where the
+    // system's refusal of one is the spawn's panic.
+    if (c == guarded) {
+        if (t->stack == NULL) {
+            t->stack = stack_take(w, c); // the spawning thread's worker, or the pool for a thread that is none
+        }
+
+        task_context(t);
     }
 
 #ifdef SN_DEBUG
-    debug_list(t);
+    debug_list(t); // once the stack is taken: a spawn that panics for want of one leaves no task listed
     t->bound = bound;
-    if (t->stack_class != guarded) {
-        memset(t->stack, stack_paint, class_size(t->stack_class));
-    }
 #endif
-    t->sp = make_context((uint8_t *)t->stack + class_size(t->stack_class), task_entry);
-#if defined(_WIN32)
-    set_bounds(t->sp, (uint8_t *)t->stack + class_size(t->stack_class),
-               (uint8_t *)t->stack + (t->stack_class == guarded ? sn_page_size() : 0), t->stack);
-#endif
+
     if (done != NULL) {
         sn_scope_own(done, t, self);
     } else if (atomic_load_explicit(&self->scope.scope, memory_order_relaxed) != NULL || self->scope.handle != NULL) {
@@ -4109,8 +4168,8 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
         // aside, behind the tasks waiting, until the workers have run the
         // queue back under that mark: the tasks queued stay within two
         // full rings per worker and an overflow's half ring for each
-        // spawner past the mark, and so do the records and stacks they
-        // hold, however far a spawning loop outruns busy workers. A worker
+        // spawner past the mark, and so do the records they hold, however
+        // far a spawning loop outruns busy workers. A worker
         // runs the tasks that stepped aside early, once in a while, so the
         // spawner looks again each time it runs. While the workers keep up,
         // the inject queue drains as it fills and a spawn runs straight

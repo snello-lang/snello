@@ -7,12 +7,16 @@
 // blocks of one class. Each thread keeps a list of free blocks per
 // class, so that an allocation and a free on one thread take no lock;
 // the threads' lists meet in a central list per class, which a thread
-// refills from and gives back to in batches. The spans are cut from
-// one reservation of address space made before main, so a pointer
-// inside it is a small block whose class is one table read away, and a
-// free needs neither a size nor a header. A block larger than the
-// largest class, or asked for once the reservation is used up, is the
-// system's, and goes back to the system.
+// refills from and gives back to in batches. A span is cut into blocks
+// a batch at a time, as they are asked for, so that its pages are the
+// program's only once a block of them is: cut whole, a span was 64 KB
+// resident for the first block of its class, and a program that
+// allocated a few hundred bytes in three classes held 192 KB. The spans
+// are taken from one reservation of address space made before main, so
+// a pointer inside it is a small block whose class is one table read
+// away, and a free needs neither a size nor a header. A block larger
+// than the largest class, or asked for once the reservation is used up,
+// is the system's, and goes back to the system.
 //
 // A task may move to another thread when it parks, and nothing here
 // parks, so each call reads its thread's lists once and is done with
@@ -100,9 +104,13 @@ typedef struct cache {
 
 static _Thread_local cache local;
 
+// A class's central list, and what its newest span has left to cut:
+// the blocks from uncut up to end, which no list holds yet and no page
+// of which is the program's until they are cut.
 typedef struct central {
     sn_mutex mu;
     void *head;
+    uint8_t *uncut, *end;
 } central;
 
 static central centrals[nclass];
@@ -176,41 +184,65 @@ __attribute__((constructor)) static void reserve(void) {
 }
 #endif
 
-// carve takes a new span for class c and links its blocks into a list,
-// whose first block it returns with the list's length in n; nothing
-// when the reservation is used up.
-SN_HELD_STATIC static void *carve(int c, int32_t *n) {
-    size_t at = atomic_fetch_add(&used, (size_t)span_size);
-    if (at >= reserved) {
-        return NULL;
-    }
-
-    uint8_t *s = base + at;
-#if defined(_WIN32)
-    if (VirtualAlloc(s, span_size, MEM_COMMIT, PAGE_READWRITE) ==
-        NULL) { // the reservation's pages are the system's to back only once committed
-        return NULL;
-    }
-#endif
-    span_class[at >> span_shift] = (uint8_t)c;
+// carve takes the next blocks of class c's newest span, a batch of them
+// or what the span has left, and returns the first with their count in
+// n; it takes a new span when the newest has none left, and gives
+// nothing when the reservation is used up. The blocks are the
+// caller's alone and not yet linked: chain makes a list of them once the
+// class's lock, which the caller holds here, is let go, so that the
+// lock is held for the taking alone and threads that grow one class at
+// once do not wait on each other's writes.
+SN_HELD_STATIC static void *carve(central *z, int c, int32_t *n) {
     size_t size = class_size[c];
-    int32_t m = (int32_t)(span_size / size);
-    for (int32_t i = 0; i < m - 1; i++) {
-        *(void **)(s + (size_t)i * size) = s + (size_t)(i + 1) * size;
+    if (z->uncut == z->end) {
+        if (atomic_load(&used) >=
+            reserved) { // used up: nothing is added, so that a count asked for without end never wraps
+            return NULL;
+        }
+
+        size_t at = atomic_fetch_add(&used, (size_t)span_size);
+        if (at >= reserved) {
+            return NULL;
+        }
+
+        uint8_t *s = base + at;
+#if defined(_WIN32)
+        if (VirtualAlloc(s, span_size, MEM_COMMIT, PAGE_READWRITE) ==
+            NULL) { // the reservation's pages are the system's to back only once committed
+            return NULL;
+        }
+#endif
+        span_class[at >> span_shift] = (uint8_t)c;
+        z->uncut = s;
+        z->end = s + (span_size / size) * size;
     }
 
-    *(void **)(s + (size_t)(m - 1) * size) = NULL;
+    uint8_t *first = z->uncut;
+    size_t left = (size_t)(z->end - first) / size;
+    int32_t m = left < (size_t)batch[c] ? (int32_t)left : batch[c];
+    z->uncut = first + (size_t)m * size;
     *n = m;
-    return s;
+    return first;
+}
+
+// chain makes a list of the n blocks of class c from first on, which
+// carve took, each block's first word the next block and the last's
+// NULL: the write that makes their pages the program's.
+SN_HELD_STATIC static void chain(uint8_t *first, int c, int32_t n) {
+    size_t size = class_size[c];
+    for (int32_t i = 0; i < n - 1; i++) {
+        *(void **)(first + (size_t)i * size) = first + (size_t)(i + 1) * size;
+    }
+
+    *(void **)(first + (size_t)(n - 1) * size) = NULL;
 }
 
 // refill gives the thread's empty list for class c a batch from the
-// central list, or a new span when that is empty, and returns one block
-// of it. A new span goes whole to the thread that cut it, more than a
-// batch; its list gives the surplus back a batch at a time as it frees.
-// The central list is walked under its lock, a batch's length of
-// pointers, which costs nothing on one thread; whether it costs under
-// contention is the contention benchmark's to say.
+// central list, or the next batch cut from the class's newest span when
+// that is empty, and returns one block of it. The central list is
+// walked under its lock, a batch's length of pointers, which costs
+// nothing on one thread; whether it costs under contention is the
+// contention benchmark's to say.
 SN_HELD_STATIC static void *refill(cache *k, int c) {
     central *z = &centrals[c];
     int32_t want = batch[c];
@@ -228,12 +260,18 @@ SN_HELD_STATIC static void *refill(cache *k, int c) {
         *(void **)last = NULL;
     }
 
+    bool cut = n == 0; // nothing on the central list: the next blocks of the span, taken under the lock
+    if (cut) {
+        first = carve(z, c, &n);
+    }
+
     sn_mutex_unlock(&z->mu);
-    if (n == 0) {
-        first = carve(c, &n);
-        if (first == NULL) {
-            return malloc(class_size[c]);
-        }
+    if (first == NULL) {
+        return malloc(class_size[c]);
+    }
+
+    if (cut) {
+        chain(first, c, n);
     }
 
     k->head[c] = *(void **)first;

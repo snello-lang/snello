@@ -1,0 +1,231 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+import (
+	"strconv"
+	"sync"
+	"time"
+)
+
+// zoneFresh is how long the system's word of an interface, its index
+// for a name or its name for an index, is taken as it was given: an
+// interface that goes and comes back under another index, or is given
+// another name, is asked for again within it.
+const zoneFresh time.Duration = time.Minute
+
+// zoneScan is the most zones the table is searched through one by one:
+// a machine's interfaces are few, and comparing a name with each is
+// quicker than hashing it; a table grown past it, by a program that
+// reads addresses others wrote, is searched by its map.
+const zoneScan = 8
+
+// The zones addresses name, and what the system last said of the
+// interfaces they are. A zone is the name of an interface, en0, or an
+// interface's index in digits, and a socket's address carries the
+// index: the system gives the index for a name on the way to a socket,
+// and the name for an index on the way from one. Each answer is kept
+// zoneFresh, so that a datagram to or from a zoned address asks the
+// system nothing while its answer is kept, and allocates nothing.
+//
+// The two directions are kept apart, since they need not agree: a
+// system may know one interface by several names, and gives one of
+// them, its own, for the index. The zone of a datagram's sender is
+// always the name the system gave for the index, never one a program
+// happened to send to.
+
+// A zone is a zone an Addr has named: its name, and the index of the
+// interface the system last gave for the name, with when it was asked.
+struct zone {
+	name  string
+	scope int        // the interface's index, as the system gave it for the name or as the name writes it in digits; 0 before any
+	asked time.Time? // when the system was asked for scope
+}
+
+// A scopeName is the system's own name for the interface of an index:
+// the zone's place in the table, and when the system was asked.
+struct scopeName {
+	scope int
+	place u32
+	asked time.Time
+}
+
+// A zoneTable is every zone an Addr has named, each kept once, so that
+// an Addr names its zone by its place and stays a Copy value, the first
+// place no zone; the place of each by its name, so that a zone is found
+// in one look once a program has named many; and the system's name
+// for each index a datagram has come from. The zones only grow, by the
+// zones a program writes.
+struct zoneTable {
+	all    []zone
+	places map[string]u32
+	names  []scopeName
+}
+
+var zones = sync.NewMutex(zoneTable{all: []zone{zone{name: "", scope: 0, asked: None}}, places: map[string]u32{}, names: []scopeName{}})
+
+// zonePlace returns the place of the zone named name in the table,
+// adding it the first time; an empty name is no zone.
+func zonePlace(name ref string) u32 {
+	if name.Len() == 0 {
+		return 0
+	}
+
+	held := zones.Lock()
+	table := held.Get()
+	if len(table.all) <= zoneScan {
+		for i := 1; i < len(table.all); i++ {
+			if table.all[i].name == name {
+				return u32(i)
+			}
+		}
+	} else if place := table.places.Get(name) {
+		return *place
+	}
+
+	table.all.Push(zone{name: name.Clone(), scope: 0, asked: None})
+	place := u32(len(table.all) - 1)
+	table.places.Insert(name.Clone(), place)
+	return place
+}
+
+// zoneName returns the name of the zone at place, empty for none.
+func zoneName(place u32) string {
+	if place == 0 {
+		return ""
+	}
+
+	held := zones.Lock()
+	return held.Get().all[int(place)].name.Clone()
+}
+
+// zonedText returns an address's text with the zone at place after it,
+// behind a %, in a block with room for more bytes after them: the
+// zone's name is copied under the table's lock, with no string of its
+// own between.
+func zonedText(text ref []byte, place u32, more int) []byte {
+	held := zones.Lock()
+	name := ref held.Get().all[int(place)].name
+	out := []byte{}
+	out.Grow(len(text) + 1 + name.Len() + more)
+	out.Extend(text)
+	out.Push(zoneSign)
+	out.Extend(name.Bytes())
+	return out
+}
+
+// scopeOf returns the index of the interface the zone at place is, 0
+// for no zone, and None for a zone that is none: the index the system
+// gives for the name, and for a name no interface has, the name read
+// as an index in digits. The system is asked the first time and when
+// its last answer is zoneFresh old.
+func scopeOf(place u32) int? {
+	if place == 0 {
+		return Some(0)
+	}
+
+	scope, name := keptScope(place)
+	if scope > 0 {
+		return Some(scope)
+	}
+
+	asked := time.Now()
+	scope = interfaceIndex(ref name) // with the table's lock let go
+	if scope <= 0 {
+		scope = strconv.Atoi(ref name).Ok() ?? 0
+	}
+
+	if scope <= 0 {
+		return None
+	}
+
+	keepScope(place, scope, asked)
+	return Some(scope)
+}
+
+// zoneOf returns the place of the zone of the interface of the index
+// scope, as the system names it, or the index in digits where it has
+// no name: the zone a datagram's sender is on. The system is asked the
+// first time and when its last answer is zoneFresh old.
+func zoneOf(scope int) u32 {
+	if place := keptName(scope) {
+		return place
+	}
+
+	asked := time.Now()
+	name := interfaceName(scope) // with the table's lock let go
+	if name.Len() == 0 {
+		name = strconv.Itoa(scope)
+	}
+
+	place := zonePlace(ref name)
+	keepName(scope, place, asked)
+	return place
+}
+
+// keptScope returns the index kept for the zone at place while the
+// system's answer is less than zoneFresh old; otherwise 0 and the
+// zone's name, to ask by.
+func keptScope(place u32) (int, string) {
+	held := zones.Lock()
+	kept := ref held.Get().all[int(place)]
+	if at := kept.asked {
+		if kept.scope > 0 && time.Since(at) < zoneFresh {
+			return (kept.scope, "")
+		}
+	}
+
+	return (0, kept.name.Clone())
+}
+
+// keepScope keeps the system's answer, asked for at the time asked,
+// that the zone at place is the interface of the index scope, unless a
+// later answer is kept already.
+func keepScope(place u32, scope int, asked time.Time) {
+	held := zones.Lock()
+	table := held.Get()
+	if at := table.all[int(place)].asked {
+		if at.After(asked) {
+			return
+		}
+	}
+
+	table.all[int(place)].scope = scope
+	table.all[int(place)].asked = Some(asked)
+}
+
+// keptName returns the place of the zone the system named the interface
+// of the index scope by, less than zoneFresh ago, or None.
+func keptName(scope int) u32? {
+	held := zones.Lock()
+	table := held.Get()
+	for i := 0; i < len(table.names); i++ {
+		if table.names[i].scope == scope && time.Since(table.names[i].asked) < zoneFresh {
+			return Some(table.names[i].place)
+		}
+	}
+
+	return None
+}
+
+// keepName keeps the system's answer, asked for at the time asked, that
+// the interface of the index scope is named as the zone at place is,
+// unless a later answer is kept already.
+func keepName(scope int, place u32, asked time.Time) {
+	held := zones.Lock()
+	table := held.Get()
+	for i := 0; i < len(table.names); i++ {
+		if table.names[i].scope == scope {
+			if !table.names[i].asked.After(asked) {
+				table.names[i].place = place
+				table.names[i].asked = asked
+			}
+
+			return
+		}
+	}
+
+	table.names.Push(scopeName{scope: scope, place: place, asked: asked})
+}

@@ -70,14 +70,21 @@ func TestLinkFlags(t *testing.T) {
 }
 
 // TestSystemLinkFlags checks that every link but Windows' names the
-// mathematics, and that Linux's binds every import as the program
-// starts, where the system would wait for its first call, for every
-// target.
+// mathematics, that Linux's names them as a library the program needs
+// only when its code calls them, and that Linux's binds every import as
+// the program starts, where the system would wait for its first call,
+// for every target.
 func TestSystemLinkFlags(t *testing.T) {
 	for _, target := range platform.Targets() {
 		flags := SystemLinkFlags(target)
 		if math := slices.Contains(flags, mathLibrary); math != (target.OS != platform.Windows) {
 			t.Errorf("%s: flags %v: %s is for every system but Windows", target, flags, mathLibrary)
+		}
+
+		at := slices.Index(flags, mathLibrary)
+		needed := at > 0 && at+1 < len(flags) && flags[at-1] == ifNeeded && flags[at+1] == asBefore
+		if needed != (target.OS == platform.Linux) {
+			t.Errorf("%s: flags %v: %s goes between %s and %s on Linux alone", target, flags, mathLibrary, ifNeeded, asBefore)
 		}
 
 		if now := slices.Contains(flags, bindNow); now != (target.OS == platform.Linux) {

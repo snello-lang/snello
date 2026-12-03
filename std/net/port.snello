@@ -34,16 +34,15 @@ var services = sync.NewLazy(readServices)
 //
 //	port := net.LookupPort("tcp", "https")? // 443
 func LookupPort(network ref string, service ref string) Result<int, io.Error> {
-	path := network + protocolSign + service
 	protocol := match {
 		network.Len() == 0 => "",
 		network == "tcp" || network == "tcp4" || network == "tcp6" => "tcp",
 		network == "udp" || network == "udp4" || network == "udp6" => "udp",
-		_ => return Err(io.NewError("lookup", path, "unknown network", io.Other)),
+		_ => return Err(io.NewError("lookup", portPath(network, service), "unknown network", io.Other)),
 	}
 
 	if strconv.ParseUint(service, decimal).IsOk() {
-		n := parsePort(service) ?? return Err(io.NewError("lookup", path, "invalid port", io.Other))
+		n := parsePort(service) ?? return Err(io.NewError("lookup", portPath(network, service), "invalid port", io.Other))
 		return Ok(n)
 	}
 
@@ -59,7 +58,13 @@ func LookupPort(network ref string, service ref string) Result<int, io.Error> {
 		}
 	}
 
-	return Err(io.NewError("lookup", path, "unknown port", io.NotExist))
+	return Err(io.NewError("lookup", portPath(network, service), "unknown port", io.NotExist))
+}
+
+// portPath names a service of a network in the Errors LookupPort
+// reports: "tcp/https".
+func portPath(network ref string, service ref string) string {
+	return network + protocolSign + service
 }
 
 // readServices reads the system's services file into the table each

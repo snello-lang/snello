@@ -1,0 +1,42 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import (
+	"expect"
+	"net"
+	"strconv"
+	"time"
+)
+
+// How long a read waits for a datagram over loopback, and how many
+// round trips follow the first.
+const zoneWait time.Duration = time.Second
+const zoneTrips = 3
+
+// macOS gives its loopback interface a link-local address, fe80::1 on
+// lo0, so a datagram can go to and come from an address with a zone
+// there. Each comes from an address of that zone, named as the system
+// names the interface: the first, for which the system is asked both
+// the interface's index and its name, and those after, for which it is
+// asked nothing; the sender is one address throughout, zone and all.
+func TestZoneRoundTrip() {
+	server := expect.IsOk(net.ListenUDP("", 0))
+	client := expect.IsOk(net.ListenUDP("", 0))
+	to := net.AddrPortFrom(expect.IsOk(net.ParseAddr("fe80::1%lo0")), server.LocalAddr().Port())
+	_ = expect.IsOk(server.SetReadDeadline(time.Now().Add(zoneWait)))
+	buf := make([]byte, 8)
+	_ = expect.IsOk(client.WriteTo("one".Bytes(), to))
+	n, first := expect.IsOk(server.ReadFrom(mut buf))
+	expect.Equal(buf[:n].Text(), "one")
+	expect.Equal(ref first.Addr().Zone(), "lo0")
+	expect.Equal(ref first.String(), ref ("[fe80::1%lo0]:" + strconv.Itoa(int(first.Port()))))
+	for i := 0; i < zoneTrips; i++ {
+		_ = expect.IsOk(client.WriteTo("two".Bytes(), to))
+		m, from := expect.IsOk(server.ReadFrom(mut buf))
+		expect.Equal(buf[:m].Text(), "two")
+		expect.Equal(ref from, ref first)
+	}
+}

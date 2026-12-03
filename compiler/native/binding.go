@@ -15,6 +15,13 @@ import (
 const (
 	mathLibrary = "-lm"        // the C library's mathematics, a library of its own on Linux
 	bindNow     = "-Wl,-z,now" // binds every import as the program starts
+
+	// ifNeeded and asBefore go around a library a Linux link names: the
+	// program is recorded as needing the library only when its code
+	// names a symbol of it, and the libraries after are linked as they
+	// were.
+	ifNeeded = "-Wl,--push-state,--as-needed"
+	asBefore = "-Wl,--pop-state"
 )
 
 // windowsCLibrary are the libraries a link line may name that are
@@ -71,14 +78,23 @@ func BindingSources(dir string, bindings []lower.Binding) ([]string, error) {
 // bound of the stack a task can use does not count. macOS and Windows
 // bind every import as the program starts already, and Windows has the
 // mathematics in the C library itself, so a Windows link ends with
-// nothing. t is the target linked for.
+// nothing. On Linux the mathematics are a library of their own, which a
+// program is recorded as needing only when what is linked into it
+// names one of its symbols: an optimized build, which leaves out the
+// runtime's code nothing reaches, then needs it when the program's
+// code calls it, and a debug build, which links the runtime's own
+// mathematics whole, needs it always. A library a program loads
+// without calling costs it the pages the dynamic linker reads to find
+// that it holds none of the program's symbols, 128 KB of a small
+// program's resident memory, and the time to map and search it as the
+// program starts. t is the target linked for.
 func SystemLinkFlags(t platform.Target) []string {
 	if t.OS == platform.Windows {
 		return nil // the C library's mathematics are in the Universal CRT, which every program links
 	}
 
 	if t.OS == platform.Linux {
-		return []string{mathLibrary, bindNow}
+		return []string{ifNeeded, mathLibrary, asBefore, bindNow}
 	}
 
 	return []string{mathLibrary}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
@@ -44,7 +45,61 @@ const (
 	cdbLocals       = "dx -r1 @$curframe.LocalVariables"
 	cdbTaskList     = "dx -r4 Debugger.State.Scripts.snello.Contents.taskList()"
 	cdbParameters   = "dx -r1 @$curframe.Parameters"
+	pythonName      = "python3"
 )
+
+// tasksHarness is the Python the test of the tasks' listing runs, with
+// the script's path after it: it loads the script as a debugger does
+// and has it list the tasks of a process it makes up, three of them,
+// oldest first: the main task, running, with no saved context; a task
+// that waits with none either; and one that waits with a context whose
+// frame pointer is zero. The table gives each field of a task's record
+// the place the made-up records have it at.
+const tasksHarness = `
+import importlib.util, sys, types
+
+sys.modules["lldb"] = types.ModuleType("lldb")  # the script loads as under a debugger, and none is asked anything
+spec = importlib.util.spec_from_file_location("snello", sys.argv[1])
+snello = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(snello)
+
+TABLE, HEAD, MAIN, BOUNDED, GUARDED, CONTEXT = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x6000
+FIELDS = {"next": 0, "sp": 8, "state": 16, "run": 24, "saved_fp": 0, "saved_pc": 8, "resumed_sp": 16,
+          "stack_room": 4096, "running": 0, "runnable": 1, "parking": 2, "parked": 3, "done": 4, "woken": 8}
+WORDS = {TABLE: HEAD, HEAD: GUARDED,
+         GUARDED + 0: BOUNDED, GUARDED + 8: CONTEXT, GUARDED + 24: 0x7008,
+         BOUNDED + 0: MAIN, BOUNDED + 8: 0, BOUNDED + 24: 0x7000,
+         MAIN + 0: 0, MAIN + 8: 0, MAIN + 24: 0,
+         CONTEXT + 0: 0, CONTEXT + 8: 0x7008}
+NUMBERS = {GUARDED + 16: 1, BOUNDED + 16: 1, MAIN + 16: 0}
+for place, field in enumerate(snello.TABLE_FIELDS):
+    NUMBERS[TABLE + snello.WORD + place * snello.NUMBER] = FIELDS[field]
+
+
+class MadeUp(snello.Memory):
+    def symbol_address(self, name):
+        return TABLE if name == snello.DEBUGGER_TABLE else None
+
+    def word(self, address):
+        if address not in WORDS:
+            raise snello.Unreadable()
+        return WORDS[address]
+
+    def number(self, address):
+        if address not in NUMBERS:
+            raise snello.Unreadable()
+        return NUMBERS[address]
+
+    def function(self, pc):
+        return {0x7000: "sn_task_main$spawn1_run", 0x7008: "sn_task_main$spawn2_run"}[pc]
+
+    def line(self, pc):
+        return None
+
+
+sys.stdout.reconfigure(newline="\n")  # a line ends the same on every system, as the test reads it
+snello.list_tasks(MadeUp(), sys.stdout.write)
+`
 
 // scriptError is how cdb shows an error a script's function raised: the
 // error, then the function and the place in the script.
@@ -393,6 +448,36 @@ func checkCDB(t *testing.T, out string) {
 // the support's directory first among the places sources are looked
 // for, under which the library's are found by their path's end, with
 // the user's own places after it.
+// TestTasksNotStarted holds the tasks' listing to what it says of a
+// task that has not run, on a process the test makes up: one spawned
+// with no context yet, as a task whose stack the build bounds is until
+// a worker first runs it, and one with a fresh context, as a task of a
+// guarded stack has from its spawn, are each listed as not started
+// with the function they will run; the main task, running with no
+// saved context, is listed as running.
+func TestTasksNotStarted(t *testing.T) {
+	python, err := exec.LookPath(pythonName)
+	if err != nil {
+		t.Skip(pythonName + " is not on the path")
+	}
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, scriptName)
+	if err := os.WriteFile(script, debuggerScript, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := testproc.Command(python, "-B", "-c", tasksHarness, script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	want := "task 1: running\ntask 2: not started, sn_task_main$spawn1_run\ntask 3: not started, sn_task_main$spawn2_run\n"
+	if string(out) != want {
+		t.Errorf("the listing of a made-up process is\n%swant\n%s", out, want)
+	}
+}
+
 func TestDebuggerCommand(t *testing.T) {
 	support := filepath.Join(string(filepath.Separator), "support")
 	t.Setenv(sourcePathVar, "own")

@@ -1102,11 +1102,14 @@ TCP, UDP, Unix sockets and addresses as values.
 | a TCP round trip over loopback, Linux image | 4.49 to 4.52 µs | 4.67 µs |
 | a UDP round trip over loopback, macOS | 18.1 to 19.0 µs | 18.5 to 20.1 µs |
 | a TCP round trip over loopback, macOS | 18.3 to 19.6 µs | 19.2 to 19.6 µs |
-| `ParseAddr` and `String` of four texts, a call | 78 ns | 78 ns |
-| `ParseAddr` alone | 27 ns | 37 ns |
-| `String` alone | 48.5 ns | 40.5 ns |
+| `ParseAddr` and `String` of four texts, a call, macOS | 53.7 ns | 81.7 ns |
+| `ParseAddr` alone, macOS | 28.5 ns | 42.2 ns |
+| `String` alone, macOS | 23.4 ns | 40.2 ns |
+| `ParseAddr` and `String`, Linux image | 61.4 ns | 84.5 ns |
+| `ParseAddr` alone, Linux image | 32.2 ns | 45.8 ns |
+| `String` alone, Linux image | 23.2 ns | 41.0 ns |
 
-`String` alone is the one row behind: a zoned address takes the zone table's lock to copy its name, where Go's zone is a handle on an interned string; the pair a program makes, parsing and printing, is level. The round trips came ahead of Go when a keeper that leaves its wait on the poller's events stopped waking another worker first (`06-tasks-and-channels.md`, history).
+`String` writes an address into a block of its frame, by places a register holds, and makes the string once, of its own length; a field of an IPv4 address and a group of an IPv6 one are written by divisions and shifts the compiler knows. An earlier form pushed each number onto a slice through one routine that divided by a base given when the program ran, and took 51.5 ns on macOS where Go took 40: the plain IPv4 forms were the slow ones, 45 ns against 20, and the zoned one, which takes the zones' lock to copy its name, was ahead of Go's already. A zone is found in the table by comparing its name with the few a machine has, and by a map once a program has named more than eight, so that a program reading addresses others wrote does not search a table they made long. The zones' table keeps what the system last said of an interface for a minute, the time Go's `net` keeps its own table of zones, in the two directions apart: the index for a name, on the way to a socket, and the name for an index, on the way from one, since a system may know an interface by several names and gives one, its own, for the index, so that a datagram's sender is always named as the system names it. A zone is an interface's name first, and a name no interface has is read as an index in digits, as `getaddrinfo` reads one and a TCP dial here does. A datagram to or from a zoned address then asks the system nothing, where each asked `if_nametoindex` or `if_indextoname` before: 200 calls for 200 datagrams in the Linux image and one now, and a round trip to a zoned address over loopback on macOS took 81 µs where it takes 14.9, Go's 14.9, a plain one 9.6 in the same run. The path of an Error, `udp 127.0.0.1:53` or `unix /run/app.sock`, is put together where a call has failed and nowhere else. The round trips came ahead of Go when a keeper that leaves its wait on the poller's events stopped waking another worker first (`06-tasks-and-channels.md`, history).
 
 ### Time
 
