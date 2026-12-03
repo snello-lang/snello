@@ -5,8 +5,9 @@
 // The script of snello doc's pages: it chooses the theme before the page
 // is drawn, the reader's last choice or the system's, and flips it from
 // the button; filters every package and name from the box at the foot
-// of the tree, on /, ⌘K or Ctrl-K, by their letters in order, from
-// /search.json, loaded the first time; colors the keywords, strings,
+// of the tree, on /, ⌘K or Ctrl-K, the names that are the query first
+// and those that hold its letters in order last, from /search.json,
+// loaded the first time; colors the keywords, strings,
 // comments and numbers of the code; puts a copy button on every block
 // of code; copies the page as text; opens the tree at the current
 // package; and marks in the outline what is being read. The server
@@ -61,20 +62,55 @@
         return total;
     }
 
-    // score reports how well query matches text, lower being better, or
-    // -1 when it does not: its letters in order in the last part of text,
-    // after its last dot or slash, before anywhere in the whole of it,
-    // and best at that part's start; a shorter text first among equals.
+    // plain returns text as the filter compares it: in lower case, with
+    // no spaces, the same for what is typed and for a name.
+    function plain(text) {
+        return text.toLowerCase().replace(/\s+/g, "");
+    }
+
+    // score reports how well query, plain already, matches text, or null
+    // when it does not: its rank, then where in that rank, then text's
+    // depth and length, each compared only when those before it are
+    // equal, lower being better. Text's name is its last part, after its
+    // last dot or slash. A match takes the first rank it meets: the name
+    // or the whole text is query; either begins with it; the name holds
+    // it; the whole text holds it, strings.Builder.Len for builder; the
+    // name holds its letters in order; the whole text does. Within a
+    // rank, the nearer the start or the closer together its letters, then
+    // a package's own name before a member of its types, then the shorter
+    // text, is the better.
     function score(query, text) {
-        var whole = text.toLowerCase();
+        var whole = plain(text);
         var name = whole.slice(Math.max(whole.lastIndexOf("."), whole.lastIndexOf("/")) + 1);
-        var inName = lettersInOrder(query, name);
-        if (inName >= 0) {
-            return (name.indexOf(query) === 0 ? 0 : 10) + inName + whole.length / 100;
+        var depth = whole.slice(whole.lastIndexOf("/") + 1).split(".").length - 1;
+        var ranks = [
+            function () { return name === query || whole === query ? 0 : -1; },
+            function () { return name.indexOf(query) === 0 || whole.indexOf(query) === 0 ? 0 : -1; },
+            function () { return name.indexOf(query); },
+            function () { return whole.indexOf(query); },
+            function () { return lettersInOrder(query, name); },
+            function () { return lettersInOrder(query, whole); },
+        ];
+        for (var rank = 0; rank < ranks.length; rank++) {
+            var within = ranks[rank]();
+            if (within >= 0) {
+                return [rank, within, depth, whole.length];
+            }
         }
 
-        var inWhole = lettersInOrder(query, whole);
-        return inWhole < 0 ? -1 : 100 + inWhole + whole.length / 100;
+        return null;
+    }
+
+    // better orders two scores, the lower first, by their first part that
+    // differs.
+    function better(a, b) {
+        for (var i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) {
+                return a[i] - b[i];
+            }
+        }
+
+        return 0;
     }
 
     // highlight writes a block of code again with each lexeme in a span
@@ -153,7 +189,7 @@
         }
 
         function search() {
-            var query = filter.value.toLowerCase().replace(/\s+/g, "");
+            var query = plain(filter.value);
             tree.hidden = query !== "";
             list.hidden = query === "";
             if (query === "" || !items) {
@@ -162,8 +198,8 @@
 
             shown = items
                 .map(function (item) { return { item: item, score: score(query, item.t) }; })
-                .filter(function (r) { return r.score >= 0; })
-                .sort(function (a, b) { return a.score - b.score; })
+                .filter(function (r) { return r.score !== null; })
+                .sort(function (a, b) { return better(a.score, b.score); })
                 .slice(0, shownResults)
                 .map(function (r) { return r.item; });
             selected = 0;

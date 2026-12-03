@@ -5,15 +5,48 @@
 package doc
 
 import (
+	"maps"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
+	"github.com/snello-lang/snello/internal/testproc"
+)
+
+const (
+	// iconLicense is the license header the pages' copy of the icon
+	// begins with, before the brand's icon.
+	iconLicense = "<!--\nCopyright 2026 The Snello Programming Language. All rights reserved.\nUse of this source code is governed by a BSD-style\nlicense that can be found in the LICENSE file.\n-->\n"
+
+	// nodeName is the JavaScript runtime the test of the filter's order
+	// runs its harness with, which it skips without.
+	nodeName = "node"
+
+	// rankHarness is the JavaScript that test runs, with the page's
+	// script on its standard input and the queries after it: it takes
+	// the filter's functions out of the script, from the first to the
+	// one that colors code, which the filter does not use, and prints a
+	// line for each query, the query, a colon and the names after it the
+	// query matches, best first, as the filter lists them.
+	rankHarness = `
+const script = require("fs").readFileSync(0, "utf8");
+const functions = script.slice(script.indexOf("function lettersInOrder"), script.indexOf("function highlight"));
+const filter = new Function(functions + "return {plain, score, better};")();
+const names = ["strings", "strings.Builder", "strings.Builder.Len", "builtin.Ordering", "builtin.string", "rc.Rc.String", "maps", "iter.Map",
+    "strings.TrimFunc", "builtin.string.Trim", "time.Sleep", "slices.Repeat", "io.Reader", "bufio.Reader", "builtin.<-chan T.Clone"];
+for (const query of process.argv.slice(1)) {
+    const typed = filter.plain(query);
+    const ranked = names.map(n => [n, filter.score(typed, n)]).filter(r => r[1] !== null).sort((a, b) => filter.better(a[1], b[1])).map(r => r[0]);
+    process.stdout.write(query + ":" + ranked.join(", ") + "\n");
+}
+`
 )
 
 // testNav is the sidebar of the tests' pages: a language group and a
@@ -23,10 +56,6 @@ var testNav = Nav{Version: "0.1.0", Groups: []NavGroup{
 	{Title: StandardGroup, Paths: []string{"strings", "geo", "bare"}},
 	{Title: LibrariesGroup},
 }}
-
-// iconLicense is the license header the pages' copy of the icon begins
-// with, before the brand's icon.
-const iconLicense = "<!--\nCopyright 2026 The Snello Programming Language. All rights reserved.\nUse of this source code is governed by a BSD-style\nlicense that can be found in the LICENSE file.\n-->\n"
 
 // TestIcon holds the icon the pages carry to the brand's, under the
 // license header.
@@ -314,9 +343,92 @@ func TestWithoutAbstract(t *testing.T) {
 	}
 }
 
+// TestFilterOrder holds the order the filter lists what it finds in:
+// a name that is the query before one that begins with it, one that
+// begins with it before one that holds it, a name before a path that
+// holds the query, letters found in order last; a package's own name
+// before a member of a type's; the spaces of a name and of the query
+// alike ignored.
+func TestFilterOrder(t *testing.T) {
+	node, err := exec.LookPath(nodeName)
+	if err != nil {
+		t.Skip(nodeName + " is not on the path")
+	}
+
+	want := map[string]string{
+		"builder":   "strings.Builder, strings.Builder.Len, builtin.Ordering",
+		"string":    "builtin.string, rc.Rc.String, strings, strings.Builder, strings.TrimFunc, strings.Builder.Len, builtin.string.Trim",
+		"Trim":      "builtin.string.Trim, strings.TrimFunc",
+		"Map":       "iter.Map, maps",
+		"Sleep":     "time.Sleep, slices.Repeat",
+		"io.Reader": "io.Reader, bufio.Reader",
+		"chan T":    "builtin.<-chan T.Clone",
+		"qqq":       "",
+	}
+	queries := slices.Sorted(maps.Keys(want))
+	cmd := testproc.Command(node, append([]string{"-e", rankHarness}, queries...)...)
+	cmd.Stdin = strings.NewReader(pageScript)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	got := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		query, ranked, _ := strings.Cut(strings.TrimSuffix(line, "\n"), ":")
+		got[query] = ranked
+	}
+
+	for _, query := range queries {
+		if got[query] != want[query] {
+			t.Errorf("%q lists %s, want %s", query, got[query], want[query])
+		}
+	}
+}
+
+// TestFormMethodNames names a method of a type with no name, as the
+// builtin package's are, by the type as written and its own name, and
+// links it at its anchor, a channel's direction as a word and no
+// spaces; and gives it a method's kind, as the methods of a named type
+// have, on the page's lists and in its outline.
+func TestFormMethodNames(t *testing.T) {
+	p, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := map[string]Name{}
+	for _, n := range p.Index().Names {
+		names[n.Text] = n
+	}
+
+	for text, anchor := range map[string]string{"<-chan T.Clone": "recv-chanT.Clone", "chan<- T.Clone": "send-chanT.Clone", "chan T.Clone": "chanT.Clone", "ref T?.IsNone": "refT?.IsNone", "[]T.Clear": "[]T.Clear", "string.Trim": "string.Trim"} {
+		n, ok := names[text]
+		if !ok {
+			t.Errorf("the builtin package lists no %s", text)
+			continue
+		}
+
+		if n.Href != PageHref(BuiltinPath, anchor) || n.Kind != kindMethod {
+			t.Errorf("%s: links %s as a %s, want %s as a method", text, n.Href, n.Kind, PageHref(BuiltinPath, anchor))
+		}
+	}
+
+	var page strings.Builder
+	if err := p.WriteHTML(&page, testNav); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{`href="#send-chanT.Clone">chan&lt;- T.Clone</a>`, `<span class="kind kind-method" title="method"></span><span class="name">[]T.Clear</span>`} {
+		if !strings.Contains(page.String(), want) {
+			t.Errorf("the builtin page has no %s", want)
+		}
+	}
+}
+
 // TestWriteHTMLForms writes the builtin package's page with a section
 // of its forms, each with its id and its comment, which the page's
-// contents link to.
+// contents link to, and which its outline names as written.
 func TestWriteHTMLForms(t *testing.T) {
 	p, err := Builtin()
 	if err != nil {
@@ -328,7 +440,7 @@ func TestWriteHTMLForms(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{`id="` + formsAnchor + `"`, `id="` + FormMap + `"`, `href="#` + formsAnchor + `"`, "map[K]V is a map"} {
+	for _, want := range []string{`id="` + formsAnchor + `"`, `id="` + FormMap + `"`, `href="#` + formsAnchor + `"`, "map[K]V is a map", `href="#` + FormMap + `">map[K]V</a>`} {
 		if !strings.Contains(page.String(), want) {
 			t.Errorf("the builtin page has no %s", want)
 		}
