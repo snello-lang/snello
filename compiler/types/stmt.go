@@ -211,11 +211,16 @@ func (c *Checker) operatorAssign(s *ast.AssignStmt, x operand, fn *Func) {
 // program can read again: a place reached through a ref, which only
 // reads, and a value an expression makes with no place behind it, a
 // call, a ?? or an if, which the statement would drop with what was
-// stored in it. A map's entry, a pointer's target and the blank name
-// are places.
+// stored in it, and a byte of a string, which is never changed. A map's
+// entry, a pointer's target and the blank name are places.
 func (c *Checker) writable(e ast.Expr, x operand) {
 	if x.mode == borrowed {
 		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+" through a ref "+c.throughWhat(e))
+		return
+	}
+
+	if ix, ok := unparen(e).(*ast.IndexExpr); ok && c.info.Types[ix.X] != nil && isString(pointee(c.info.Types[ix.X])) {
+		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+": a string's bytes are never changed; build a new string, or change a []byte")
 		return
 	}
 
@@ -600,10 +605,11 @@ func (c *Checker) forStmt(s *ast.ForStmt) bool {
 }
 
 // rangeStmt checks for k, v := range x. A slice or array yields index
-// and element, a map key and value, a string index and byte, a channel
-// each value, and an iterator each item. Ranging over a borrowed
-// collection yields borrows of its elements; ranging over an owned one
-// moves them out.
+// and element, a map key and value, a string the offset and the rune of
+// each rune, a channel each value, and an iterator each item. Ranging
+// over a borrowed collection yields borrows of its elements, and a
+// map's keys as ref; ranging over an owned one moves them out. An
+// iterator held in a variable is lent mut for the loop.
 //
 // An iterator is a value whose type has a method Next on a mut
 // receiver, taking nothing and returning U?: its shape makes it one,
@@ -871,7 +877,12 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 	case *Array:
 		return Typ[Int], wrap(t.elem, b), true
 	case *Map:
-		return wrap(t.key, b), wrap(t.value, b), true
+		key := b
+		if b != nil && b.mut {
+			key = &Ref{nil, false} // a key is only read: one changed in place would leave its entry where its old hash put it
+		}
+
+		return wrap(t.key, key), wrap(t.value, b), true
 	case *Chan:
 		if t.dir == SendOnly {
 			return Typ[Invalid], Typ[Invalid], false
@@ -1096,58 +1107,47 @@ func (c *Checker) exprs(es []ast.Expr) {
 }
 
 // hasBreak reports whether a break in the list leaves the enclosing
-// loop: one not inside a nested loop. A match or select is not a loop,
-// so a break in one of their arms or cases counts.
+// loop: one written anywhere in it, as a statement or inside an
+// expression, v := <-ch ?? break or a match arm, but in the body of a
+// loop inside it, whose own it is, or in a closure, where it is
+// refused. A match or a select is not a loop, so a break in one of
+// their arms or cases counts, and so does one in what an inner loop
+// ranges over or its init statement, which run before it begins.
 func hasBreak(list []ast.Stmt) bool {
-	for _, s := range list {
-		switch s := s.(type) {
+	found := false
+	visit := func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ForStmt:
+			if n.Init != nil {
+				found = found || hasBreak([]ast.Stmt{n.Init})
+			}
+
+			return false
+		case *ast.RangeStmt:
+			found = found || hasBreakIn(n.X)
+			return false
+		case *ast.FuncLit:
+			return false
 		case *ast.BranchStmt:
-			if s.Tok == token.BREAK {
-				return true
-			}
-		case *ast.BlockStmt:
-			if hasBreak(s.List) {
-				return true
-			}
-		case *ast.SelectStmt:
-			for _, cc := range s.Body {
-				if hasBreak(cc.Body) {
-					return true
-				}
-			}
-		case *ast.IfStmt:
-			if hasBreak(s.Body.List) || s.Else != nil && hasBreak([]ast.Stmt{s.Else}) {
-				return true
-			}
-		case *ast.IfBindStmt:
-			if hasBreak(s.Body.List) || s.Else != nil && hasBreak([]ast.Stmt{s.Else}) {
-				return true
-			}
-		case *ast.ExprStmt:
-			if m, ok := s.X.(*ast.MatchExpr); ok && matchHasBreak(m) {
-				return true
-			}
+			found = found || n.Tok == token.BREAK
+		}
+
+		return !found
+	}
+
+	for _, s := range list {
+		if ast.Inspect(s, visit); found {
+			return true
 		}
 	}
 
 	return false
 }
 
-func matchHasBreak(m *ast.MatchExpr) bool {
-	for _, arm := range m.Arms {
-		switch b := arm.Body.(type) {
-		case *ast.BranchStmt:
-			if b.Tok == token.BREAK {
-				return true
-			}
-		case *ast.BlockStmt:
-			if hasBreak(b.List) {
-				return true
-			}
-		}
-	}
-
-	return false
+// hasBreakIn reports whether the expression x holds a break that leaves
+// the loop it is in, as hasBreak finds one in a statement.
+func hasBreakIn(x ast.Expr) bool {
+	return x != nil && hasBreak([]ast.Stmt{&ast.ExprStmt{X: x}})
 }
 
 // unfinished reports whether s is a statement the parser left without

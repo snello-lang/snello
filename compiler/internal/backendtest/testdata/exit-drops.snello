@@ -1,0 +1,30 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import "fmt"
+
+struct Log impl Drop {
+	name string
+}
+
+func (l mut Log) Drop() {
+	fmt.Println("flush", l.name)
+}
+
+// log is a package variable with a Drop, which runs when main returns
+// with no task running: the task joined has given its result and ends
+// just after, which the exit waits for.
+var log = Log{name: "pkg".Clone()}
+
+func work(n int) int {
+	return n * 2
+}
+
+func main() {
+	fmt.Println(log.name)
+	h := spawn work(21)
+	fmt.Println(h.Join() ?? 0)
+}

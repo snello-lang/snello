@@ -324,7 +324,7 @@ func (c *Checker) results(rs []ast.Type) Type {
 // field's default, one per name, goes in the package's table of
 // defaults, which the variable names by index, and is checked once the
 // constants are (checkDefaults); a field of a type that holds a type
-// parameter, an embedded one and a trait's take none.
+// parameter and a trait's take none.
 func (c *Checker) fields(fs []*ast.Field, defaults bool) []*Var {
 	var vars []*Var
 	seen := NewScope(nil)
@@ -361,8 +361,6 @@ func (c *Checker) defaultsFit(f *ast.Field, t Type, defaults bool) bool {
 	switch {
 	case !defaults:
 		c.errorf(d.Assign, "a trait field takes no default: the type that implements the trait gives the field its value")
-	case len(f.Names) == 0:
-		c.errorf(d.Assign, "an embedded field takes no default")
 	case len(d.Values) != len(f.Names):
 		c.errorf(d.Assign, "a default for each field: "+plural(len(f.Names), "name")+" but "+plural(len(d.Values), "default"))
 	case holdsTypeParam(t):

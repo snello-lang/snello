@@ -421,7 +421,8 @@ func (p *Parser) atLineEnd() bool {
 }
 
 // parseSelectStmt parses "select" "{" {CommClause} "}". Each case is a
-// send, a receive, or a receive assigned to variables.
+// send, a receive, or a receive assigned to a variable; any other
+// statement is refused, and so is a second default.
 //
 //	case out <- r:            SendStmt
 //	case <-cancel.Done():     ExprStmt
@@ -433,12 +434,21 @@ func (p *Parser) parseSelectStmt() *ast.SelectStmt {
 		return s
 	}
 
+	defaulted := false
 	for p.tok == token.CASE || p.tok == token.DEFAULT {
 		c := &ast.CommClause{Case: p.pos}
 		if p.tok == token.CASE {
 			p.next()
 			c.Comm = p.parseSimpleStmt()
+			if !commCase(c.Comm) {
+				p.error(c.Comm.Pos(), "a select case is a send, ch <- v, or a receive, <-ch, v := <-ch or v = <-ch")
+			}
 		} else {
+			if defaulted {
+				p.error(c.Case, "a select has one default")
+			}
+
+			defaulted = true
 			p.next()
 		}
 
@@ -449,4 +459,35 @@ func (p *Parser) parseSelectStmt() *ast.SelectStmt {
 
 	p.expect(token.RBRACE)
 	return s
+}
+
+// commCase reports whether s is what a select's case may be: a send,
+// or a receive alone, given a new variable or stored in a place, one
+// value each.
+func commCase(s ast.Stmt) bool {
+	switch s := s.(type) {
+	case *ast.SendStmt:
+		return true
+	case *ast.ExprStmt:
+		return isReceive(s.X)
+	case *ast.AssignStmt:
+		return (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) && len(s.Lhs) == 1 && len(s.Rhs) == 1 && isReceive(s.Rhs[0])
+	}
+
+	return false
+}
+
+// isReceive reports whether x is a receive, <-ch, in parentheses or not.
+func isReceive(x ast.Expr) bool {
+	for {
+		p, ok := x.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+
+		x = p.X
+	}
+
+	u, ok := x.(*ast.UnaryExpr)
+	return ok && u.Op == token.ARROW
 }

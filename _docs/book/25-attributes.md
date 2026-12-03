@@ -111,7 +111,6 @@ An instance of a generic type reads its declaration's attributes: `Pair<int>` an
 | `Port int @Range`, a struct with fields | `Range is a type: write a value of it, the attribute, as a constant` |
 | `Port int @Usage(text)`, `text` a variable | `text is not constant` |
 | `Port int @Usage("a") @Usage("b")` | `Usage is given twice` |
-| `Base @Usage("x")` on an embedded field | `an embedded field takes no attribute` |
 | `attr(f, Plain)` | `Plain is not an attribute's type` |
 | `struct Server @json.Skip { ... }`, an attribute of fields on a type | `json.Skip is not written on a type: it lists FieldAttribute` |
 | `struct G<T> impl Attribute { v T }`, `enum E impl Attribute { ... }` | `G cannot be an attribute: an attribute is a constant, a number, a string, a bool or a struct of them, and not generic` |
@@ -122,11 +121,3 @@ An attribute is not written on a function, a method, a parameter or a package. W
 ## Memory safe, no collector
 
 An attribute is a constant of the types a constant may have: numbers, strings, bools and structs of them. The compiler holds it in a table by the declaration it is written on, so two packages' declarations never share one, and writes it into the code as any constant is written, so nothing of it is allocated, kept or freed when the program runs, and there is nothing a borrow could reach.
-
-## For maintainers
-
-- **The design.** Section 8 of `_docs/design/11-reflection-at-compile-time.md`, and the bullet "Attributes are typed constants read at compile time" in `00-syntax-conventions.md`.
-- **The syntax.** `@` is `token.AT`. `parseAttrs` in `compiler/parser/parser.go` reads `{"@" PrimaryExpr}` after a field (`parseField`), a variant (`parseVariants`) and before a struct's or enum's body (`parseStructOrEnumDecl`), where a `{` opens the body, as in a control clause. The file keeps them beside its tree, `ast.File.Attrs`, by the node each is written on, as `go/ast` keeps comments, so a field written without any is no larger.
-- **The check.** A type listing `Attribute`, or a trait refining it, must be one a constant may have, and not generic (`checkImpls` in `trait.go`). `FieldAttribute`, `VariantAttribute` and `TypeAttribute` refine `Attribute` (`universe.go`); `attrsOn` refuses an attribute on a place its type does not list, with `fits` and the table `attrPlaces` at the top of `attr.go`. `checkAttrs` in `compiler/types/attr.go` runs once the impl lists are resolved, declaration by declaration, so each mistake is reported once and in order. `attribute` takes a struct with no fields by its name (`attrNamedType`), a constant by its name (`attrConst`), or any constant expression (`constValue`), and requires the type to list `Attribute`. A conversion that keeps a string a string or a bool a bool is a constant expression for this (`isConstantType` and `foldConversion` in `constant.go`). Each declaration's attributes go in `Info.Attrs` by the declaration itself, a type's name, a field or a variant, so a `Var` grows by nothing and two packages' declarations never share; `Info.TypeAttr`, `FieldAttr`, `VariantAttr` and `VariantFieldAttr` look one up, an instance's through its generic type's declaration.
-- **Reading.** `attrCall` checks `attr`; `lower.AttrOf` in `compiler/lower/reflect.go` finds the attribute a copy and an instance read, from the copy's field or variant or the type the parameter stands for. The emitter writes it in `builtinCall` in `compiler/llvm/builtins.go`: `Some` of the folded constant, `Some` of the type's zero for a struct with no fields, or `None`.
-- **The tests.** The scanner's attribute line; the parser's `TestAttrs`; `compiler/types/attr_test.go`, with `TestConversionKinds` in `constant_test.go`; `TestAttrOf` in `compiler/lower/reflect_test.go`; and `attrs.snello` in release and debug builds.

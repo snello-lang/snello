@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a spawned task holds no borrow, and a printing function lends
+// what it is given, ...ref any, so a spawn of one would lend s to a task
+// while the spawner keeps it. Fix: spawn a closure that calls it, which
+// takes s with it.
+
+package p
+
+import "fmt"
+
+func main() {
+	s := "shown".Clone()
+	spawn fmt.Println(s) // ERROR "a spawned task cannot hold a borrow: fmt.Println lends what it is given"
+	fmt.Println(s)
+}

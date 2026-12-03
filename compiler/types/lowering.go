@@ -54,6 +54,7 @@ type lowering struct {
 	params    int         // how many of the form's variables are the receiver and the parameters, the first ones
 	results   Type
 	spawning  *ast.CallExpr // the call the spawn starts, whose closure's captures and arguments go to the task; nil otherwise
+	called    ast.Expr      // the callee of the call being lowered, without parentheses: a closure written there runs once
 	work      []int         // scratch for the reach over the form's blocks
 	seen      []bool        // the blocks reach has seen
 
@@ -186,7 +187,8 @@ func (c *Checker) begin(sig *Signature) *lowering {
 
 	l.taken, l.bases, l.declared, l.parts = l.taken[:0], l.bases[:0], l.declared[:0], l.parts[:0]
 	l.scopes, l.loops, l.owned, l.ownedMark, l.slots = l.scopes[:0], l.loops[:0], l.owned[:0], 0, l.slots[:0]
-	l.results, l.spawning, l.guard = nil, nil, nil
+	l.results, l.spawning, l.guard, l.called = nil, nil, nil, nil
+	l.f.closure, l.f.once = token.NoPos, false
 	l.cur = l.newBlock()
 	l.openScope()
 	if sig != nil {

@@ -5,6 +5,9 @@
 package types
 
 import (
+	"math"
+	"strconv"
+
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
@@ -650,10 +653,21 @@ func (c *Checker) index(e *ast.IndexExpr) operand {
 	base, m := deref(x)
 	switch t := base.Underlying().(type) {
 	case *Slice:
-		c.intIndex(e.Index)
+		if !c.elementIndex(e.Index, base, math.MaxInt64) {
+			return invalidOperand
+		}
+
 		return operand{m, t.elem, nil, nil}
 	case *Array:
-		c.intIndex(e.Index)
+		most := int64(math.MaxInt64) // a shape's array's length is its instance's, checked as the program runs
+		if t.lenParam == nil {
+			most = t.Len() - 1
+		}
+
+		if !c.elementIndex(e.Index, base, most) {
+			return invalidOperand
+		}
+
 		return operand{m, t.elem, nil, nil}
 	case *Map:
 		if c.noUse { // m[k] = v: the map keeps the key, taken as it is evaluated, before the value
@@ -669,7 +683,10 @@ func (c *Checker) index(e *ast.IndexExpr) operand {
 		return operand{m, t.value, nil, nil}
 	case *Basic:
 		if t.kind == String {
-			c.intIndex(e.Index)
+			if !c.elementIndex(e.Index, base, math.MaxInt64) {
+				return invalidOperand
+			}
+
 			c.stringByte = e
 			return operand{value, aliases[0], nil, nil} // a byte, by that name
 		}
@@ -677,6 +694,45 @@ func (c *Checker) index(e *ast.IndexExpr) operand {
 
 	c.errorf(e.Pos(), "cannot index a value of type "+x.typ.String())
 	return invalidOperand
+}
+
+// elementIndex checks the index of an element of base, whose last index is
+// at most most: a constant is known when the program is compiled, so
+// one below zero or past most is refused now, which the run-time check
+// would only find. It reports false when it refused the index.
+func (c *Checker) elementIndex(e ast.Expr, base Type, most int64) bool {
+	if lit, ok := unparen(e).(*ast.BasicLit); ok && lit.Kind == token.INT { // xs[0]: read as written, never below zero
+		c.intIndex(e)
+		if n, err := strconv.ParseUint(lit.Value, 0, 64); err == nil && n > uint64(most) {
+			c.errorf(e.Pos(), "index "+lit.Value+" out of bounds for "+base.String())
+			return false
+		}
+
+		return true
+	}
+
+	if !c.constantExpr(e) {
+		c.intIndex(e)
+		return true
+	}
+
+	return c.constIndex(e, base, most)
+}
+
+// constIndex checks the constant index or slice bound e into base
+// against the range 0 to most, and reports false when it refused it.
+func (c *Checker) constIndex(e ast.Expr, base Type, most int64) bool {
+	op, v := c.constValue(e, nil, "index")
+	switch {
+	case op.mode == invalid:
+	case !hasInfo(valueType(op), IsInteger):
+		c.errorf(e.Pos(), "index must be an integer, not "+op.typ.String())
+	case v.Kind() == ConstInt && v.Int().IsInt64() && (v.Int().Int64() < 0 || v.Int().Int64() > most):
+		c.errorf(e.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String())
+		return false
+	}
+
+	return true
 }
 
 // intIndex checks an index expression, which may be of any integer
@@ -712,13 +768,7 @@ func (c *Checker) sliceExpr(e *ast.SliceExpr) operand {
 		switch {
 		case bound == nil:
 		case array != nil && array.lenParam == nil && c.constantExpr(bound): // known when compiled, so held to the array's length now; a shape's array's length is its instance's, checked as the program runs
-			op, v := c.constValue(bound, nil, "index")
-			switch {
-			case op.mode == invalid:
-			case !hasInfo(valueType(op), IsInteger):
-				c.errorf(bound.Pos(), "index must be an integer, not "+op.typ.String())
-			case v.Kind() == ConstInt && v.Int().IsInt64() && (v.Int().Int64() < 0 || v.Int().Int64() > array.Len()):
-				c.errorf(bound.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String())
+			if !c.constIndex(bound, base, array.Len()) {
 				return invalidOperand
 			}
 		default:

@@ -89,38 +89,3 @@ Chapter 32 lists the variables that change where a build reads from.
 ## The commands
 
 The commands that run the pipeline: `snello build` runs it whole; `snello run` builds and runs; `snello debug` builds for a debugger and starts one; `snello test` generates a main that runs the package's tests and builds that (chapter 16); `snello check` stops after the checker and reports what it found; `snello emit` prints the IR module a build would compile; `snello lex` and `snello parse` print the tokens and the tree. `snello env` prints what a build reads and where each setting comes from, and `snello doctor` tries each piece of the toolchain as a build uses it. `-target SYSTEM/PROCESSOR` builds for another platform with that platform's system files (chapter 34). Chapter 32 has every command.
-
-## For maintainers
-
-The packages, each with its counterpart in Go's toolchain where it has one:
-
-| Package | What it does | Modeled on |
-|---|---|---|
-| `compiler/token` | token kinds and positions; a position is a byte offset, resolved to a line only when printed, and every file of one load has positions of its own | `go/token` |
-| `compiler/scanner` | the lexer, with Go's semicolon insertion | `go/scanner` |
-| `compiler/ast` | the syntax tree, and its writing to bytes and reading back for a package's export data (`encode.go`, `decode.go`) | `go/ast` |
-| `compiler/parser` | the parser | `go/parser` |
-| `compiler/diff` | the shortest edit script between two lists of lines, for `snello fmt -d` and the language server's formatting | |
-| `compiler/format` | the formatter `snello fmt` runs: the tree printed beside the source's tokens, the imports grouped, and the formatted text parsed back and compared before it is written | `go/printer`, `go/format` |
-| `compiler/types` | the checker: types, inference, moves, borrows on the flow graph, keeping, closures, `Send`, `fmt` formats; a checked package written as export data and read back (`export.go`, `exportread.go`) | `go/types` |
-| `compiler/importer` | loads packages: the embedded library, from its files or from the export data a build keeps of it, the module's directories, modules by version, the lock file | `go/importer` |
-| `compiler/platform` | the systems and processors, `-target`, the rule that reads a file's name for its platform | Go's `internal/platform` |
-| `compiler/version` | the compiler's version and the module file's `snello` line | |
-| `compiler/lower` | the rules the emitter writes by: names, what a value needs when dropped, the library functions, the instances | |
-| `compiler/llvm` | the emitter: the program's module and a module of each standard package, which clang compiles, the packages' once; the build, which keeps their objects and export data and links those the program's code calls | |
-| `compiler/native` | the native side of a build: the runtime's compile and cache, the header a package that binds C is given, the link and the debug bundle | |
-| `compiler/stack` | the bound of each task's stack, read from the linked binary | |
-| `compiler/trace` | the trace table of a panic, read from the debugging information and written as an object | |
-| `compiler/natvis` | the visualizers a Windows debugger shows a debug build's values by | |
-| `compiler/internal/backendtest` | the programs the compiler's tests build and run, with what each must give | |
-| `compiler/testrun` | the generated main of `snello test` and the runner's output | |
-| `compiler/toolchain` | what a build needs from the system, each tried as a build uses it | |
-| `runtime/c` | the C runtime: the scheduler, channels, locks, timers, sockets, the allocator, panics | Go's runtime, in C |
-| `std` | the standard library, in Snello, embedded | |
-| `cmd/snello` | the command | |
-| `internal/measure` | runs a program for a test and reports its time and peak memory | |
-| `lsp/jsonrpc` | the framing of the language server's messages | |
-| `lsp/protocol` | the Language Server Protocol's types the server uses | |
-| `lsp/server` | the language server: documents, checks through the importer and the checker, diagnostics, hover and definition, symbols, references and rename (chapter 40) | |
-
-Three tests hold the whole to one behaviour. The programs under `compiler/internal/backendtest/testdata/`, and the list beside them in Go, are built and run in release and debug, and each must print what the list or its `.out` file says, the same for both builds, so that a rule the emitter breaks fails before it is merged; the programs under `examples/`, each with its expected output beside it, are the acceptance suite, every change keeping all of them running; and every package of the standard library is compiled by the importer's tests, so that a change to the checker that refuses a library's program fails there. A change to what the emitter decides is written into `07-lowering.md` in the same change, since that note is the record the emitter is written against.

@@ -2040,7 +2040,7 @@ func readValue<T>(r mut reader) Result<T, Error> {
 			r.depth -= 1
 			Ok(xs)
 		},
-		[N]E => refuse("json.Unmarshal builds the values it reads, and a reflecting function builds no array in this version: read a slice"),
+		[N]E => refuse("json.Unmarshal builds the values it reads, and a reflecting function builds no array of a length a type parameter gives: read a slice"),
 		map[K]V => match K { // a key is written and read as a string, so it is one or an integer
 			string | i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => {
 				r.expectByte(beginObject)?

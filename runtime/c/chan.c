@@ -728,7 +728,8 @@ SN_HELD_STATIC static bool recv_unbuffered(sn_chan *c, void *out) {
         return true;
     }
 
-    if (atomic_load_explicit(&c->ended, memory_order_relaxed)) {
+    if (atomic_load_explicit(&c->ended,
+                             memory_order_acquire)) { // the last sender's store, before its lock: what it wrote is seen
         sn_qlock_give(&c->mu);
         return false;
     }
@@ -986,7 +987,8 @@ SN_HELD_STATIC static bool try_case(sn_case *k, sn_task **woken, sn_waitq **noti
         }
 
         k->ok = false;
-        return atomic_load_explicit(&c->ended, memory_order_relaxed); // ended: the case proceeds with nothing
+        return atomic_load_explicit(
+            &c->ended, memory_order_acquire); // ended: the case proceeds with nothing, after what the last sender wrote
     }
 
     if (ring_pop(c, k->value)) {
@@ -1003,10 +1005,20 @@ SN_HELD_STATIC static bool try_case(sn_case *k, sn_task **woken, sn_waitq **noti
 // and the first that can proceed does, so each of several that can is
 // as likely; with none, a default returns -1,
 // and otherwise the select waits on every case's channel at once until
-// an operation takes one of its waiters.
+// an operation takes one of its waiters. A select with no case and no
+// default, select {}, waits for good: no operation holds its wait, and
+// no cancel ends it, since it has no case to settle and the checker
+// takes it for a statement that never finishes.
 static int select_in(sn_case *cases, int n, bool has_default, sn_chan **chans, int *order, sn_waiter *waiters);
 
 SN_HELD int sn_select(sn_case *cases, int n, bool has_default) {
+    if (n == 0 && !has_default) {
+        for (;;) {
+            sn_wait_state ws = { 0 };
+            sn_await_wait(&ws); // nothing holds ws: a return is a wake kept from an earlier wait
+        }
+    }
+
     if (n <= select_inline) {
         sn_chan *chans[select_inline];
         int order[select_inline];

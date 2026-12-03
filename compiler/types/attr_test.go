@@ -68,7 +68,6 @@ func TestAttrErrors(t *testing.T) {
 		{"struct G<T> impl Attribute { v T }", "G cannot be an attribute: an attribute is a constant, a number, a string, a bool or a struct of them, and not generic"},
 		{"enum EA impl Attribute { X; Y }", "EA cannot be an attribute"},
 		{"struct H impl Attribute { s []int }", "H cannot be an attribute"},
-		{"struct In { n int }\nstruct S { In @Name(\"in\")\n a int }", "an embedded field takes no attribute"},
 		{"func f<T>() { match T { struct => { for f := range fields(T) { x := attr(f, Plain) } }, _ => {} } }", "Plain is not an attribute's type"},
 		{"func f<T>() { match T { struct => { for f := range fields(T) { x := attr(f, Name(\"x\")) } }, _ => {} } }", "is not an attribute's type"},
 		{"func f<T>() { x := attr(T, Name) }", "attr reads the attributes of a part a loop over fields or variants gives"},
@@ -107,7 +106,7 @@ func TestAttrQuiet(t *testing.T) {
 // name, each with its type and value expression, and nil for a struct
 // written by its name; a declaration without any records nothing.
 func TestAttrRecorded(t *testing.T) {
-	src := "package p\n" + attrDecls + "struct S @Omit { a int @Name(\"x\"); b int }\nenum E { A @Wide; B(n int @Name(\"k\")) }\nstruct In { n int }\nstruct Out { In\n m int @Name(\"m\") }\n"
+	src := "package p\n" + attrDecls + "struct S @Omit { a int @Name(\"x\"); b int }\nenum E { A @Wide; B(n int @Name(\"k\")) }\nstruct Out { m int @Name(\"m\") }\n"
 	f, file, err := parser.ParseFile("attrs.snello", []byte(src))
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +131,7 @@ func TestAttrRecorded(t *testing.T) {
 		{"S.a", func() (Attribute, bool) { return info.FieldAttr(s, 0, name) }, true},
 		{"E.A", func() (Attribute, bool) { return info.VariantAttr(en.Variant(0), rng) }, true},
 		{"E.B.n", func() (Attribute, bool) { return info.VariantFieldAttr(en.Variant(1), 0, name) }, true},
-		{"Out.m", func() (Attribute, bool) { return info.FieldAttr(out, 0, name) }, true}, // an embedded field is no field of its own, so m is the first
+		{"Out.m", func() (Attribute, bool) { return info.FieldAttr(out, 0, name) }, true},
 	} {
 		a, ok := tt.found()
 		if !ok || (a.Value != nil) != tt.value {

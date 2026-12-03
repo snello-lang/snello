@@ -86,12 +86,20 @@ func TestTaskBoundaries(t *testing.T) {
 		{"func f() { names := []string{\"a\"}; spawn func() { print(names) }(); print(names) }", []string{"use of moved value names"}},
 		{"func f() { n := 1; spawn func() { print(n) }(); print(n) }", nil},
 		{"func f() { names := []string{\"a\"}; for i := 0; i < 2; i++ { spawn func() { print(names) }() } }", []string{"names moved in a previous iteration of the loop"}},
-		{"func f() { names := []string{\"a\"}; g := func() { spawn func() { print(names) }() }; g(); print(names) }", []string{"use of moved value names"}},
+		{"func f() { names := []string{\"a\"}; func() { spawn func() { print(names) }() }(); print(names) }", []string{"use of moved value names"}},
 		{"func f() { names := []string{\"a\"}; g := func() { print(len(names)) }; spawn g() }", []string{"closure g captures names by borrow and cannot be spawned"}},
-		{"func f() { names := []string{\"a\"}; g := func() { spawn func() { print(names) }() }; names = []string{\"b\"}; names.Push(\"c\"); g() }", nil}, // g owns what the spawn moved: it holds no borrow of names
+		{"func f() { names := []string{\"a\"}; g := func() { spawn func() { print(names) }() }; g(); g() }", []string{"cannot move names out of a closure, which may run more than once"}}, // a second run would spawn with names gone
 		{"func f(xs ref []int) { spawn func() { print(len(xs)) }() }", []string{"cannot spawn with xs: ref []int is a borrow"}},
 		{"func f() { names := []string{\"a\"}; spawn func() { r := ref names; print(len(names)); print(len(r)) }() }", nil}, // the body's borrows are of the task's own value
 		{"func f() { names := []string{\"a\"}; r := ref names; spawn func() { print(len(names)) }(); print(len(r)) }", []string{"cannot move names: names is borrowed by r at 10:36, used at 10:100"}},
+
+		// A spawn runs a function, a method or a function value: a parameter, a local, a field, a call's
+		// result or an element; a built-in, a conversion and a variant are none.
+		{"func run(g func(int)) { spawn g(1) }\nfunc f() { k := 2; h := func(x int) { print(x + k) }; spawn h(1); fs := []func(int){h}; spawn fs[0](3) }", nil},
+		{"func f() { spawn print(1) }", []string{"cannot spawn print, a built-in: spawn runs a function, a method or a function value"}},
+		{"func f() { x := 1; spawn f64(x) }", []string{"cannot spawn f64, a conversion"}},
+		{"func f() { spawn Some(1) }", []string{"cannot spawn Some, a variant"}},
+		{"func f() { s := \"a\"; r := ref s; spawn print(r) }", []string{"cannot spawn print, a built-in"}},
 
 		// Send at the spawn: captures, arguments, the receiver, a trait value, a type parameter.
 		{"func f() { r := rc.New(1); spawn func() { print(r.Get()) }() }", []string{"cannot spawn with r: rc.Rc<int> stays in its task"}},

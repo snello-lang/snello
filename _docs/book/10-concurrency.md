@@ -56,6 +56,8 @@ There is no second property beside `Send`. Nothing in Snello changes a value thr
 
 ## What the compiler checks
 
+A `spawn` runs a call of a function, a method or a function value: a named function, a closure written there, or one held in a variable, a field or a parameter, which must borrow nothing. A built-in, a conversion or a variant is no function, `cannot spawn print, a built-in: spawn runs a function, a method or a function value; spawn a closure that calls it`, so the call goes in a closure: `spawn func() { print(n) }()`.
+
 A closure written in a `spawn` statement takes every variable it mentions with it. The move happens at the `spawn`, whatever the closure does with the variable inside, so the function cannot use the variable afterwards; a `Copy` value is copied in, as it is for any closure. A channel the closure sends on is a handle like any other, so the task is given a clone of its own, `d` above, and `main` keeps `done`.
 
 ```go

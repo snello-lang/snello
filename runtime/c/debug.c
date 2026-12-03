@@ -161,15 +161,10 @@ SN_HELD_STATIC static int check_at_exit(void) {
     }
 
     sn_slice_free(&sn_os_Args);
-    int64_t n = sn_tasks_running();
-    for (int i = 0; n > 0 && i < 200; i++) { // a task that has sent its last word may still be ending
-        sn_time_Sleep(1000000);
-        n = sn_tasks_running();
-    }
-
-    if (n > 0) {
+    if (!sn_tasks_settled()) { // main's answer, kept: what it did not drop is not a leak
         fflush(stdout);
-        fprintf(stderr, "snello: %lld tasks still running at exit; the blocks were not checked\n", (long long)n);
+        fprintf(stderr, "snello: %lld tasks still running at exit; the blocks were not checked\n",
+                (long long)sn_tasks_running());
         return 0; // what a running task owns is not a leak
     }
 

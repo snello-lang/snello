@@ -129,7 +129,7 @@ func TestEscapes(t *testing.T) {
 		{"func f() { xs := []int{}; g := func() { xs.Push(1) }; r := ref xs; g(); print(r) }", []string{"cannot borrow xs as ref: xs is already borrowed as mut by g"}},
 		{"func f() { xs := []int{}; both(mut xs, func() { xs.Push(1) }) }", []string{"cannot borrow xs as mut: xs is already borrowed as mut"}},
 		{"func f() { xs := []int{}; both(mut xs, func() {}) }", nil},
-		{"func f() { s := \"a\"; g := func() { keep(s) }; g(); keep(s) }", []string{"use of moved value s"}}, // a moved capture is owned by the closure
+		{"func f() { s := \"a\"; func() { keep(s) }(); keep(s) }", []string{"use of moved value s"}}, // a moved capture is owned by the closure
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+"struct Lexer { src ref string; pos int }\nstruct Cb { f func() }\nstruct Buf { xs []int }\nfunc count(xs ref []int) {}\nfunc work(xs []int) {}\nfunc both(xs mut []int, f func()) {}\nfunc trim(n int, s ref string) ref string { return s }\nvar g string = \"x\"\n"+tt.src)

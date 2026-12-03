@@ -968,6 +968,7 @@ bool sn_task_firstFailed(int64_t h, sn_chan *done);
 void sn_handle_failed(sn_chan *done);
 int sn_select(sn_case *cases, int n, bool has_default);
 int64_t sn_tasks_running(void);
+bool sn_tasks_settled(void);
 int64_t
 sn_panics_contained(void); // how many panics a task's handle has contained, whose frames' memory stays allocated
 void sn_timers_stop(void);

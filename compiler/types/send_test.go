@@ -58,7 +58,6 @@ func TestIsSend(t *testing.T) {
 		{Typ[Int], true, ""},
 		{Typ[Bool], true, ""},
 		{Typ[String], true, ""},
-		{Typ[Error], true, ""},
 		{Typ[Local], false, "it stays in its task"},
 		{nodeID, true, ""},
 		{point, true, ""},
@@ -82,8 +81,8 @@ func TestIsSend(t *testing.T) {
 		{NewChan(SendRecv, counted), true, ""}, // the handle crosses; the element type is refused where the channel is made
 		{NewTuple(integer, str), true, ""},
 		{NewTuple(integer, NewRef(str, false)), false, "ref string is a borrow"},
-		{NewResult(integer, Typ[Error]), true, ""},
-		{NewResult(counted, Typ[Error]), false, "Counted stays in its task"},
+		{NewResult(integer, Typ[String]), true, ""},
+		{NewResult(counted, Typ[String]), false, "Counted stays in its task"},
 		{Unit, true, ""},
 		{NewSignature(nil, nil, nil), true, ""},
 		{shape, false, "Shape does not refine Send"},

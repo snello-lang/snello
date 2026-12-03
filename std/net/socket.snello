@@ -512,7 +512,10 @@ func resolve(op string, network string, host ref string, four bool) Result<Addr,
 		}
 	}
 
-	return ParseAddr(ref found[at]).MapErr(func(e AddrError) io.Error { return io.NewError(op, network, e.Error(), io.Other) })
+	return match ParseAddr(ref found[at]) {
+		Ok(addr) => Ok(addr),
+		Err(e) => Err(io.NewError(op, network, e.Error(), io.Other)),
+	}
 }
 
 // receive reads one datagram into buf, its sender's sockaddr into from

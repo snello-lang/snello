@@ -239,9 +239,10 @@ b4:
 // TestFormCaptures reads a closure's captures off its form: a variable
 // read is borrowed, one assigned or lent mut is borrowed mut, one moved
 // is moved, and a Copy value only read is copied in; a variable the
-// closure declares is its own.
+// closure declares is its own. The closure runs where it is written,
+// so it may move what it captures.
 func TestFormCaptures(t *testing.T) {
-	src := prelude + "func f(r string, m string, v string, n int) { g := func() { print(r); m = \"x\"; keep(v); print(n); own := 1; print(own) }; g() }"
+	src := prelude + "func f(r string, m string, v string, n int) { func() { print(r); m = \"x\"; keep(v); print(n); own := 1; print(own) }() }"
 	f, file, err := parser.ParseFile("test.snello", []byte(src))
 	if err != nil {
 		t.Fatal(err)

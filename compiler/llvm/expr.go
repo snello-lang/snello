@@ -225,9 +225,14 @@ func (e *Emitter) literalOf(x *ast.BasicLit, t types.Type) value {
 			return value{ir, hexFloat(f, bits(t))}
 		}
 
-		n, err := strconv.ParseUint(x.Value, 0, 64) // base 0 reads 0x, 0b, 0o and _
+		digits, signed := strings.CutPrefix(x.Value, "-") // a pattern's negative literal, -1, is one literal
+		n, err := strconv.ParseUint(digits, 0, 64)        // base 0 reads 0x, 0b, 0o and _
 		if err != nil {
 			e.unsupported(x.Pos(), "this integer literal")
+		}
+
+		if signed {
+			return value{ir, strconv.FormatInt(-int64(n), 10)}
 		}
 
 		return value{ir, strconv.FormatInt(int64(n), 10)}

@@ -485,8 +485,8 @@ func (p *Package) WriteValueDecl(b *strings.Builder, d *ast.VarDecl) {
 }
 
 // A shownMember is a field, a variant or a trait's method a type's
-// declaration shows: its name, the first of a field's shown names or an
-// embedded field's type, and its node.
+// declaration shows: its name, the first of a field's shown names, and
+// its node.
 type shownMember struct {
 	name string
 	node ast.Node
@@ -530,14 +530,8 @@ func (p *Package) shownMembers(t *Type) []shownMember {
 }
 
 // fieldName returns the name a field is shown and looked up by: its
-// first shown name, or an embedded field's type; ok is false when none
-// of its names is shown.
+// first shown name; ok is false when none of its names is shown.
 func (p *Package) fieldName(f *ast.Field) (string, bool) {
-	if len(f.Names) == 0 { // embedded: named by its type, shown as the type is
-		name := ast.SourceType(f.Type)
-		return name, p.Shown(name[strings.LastIndexByte(name, memberSep)+1:])
-	}
-
 	for _, n := range f.Names {
 		if p.Shown(n.Name) {
 			return n.Name, true

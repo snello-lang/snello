@@ -2,8 +2,9 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Rule: a closure that consumes a variable captures it by move, at the
-// point the closure is written. Fix: clone before the closure.
+// Rule: a closure that runs once where it is written, deferred here,
+// captures by move what it consumes, at the point the closure is
+// written. Fix: clone before the closure.
 
 package p
 
@@ -12,8 +13,7 @@ import "fmt"
 func keep(s string) {}
 
 func main() {
-	s := "hello"
-	f := func() { keep(s) }
+	s := "hello".Clone()
+	defer func() { keep(s) }()
 	fmt.Println(s) // ERROR "use of moved value s"
-	f()
 }

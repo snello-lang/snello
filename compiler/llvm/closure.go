@@ -182,20 +182,27 @@ func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) 
 // callValue writes a call of a function value: its function with the
 // address of its box first.
 func (e *Emitter) callValue(x *ast.CallExpr, sig *types.Signature) value {
-	pair := e.irType(sig, x.Pos())
 	f := e.spill(e.valueTo(x.Fun, sig))
+	_, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
+	return e.callPair(f, sig, values, x.Pos())
+}
+
+// callPair writes a call of the function value at the address f with
+// the arguments' values: its function with the address of its box
+// first.
+func (e *Emitter) callPair(f string, sig *types.Signature, values []value, pos token.Pos) value {
+	pair := e.irType(sig, pos)
 	fn := e.load("ptr", e.gep(pair, f, 0))
 	parts := []string{"ptr " + e.gep(pair, f, 1)}
-	_, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
 	for _, v := range values {
 		parts = append(parts, v.typed())
 	}
 
-	call := "call " + e.resultType(sig.Results(), x.Pos()) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")"
+	call := "call " + e.resultType(sig.Results(), pos) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")"
 	if sig.Results() == types.Unit {
 		e.inst(call)
 		return unit
 	}
 
-	return e.op(call, e.irType(sig.Results(), x.Pos()))
+	return e.op(call, e.irType(sig.Results(), pos))
 }

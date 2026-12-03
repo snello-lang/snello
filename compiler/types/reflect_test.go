@@ -70,7 +70,7 @@ func TestReflectionErrors(t *testing.T) {
 		{"func f<T>() string { return match T { int => \"i\", Shw => \"s\", _ => \"?\" } }", "Shw names no type or trait: an arm for any type is _"}, // a misspelled name would take every type
 		{"func f<T>() string { return match T { int | Shw => \"i\", _ => \"?\" } }", "Shw names no type or trait"},
 		{"func f<T>(v ref T) { T := 1; match T { int => {}, _ => {} } }", "T is a value here, which hides the type parameter"},
-		{"trait Conv<U> { func (s ref Self) To() U }\nfunc f<T>(v ref T) int { return match T { Conv<int> => v.To(), _ => 0 } }", "an arm names a trait without type arguments in this version: Conv<int> is a generic trait's instance"},
+		{"trait Conv<U> { func (s ref Self) To() U }\nfunc f<T>(v ref T) int { return match T { Conv<int> => v.To(), _ => 0 } }", "an arm names a trait, not an instance of a generic one: Conv<int> names its type arguments"},
 		{"func f<T>(v ref T) { match T { int => match T { int => {}, _ => {} }, _ => {} } }", "T is known here to be int: a match on it would take one arm"},
 		{"func f<T>(g int) { match g.type { int => {}, _ => {} } }", "g.type is no field's type"},
 		{"func f<T>() { x := fields(T) }", "fields gives a type's parts to a loop"},
@@ -101,7 +101,7 @@ func TestReflectionErrors(t *testing.T) {
 		{"func f<T>() { match T { [N]E => { N = 3 }, _ => {} } }", "cannot assign to N"},
 		{"func f<T>() { match T { [N]E => { m := mut N; _ = m }, _ => {} } }", "mut needs a place"},
 		{"func f<T>() int { match T { [N]E => {}, _ => {} }; return N }", "undefined: N"},
-		{"func f<T>() T? { return match T { [N]E => Some(T{}), _ => None } }", "a reflecting function builds no array in this version"},
+		{"func f<T>() T? { return match T { [N]E => Some(T{}), _ => None } }", "a reflecting function builds no array of a length a type parameter gives"},
 		// N lives in the frame of the instance, so no borrow of it leaves: returned, kept in a struct, stored through a mut, captured.
 		{"func f<T>() ref int { match T { [N]E => { return ref N }, _ => {} }; return ref limit }\nconst limit int = 1", "cannot return a borrow of a temporary: N is dropped when the statement ends"},
 		{"struct Box { r ref int }\nfunc f<T>() Box { match T { [N]E => { return Box{r: ref N} }, _ => {} }; return Box{r: ref limit} }\nconst limit int = 1", "cannot return a borrow of a temporary: N"},

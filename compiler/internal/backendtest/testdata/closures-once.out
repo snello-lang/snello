@@ -1,0 +1,17 @@
+consume now
+drop now
+kept paren
+kept nested
+deferred body
+consume deferred
+drop deferred
+consume spawned
+drop spawned
+kept pass 0
+kept pass 1
+consume reused
+drop reused
+consume reused
+drop reused
+reused owner reused
+drop reused

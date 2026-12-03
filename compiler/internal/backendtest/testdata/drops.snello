@@ -87,8 +87,7 @@ func main() {
 	fmt.Println(len(rs))
 
 	t := "t".Clone()
-	g := func() { keep(t) } // the closure owns t: it moved it
-	g()
+	func() { keep(t) }() // called where it is written: the closure takes t, and runs once
 
 	u := "u".Clone()
 	defer keep(u) // moved into the deferred call

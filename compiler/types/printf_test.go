@@ -34,7 +34,7 @@ func TestPrintf(t *testing.T) {
 		{`fmt.Printf("%x %X %o %b %c %e %g", 255, u8(255), -8, 5, 'A', 2.5, f32(2.5))`, ""},
 		{`fmt.Printf("%x %X %x", "hi", bs, name)`, ""}, // the bytes of a string, of a []u8 and of a type declared over string
 		{`fmt.Printf("%x", 2.5)`, `fmt.Printf format %x takes an integer, a string or a []u8, not f64`},
-		{`fmt.Printf("%X %x %x %x", e, c, lv, er)`, ""},                                                 // a type that prints as text counts as the string, whatever it is declared over, as in Go
+		{`fmt.Printf("%X %x %x", e, c, lv)`, ""},                                                        // a type that prints as text counts as the string, whatever it is declared over, as in Go
 		{`fmt.Printf("%X", p)`, `fmt.Printf format %X takes an integer, a string or a []u8, not Plain`}, // one that does not is no string
 		{`fmt.Printf("%x", ns)`, `fmt.Printf format %x takes an integer, a string or a []u8, not []int`},
 		{`fmt.Printf("%.4x %.4X %.3o %.8b", 255, 255, 8, 5)`, ""},
@@ -84,7 +84,6 @@ func TestPrintf(t *testing.T) {
 		{`fmt.Printf("%d %x %05v", pr, pr, pr)`, ""},                                                           // a trait value whose trait refines Formatter
 		{`fmt.Printf("%05s", m)`, `fmt takes the 0 flag on a number only, not with %s`},                        // the grammar's rule on the flag holds for every type
 		{`fmt.Printf("%d %05v", fp, fp)`, ""},                                                                  // a type parameter bounded by Formatter
-		{`fmt.Printf("%s %q %v", er, er, er)`, ""},                                                             // the predeclared error prints as its message
 		{`fmt.Printf("%s %q %v", t, t, t)`, ""},                                                                // a type parameter bounded by Stringer
 		{`fmt.Printf("%s %q %v", u, u, u)`, ""},                                                                // or by Error
 		{`fmt.Printf("%v", v)`, ""},                                                                            // any type parameter prints with %v
@@ -114,7 +113,7 @@ func TestPrintf(t *testing.T) {
 			"struct Money impl fmt.Formatter { cents int }\nfunc (m ref Money) Format(f mut fmt.State, verb rune) { f.WriteString(\"$\") }\n" +
 			"struct Fail impl Error, fmt.Formatter { code int }\nfunc (e ref Fail) Format(f mut fmt.State, verb rune) { f.WriteString(\"fail\") }\n" +
 			"trait Pretty: fmt.Formatter { func (p ref Self) Width() int }\n" +
-			"func f<T: fmt.Stringer, U: Error, V, F: fmt.Formatter>(w W, e E, c Color, p Plain, er error, t T, u U, v V, sh ref Shape, fa ref Fault, n ref int, q *int, bs []u8, ns []int, name Name, lv Level, cel Celsius, m Money, fm Fail, pr ref Pretty, fp F) { " + tt.src + " }\n"
+			"func f<T: fmt.Stringer, U: Error, V, F: fmt.Formatter>(w W, e E, c Color, p Plain, t T, u U, v V, sh ref Shape, fa ref Fault, n ref int, q *int, bs []u8, ns []int, name Name, lv Level, cel Celsius, m Money, fm Fail, pr ref Pretty, fp F) { " + tt.src + " }\n"
 		got := checkErrors(t, src)
 		switch {
 		case tt.want == "" && len(got) > 0:

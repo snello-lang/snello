@@ -54,6 +54,23 @@ func (c *Checker) collectImports(f *ast.File, scope *Scope) {
 	}
 }
 
+// importClashes refuses a name a file imports a package under that the
+// package also declares: in that file the import would hide the
+// declaration, and the name would mean the package there and the
+// declaration in the package's other files.
+func (c *Checker) importClashes(file *Scope) {
+	for name, obj := range file.elems { // the errors are sorted by position once the check ends
+		imported, ok := obj.(*PkgName)
+		if !ok || name == "_" {
+			continue
+		}
+
+		if declared := c.pkg.scope.Lookup(name); declared != nil && declared.Pos().IsValid() {
+			c.errorf(declared.Pos(), name+" is declared in this package and imported at "+c.lineCol(imported.Pos())+": rename the import, import s \""+imported.path+"\", or the declaration")
+		}
+	}
+}
+
 // collectDecls declares every top-level name in the package scope, so
 // that declarations can refer to each other in any order, as in Go.
 // Types get a Named with no underlying type yet; variants are declared
@@ -219,6 +236,73 @@ func (c *Checker) resolveTypes(f *ast.File, named []*Named) []*Named {
 	return named
 }
 
+// An overLater is a type declared over a struct that had no fields yet
+// when the type was resolved, being declared after it, or over an
+// instance of such a struct: the type and the struct or instance.
+type overLater struct {
+	named  *Named
+	target *Named
+}
+
+// setLaterUnderlying gives each type declared over a struct declared
+// after it the struct's underlying type, now that every type of the
+// package is resolved, following a chain, type A B over type B C over
+// struct C, to its end. A type the chain leads to no end from is in a
+// cycle, type A B with type B A, or leads into one: each cycle is
+// refused once, at the first of its own types the chain meets again,
+// and its types and those leading into it are given the invalid type.
+func (c *Checker) setLaterUnderlying() {
+	for again := len(c.overLater) > 0; again; {
+		again = false
+		for _, o := range c.overLater {
+			if u := o.target.Underlying(); o.named.underlying == nil && u != nil {
+				o.named.SetUnderlying(u)
+				again = true
+			}
+		}
+	}
+
+	var seen map[*Named]bool
+	for _, o := range c.overLater {
+		if o.named.underlying != nil {
+			continue // given one, or reported with a cycle already
+		}
+
+		if seen == nil {
+			seen = map[*Named]bool{}
+		}
+
+		clear(seen)
+		n := o.named
+		for n != nil && n.underlying == nil && !seen[n] {
+			seen[n] = true
+			n = c.overTarget(n)
+		}
+
+		if n != nil && n.underlying == nil { // met again: n is on the cycle, which no report has named yet
+			c.errorf(n.obj.pos, "invalid recursive type "+n.obj.name+": it is declared over "+c.overTarget(n).obj.name+", which leads back to it")
+		}
+
+		for m := o.named; m != nil && m.underlying == nil; m = c.overTarget(m) {
+			m.SetUnderlying(Typ[Invalid]) // the chain from it, into a cycle reported here or before
+		}
+	}
+
+	c.overLater = c.overLater[:0]
+}
+
+// overTarget is the type n, waiting for its underlying type, is
+// declared over, or nil.
+func (c *Checker) overTarget(n *Named) *Named {
+	for _, o := range c.overLater {
+		if o.named == n {
+			return o.target
+		}
+	}
+
+	return nil
+}
+
 // A pendingType is a type declared over another type, neither a struct
 // nor an enum nor generic, which may be resolved before its turn: the
 // declaration, the file it is in, and how far it has gone.
@@ -328,7 +412,12 @@ func (c *Checker) resolveType(d *ast.TypeDecl, named *Named) {
 	default:
 		t := c.typ(def)
 		c.resolveEarly(t) // type A B before type B f64
-		named.SetUnderlying(t.Underlying())
+		if target, ok := t.(*Named); ok && target.Underlying() == nil {
+			c.overLater = append(c.overLater, overLater{named, target}) // a struct declared further on, or an instance of one, resolved in its turn
+		} else {
+			named.SetUnderlying(t.Underlying())
+		}
+
 		c.refuseTraitFields(named, d.Name.Pos())
 	}
 }
@@ -435,7 +524,7 @@ func (c *Checker) resolveFuncDecl(d *ast.FuncDecl, fn *Func) {
 	c.recordDef(d.Name, fn)
 	named, ok := receiverBase(recv.typ).(*Named)
 	if ok && named.obj.pkg != c.pkg {
-		c.errorf(d.Recv.Pos(), "cannot define new methods on non-local type "+named.String()) // Go's rule and message
+		c.errorf(d.Recv.Pos(), "cannot define new methods on non-local type "+named.String()) // a type's methods are its own package's
 		return
 	}
 
@@ -446,6 +535,23 @@ func (c *Checker) resolveFuncDecl(d *ast.FuncDecl, fn *Func) {
 
 	if old := named.AddMethod(fn); old != nil {
 		c.errorf(d.Name.Pos(), "method "+named.obj.name+"."+d.Name.Name+" redeclared; first declared at "+c.lineCol(old.Pos()))
+		return
+	}
+
+	c.fieldClash(named, d.Name)
+}
+
+// fieldClash refuses a method or a function of a type named as a field
+// of the type is: a type has one member of each name, so that a selector
+// names one.
+func (c *Checker) fieldClash(named *Named, name *ast.Ident) {
+	s, ok := named.underlying.(*Struct)
+	if !ok {
+		return
+	}
+
+	if f := fieldNamed(s.fields, name.Name); f != nil {
+		c.errorf(name.Pos(), named.obj.name+"."+name.Name+" is a field of "+named.obj.name+", declared at "+c.lineCol(f.Pos())+": a type has one member of each name")
 	}
 }
 
@@ -468,7 +574,10 @@ func (c *Checker) attachFunc(d *ast.FuncDecl, fn *Func, t Type) {
 
 	if old := named.AddMethod(fn); old != nil {
 		c.errorf(d.Name.Pos(), named.obj.name+"."+d.Name.Name+" redeclared; first declared at "+c.lineCol(old.Pos()))
+		return
 	}
+
+	c.fieldClash(named, d.Name)
 }
 
 func (c *Checker) resolveVar(d *ast.VarDecl) {

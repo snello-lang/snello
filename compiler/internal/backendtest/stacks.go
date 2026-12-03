@@ -30,6 +30,7 @@ var FunctionValues = map[string]string{
 	"sync":                 "Once.Do calls the function it is given",
 	"catch-across-threads": "testing.Catch calls the function it is given",
 	"map-task":             "Retain calls the function it is given",
+	"spawn-values":         "a spawn of a function value calls it",
 }
 
 // Bounded fails t for each spawn of the program name built at bin whose

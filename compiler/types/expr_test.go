@@ -206,6 +206,12 @@ func TestExprErrors(t *testing.T) {
 		{"func f(a int?, b int?) int { return match (a, b) { (None, _) => 0, (Some(x), Some(y)) => x + y } }", []string{"missing (Some(_), None)"}},
 		{"func f(t Token) bool { return match t { Plus | Minus => true, _ => false } }", nil},
 		{"func f(t Token) bool { return match t { Plus | Minus => true, Num(_) => false } }", nil},
+		{"func f(t Token) f64 { return match t { Num(x) | Plus => x, _ => 0.0 } }", []string{"a pattern with alternatives binds no name: write _ for x, or an arm for each alternative"}},
+		{"func f(t Token) bool { return match t { Num(_) | Plus => true, _ => false } }", nil},
+		{"func f(n int) int { return match n { -1 => 1, _ => 0 } }", nil}, // a pattern's literal with its sign
+		{"func f(b i8) int { return match b { -128..=-1 => 1, _ => 0 } }", nil},
+		{"func f(b i8) int { return match b { -129 => 1, _ => 0 } }", []string{"-129 overflows i8"}},
+		{"func f(u u8) int { return match u { -1 => 1, _ => 0 } }", []string{"-1 overflows u8"}},
 		{"func f(b bool) int { return match b { true => 1, false => 0 } }", nil},
 		{"func f(b bool) int { return match b { true => 1 } }", []string{"missing false"}},
 		{"func f(c byte) int { return match c { '0'..='9' => 1, 'a' => 2 } }", []string{"missing _"}},
@@ -222,6 +228,11 @@ func TestExprErrors(t *testing.T) {
 		{"func f() int { for { } }", nil},
 		{"func f() int { for { break } }", []string{"missing return at the end of the function"}},
 		{"func f() int { for { match Some(1) { Some(_) => break, None => {} } } }", []string{"missing return at the end of the function"}}, // the break leaves the loop, so the end is reached
+		{"func f(ch <-chan int) int { for { v := <-ch ?? break; print(v) } }", []string{"missing return at the end of the function"}},      // a break inside an expression leaves the loop too
+		{"func f(n int) int { for { x := match n { 0 => break, _ => n }; print(x) } }", []string{"missing return at the end of the function"}},
+		{"func f(n int) int { for { print(match n { 0 => break, _ => 1 }) } }", []string{"missing return at the end of the function"}},
+		{"func f(xs []int?) int { for { for _, x := range ref xs { print(*x ?? break) } } }", nil}, // the inner loop's own break
+		{"func f(c bool) int { for { g := func() { print(1) }; g() } }", nil},
 		{"func f(s State) int { match s { Closed => return 0, _ => return 1 } }", nil},
 		{"func f() int { panic(\"no\") }", nil},
 		{"func f() int { os.Exit(1) }", nil},
@@ -230,6 +241,10 @@ func TestExprErrors(t *testing.T) {
 		{"func f() { x := 1; x = \"a\" }", []string{"cannot use a value of type string as int in assignment"}},
 		{"func f() { x := 1; x += 2.5 }", []string{"cannot use a value of type f64 as int in assignment"}},
 		{"func f() { s := \"a\"; s += \"b\" }", nil},
+		{"func f() { s := \"abc\"; s[0] = 65 }", []string{"cannot assign to s[0]: a string's bytes are never changed"}},
+		{"func f(s ref string) { s[1]++ }", []string{"cannot assign to s[1]: a string's bytes are never changed"}},
+		{"func f() { s := \"abc\"; s[2] += 1 }", []string{"cannot assign to s[2]: a string's bytes are never changed"}},
+		{"func f() { b := []byte(\"abc\"); b[0] = 65 }", nil}, // a []byte's are
 		{"func f() { x := 1; v := mut x; v += 2 }", []string{"+= is not defined on mut int"}},
 		{"func f() { x := 1; v := mut x; *v += 2 }", nil},
 		{"func f() (int, string) { return (1, \"a\") }", nil},
@@ -270,6 +285,9 @@ func TestExprErrors(t *testing.T) {
 		{"func f(m map[string]int) { for k, v := range m { keep(k); print(v) } }", nil},
 		{"func f(s string) { for w := range s.Fields() { keep(w.ToLower()) } }", nil},
 		{"func f(x int) { for i := range x {} }", []string{"cannot range over a value of type int"}},
+		// A map ranged mut lends its values mut and its keys ref: a key changed in place would leave its entry where its old hash put it.
+		{"func f(m mut map[string]int) { for k, v := range mut m { *v += len(k) } }", nil},
+		{"func f(m mut map[string]int) { for k, _ := range mut m { *k = \"z\" } }", []string{"cannot assign to *k through a ref borrow"}},
 		// A collection with Iter is ranged lent through it: range ref b and range b with b a borrow are range b.Iter(), range mut b is range b.IterMut(); an owned one says how, and an iterator keeps its own rule.
 		{"struct Bag { xs []int }\nstruct Walk { b ref Bag; i int }\nfunc (b ref Bag) Iter() Walk { return Walk{b: b, i: 0} }\nfunc (w mut Walk) Next() ref int? { if w.i >= len(w.b.xs) { return None }; w.i++; return Some(ref w.b.xs[w.i-1]) }\nfunc f(b ref Bag, o Bag) int { t := 0; for v := range b { t += *v }; for v := range ref o { t += *v }; return t }", nil},
 		{"struct Bag { xs []int }\nstruct Walk { b ref Bag; i int }\nfunc (b ref Bag) Iter() Walk { return Walk{b: b, i: 0} }\nfunc (w mut Walk) Next() ref int? { return None }\nfunc f(o Bag) { for v := range o { print(v) } }", []string{"cannot range over o: a Bag is walked lent, for v := range ref o, through its Iter"}},

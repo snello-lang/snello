@@ -148,10 +148,12 @@ func (c *Checker) pattern(p ast.Pattern, t Type, b *Ref) pat {
 		// one counts as a literal, which never covers anything, so a
 		// match is never called exhaustive by mistake.
 		args := make([]pat, len(p.Alts))
+		c.alternate++
 		for i, alt := range p.Alts {
 			args[i] = c.pattern(alt, t, b)
 		}
 
+		c.alternate--
 		return pat{literal, args}
 	}
 
@@ -195,10 +197,8 @@ func (c *Checker) identPat(p *ast.IdentPat, t Type, b *Ref) pat {
 		}
 
 		// A name that is a constant would bind a new variable and match
-		// everything, which is never what its writer meant: a Rust
-		// match takes a constant by its value, and a Go switch any
-		// expression. Until a constant is a pattern here, the arm says
-		// so.
+		// everything, which is never what its writer meant, so the arm
+		// says to write its value or a guard.
 		c.errorf(p.Name.Pos(), p.Name.Name+" is a constant, not a pattern: write its value, or a guard, _ if x == "+p.Name.Name)
 		return wild
 	}
@@ -211,6 +211,10 @@ func (c *Checker) identPat(p *ast.IdentPat, t Type, b *Ref) pat {
 
 	if c.copies && IsCopy(t) {
 		b = nil // a Copy value reached through a borrow is read, not lent
+	}
+
+	if c.alternate > 0 {
+		c.errorf(p.Name.Pos(), "a pattern with alternatives binds no name: write _ for "+p.Name.Name+", or an arm for each alternative")
 	}
 
 	c.declare(c.scope, p.Name, NewVar(p.Name.Pos(), p.Name.Name, wrap(t, b)))

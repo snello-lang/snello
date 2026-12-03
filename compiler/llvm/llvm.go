@@ -1092,11 +1092,17 @@ func (e *Emitter) mainFunc() {
 	e.fn.scope = e.metaNode("!DILexicalBlockFile(scope: !" + strconv.Itoa(e.fn.subprogram) + ", file: !" + strconv.Itoa(e.dfile(nil, generated)) + ", discriminator: 0)") // the rest is the generated file's
 	e.fn.loc = "!" + strconv.Itoa(e.metaNode("!DILocation(line: "+strconv.Itoa(generatedLine)+", column: 0, scope: !"+strconv.Itoa(e.fn.scope)+")"))
 	e.inst("call void @sn_main()")
+	settled := e.rt("sn_tasks_settled", "i1") // a task still running may use a package variable: then the exit frees them, and no Drop runs
+	drops, done := e.block("exit.drops"), e.block("exit.done")
+	e.branch(settled.s, drops, done)
+	e.label(drops)
 	e.dropPackageVars()
 	if e.part == programPart {
 		e.inst("call void @" + lower.ExitsName + "()") // the packages linked, which exitsFunc writes once they are known
 	}
 
+	e.jump(done)
+	e.label(done)
 	code := e.op("call i32 @sn_finish()", "i32")
 	e.inst("ret i32 " + code.s)
 	put(&e.funcs, "define i32 @main(i32 %argc, ptr %argv)", funcAttrs, e.section, " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
