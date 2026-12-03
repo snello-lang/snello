@@ -99,7 +99,8 @@ type byte u8
 type rune i32
 
 // f32 is the IEEE 754 binary floating-point number of 32 bits, Copy,
-// Eq and Ord, with the arithmetic traits. Division by zero gives an
+// Eq and Ord, with the arithmetic traits. It is not Hash, so it is no
+// map key, since a NaN equals nothing. Division by zero gives an
 // infinity or a NaN, never a panic.
 type f32 f32
 
@@ -107,7 +108,8 @@ type f32 f32
 // type of a literal with a point or an exponent in it, 2.5 or 1e9. It
 // is Copy, Eq and Ord, with the arithmetic traits; division by zero
 // gives an infinity or a NaN, never a panic. A NaN equals nothing,
-// itself included; math.IsNaN tests for one.
+// itself included; math.IsNaN tests for one. It is not Hash, so it is
+// no map key: an entry keyed by a NaN could never be found again.
 type f64 f64
 
 // any is the type of a variadic parameter of a library function the
@@ -116,7 +118,8 @@ type f64 f64
 type any any
 
 // An Option<T>, written T?, is a value of T or nothing: Some(v) or
-// None. It is what a lookup that may find nothing returns, and it is
+// None. T? is the one way to write the type: Option is no name a
+// program uses. It is what a lookup that may find nothing returns, and it is
 // taken apart by match, by an if binding, if v := opt { ... }, by ??
 // with a value or an exit on its right, and by ? in a function that
 // returns an Option itself. A borrow may be optional, ref T?, which is
@@ -598,6 +601,9 @@ func take<T>(place mut T) T
 //
 //	old := replace(mut s.lock, sync.NewMutex(0))
 func replace<T>(place mut T, v T) T
+
+// close is no function: a channel ends when its last sending handle is
+// dropped, so the name is refused with that message.
 
 // panic prints its message, msg, lent, and ends the program with status
 // 2, after the values still owned are dropped. msg is what a ref string

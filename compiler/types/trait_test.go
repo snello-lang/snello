@@ -185,6 +185,8 @@ func TestTraits(t *testing.T) {
 		{"struct R impl Ord { xs []int }\nfunc (a ref R) Cmp(o ref R) Ordering { return Equal }", []string{"R does not implement Eq: field xs has type []int, which is not Eq, required by Ord"}},
 		{"struct R impl Ord { p Blob }", []string{"R does not implement Ord: field p has type Blob, which is not Ord"}},
 		{"struct R impl Hash { n int; s string }\nfunc f(r ref R) u64 { return r.Hash() }", nil},
+		{"func f(n int, s string) u64 { return n.Hash() + s.Hash() }", nil},                         // a number's and a string's own
+		{"func f(x f64) u64 { return x.Hash() }", []string{"Hash is not a field or method of f64"}}, // a NaN equals nothing: no float is Hash
 		{"struct R impl Hash { n int }\nfunc (a ref R) Eq(o ref R) bool { return true }", []string{"R writes one of Eq and Hash and derives the other: write both or neither, since equal values must hash alike"}},
 		{"struct R impl Hash { n int }\nfunc (a ref R) Eq(o ref R) bool { return true }\nfunc (a ref R) Hash() u64 { return 0 }", nil},
 		{"struct R impl Clone { p *Blob }", []string{"R does not implement Clone: field p has type *Blob, which is not Clone"}},
@@ -321,7 +323,7 @@ func TestTraits(t *testing.T) {
 		{"func f(s Shape) { t := s; print(s.Area(), t.Area()) }", []string{"use of moved value s"}}, // a trait value moves
 		{"func f(b Blob) Shape { return b }", []string{"cannot use b (Blob) as Shape in return: Blob does not implement Shape"}},
 		{"func f(c ref Circle) Shape { return c }", []string{"cannot use c (ref Circle) as Shape in return: a trait value is made from an owned value, not a borrow"}},
-		{"func f(l Logged) Shape { return l }", []string{"cannot use l (Logged) as Shape in return: a trait value cannot be used as another trait yet"}},
+		{"func f(l Logged) Shape { return l }", []string{"cannot use l (Logged) as Shape in return: a value of one trait is not a value of another"}},
 		{"func f(n int) Shape { return n }", []string{"cannot use n (int) as Shape in return: only a declared type implements a trait"}},
 		{"func f(a Comparable, b Comparable) bool { return a.Same(b) }", []string{"cannot call Same through Comparable: its signature mentions Self"}},
 		{"trait Mk { func (s ref Self) Dup() Self }\nfunc f(m ref Mk) { m.Dup() }", []string{"cannot call Dup through Mk: its signature mentions Self"}}, // Self in a result
@@ -337,7 +339,7 @@ func TestTraits(t *testing.T) {
 		{"func f(b Bounded<Logged>) {}", nil},
 		{"func f(c Copied<Shape>) {}", []string{"Shape does not implement Copy"}},
 		{"func f(l Labeled) { x := l.label; print(x, l.Label()) }", []string{"use of partially moved value l"}},
-		{"func f<T: Shape>(x T) Shape { return x }", []string{"cannot use x (T) as Shape in return: a type parameter cannot become a trait value yet"}},
+		{"func f<T: Shape>(x T) Shape { return x }", []string{"cannot use x (T) as Shape in return: a value of a type parameter does not become a trait value; bound the parameter by the trait instead"}},
 		{"func f(c *Circle) Shape { return c }", []string{"cannot use c (*Circle) as Shape in return: a pointer does not become a trait value; the value it holds does"}},
 		{"struct R impl Named { r ref int }\nfunc (x ref R) Label() string { return \"r\" }\nfunc g() Named { n := 1; r := R{r: ref n}; return r }", []string{"cannot use r (R) as Named in return: R holds a borrow and cannot become a trait value"}},
 		{"struct R impl Named { r ref int }\nfunc (x ref R) Label() string { return \"r\" }\nfunc g(n ref int) []Named { r := R{r: n}; return []Named{r} }", []string{"R holds a borrow and cannot become a trait value"}},
@@ -381,7 +383,7 @@ func TestTraits(t *testing.T) {
 		{gen + "func f(it It<int>) int? { return it.Map(func(x int) int { return x }) }", []string{"cannot call Map through It<int>: it has type parameters"}},
 		{gen + "func g<I: It<int>>(it mut I) {}\nfunc f(it mut It<int>) { g(mut it) }", []string{"cannot use It<int> as the type parameter I of g: the method Map of It has type parameters"}}, // a value meets its bound only when the table holds every method
 		{gen + "func f(it It<int>) It<i64> { return it }", []string{"cannot use it (It<int>) as It<i64> in return: It<int> and It<i64> are two instances of It, each its own type"}},
-		{gen + "trait Pk<U>: It<U> {}\nfunc f(p Pk<int>) It<int> { return p }", []string{"cannot use p (Pk<int>) as It<int> in return: a trait value cannot be used as another trait yet"}},
+		{gen + "trait Pk<U>: It<U> {}\nfunc f(p Pk<int>) It<int> { return p }", []string{"cannot use p (Pk<int>) as It<int> in return: a value of one trait is not a value of another"}},
 		{gen + "trait K { func (s ref Self) Kids() It<Self> }\nfunc f(k ref K) { k.Kids() }", []string{"cannot call Kids through K: its signature mentions Self"}},
 		// A bound's arguments read off the one instance the type implements.
 		{gen + "func c<T, I: It<T>>(it mut I) int { return 0 }\nfunc f(r mut R) int { return c(mut r) }", nil},

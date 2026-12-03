@@ -17,3 +17,15 @@ func f(xs []int, x int) {
     x := 1 y := 2                           // ERROR "expected ';' or newline, found 'y'"
     g(x)
 }
+
+func selects(ch chan int) {
+    select {
+    case x := 5:                            // ERROR "a select case is a send, ch <- v, or a receive"
+        print(x)
+    case work(1):                           // ERROR "a select case is a send, ch <- v, or a receive"
+    case v := <-ch:
+        print(v ?? 0)
+    default:
+    default:                                // ERROR "a select has one default"
+    }
+}

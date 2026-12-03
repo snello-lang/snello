@@ -69,6 +69,11 @@ func mk() Owner { return Owner{n: 1} }
 		// A conversion to or from a type with no zero value.
 		{"type Mine Owner\nfunc f(m Mine) Owner { return Owner(m) }", []string{"cannot convert Mine to Owner: Owner has no zero value"}},
 		{"type Mine Owner\nfunc f(o Owner) Mine { return Mine(o) }", []string{"cannot convert Owner to Mine: Owner has no zero value"}},
+		{"type Pair<T> (T, T)\nfunc f<T>(a T, b T) Pair<T> { return Pair<T>((a, b)) }\nfunc g() Pair<int> { return Pair<int>((1, 2)) }", nil}, // none only for its type parameter: built from values of the argument's type
+		{"type Bag<T> []T\nfunc f<T>(a T) Bag<T> { return Bag<T>([]T{a}) }", nil},
+		{"type Wrap<T> T\nfunc f<T>(x T) Wrap<T> { return Wrap<T>(x) }", []string{"cannot convert T to Wrap<T>: Wrap<T> has no zero value"}}, // over its parameter itself: whatever the argument is, Drop included
+		{"type Pair<T> (T, T)\nfunc f() Pair<int> { return Pair<int, int>((1, 2)) }", []string{"Pair takes 1 type argument"}},
+		{"func f() int { return int<i8>(1) }", []string{"int is not generic and takes no type arguments"}},
 		{"type Celsius int\nfunc f(n int) Celsius { return Celsius(n) }", nil},
 		// A type that contains itself is reported as such, once, wherever its zero is asked for.
 		{"struct S { t (int, S) }\nfunc f() { var s S; print(s) }", []string{"invalid recursive type S: it contains itself"}},

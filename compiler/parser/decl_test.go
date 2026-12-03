@@ -36,7 +36,7 @@ func TestDecls(t *testing.T) {
 		{"type Duration i64 impl fmt.Stringer, Eq", "type Duration i64 impl fmt.Stringer, Eq"}, // the traits after the type it is declared over
 		{"struct Circle impl Shape, Named, Logged {\n\tr f64\n}", "struct Circle impl Shape, Named, Logged {r f64}"},
 		{"struct Node { id int; next *Node? }", "struct Node {id int; next (*Node)?}"},
-		{"struct Rect { w, h f64; Point }", "struct Rect {w, h f64; Point}"},
+		{"struct Rect { w, h f64; at Point }", "struct Rect {w, h f64; at Point}"},
 		{"struct Empty {}", "struct Empty {}"},
 		{"struct Opts { port int = 80; w, h int = 1, 2 * k; name string }", "struct Opts {port int = 80; w, h int = 1, (2 * k); name string}"}, // a default after =, one per name
 		{"struct Cache<K: Hash + Eq + Clone, V> {}", "struct Cache<K: Hash + Eq + Clone, V> {}"},

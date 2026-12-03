@@ -49,7 +49,7 @@ func TestResolve(t *testing.T) {
 		{"package p\nfunc f() {}\nfunc f() {}", []string{"3:6: f redeclared in this block; first declared at 2:6"}},
 		{"package p\nfunc T() {}\nstruct T { x int }\nfunc g() T { return T{x: 1} }", []string{"3:8: T redeclared in this block; first declared at 2:6", "4:10: T is not a type", "4:21: T is not a type"}}, // the first declaration wins; no panic
 		{"package p\nenum A { X(n int) }\nenum B { X(s string) }", []string{"3:10: X redeclared in this block; first declared at 2:10"}},
-		{"package p\nfunc f() Result<int, error> { return Ok(1) }", nil},
+		{"package p\nfunc f() Result<int, string> { return Ok(1) }", nil},
 		{"package p\nfunc f() Result<int> { return Ok(1) }", []string{"2:10: Result takes two type arguments"}}, // Ok(1) against the invalid type says nothing more
 		{"package p\nfunc f() { x := 1; x := 2; print(x) }", []string{"2:22: no new variables on the left side of :="}},
 		{"package p\nfunc f() { _ := 1 }", []string{"2:14: no new variables on the left side of :="}},
@@ -74,12 +74,23 @@ func TestResolve(t *testing.T) {
 		{"package p\nfunc f(xs [2.5]int) {}", []string{"2:12: array length must be a non-negative integer constant, not 2.5"}},
 		{"package p\nvar n = 3\nfunc f(xs [n]int) {}", []string{"3:12: array length must be a non-negative integer constant: n is not constant"}},
 		{"package p\nconst N = 4\nfunc f(xs [2 * N]int) {}", nil},
-		{"package p\nstruct Grid { cells [Rows * Cols]int }\nconst Rows = 2\nconst Cols = Rows + 1\nfunc f(g ref Grid) [6]int { return g.cells }", nil}, // the length of a field, from constants declared after the type, is the array the function returns
-		{"package p\nstruct Grid { cells [Rows]int }\nconst Rows = len(\"ab\")", []string{"3:14: len(...) is not constant"}},                            // reported at the constant, not again at the length
-		{"package p\nstruct S { a [N]int }\nconst N Count = 4\ntype Count int", nil},                                                                    // a constant an array length needs, of a type declared after both
-		{"package p\nstruct S { a [N]int }\nconst N = int(Celsius(4.0))\ntype Celsius f64", nil},                                                        // a conversion to a type declared after it
-		{"package p\ntype A B\ntype B f64\nconst X A = 2.5\nfunc f() f64 { return f64(X) }", nil},                                                       // a type declared over a later one
-		{"package p\nconst _ = nope + 1", []string{"2:11: undefined: nope"}},                                                                            // a blank constant is checked too
+		{"package p\nstruct Grid { cells [Rows * Cols]int }\nconst Rows = 2\nconst Cols = Rows + 1\nfunc f(g ref Grid) [6]int { return g.cells }", nil},               // the length of a field, from constants declared after the type, is the array the function returns
+		{"package p\nstruct Grid { cells [Rows]int }\nconst Rows = len(\"ab\")", []string{"3:14: len(...) is not constant"}},                                          // reported at the constant, not again at the length
+		{"package p\nstruct S { a [N]int }\nconst N Count = 4\ntype Count int", nil},                                                                                  // a constant an array length needs, of a type declared after both
+		{"package p\nstruct S { a [N]int }\nconst N = int(Celsius(4.0))\ntype Celsius f64", nil},                                                                      // a conversion to a type declared after it
+		{"package p\ntype A B\ntype B f64\nconst X A = 2.5\nfunc f() f64 { return f64(X) }", nil},                                                                     // a type declared over a later one
+		{"package p\ntype Pt Point\nstruct Point { x int; y int }\nfunc f() int { p := Pt{x: 1, y: 2}; return p.x }", nil},                                            // a type declared over a later struct
+		{"package p\ntype A B\ntype B C\nstruct C { n int }\nfunc f() int { a := A{n: 1}; return a.n }", nil},                                                         // a chain to it
+		{"package p\nstruct S { n i32 }\nfunc (s ref S) n() i32 { return 1 }", []string{"S.n is a field of S, declared at 2:12: a type has one member of each name"}}, // a selector names one member
+		{"package p\nstruct S { n i32 }\nfunc (s ref S) N() i32 { return s.n }", nil},
+		{"package p\nimport \"strings\"\nconst strings = 3\nfunc f() int { return len(strings.ToUpper(\"a\")) }", []string{"strings is declared in this package and imported at 2:8"}}, // the name would mean the package here and the constant elsewhere
+		{"package p\nimport s \"strings\"\nconst strings = 3\nfunc f() int { return len(s.ToUpper(\"a\")) + strings }", nil},
+		{"package p\ntype A B\ntype B A\nfunc f() {}", []string{"invalid recursive type B: it is declared over A, which leads back to it"}},
+		{"package p\ntype A B\ntype B C\ntype C A\ntype X Y\ntype Y X\nfunc f() {}", []string{"invalid recursive type C", "invalid recursive type Y"}}, // each cycle once
+		{"package p\ntype M N\ntype N O\ntype O N\nfunc f() {}", []string{"which leads back to it"}},                                                   // M leads into the cycle and is no part of it
+		{"package p\ntype N O\ntype O N\ntype M N\nfunc f() {}", []string{"which leads back to it"}},                                                   // at N or O, once
+		{"package p\ntype IntBox Box<int>\nstruct Box<T> { v T }\nfunc f() int { b := IntBox{v: 3}; return b.v }", nil},                                // over an instance of a later struct
+		{"package p\nconst _ = nope + 1", []string{"2:11: undefined: nope"}},                                                                           // a blank constant is checked too
 		{"package p\nconst _ u8 = 300", []string{"2:14: 300 overflows u8"}},
 		{"package p\nconst X i8 = -129", []string{"2:15: -129 overflows i8"}}, // once, by the check of the literal
 		{"package p\nfunc f() { const x i8 = -(129); print(x) }", []string{"2:27: 129 overflows i8"}},
@@ -160,6 +171,8 @@ var handledErrors = map[string]bool{
 	"use-after-move.snello":      true,
 	"move-in-branch.snello":      true,
 	"closure-moves.snello":       true,
+	"closure-moves-twice.snello": true,
+	"spawn-lends.snello":         true,
 	"use-after-close.snello":     true,
 	"move-in-loop.snello":        true,
 	"evaluation-order.snello":    true,

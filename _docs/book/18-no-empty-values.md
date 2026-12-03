@@ -2,7 +2,7 @@
 
 No value is ever null or empty. A type has a zero value only when its zero is a real value of it; the checker refuses every way of making the zero of a type that has none; the builtin `replace` moves a value out of a place and leaves another; and the library panics on no mistake a caller can make.
 
-This chapter is for two readers: a developer, who needs to know which declarations the compiler refuses and what to write instead, and a maintainer of the compiler or the library, who needs to know where the rule lives. The last section is the maintainer's.
+This chapter is for a developer, who needs to know which declarations the compiler refuses and what to write instead.
 
 ## Why
 
@@ -76,7 +76,7 @@ Every way of making the zero of a type that has none is refused, each with what 
 | `make([]*Node, n)` | `make cannot fill a []*Node: *Node has no zero value; use make([]*Node, 0, n) and Push` | `make([]*Node, 0, n)`, then `Push` |
 | `print(m[k])`, the map's values `*Node` | `cannot read m[k]: *Node has no zero value for a key the map does not hold; use m.Get(k)` | `m.Get(k)`, a `ref *Node?` |
 | `m[k].n = 5`, the map's values `Box` | `cannot write through m[k]: Box has no zero value for a key the map does not hold; use m.GetMut(k)` | `if b := m.GetMut(k) { b.n = 5 }`, or `m[k] = Box{...}` whole |
-| `sync.Counter(c)`, `c` of a type declared over it | `cannot convert MyC to sync.Counter: sync.Counter has no zero value, and a value of it is built and taken apart only by its own package` | `sync.NewCounter(n)` |
+| `sync.Counter(c)`, `c` of a type declared over it | `cannot convert MyC to sync.Counter: sync.Counter has no zero value, so it converts to and from no other type` | `sync.NewCounter(n)` |
 | `take(mut b.p)`, `b.p` a `*int` | `cannot take b.p: *int has no zero value to leave behind; replace(mut b.p, value) leaves value in its place` | `replace(mut b.p, &x)` |
 
 A value that depends on a condition is built where it is declared, with an `if` or a `match` expression, rather than declared first and assigned on every path:
@@ -148,11 +148,3 @@ What still panics is what the language itself traps, a program's bug rather than
 ## How this stays memory safe without a collector
 
 The rule only refuses. A program the checker accepted before and still accepts means what it meant; the programs it now refuses are those that made an empty value, which nothing could use safely. No check runs when the program does, and no value grows a flag. Every `Drop` runs on a value that was built, by its type's constructor or by a literal, never on a zero a declaration made; outside its package, a literal of such a type cannot leave a field out. `replace`, the one addition, takes its place as any `mut` borrow does and leaves a valid value in it in the same step. Every value still has one owner and is freed by its `Drop`; no collector is involved.
-
-## For maintainers
-
-- **The predicate.** `hasZero` in `compiler/types/predicates.go` decides which types have a zero value: a pointer, channel, function, trait value, borrow and type parameter have none, a declared type that implements `Drop` has none, and a composite has one when its parts do. Its table is tested type by type in `predicates_test.go`.
-- **The refusals.** `compiler/types/zero.go` holds them all: `zeroDecl`, called for a local declaration from `declStmt` in `stmt.go` and for a package-level one from `initializersOf` in `body.go`; `zeroFields`, called at the end of `structLit` in `literal.go`, for a field left out and for a literal of another package's type whose fields the program cannot name; `zeroArray` for a short array literal; `zeroMake` from `makeCall` in `call.go`, which lets the constant `0` through; and `zeroRead` from `index` in `expr.go`, for a map read that is not an assignment's target, which `noUse` tells apart, and `zeroWrite` for a target that writes part of an entry, `m[k].f = v`, which the flag `inner` marks; and `zeroConversion` from `conversion` in `call.go`, between two types when either has no zero value. A field records the package that declared it, and `visible` in `expr.go` and `zeroFields` judge it by that package, so a type declared over another package's struct opens none of its fields. `hasZero` walks a type with the declared types it is inside, so a type that contains itself, reported elsewhere, ends the walk. `take`'s own refusal is in `takeCall`. They are tested in `zero_test.go`, a package's types across a package boundary included.
-- **`replace`.** `BuiltinReplace` in `compiler/types/object.go` and `universe.go`; `replaceCall` in `call.go` checks the place written `mut` and moves the value in, and `lentPlace` refuses a borrow that lends no place, from the mode `unary` records in `lentMode`; `takeCall` uses it too. Both are tested in `call_test.go`. The emitter's case in `builtinCall`, `compiler/llvm/builtins.go`, takes the place's address first, so a call in the value runs before the place is read, then loads the old value and stores the new one; `TestReplace` in `builtins_test.go` tests it, and `replace` in `compiler/internal/backendtest` runs a type with `Drop` in release and debug builds, each value dropped once.
-- **The library.** `std/sync/sync.snello` and `std/rc/rc.snello` keep their handles' cells as options, since a `Drop` takes the cell out with `take`; the branch where it is missing panics with the message `broken` names in `sync`, and its own in `rc`. `sn_sync_count` in `runtime/c/sync.c` returns whether it counted. `strings.Repeat` and `arena.Remove` are in their packages, tested in their `_test.snello` files.
-- **The example.** `compiler/internal/backendtest/testdata/zero.snello` is the program this chapter is cut from; `shared.snello` and `formats.snello` show an optional `rc.Weak` and a handle dropped early with `_ = r`.

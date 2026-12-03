@@ -183,6 +183,7 @@ type Checker struct {
 	names      *Scope                  // while set, the scope the names of a pattern's value resolve in (resolve)
 	readOnly   map[*ast.SliceExpr]bool // the slices of a value reached through a ref borrow, which mut may not lend
 	copies     bool                    // the scrutinee is a place reached through a borrow, whose Copy parts a pattern copies
+	alternate  int                     // how deep the pattern being checked is inside alternatives, p | q, which bind no name
 
 	// The passes over each body's form (form.go, formmoves.go,
 	// formborrows.go): the graph of the body whose borrows are being
@@ -231,6 +232,7 @@ type Checker struct {
 	// first, the types of the constant expression being folded, and the
 	// package variables whose type their value gives, until it does.
 	early         map[*Named]*pendingType // the types declared over another, which a constant may need resolved before their turn (resolve.go)
+	overLater     []overLater             // the types declared over a struct declared after them, given its underlying type once every type is resolved
 	fieldDefaults []pendingDefault        // the struct fields' defaults, checked once the constants are (checkDefaults)
 	fileIndex     int                     // the index of the file being walked, which entering a file sets
 	consts        map[*Const]*pendingConst
@@ -406,6 +408,10 @@ func (c *Checker) checkFiles(fs []*ast.File) {
 		c.fileState[i].objs = c.objs
 	}
 
+	for i := range fs {
+		c.importClashes(c.fileState[i].scope)
+	}
+
 	c.collectEarly(fs)
 	c.collectConsts(fs)
 
@@ -444,6 +450,7 @@ func (c *Checker) checkFiles(fs []*ast.File) {
 		named = c.resolveTypes(f, named)
 	}
 
+	c.setLaterUnderlying()
 	c.checkTypeCycles(named)
 	c.resolvePending()
 	c.resolvePendingBounds()

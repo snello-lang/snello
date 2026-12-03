@@ -56,6 +56,8 @@ type Form struct {
 	closures []closureForm // the closures written in the body, whose passes run under the body's
 	kept     []keptUse     // the closure values the body puts where a closure that borrows may not go
 	order    []int         // the blocks control can reach from the first, each before the blocks it goes on to unless an edge goes back: what control cannot reach is lowered for the emitter and checked by no pass
+	closure  token.Pos     // where the closure whose body this is begins, a variable declared before it captured; NoPos for a function's body
+	once     bool          // the closure runs once, where it is written: spawned, deferred or called there
 }
 
 // A keptUse is a value of a function type the body puts where a closure

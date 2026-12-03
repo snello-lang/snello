@@ -191,10 +191,6 @@ func standardImplements(t Type, trait *Trait) (ok, decided bool) {
 		return ordered(t), true
 	case CloneTrait:
 		return cloneable(t), true
-	case ErrorTrait:
-		if b, ok := t.(*Basic); ok {
-			return b.kind == Error, true
-		}
 	case AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait:
 		if b, ok := t.(*Basic); ok {
 			return basicOperator(b, trait), true
@@ -283,12 +279,10 @@ func PrintsAsText(t Type) bool {
 }
 
 // isErrorType reports whether a value of type t prints as its message:
-// the predeclared error, a declared type implementing Error, a type
-// parameter bounded by it, or a trait value of a trait refining it.
+// a declared type implementing Error, a type parameter bounded by it,
+// or a trait value of a trait refining it.
 func isErrorType(t Type) bool {
 	switch t := t.(type) {
-	case *Basic:
-		return t.kind == Error
 	case *Named:
 		return t.Implements(ErrorTrait)
 	case *TypeParam:

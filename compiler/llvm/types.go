@@ -247,7 +247,7 @@ func (e *Emitter) size(t types.Type) int64 {
 	switch t := t.(type) {
 	case *types.Basic:
 		switch t.Kind() {
-		case types.String, types.Error:
+		case types.String:
 			return 24
 		case types.Bool, types.Int8, types.Uint8, types.Local:
 			return 1
@@ -397,7 +397,7 @@ func basicType(t *types.Basic) string {
 	switch t.Kind() {
 	case types.Bool:
 		return "i1"
-	case types.String, types.Error:
+	case types.String:
 		return "%sn_string"
 	case types.Int8, types.Uint8, types.Local:
 		return "i8"
@@ -446,11 +446,10 @@ func isBool(t types.Type) bool {
 	return b != nil && b.Kind() == types.Bool
 }
 
-// isString reports whether t is a string, or an error, which is kept
-// as its message.
+// isString reports whether t is a string.
 func isString(t types.Type) bool {
 	b := basic(t)
-	return b != nil && (b.Kind() == types.String || b.Kind() == types.Error)
+	return b != nil && b.Kind() == types.String
 }
 
 // isNever reports whether t is the type of a branch that leaves.

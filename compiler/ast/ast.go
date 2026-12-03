@@ -95,7 +95,7 @@ type BasicLit struct {
 }
 
 // A Field is one or more names sharing a type, in a struct or a trait.
-// Names is empty for an embedded field, as in Go.
+// Names is empty only for a type alone, which the parser refuses.
 type Field struct {
 	Names    []*Ident
 	Type     Type

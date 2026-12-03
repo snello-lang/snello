@@ -134,7 +134,13 @@ func TestMoves(t *testing.T) {
 		{"func f() { s := \"a\"; keep(s); g := func() int { return len(s) }; g() }", []string{"use of moved value s"}},
 		// Closures and receivers.
 		{"func f() { s := \"a\"; g := func() int { return len(s) }; keep(s); g() }", []string{"cannot move s: s is borrowed by g"}}, // the closure holds s
-		{"func f() { s := \"a\"; g := func() { keep(s) }; keep(s); g() }", []string{"use of moved value s"}},
+		{"func f() { s := \"a\"; defer func() { keep(s) }(); keep(s) }", []string{"use of moved value s"}},
+		{"func f() { s := \"a\"; g := func() { keep(s) }; g(); g() }", []string{"cannot move s out of a closure, which may run more than once"}},                                       // a second run would find it gone
+		{"func f() { s := \"a\"; run := func(g func()) { g() }; run(func() { keep(s) }) }", []string{"cannot move s out of a closure, which may run more than once"}},                  // the callee may call it twice
+		{"func f() { n := Node{value: \"a\", next: None, n: 0}; g := func() { keep(n.value) }; g() }", []string{"cannot move n.value out of a closure, which may run more than once"}}, // a part of a capture
+		{"func f() { s := \"a\"; g := func() { t := \"b\"; keep(t) }; g(); g(); keep(s) }", nil},                                                                                       // a closure moves its own variables
+		{"func f() { s := \"a\"; g := func() { keep(s.Clone()) }; g(); g(); keep(s) }", nil},
+		{"func f() { s := \"a\"; (func() { keep(s) })() }", nil}, // called where it is written: runs once
 		{"func f(n Node) { n.Consume(); print(n) }", []string{"use of moved value n"}},
 		{"func f(n Node) { n.Peek(); print(n) }", nil},
 	}

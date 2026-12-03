@@ -113,6 +113,25 @@ enum { ring_size = 256, stack_cache = 32 }; // a cache of 64 was measured no bet
 // pool's lock, and an empty one takes dead_batch from it.
 enum { dead_cache = 64, dead_batch = 32 };
 
+// Once main returns, the tasks still ending are waited for while their
+// count falls (sn_tasks_settled), by the clock, since a look's sleep is
+// a task's, which tasks holding every worker make late: a look every
+// settle_ns, given up settle_stall_ns after the count last fell, ten
+// milliseconds, room for a thread the system holds back on a loaded
+// machine, or settle_most_ns after the first look, a fifth of a second,
+// which a debug build, slower and checking its blocks at the end, gives
+// every time.
+#if defined(SN_DEBUG)
+enum { settle_ns = 50000, settle_stall_ns = 200000000, settle_most_ns = 200000000 };
+#else
+enum { settle_ns = 50000, settle_stall_ns = 10000000, settle_most_ns = 200000000 };
+#endif
+
+// settled is main's answer at its return, which the debug build's check
+// at exit reads rather than asking again: settled_unknown until asked.
+enum { settled_unknown, settled_none, settled_running };
+static _Atomic int settled = settled_unknown;
+
 enum { guarded_bytes = 256 << 10 };             // a guarded stack, as step one's thread stack was
 static const size_t stack_size = guarded_bytes; // in the type its sizes are worked out in
 
@@ -872,8 +891,8 @@ typedef struct worker {
                                // with a compare-and-swap by the worker, a thief or the monitor
     _Atomic uint64_t switches; // the tasks it has switched to, counted by its own thread: a slot whose worker has
                                // switched to no task since the monitor's last look is stale
-    _Atomic int64_t running;   // the tasks spawned on it less those that ended on it, by its own thread: the sum
-                               // over the workers is the tasks running
+    _Atomic int64_t spawns;    // the tasks spawned on it, counted by its own thread
+    _Atomic int64_t ends;      // the tasks that ended on it, counted by its own thread, each end a release
     _Atomic int64_t stepped;   // the tasks that stepped aside on it, counted by its own thread, for a test
     // The queue is a ring the worker's own thread alone
     // writes at the tail and takes from at the head, and other workers
@@ -2225,8 +2244,9 @@ SN_HELD_STATIC static void settle(worker *w) {
 #else
         dead_keep(w, t); // the record and its stack, for a spawn to come
 #endif
-        atomic_fetch_sub_explicit(&w->running, 1,
-                                  memory_order_relaxed); // the worker it ended on, whose count may go below zero
+        atomic_fetch_add_explicit(
+            &w->ends, 1,
+            memory_order_release); // the worker it ended on: what the task wrote is published with its end
         break;
     case PARKING: {
         int expected = PARKING;
@@ -4069,7 +4089,7 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
 
     atomic_store(&t->state, RUNNABLE);
     if (w != NULL) {
-        atomic_fetch_add_explicit(&w->running, 1, memory_order_relaxed); // its own line: no other worker writes it
+        atomic_fetch_add_explicit(&w->spawns, 1, memory_order_relaxed); // its own line: no other worker writes it
         // A spawn that overflows its worker's ring into an inject queue
         // already holding a full ring per worker has the spawner step
         // aside, behind the tasks waiting, until the workers have run the
@@ -4088,8 +4108,8 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
             }
         }
     } else {
-        atomic_fetch_add_explicit(&workers[0].running, 1, memory_order_relaxed); // a thread that is no worker, which
-                                                                                 // none is today, counts on the first
+        atomic_fetch_add_explicit(&workers[0].spawns, 1, memory_order_relaxed); // a thread that is no worker, which
+                                                                                // none is today, counts on the first
         inject(t);
     }
 }
@@ -4105,13 +4125,61 @@ SN_HELD void sn_spawn_handle(void (*run)(void *), const void *args, size_t size,
     spawn(run, args, size, bound, done);
 }
 
+// sn_tasks_running is the tasks spawned and not ended. The ends are read
+// first, each an acquire, and the spawns after: a task whose end is read
+// had its spawn, and the spawns it made, counted before it ended, so
+// they are read too; a task not ended is counted, or the task that
+// spawned it after the spawns were read had not ended and is. A count of
+// zero says no task runs, and everything the tasks that ended wrote
+// happens before what the caller does next.
 SN_HELD int64_t sn_tasks_running(void) {
-    int64_t n = 0;
-    for (int i = 0; i < workers_now(); i++) {
-        n += atomic_load_explicit(&workers[i].running, memory_order_relaxed);
+    int n = workers_now();
+    int64_t ended = 0;
+    for (int i = 0; i < n; i++) {
+        ended += atomic_load_explicit(&workers[i].ends, memory_order_acquire);
     }
 
-    return n;
+    int64_t spawned = 0;
+    for (int i = 0; i < workers_now();
+         i++) { // a worker started since adds what it spawned: a count too high, never too low
+        spawned += atomic_load_explicit(&workers[i].spawns, memory_order_relaxed);
+    }
+
+    return spawned - ended;
+}
+
+// sn_tasks_settled reports whether no task of the program runs, once
+// main has returned, and records the answer. A task that has given its
+// handle its result, or sent its last word, still ends after: it is
+// waited for while the count falls, which an ending task's end does in
+// microseconds and a running task's never does, so that the answer is
+// what the program left, and a program whose tasks run on waits ten
+// milliseconds more. The first answer is the one kept.
+SN_HELD bool sn_tasks_settled(void) {
+    int known = atomic_load(&settled);
+    if (known != settled_unknown) {
+        return known == settled_none;
+    }
+
+    int64_t n = sn_tasks_running();
+    int64_t start = n > 0 ? sn_time_mono() : 0, fell = start;
+    while (n > 0) {
+        int64_t now = sn_time_mono();
+        if (now - fell >= settle_stall_ns || now - start >= settle_most_ns) {
+            break;
+        }
+
+        sn_time_Sleep(settle_ns);
+        int64_t m = sn_tasks_running();
+        if (m < n) {
+            fell = sn_time_mono();
+        }
+
+        n = m;
+    }
+
+    atomic_store(&settled, n == 0 ? settled_none : settled_running);
+    return n == 0;
 }
 
 // sn_park waits for a wake: the task switches to its worker's

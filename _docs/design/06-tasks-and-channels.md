@@ -145,7 +145,7 @@ A scope is a region of a program's work that is cancelled together and may have 
 
 **A deadline only narrows.** A scope's deadline is the earlier of its own and the one around it: `task.Within(10 * time.Second, ...)` inside a scope with one second left still has one second, as `context.WithTimeout` on a parent with less time keeps the parent's, and as a nested `asyncio.timeout` does. No call widens a deadline it inherited.
 
-**The main task is in no scope**, and nothing cancels it; a task started outside any scope is in none either. Catching a signal, which may come to cancel the main task's work, is its own design.
+**The main task is in no scope a program makes**, and only the program's end cancels it: an interrupt or a termination the program did not ask to be told of, through `os/signal`, cancels the root scope the runtime holds, which every task is under, the main task included, so that a receive it waits in gives `None` and `main` returns with its drops; a task started outside any scope of the program's is under the root alone. Catching a signal, which may come to cancel the main task's work, is its own design.
 
 ### What a cancelled call does
 

@@ -92,7 +92,7 @@ func main() {}`))
 		{types.NewChan(types.SendRecv, intT), "chan_int"},
 		{types.NewChan(types.SendOnly, intT), "sendchan_int"},
 		{types.NewChan(types.RecvOnly, intT), "recvchan_int"},
-		{types.NewResult(intT, types.Typ[types.Error]), "res_int_error"},
+		{types.NewResult(intT, types.Typ[types.String]), "res_int_string"},
 		{types.Ordering, "Ordering"},
 		{types.Instantiate(pair.Type().(*types.Named), []types.Type{intT}), "sn_g4Pair_int"},
 		{types.NewSlice(types.Ordering), "slice_8Ordering"},        // a name inside after its length

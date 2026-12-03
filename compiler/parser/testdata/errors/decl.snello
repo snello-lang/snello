@@ -17,6 +17,11 @@ struct T<K Ord> {}                     // ERROR "expected '>', found 'Ord'"
 
 func (Tree) F() {}                          // ERROR "receiver needs a name and a type"
 
+struct Line {
+    Point                                   // ERROR "a field needs a name before its type"
+    label string
+}
+
 var x                                       // ERROR "expected type or '=', found 'newline'"
 
 trait Shape {

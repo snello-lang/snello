@@ -33,7 +33,6 @@ const (
 
 	Bool
 	String
-	Error
 
 	Int8
 	Int16
@@ -115,7 +114,6 @@ var Typ = [...]*Basic{
 	Invalid: {Invalid, 0, "invalid type"},
 	Bool:    {Bool, IsBoolean, "bool"},
 	String:  {String, IsString, "string"},
-	Error:   {Error, 0, "error"},
 	Int8:    {Int8, IsInteger, "i8"},
 	Int16:   {Int16, IsInteger, "i16"},
 	Int32:   {Int32, IsInteger, "i32"},
@@ -738,6 +736,10 @@ func chanString(c *Chan) string {
 		return "chan<- " + c.elem.String()
 	case RecvOnly:
 		return "<-chan " + c.elem.String()
+	}
+
+	if e, ok := c.elem.(*Chan); ok && e.dir == RecvOnly {
+		return "chan (" + e.String() + ")" // chan <-chan int reads as chan<- chan int
 	}
 
 	return "chan " + c.elem.String()

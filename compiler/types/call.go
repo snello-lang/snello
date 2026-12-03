@@ -39,6 +39,7 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 			switch obj := obj.(type) {
 			case *Part:
 				c.recordUse(ident, obj)
+				c.notSpawned(e, "a variant")
 				return c.variantBuild(e, obj)
 			case *Builtin:
 				c.recordUse(ident, obj)
@@ -47,10 +48,12 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 				}
 
 				c.noSpread(e, spreadBuiltin, obj.name)
+				c.notSpawned(e, "a built-in")
 				return c.builtinCall(e, obj)
 			case *Variant:
 				c.recordUse(ident, obj)
 				c.noSpread(e, spreadVariant, obj.name)
+				c.notSpawned(e, "a variant")
 				return c.variantCall(e, obj, expected)
 			}
 		}
@@ -58,6 +61,7 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 
 	if v := c.packageVariant(e.Fun); v != nil {
 		c.noSpread(e, spreadVariant, v.name)
+		c.notSpawned(e, "a variant")
 		return c.variantCall(e, v, expected)
 	}
 
@@ -72,7 +76,8 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 
 	if f.mode == typeOperand {
 		c.noSpread(e, spreadConversion, "")
-		return c.conversion(e, f.typ)
+		c.notSpawned(e, "a conversion")
+		return c.conversion(e, c.convertedType(e, f.typ))
 	}
 
 	sig, ok := f.typ.(*Signature)
@@ -542,6 +547,36 @@ func (c *Checker) builtinCall(e *ast.CallExpr, b *Builtin) operand {
 
 	c.exprs(e.Args) // print
 	return operand{value, Unit, nil, nil}
+}
+
+// convertedType is the type a conversion T(x) converts to: t, or, for a
+// generic type written with its type arguments, Pair<int>((1, 2)), the
+// instance they make, resolved as the type written in a declaration is.
+func (c *Checker) convertedType(e *ast.CallExpr, t Type) Type {
+	if len(e.TypeArgs) == 0 {
+		return t
+	}
+
+	named, ok := t.(*Named)
+	if !ok || named.tparams == nil {
+		c.errorf(e.Lparen, exprText(e.Fun)+" is not generic and takes no type arguments")
+		return Typ[Invalid]
+	}
+
+	written := &ast.NamedType{Args: e.TypeArgs}
+	switch fun := unparen(e.Fun).(type) {
+	case *ast.Ident:
+		written.Name = fun
+	case *ast.SelectorExpr:
+		written.Pkg, _ = fun.X.(*ast.Ident)
+		written.Name = fun.Sel
+	}
+
+	if written.Name == nil {
+		return Typ[Invalid] // reported where the callee is checked
+	}
+
+	return c.instance(written, named)
 }
 
 // panicCall checks panic(msg) as a call of its declaration,

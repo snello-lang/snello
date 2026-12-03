@@ -119,18 +119,18 @@ func chanOf(t Type) *Chan {
 
 // IsCopy reports whether assigning a value of type t copies it rather
 // than moving it. The property is computed from structure, never
-// declared: numbers, bool and ref borrows are Copy; strings, error,
-// owned pointers, slices, maps, channel handles and mut borrows are
-// not; a struct, enum, array, tuple, option or result is Copy when
-// every part is.
+// declared: numbers, bool and ref borrows are Copy; strings, owned
+// pointers, slices, maps, channel handles and mut borrows are not; a
+// struct, enum, array, tuple, option or result is Copy when every part
+// is.
 //
-// A function value is Copy. A closure that captured an owned value is
-// the one exception, which the move checker tracks by the closure's
-// captures rather than by its type.
+// A function value is Copy: a closure that owns what it captures runs
+// once where it is written and is no value, and one that borrows is
+// kept where it is made by the borrow pass.
 func IsCopy(t Type) bool {
 	switch t := t.(type) {
 	case *Basic:
-		return t.kind != String && t.kind != Error && t.kind != Invalid && t.kind != Any && t.kind != Never
+		return t.kind != String && t.kind != Invalid && t.kind != Any && t.kind != Never
 	case *Ref:
 		return !t.mut
 	case *Signature:
@@ -190,7 +190,7 @@ func (n *Named) isCopy() bool {
 // none either. A declaration, a literal, make, a map read and take may
 // not make the zero of a type without one.
 func hasZero(t Type) bool {
-	return zeroIn(t, nil, true)
+	return (&zeroWalk{defaults: true}).has(t)
 }
 
 // hasOwnZero is hasZero with a field's default counted as no part of
@@ -198,58 +198,90 @@ func hasZero(t Type) bool {
 // defaults it declares, which a literal of another package may still
 // build from its exported fields.
 func hasOwnZero(t Type) bool {
-	return zeroIn(t, nil, false)
+	return (&zeroWalk{}).has(t)
 }
 
-// zeroIn is hasZero with the declared types it is inside, so that a
-// type that contains itself, which is reported as invalid elsewhere,
-// ends the walk: one met again counts as having a zero value.
-func zeroIn(t Type, inside map[*Named]bool, defaults bool) bool {
+// hasOwnZeroGiven is hasOwnZero with a type parameter that is a part of
+// the type counted as having a zero value: whether the type's own
+// declaration gives it one, for whatever type argument has one, as a
+// type declared over a tuple of its parameters does, Pair<T> over
+// (T, T). A type declared over a type parameter itself, Wrap<T> over T,
+// is whatever its argument is, Drop included, and has none.
+func hasOwnZeroGiven(t Type) bool {
+	return (&zeroWalk{params: true}).has(t)
+}
+
+// A zeroWalk is a question whether a type has a zero value: with a
+// field's default counted as part of the type, with a type parameter
+// counted as having one, and the declared types the walk is inside, so
+// that a type that contains itself, which is reported as invalid
+// elsewhere, ends it: one met again counts as having a zero value.
+type zeroWalk struct {
+	defaults bool
+	params   bool
+	depth    int // how many composites the walk is inside: a type parameter counts by params only inside one
+	inside   map[*Named]bool
+}
+
+// has reports whether t has a zero value, by the walk's question.
+func (w *zeroWalk) has(t Type) bool {
 	switch t := t.(type) {
 	case *Basic:
 		return t.kind != Any && t.kind != Never
 	case *Option, *Slice, *Map:
 		return true
 	case *Result:
-		return zeroIn(t.err, inside, defaults)
+		return w.part(t.err)
 	case *Array:
-		return zeroIn(t.elem, inside, defaults)
+		return w.part(t.elem)
 	case *Tuple:
 		for _, e := range t.elems {
-			if !zeroIn(e, inside, defaults) {
+			if !w.part(e) {
 				return false
 			}
 		}
 
 		return true
 	case *Struct:
-		if defaults && t.hasDefaults() {
+		if w.defaults && t.hasDefaults() {
 			return false // a zero would fill the fields past the defaults the type declares
 		}
 
-		return allHaveZero(t.fields, inside, defaults)
+		return w.all(t.fields)
 	case *Enum:
-		return len(t.variants) > 0 && allHaveZero(t.variants[0].fields, inside, defaults)
+		return len(t.variants) > 0 && w.all(t.variants[0].fields)
+	case *TypeParam:
+		return w.params && w.depth > 0
 	case *Named:
-		if inside[t] {
+		if w.inside[t] {
 			return true
 		}
 
-		if inside == nil {
-			inside = map[*Named]bool{}
+		if w.inside == nil {
+			w.inside = map[*Named]bool{}
 		}
 
-		inside[t] = true
-		defer delete(inside, t)
-		return !implements(t, DropTrait) && zeroIn(t.Underlying(), inside, defaults)
+		w.inside[t] = true
+		defer delete(w.inside, t)
+		return !implements(t, DropTrait) && w.has(t.Underlying())
 	}
 
-	return false // channels, pointers, borrows, functions, traits, type parameters
+	return false // channels, pointers, borrows, functions, traits
 }
 
-func allHaveZero(vs []*Var, inside map[*Named]bool, defaults bool) bool {
+// part reports whether t, a part of a composite, has a zero value.
+func (w *zeroWalk) part(t Type) bool {
+	w.depth++
+	ok := w.has(t)
+	w.depth--
+	return ok
+}
+
+// all reports whether every variable of vs, a composite's parts, has a
+// zero value.
+func (w *zeroWalk) all(vs []*Var) bool {
 	for _, v := range vs {
-		if !zeroIn(v.typ, inside, defaults) {
+		if !w.part(v.typ) {
 			return false
 		}
 	}

@@ -2,7 +2,7 @@
 
 The design is `../design/09-testing.md`; Appendix B maps the testing tools of other languages onto this chapter.
 
-This chapter is for two readers: a developer writing the tests of a program or a package, and a maintainer of the compiler, the runtime or the library, who needs to know how the pieces fit and where each lives. The first fourteen sections are for the developer; the last two are for the maintainer.
+This chapter is for a developer writing the tests of a program or a package.
 
 ## Test files
 
@@ -324,25 +324,3 @@ A program tests its `main` package the same way: `main_test.snello` beside `main
 - **No caching of results**, no coverage: each is a task when a program asks for it (`../design/09-testing.md`, section 6).
 - **An assertion takes an option or a result by value**: `expect.IsSome(h.Peek())` on a `ref T?` is refused, since the value cannot move out of the borrow; bind it instead, `if v := h.Peek() { expect.Equal(v, ref 2) }`.
 - **No race detector**, because a data race is a compile error in Snello: a value reaches another task by a move, inside an `Arc`, or through a channel, and a `mut` of a shared value comes only through a lock that owns it (chapter 10). A package variable is under the same rule, read by every task and changed only through what it holds.
-
-## For maintainers: how it is built
-
-The pieces, and where each lives:
-
-- **The runner**, `compiler/testrun`: `PlanDir` lists a package's sources and test files and finds the tests by name on the parsed test files, refusing a wrong signature there; `Source` writes the generated `main`, which lists the tests and calls `testing.Main`; `Build` compiles it into a temporary directory and `Run` runs the binary with the flags, passing its output through and returning its exit code. `cmd/snello`'s `test` subcommand is a thin wrapper over the three. The generated file is named `snello_test.snello` in the package's directory so that its errors name a file and its imports are answered from the package's module, and it is never written there: the loader takes it as a file in memory. A library package is imported by the runner under its import path, with the importer told which package is under test so that it loads the test files of that package alone; a main package cannot be imported, so the runner joins it, through `importer.Load` with the package's own `main` dropped and the runner's kept.
-- **The file rules**, `compiler/importer`: `SourceFiles` leaves test files out, `TestFiles` lists them, and `checkTestImports` refuses `testing` and `expect` outside a test file, the standard library exempt since `expect` imports `testing`.
-- **The mark**, `runtime/c/sched.c`: `sn_catch` runs a function under a mark on the task, which holds the guard count and a jump point; a panic on a task with a mark drops the guards down to the mark and jumps to it with the message, instead of printing and exiting. `testing.Catch` is lowered to it by the compiler, through an adapter that calls a function value as C calls one.
-- **The place of a call**, `compiler/lower.Located` and the emitter's `locate`: before every call of an exported function of `expect`, and of `testing.Log`, `Logf` and `Skip`, the emitter hands the runtime the file and line, the call's text from `ast.Source`, and for `expect` the parts: the type compared for `Equal`, or the operands of a comparison with their values when `lower.Simple` says they can be read twice. The runtime keeps them on the running task, `sn_testing_line` and `sn_testing_call` in `runtime/c/testing.c`, so that parallel tests never share them, and the packages read them back through the bodiless `where()` and `parts()`. `Logf` and `Failf` are lowered as `fmt.Sprintf` is, into a call of `Log` or `Fail` with the formatted line.
-- **The runtime's half of `testing`**, `runtime/c/testing.c`: the running task's identity, which the runner keys its state per test by, in a `sync.Mutex` the package's registry variable owns; and the benchmark's state, one benchmark at a time, with the allocator's counts of blocks and bytes, which `sn_alloc_counts` in `runtime/c/alloc.c` adds up over the threads, read before and after the loop, so that `testing.Loop` costs one call and the package has no variable a task writes.
-- **The packages**, `std/testing/testing.snello` and `std/expect/expect.snello`: ordinary Snello over `fmt`, `os` and `time`, with nothing privileged but the bodiless functions above. The printing of a failure, the type names, the sizes, the first difference and the dump, is `expect`'s own.
-
-The forms of the output are pinned by `compiler/testrun`'s tests, `TestRun` over the shapes fixture and `TestMore` over the assertions, the flags, parallel tests and benchmarks; a change to a message changes a pinned string there. The runtime's mark has its own programs in `compiler/internal/backendtest`, in both builds.
-
-## For maintainers: the library's own tests
-
-The standard library tests itself in Snello: a `_test.snello` beside every package's file, `std/strings/strings_test.snello` beside `strings.snello`, each an external test package, `package strings_test`, with every exported name called and at least one benchmark. Two commands run them:
-
-- `snello test std/NAME`, in a checkout of the compiler, runs one package's tests from the directory, with the library's privileges; the whole library is read from the checkout then, so the sources as edited are what run, not the copy embedded in the compiler running them. `snello check std/NAME` and the language server check the package the same way.
-- `make test` runs every package that way and the example packages with tests, `make test-std` and `make test-examples` each half, inside the Linux image `build/Dockerfile` describes, so that a green run on any machine means the same as CI's; `NATIVE=1 make test` runs them on the host. `make build`, `make check` and `make shell` are the other targets: the Makefile runs Snello, and the Go suite stays `go test ./...`, which CI runs inside the same image through `build/run.sh` on its Linux runners, and natively on its macOS and Windows runners, where `make test` and `make check` run with `NATIVE=1`, under Git's Bash on Windows.
-
-`go test ./std` is CI's entry to the same tests, a Go file that finds every test file in the embedded library and runs it through the runner above. To add a package's tests, add the file. The `testing` and `expect` packages themselves are tested by the runner's Go tests, since they cannot assert on their own assertions; `os.Exit` is the one exported name no test calls, since it ends the process.

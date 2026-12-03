@@ -112,9 +112,9 @@ func traitReason(v, t Type) string {
 			return ": " + v.String() + " and " + tr.String() + " are two instances of " + tr.obj.name + ", each its own type"
 		}
 
-		return ": a trait value cannot be used as another trait yet"
+		return ": a value of one trait is not a value of another"
 	case *TypeParam:
-		return ": a type parameter cannot become a trait value yet"
+		return ": a value of a type parameter does not become a trait value; bound the parameter by the trait instead"
 	case *Named:
 		if !v.Implements(tr) {
 			return ": " + v.obj.name + " does not implement " + tr.String()
@@ -276,8 +276,8 @@ func hasInfo(t Type, info BasicInfo) bool {
 func comparable(t Type) bool { return comparableBy(t, EqTrait) }
 
 // hashable reports whether a value of type t can be a map key: the
-// comparable types, with Hash in place of Eq for a declared type's
-// list and a type parameter's bounds.
+// comparable types but the floats, with Hash in place of Eq for a
+// declared type's list and a type parameter's bounds.
 func hashable(t Type) bool { return comparableBy(t, HashTrait) }
 
 // comparableBy walks t as comparable does, asking a declared type and a
@@ -292,7 +292,7 @@ func comparableBy(t Type, trait *Trait) bool {
 	case *TypeParam:
 		return u.HasBound(trait)
 	case *Basic:
-		return u.kind != Any && u.kind != Never
+		return u.kind != Any && u.kind != Never && !(trait == HashTrait && u.info&IsFloat != 0) // NaN equals nothing, itself included: a float key could never be found again
 	case *Option:
 		return comparableBy(u.elem, trait)
 	case *Enum:

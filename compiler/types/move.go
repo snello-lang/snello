@@ -64,6 +64,10 @@ func outOfTemporaryMessage(e ast.Expr) string {
 	return "cannot move " + exprText(e) + " out of a temporary: bind the temporary to a name first"
 }
 
+func outOfClosureMessage(text string) string {
+	return "cannot move " + text + " out of a closure, which may run more than once: clone it, or spawn, defer or call the closure where it is written"
+}
+
 func outOfContainerMessage(e ast.Expr, container string) string {
 	return "cannot move " + exprText(e) + " out of the " + container
 }

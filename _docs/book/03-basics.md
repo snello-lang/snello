@@ -109,7 +109,7 @@ A parameter says how the function takes its argument. `src ref string` reads it;
 
 The last parameter may take any number of arguments, `func Sum(xs ...int) int`, called `Sum(1, 2, 3)` or `Sum(nums...)`; `...ref T` borrows them instead of taking them. [Chapter 22](22-variadic-functions.md) covers both forms.
 
-Function literals are closures. A closure that only reads a variable borrows it; one that assigns to it borrows it mutably:
+Function literals are closures. A closure that only reads a variable borrows it; one that assigns to it borrows it mutably; one that consumes it takes it, which only a closure that runs once where it is written may do, called there, deferred or spawned (chapter 6):
 
 ```go
 count := 0

@@ -145,8 +145,3 @@ for r.hasNextElement(endArray)? {
 
 return Ok(r.text[start:r.at])
 ```
-
-## For maintainers
-
-- **The standard library.** Every package under `std/` follows this chapter; a change to one is held to it in review, and `CODING_STANDARDS.md` points here for Snello code.
-- **What the compiler holds a program to.** A constant as a pattern is refused, `open is a constant, not a pattern: write its value, or a guard, _ if x == open`, in `compiler/types/match.go`; the rest of this chapter is for people, and is held in review.

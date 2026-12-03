@@ -159,7 +159,3 @@ A type `cli` cannot read, an enum value whose variant holds a field, `@cli.Short
 ## What it leaves out
 
 Environment variables and configuration files as a flag's source, shell completions, colour, prompts, a flag whose value is optional, `--color[=WHEN]`, maps, and groups of flags that exclude each other, which an enum choice says better. There is no `--version`, since the library knows no version: declare `Version bool` and print your own.
-
-## For maintainers
-
-`std/cli/cli.snello` is Snello throughout, with no C. `Parse<T>` builds a table of the fields, `table<T>`, holding for each its name as declared, its `Name`, its short form and its role, all constants, so the table costs one allocation. Each field's role is decided where the program is compiled, by matches on its attributes and its type, and a mistake one field makes is refused there, once: the paths that read the values return an error no run reaches instead of refusing again. `declared` checks what two fields decide together on every parse, comparing names in kebab case byte by byte through `nameByte`, which walks a field's name as the flag it writes without copying it. `scan` reads the words against the table into a list of uses, and the struct is built with one literal over `fields(T)`, each field's value from its uses, its default, or its type's zero. The help, `help<T>`, and the names in a message are made only when they are asked for. Measured against Go's `flag` on an Apple M1, macOS 27.2.1, Go 1.27.4: a command line of nine flags and three operands in 745 ns against 810.

@@ -1,0 +1,94 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"math/bits"
+)
+
+struct Job {
+	run func(int) int
+}
+
+// Task is what a task can be given to run through a trait value.
+trait Task: Send {
+	func (t Self) Run() int
+}
+
+struct Count impl Task {
+	n    int
+	name string
+}
+
+func (c Count) Run() int {
+	return c.n * 2
+}
+
+// runBound spawns the method of a value of its type parameter, which
+// its bound names.
+func runBound<T: Task>(t T) int {
+	h := spawn t.Run()
+	return h.Join().Ok() ?? -1
+}
+
+func twice(n int) int {
+	return n * 2
+}
+
+func adder(k int) func(int) int {
+	return func(x int) int { return x + k }
+}
+
+func shout(s string) string {
+	return s + "!"
+}
+
+// spawnParam spawns the function value its parameter holds.
+func spawnParam(f func(int) int, n int) int {
+	h := spawn f(n)
+	return h.Join().Ok() ?? -1
+}
+
+func main() {
+	k := 5
+	local := func(x int) int { return x + k }
+	h1 := spawn local(10)
+	fmt.Println("local", h1.Join().Ok() ?? -1)
+
+	named := twice
+	h2 := spawn named(21)
+	fmt.Println("named", h2.Join().Ok() ?? -1)
+
+	h3 := spawn adder(3)(4)
+	fmt.Println("result of a call", h3.Join().Ok() ?? -1)
+
+	fs := []func(int) int{twice, adder(100)}
+	h4 := spawn fs[1](1)
+	fmt.Println("element", h4.Join().Ok() ?? -1)
+
+	j := Job{run: adder(7)}
+	h5 := spawn j.run(1)
+	fmt.Println("field", h5.Join().Ok() ?? -1)
+
+	fmt.Println("parameter", spawnParam(twice, 8), spawnParam(local, 1))
+
+	owned := "moved".Clone()
+	say := shout
+	h6 := spawn say(owned)
+	fmt.Println("owned argument", h6.Join().Ok() ?? "none")
+
+	var task Task = Count{n: 21, name: "trait value".Clone()}
+	h7 := spawn task.Run()
+	fmt.Println("trait value", h7.Join().Ok() ?? -1)
+	fmt.Println("bound", runBound(Count{n: 4, name: "bound".Clone()}))
+	h8 := spawn bits.OnesCount64(255)
+	fmt.Println("library", h8.Join().Ok() ?? -1)
+
+	done := make(chan int, 1)
+	send := func(ch chan int, v int) { ch <- v }
+	spawn send(done.Clone(), 42)
+	fmt.Println("statement", <-done ?? -1)
+}

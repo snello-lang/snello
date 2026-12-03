@@ -215,7 +215,7 @@ func TestFlowModel(t *testing.T) {
 		{"func f() { s := \"a\"; g := if cond() { func() { print(s) } } else { func() {} }; g() }", []string{"a closure that borrows cannot be chosen by if or match, or come out of a block"}},
 		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; g(); keep(s) }", nil},
 		{"func f(xs mut []int) { n := 0; apply(func() { n += 1 }) }", nil},
-		{"func f() { s := \"a\".Clone(); r := ref s; g := func() { keep(s) }; g(); print(r) }", []string{"cannot move s: s is borrowed by r"}}, // a closure that moves what it captures moves it where it is made
+		{"func f() { s := \"a\".Clone(); r := ref s; func() { keep(s) }(); print(r) }", []string{"cannot move s: s is borrowed by r"}}, // a closure that moves what it captures moves it where it is made
 		// A deferred call borrows only whole variables that hold no borrow.
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer func() { print(h.n) }() }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures h, which holds one"}},
 		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; defer g() }", []string{"a deferred call cannot call g: it is a closure that borrows"}},

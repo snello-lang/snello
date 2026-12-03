@@ -80,10 +80,6 @@ func main() {
 	lists["a"].Push(2)
 	fmt.Println(lists, len(lists["b"]), lists)
 
-	reals := map[f64]string{}
-	reals[0.0] = "zero"
-	fmt.Println(reals[-0.0], reals.Contains(0.5))
-
 	seen := map[string]int{}
 	seen["x"]++ // a new entry, counted from zero
 	seen["x"]++

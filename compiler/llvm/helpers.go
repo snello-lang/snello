@@ -851,11 +851,6 @@ func (e *Emitter) hashParts(p string, t types.Type, pos token.Pos) value {
 		case isString(u):
 			s := e.load(ir, p)
 			return e.rt("sn_hash_bytes", "i64", e.extract(s, 0, "ptr"), e.extract(s, 1, "i64"))
-		case isFloat(u):
-			v := e.load(ir, p)
-			h := e.rt("sn_hash_bytes", "i64", value{"ptr", p}, value{"i64", strconv.FormatInt(e.size(t), 10)})
-			isZero := e.op("fcmp oeq "+v.typed()+", 0.0", "i1")
-			return e.op("select i1 "+isZero.s+", i64 0, "+h.typed(), "i64") // 0.0 and -0.0 are equal, so they hash alike
 		}
 
 		return e.mix(value{"i64", "0"}, e.widen(e.load(ir, p), false))

@@ -33,13 +33,14 @@ func (c *Checker) literal(lit *ast.BasicLit, expected Type) Type {
 			t = Typ[Int]
 		}
 
-		n, err := strconv.ParseUint(lit.Value, 0, 64) // base 0 reads 0x, 0b, 0o and _
-		if i := strings.IndexAny(lit.Value, "89"); errors.Is(err, strconv.ErrSyntax) && i >= 0 {
-			c.errorf(lit.Pos(), "invalid digit '"+lit.Value[i:i+1]+"' in octal literal "+lit.Value)
+		digits, signed := strings.CutPrefix(lit.Value, "-") // a pattern's negative literal, -1, is one literal
+		n, err := strconv.ParseUint(digits, 0, 64)          // base 0 reads 0x, 0b, 0o and _
+		if i := strings.IndexAny(digits, "89"); errors.Is(err, strconv.ErrSyntax) && i >= 0 {
+			c.errorf(lit.Pos(), "invalid digit '"+digits[i:i+1]+"' in octal literal "+lit.Value)
 			return t
 		}
 
-		c.holds(lit, n, err != nil, t)
+		c.holds(lit, n, err != nil, signed, t)
 		return t
 	case token.FLOAT:
 		if t := basicExpected(expected, IsFloat); t != nil {
@@ -58,7 +59,7 @@ func (c *Checker) literal(lit *ast.BasicLit, expected Type) Type {
 		}
 
 		if r, _, _, err := strconv.UnquoteChar(lit.Value[1:len(lit.Value)-1], '\''); err == nil {
-			c.holds(lit, uint64(r), false, t)
+			c.holds(lit, uint64(r), false, false, t)
 		}
 
 		return t
@@ -75,10 +76,10 @@ func (c *Checker) literal(lit *ast.BasicLit, expected Type) Type {
 
 // holds reports a literal of magnitude n, or one past 64 bits, that the
 // integer type t cannot hold. The literal a minus sign is written
-// before is the negative number: -128 is an i8 and 128 is not, and no
-// unsigned type holds a negative but -0. A float type takes any
-// integer.
-func (c *Checker) holds(lit *ast.BasicLit, n uint64, huge bool, t Type) {
+// before, or a pattern's literal signed, is the negative number: -128
+// is an i8 and 128 is not, and no unsigned type holds a negative but
+// -0. A float type takes any integer.
+func (c *Checker) holds(lit *ast.BasicLit, n uint64, huge, signed bool, t Type) {
 	b, ok := t.Underlying().(*Basic)
 	if !ok || b.info&IsInteger == 0 {
 		return
@@ -94,7 +95,7 @@ func (c *Checker) holds(lit *ast.BasicLit, n uint64, huge bool, t Type) {
 		width = 32
 	}
 
-	negative := c.negated == lit
+	negative := signed || c.negated == lit
 	most := uint64(1)<<(width-1) - 1 // the largest of a signed type
 	switch {
 	case b.info&IsUnsigned != 0 && negative:
@@ -110,7 +111,7 @@ func (c *Checker) holds(lit *ast.BasicLit, n uint64, huge bool, t Type) {
 	}
 
 	text := lit.Value
-	if negative {
+	if negative && !signed {
 		text = "-" + text
 	}
 
@@ -205,7 +206,7 @@ func (c *Checker) compositeLit(e *ast.CompositeLit, expected Type) operand {
 		c.elements(e.Elts, u.elem)
 	case *Array:
 		if u.lenParam != nil { // [N]E: a type parameter has no zero value, so no array of one is built here
-			c.errorf(e.Lbrace, "a reflecting function builds no array in this version: fill one its caller made, through the borrow it lends")
+			c.errorf(e.Lbrace, "a reflecting function builds no array of a length a type parameter gives: fill one its caller made, through the borrow it lends")
 			c.looseElements(e.Elts)
 			return invalidOperand
 		}

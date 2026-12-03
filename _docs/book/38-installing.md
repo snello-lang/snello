@@ -118,17 +118,3 @@ A build needs **clang 15 or later** beside the binary, as [the section above](#w
 ## Not there yet
 
 Homebrew and winget packages, and a container image, come after the first release; until then the script is the way to keep current. The binaries are not yet signed with an Apple Developer ID or an Authenticode certificate, which is why a browser download is quarantined on macOS and warned about on Windows while the script's and `curl`'s are not.
-
-## For maintainers: making a release
-
-A release is a decision, made by a maintainer and by nothing else: no push, pull request or schedule releases anything. [`release/README.md`](../../release/README.md) is the procedure, step by step with the reason for each step, and the [distribution design note](../design/14-distribution.md) the decisions behind it; in short:
-
-1. **Prepare it in a pull request.** On a branch from `main`, `make release-prepare VERSION=0.2.0` writes the version into `compiler/version/version.go`, the release's notes from the commits since the last release into `changelogs/0.2.0.md`, and their line at the top of `CHANGELOG.md`. Read the notes and keep what reads well; a change that breaks programs goes under **Breaking changes**, written by hand, with what to write instead. Merge the pull request like any other.
-2. **Try it.** Start the **Release** workflow by hand from the Actions page, on `main`: a dry run builds, checks and smoke-tests everything a tag would, runs the install scripts against the latest release, and publishes nothing.
-3. **Push the tag** on the merge commit: `git tag -a v0.2.0 -m 'snello 0.2.0' && git push origin v0.2.0`. That is the release.
-
-The tag starts `release.yml`, which builds the six archives twice, on an x86-64 and an arm64 machine, and stops if the two differ; smoke-tests each archive on its own platform, where a tier-1 failure publishes nothing; signs `SHA256SUMS` through Sigstore under the workflow's own identity, records each archive's provenance, writes an SBOM for each and attests it to its archive; publishes the release with the version's changelog file as its notes, a version with a suffix as a pre-release; and then installs the release with both scripts on Linux, macOS and Windows.
-
-**Verifying a release** is what any user can do, [by hand](#by-hand-from-a-release): `SHA256SUMS` and the archive's digest, the signature with `cosign verify-blob`, the provenance and the SBOM with `gh attestation verify`. The release's notes carry the same commands.
-
-**A release found broken after it is published** is never changed: its tag stays, its files stay, and its version is never used again, since a version names one set of bytes for good, as Semantic Versioning requires. Fix the cause on `main`, prepare a patch release, and tag it; then add a line at the top of the broken release's notes on the Releases page saying what is wrong and which release fixes it. A vulnerability is fixed as [SECURITY.md](../../SECURITY.md) says, in a private advisory published with the patch releases. A failure before publishing, a smoke test or the two builds differing, publishes nothing, and `release/README.md` says what to do for each.

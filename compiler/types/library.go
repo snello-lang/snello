@@ -58,8 +58,9 @@ func builtinMethod(recv Type, name string) *Signature {
 // string or a bool has, with the receiver's type for Self, which may be
 // a type declared over the basic one: Eq and Cmp take the other operand
 // as a declared type would, by ref for a string and by value for the
-// Copy types; Hash gives a u64; Clone gives the type itself. Nil for any
-// other name, or a trait the type lacks.
+// Copy types; Hash gives a u64, and a float has none, not being Hash;
+// Clone gives the type itself. Nil for any other name, or a trait the
+// type lacks.
 func standardMethod(recv Type, t *Basic, name string) *Signature {
 	number, text := t.info&IsNumeric != 0, t.kind == String
 	if !number && !text && t.kind != Bool {
@@ -81,6 +82,10 @@ func standardMethod(recv Type, t *Basic, name string) *Signature {
 
 		return reads([]*Var{param("o", other)}, Ordering)
 	case "Hash":
+		if t.info&IsFloat != 0 {
+			return nil // a NaN equals nothing: no float is a key
+		}
+
 		return reads(nil, Typ[Uint64])
 	case "Clone":
 		return reads(nil, recv)

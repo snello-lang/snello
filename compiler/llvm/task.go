@@ -147,6 +147,16 @@ func (e *Emitter) spawn(x *ast.CallExpr, h *handle, pos token.Pos) {
 		return
 	}
 
+	if sig, ok := e.funcValueCallee(fun); ok {
+		e.spawnValue(x, sig, h, pos)
+		return
+	}
+
+	if e.liftedCallee(fun) {
+		e.spawnLifted(x, h, pos)
+		return
+	}
+
 	name, sig, recv := e.spawnee(fun, pos)
 	if name == "" {
 		return
@@ -154,7 +164,118 @@ func (e *Emitter) spawn(x *ast.CallExpr, h *handle, pos token.Pos) {
 
 	wants, values := e.callOperands(recv, x.Args, x.Ellipsis.IsValid(), sig)
 	e.unframeLast(sig, x.Ellipsis.IsValid(), values) // the task outlives this frame
-	e.spawnCall(e.spawnStem(), name, sig, wants, values, h, pos)
+	e.spawnCall(e.spawnStem(), sig.Results(), wants, values, func(args []value) value {
+		return e.callValues(name, sig, wants, args, pos)
+	}, h, pos)
+}
+
+// liftedCallee reports whether the callee fun is called only as the
+// call it is written in: a library function the compiler writes in
+// place of the call, or a method reached through a trait value or a
+// type parameter's bound, which no symbol names.
+func (e *Emitter) liftedCallee(fun ast.Expr) bool {
+	var name *ast.Ident
+	switch fun := fun.(type) {
+	case *ast.Ident:
+		name = fun
+	case *ast.SelectorExpr:
+		name = fun.Sel
+	default:
+		return false
+	}
+
+	fn, ok := e.info.Uses[name].(*types.Func)
+	if !ok {
+		return false
+	}
+
+	if lower.Key(fn) != "" {
+		return true
+	}
+
+	sig := fn.Type().(*types.Signature)
+	if fn.Static() || sig.Recv() == nil {
+		return false
+	}
+
+	switch lower.ValueType(sig.Recv().Type()).(type) {
+	case *types.Trait, *types.TypeParam:
+		return true
+	}
+
+	return false
+}
+
+// spawnLifted spawns a call whose callee only its call reaches: the
+// receiver and the arguments are evaluated here, in order, and moved
+// into the task's block, the checker having refused any the call would
+// lend; the task's trampoline makes the call as it is written, each
+// operand read from the block, as a deferred call's thunk does.
+func (e *Emitter) spawnLifted(x *ast.CallExpr, h *handle, pos token.Pos) {
+	var operands []ast.Expr
+	if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok && e.packageOf(sel.X) == nil {
+		operands = append(operands, sel.X) // the receiver, evaluated before the arguments
+	}
+
+	operands = append(operands, x.Args...)
+	wants := make([]types.Type, len(operands))
+	values := make([]value, len(operands))
+	for i, op := range operands {
+		wants[i] = e.sub(e.typeOf(op))
+		values[i] = e.expr(op)
+	}
+
+	e.spawnCall(e.spawnStem(), e.sub(e.typeOf(x)), wants, values, func(args []value) value {
+		if e.fn.pre == nil {
+			e.fn.pre = make(map[ast.Expr]string, len(operands))
+		}
+
+		for i, op := range operands {
+			e.fn.pre[op] = e.spill(args[i])
+		}
+
+		var r value
+		e.scoped(pos, func() { r = e.expr(x) }) // the call's own temporaries are dropped with it
+		for _, op := range operands {
+			delete(e.fn.pre, op)
+		}
+
+		return r
+	}, h, pos)
+}
+
+// funcValueCallee reports whether the callee fun is a function value,
+// not a function or a method named there: a variable, a field holding
+// one, or a value an expression gives, and returns its signature.
+func (e *Emitter) funcValueCallee(fun ast.Expr) (*types.Signature, bool) {
+	sig, ok := lower.ValueType(e.typeOf(fun)).(*types.Signature)
+	if !ok {
+		return nil, false
+	}
+
+	switch fun := fun.(type) {
+	case *ast.Ident:
+		_, ok := e.info.Uses[fun].(*types.Var)
+		return sig, ok
+	case *ast.SelectorExpr:
+		_, ok := e.info.Uses[fun.Sel].(*types.Var) // a field holding a function value
+		return sig, ok && e.packageOf(fun.X) == nil
+	}
+
+	return sig, true
+}
+
+// spawnValue spawns a call of a function value: the pair goes into the
+// task's block before the arguments, and the trampoline calls its
+// function with the address of the box the block holds. A closure that
+// borrows cannot be spawned, so the box holds all a closure has.
+func (e *Emitter) spawnValue(x *ast.CallExpr, sig *types.Signature, h *handle, pos token.Pos) {
+	f := e.valueTo(x.Fun, sig) // the function value first, as a call evaluates it
+	wants, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
+	e.unframeLast(sig, x.Ellipsis.IsValid(), values) // the task outlives this frame
+	e.spawnCall(e.spawnStem(), sig.Results(), append([]types.Type{sig}, wants...), append([]value{f}, values...), func(args []value) value {
+		return e.callPair(e.spill(args[0]), sig, args[1:], pos) // the box the trampoline's copy of the pair holds
+	}, h, pos)
 }
 
 // spawnClosure lifts a spawned closure to a function of its captures
@@ -191,22 +312,25 @@ func (e *Emitter) spawnClosure(x *ast.CallExpr, lit *ast.FuncLit, h *handle, pos
 	name := lower.SpawnTask(stem) + "_fn"
 	e.nclosure++
 	e.writeBody(name, e.within+".func"+strconv.Itoa(e.nclosure), lifted, params, nil, nil, lit.Body, pos)
-	e.spawnCall(stem, name, lifted, wants, values, h, pos)
+	e.spawnCall(stem, lifted.Results(), wants, values, func(args []value) value {
+		return e.callValues(name, lifted, wants, args, pos)
+	}, h, pos)
 }
 
 // spawnCall writes the block of a task's values, the trampoline that
-// calls the function with them and frees the block, and the spawn. A
+// makes the call with them, by invoke, and frees the block, and the
+// spawn. A
 // result the function returns is dropped by the trampoline, as the
 // statement discards it; with a handle the block also holds the task's
 // channel handle and the result, which the trampoline sends after the
 // call, or the panic that ended it.
-func (e *Emitter) spawnCall(stem string, name string, sig *types.Signature, wants []types.Type, values []value, h *handle, pos token.Pos) {
+func (e *Emitter) spawnCall(stem string, results types.Type, wants []types.Type, values []value, invoke func(args []value) value, h *handle, pos token.Pos) {
 	parts := make([]string, len(values), len(values)+2)
 	for i, v := range values {
 		parts[i] = v.typ
 	}
 
-	results, fields := sig.Results(), wants
+	fields := wants
 	if h != nil {
 		parts, fields = append(parts, "ptr"), append(append([]types.Type(nil), wants...), types.NewChan(types.SendRecv, h.elem))
 		if results != types.Unit {
@@ -221,7 +345,7 @@ func (e *Emitter) spawnCall(stem string, name string, sig *types.Signature, want
 			args[i] = e.load(v.typ, e.gep(st, "%p", i))
 		}
 
-		return e.callValues(name, sig, wants, args, pos)
+		return invoke(args)
 	}
 
 	if h == nil {

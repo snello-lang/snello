@@ -419,6 +419,7 @@ func (l *lowering) funcLit(x *ast.FuncLit) Operand {
 		outer := l.c.lowering
 		l.c.lowering = l.inner // the closure's body is lowered apart, by the scratch of the next depth, while this body's lowering is under way
 		form = l.c.lowerBody(sig, x.Body)
+		form.closure, form.once = x.Pos(), l.called == ast.Expr(x)
 		l.inner = l.c.lowering
 		l.c.lowering = outer
 		l.f.closures = append(l.f.closures, closureForm{form: form, sig: sig, pos: x.Pos()}) // checked once its body's form is built, under its body's graph
@@ -465,7 +466,9 @@ func (l *lowering) funcLit(x *ast.FuncLit) Operand {
 // captures records what the closure x captures, read off its form, for the
 // typing's record and the emitter: a spawned closure takes what it
 // captures with it, as a task has frames of its own, so each capture that
-// is not copied in moves, when its type may cross to another task; and a
+// is not copied in moves, when its type may cross to another task; a
+// closure that may run more than once cannot move what it captures,
+// which the move pass refuses in its body, so it lends it instead; and a
 // closure that holds a value, copied or moved, hides the type it holds.
 func (l *lowering) captures(x *ast.FuncLit, form *Form, spawned bool) []capture {
 	if form == nil {
@@ -478,6 +481,10 @@ func (l *lowering) captures(x *ast.FuncLit, form *Form, spawned bool) []capture 
 		cap := &caps[i]
 		if spawned && cap.mode != byCopy && c.taken(cap.v.name, cap.v.typ, l.spawning.Pos()) {
 			cap.mode = byMove
+		}
+
+		if cap.mode == byMove && !form.once {
+			cap.mode = byMut // refused where the body moves it, as the closure may run again; around the closure it is lent, so the fault is reported once
 		}
 
 		if cap.mode == byCopy || cap.mode == byMove {
@@ -536,12 +543,18 @@ func formCaptures(f *Form, closure token.Pos) []capture {
 
 	var caps []capture
 	for i, v := range f.Vars {
-		if v.pos != token.NoPos && !v.field && !v.global && v.pos < closure { // declared before the closure: captured
+		if capturedBy(v, closure) {
 			caps = append(caps, capture{v, captureModeOf(v, modes[i]), reads[i]})
 		}
 	}
 
 	return caps
+}
+
+// capturedBy reports whether the variable v of a closure's form is one
+// the closure beginning at closure captures: a local declared before it.
+func capturedBy(v *Var, closure token.Pos) bool {
+	return v.pos != token.NoPos && !v.field && !v.global && v.pos < closure
 }
 
 // movedIn is the first instruction of a closure's form that moves the

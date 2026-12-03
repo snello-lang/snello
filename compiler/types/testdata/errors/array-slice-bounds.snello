@@ -3,9 +3,11 @@
 // license that can be found in the LICENSE file.
 
 // Rule: a constant bound of a slice of an array is within the array's
-// length, from 0 to it, since both are known when the program is
-// compiled; a bound computed as it runs is checked then, as a slice's
-// is. Fix: a bound the array has.
+// length, from 0 to it, and a constant index of an element is below
+// it, since both are known when the program is compiled; no constant
+// index of a slice or a string is below zero. A bound or an index
+// computed as the program runs is checked then. Fix: a bound the array
+// has.
 
 package p
 
@@ -26,4 +28,13 @@ func named() {
 func below() {
 	var a [4]int
 	fmt.Println(a[-1:2]) // ERROR "index -1 out of bounds for [4]int"
+}
+
+func element() {
+	var a [4]int
+	fmt.Println(a[4]) // ERROR "index 4 out of bounds for [4]int"
+}
+
+func negative(xs []int) {
+	fmt.Println(xs[-1]) // ERROR "index -1 out of bounds for []int"
 }

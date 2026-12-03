@@ -269,8 +269,9 @@ func (m *formMoves) checkUse(in *Instr, store bool, b int) {
 
 // movable reports whether the program may move out of the place in
 // moves, and reports why not when it may not: a borrow, a temporary, an
-// element of a slice or a map, or a field of a value whose Drop reads
-// its fields.
+// element of a slice or a map, a field of a value whose Drop reads its
+// fields, or, in a closure that may run more than once, a variable it
+// captures.
 func (m *formMoves) movable(in *Instr) bool {
 	e := in.Expr
 	if part, ok := unparen(e).(*ast.PartExpr); ok {
@@ -293,6 +294,11 @@ func (m *formMoves) movable(in *Instr) bool {
 	}
 
 	v := m.f.Vars[in.Place.Var]
+	if m.f.closure != token.NoPos && !m.f.once && capturedBy(v, m.f.closure) {
+		m.c.errorf(e.Pos(), outOfClosureMessage(m.text(in.Place))) // a second run would find it gone
+		return false
+	}
+
 	switch kind, fields := placeKindOf(v.typ, in.Place.Path); kind {
 	case placeBorrowed:
 		m.c.errorf(e.Pos(), outOfBorrowMessage(exprText(e)))

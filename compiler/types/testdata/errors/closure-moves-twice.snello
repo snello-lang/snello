@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a closure that may run more than once, one held in a variable
+// or passed to a call, moves nothing it captures: a second run would
+// find it gone. Fix: clone it in the closure, or spawn, defer or call
+// the closure where it is written, which runs it once.
+
+package p
+
+func keep(s string) {}
+
+func main() {
+	s := "hello".Clone()
+	f := func() { keep(s) } // ERROR "cannot move s out of a closure, which may run more than once"
+	f()
+	f()
+}

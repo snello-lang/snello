@@ -178,8 +178,6 @@ func main() { work() }
 
 A return from `work` in place of the panic prints the same three lines without the panic's. A `defer` the function never reached, inside an `if` not taken, does not run. A deferred call that panics on a return runs once: its panic runs the deferred calls and drops still pending, as Go runs the rest of a function's deferred calls. One that panics while a panic is unwinding ends the program with both messages, as a `Drop` that panics does; Snello has no `recover`, so nothing could stop either panic.
 
-For maintainers: each `defer` statement saves what its call needs into a record in the function's frame and registers the record on the runtime's guard stack, where a value with a `Drop` registers itself, beside a function of its own that makes the call. A panic runs the guard stack; a return takes the guard off and makes the call, at the place the order gives (`deferStmt` and `leaveFunction` in `compiler/llvm/stmt.go`, and `_docs/design/07-lowering.md`). The programs `panic-defers`, `defer-order`, `defer-instances`, `defer-ref-receiver`, `defer-panics`, `defer-panics-unwinding` and `catch-defers` in `compiler/internal/backendtest` hold the compiler to it.
-
 Variables are dropped last declared first, so a value is dropped before anything declared ahead of it. A type with a `Drop` that holds a borrow may read what it borrows in its `Drop`, so what it borrows must outlive it: chapter 6, under `Drop`.
 
 A value moved out of a variable is not dropped twice: the move leaves the variable empty, and dropping an empty variable does nothing. That is what makes a move inside an `if` safe without any bookkeeping on your part, and it is why `take` leaves the zero value behind. A value that no variable holds, such as a string built for a `Println`, is dropped when its statement ends.
@@ -245,6 +243,7 @@ Two tests hold this in place. `go test ./bench -run TestNoCollector -v` builds t
 |---|---|
 | `use of moved value s` | `use-after-move`, `move-in-branch`, `closure-moves`, `use-after-close` |
 | `s moved in a previous iteration of the loop` | `move-in-loop` |
+| `cannot move s out of a closure, which may run more than once` | `closure-moves-twice` |
 | `cannot move xs[0] out of the slice` | `move-out-of-slice` |
 | `cannot move n.value out of a borrow` | `move-out-of-borrow` |
 | `cannot move pick(...).name out of a borrow`, `cannot move (*mk()).name out of a temporary: bind the temporary to a name first`, `cannot move row().name out of a temporary: ...` | `TestMoves` in `compiler/types/move_test.go` |

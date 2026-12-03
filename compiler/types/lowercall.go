@@ -144,7 +144,10 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 		if p, ok := l.placeOf(x.Fun); ok { // a closure held in a variable or a field is read
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x.Fun, Pos: x.Fun.Pos()})
 		} else {
+			called := l.called
+			l.called = unparen(x.Fun)
 			l.take(l.value(x.Fun, nil)) // a closure written here, or a call that gives a function: made before the arguments
+			l.called = called
 		}
 	}
 

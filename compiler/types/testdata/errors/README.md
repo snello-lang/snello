@@ -12,6 +12,8 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 |---|---|
 | A moved value is dead | use-after-move, move-in-branch, closure-moves, use-after-close |
 | A move inside a loop happens every iteration | move-in-loop |
+| A closure that may run more than once, held or passed, moves nothing it captures; one spawned, deferred or called where it is written runs once and may | closure-moves-twice |
+| A spawned task holds no borrow: a printing function, which lends what it is given, is spawned through a closure | spawn-lends |
 | Indexing lends; it does not move | move-out-of-slice |
 | Nothing moves out through a borrow | move-out-of-borrow |
 | A partial move ends the whole | partial-move |

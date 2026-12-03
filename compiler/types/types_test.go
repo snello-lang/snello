@@ -78,7 +78,6 @@ func TestTypeString(t *testing.T) {
 		{Typ[Int], "int"},
 		{Typ[Float64], "f64"},
 		{aliases[0], "byte"},
-		{Typ[Error], "error"},
 		{node, "Node"},
 		{NewPointer(node), "*Node"},
 		{NewOption(NewPointer(node)), "*Node?"},
@@ -92,10 +91,12 @@ func TestTypeString(t *testing.T) {
 		{NewMap(str, NewOption(integer)), "map[string]int?"},
 		{NewChan(SendRecv, NewStruct(nil)), "chan struct{}"},
 		{NewChan(SendOnly, integer), "chan<- int"},
+		{NewChan(SendRecv, NewChan(RecvOnly, integer)), "chan (<-chan int)"}, // chan <-chan int would read as chan<- chan int
+		{NewChan(SendOnly, NewChan(RecvOnly, integer)), "chan<- <-chan int"},
 		{NewChan(RecvOnly, integer), "<-chan int"},
 		{Unit, "()"},
 		{NewTuple(NewPointer(node), NewOption(NewPointer(node))), "(*Node, *Node?)"},
-		{NewResult(Typ[Int64], Typ[Error]), "Result<i64, error>"},
+		{NewResult(Typ[Int64], Typ[String]), "Result<i64, string>"},
 		{NewResult(Unit, state), "Result<(), State>"},
 		{NewSignature(nil, nil, nil), "func()"},
 		{NewSignature(nil, nil, &Tuple{}), "func()"}, // an empty tuple built by hand is still Unit
@@ -139,8 +140,8 @@ func TestIdentical(t *testing.T) {
 		{NewTuple(integer, str), NewTuple(integer, str), true},
 		{NewTuple(integer, str), NewTuple(str, integer), false},
 		{Unit, NewTuple(), true},
-		{NewResult(integer, Typ[Error]), NewResult(integer, Typ[Error]), true},
-		{NewResult(integer, Typ[Error]), NewResult(integer, state), false},
+		{NewResult(integer, Typ[String]), NewResult(integer, Typ[String]), true},
+		{NewResult(integer, Typ[String]), NewResult(integer, state), false},
 		{NewSignature(nil, []*Var{NewVar(token.NoPos, "a", integer)}, nil), NewSignature(nil, []*Var{NewVar(token.NoPos, "b", integer)}, nil), true}, // names do not matter
 		{NewSignature(nil, []*Var{NewVar(token.NoPos, "a", integer)}, nil), NewSignature(nil, []*Var{NewVar(token.NoPos, "a", NewRef(integer, false))}, nil), false},
 		{NewSignature(nil, nil, integer), NewSignature(nil, nil, nil), false},
@@ -207,7 +208,6 @@ func TestIsCopy(t *testing.T) {
 		{Typ[Float64], true},
 		{aliases[0], true},
 		{Typ[String], false},
-		{Typ[Error], false},
 		{Typ[Invalid], false},
 		{nodeID, true},
 		{point, true},  // two f64 fields
@@ -220,7 +220,7 @@ func TestIsCopy(t *testing.T) {
 		{NewRef(node, true), false}, // exactly one mut
 		{NewOption(integer), true},
 		{NewOption(str), false},
-		{NewResult(integer, Typ[Error]), false},
+		{NewResult(integer, Typ[String]), false},
 		{NewResult(integer, tok), true},
 		{NewSlice(integer), false},
 		{NewArray(integer, 3), true},
@@ -282,7 +282,7 @@ func TestUniverse(t *testing.T) {
 		{"f64", "*types.TypeName", "f64"},
 		{"bool", "*types.TypeName", "bool"},
 		{"string", "*types.TypeName", "string"},
-		{"error", "*types.TypeName", "error"},
+		{"error", "", ""}, // an error is a value of a type that implements Error
 		{"true", "*types.Const", "bool"},
 		{"false", "*types.Const", "bool"},
 		{"len", "*types.Builtin", ""},
@@ -336,8 +336,8 @@ func TestUniverse(t *testing.T) {
 		t.Error("byte and u8 are not identical")
 	}
 
-	if n := Universe.Len(); n != 62 {
-		t.Errorf("universe has %d names, want 62: 20 types, 2 constants, 14 builtins, 7 variants, 19 traits", n)
+	if n := Universe.Len(); n != 61 {
+		t.Errorf("universe has %d names, want 61: 19 types, 2 constants, 14 builtins, 7 variants, 19 traits", n)
 	}
 }
 

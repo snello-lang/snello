@@ -78,11 +78,13 @@ func twice(text ref string) Result<int, AppError> {
 }
 
 // A variant with two fields is not a target of ?: the conversion is
-// written, as MapErr or a match.
+// written, as a match, or as MapErr with a closure that clones what it
+// keeps, since MapErr's closure may run more than once.
 func wrap(path string) Result<int, LoadError> {
-	return load(path.Clone()).MapErr(func(e AppError) LoadError {
-		return LoadError{path: path, cause: e}
-	})
+	return match load(path.Clone()) {
+		Ok(n) => Ok(n),
+		Err(e) => Err(LoadError{path: path, cause: e}),
+	}
 }
 
 func main() {

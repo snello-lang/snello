@@ -168,7 +168,7 @@ The short names used by Rust, Zig, Odin, Hare, Carbon and by LLVM itself, plus G
 | Floating point | `f32`, `f64` |
 | Aliases | `byte` for `u8`, `rune` for `i32` |
 
-- `int` and `uint` are the word size of the platform and `int` is the index type, as in Go, so there is no `usize`.
+- `int` and `uint` are 64 bits, the word of every platform the language builds for, and `int` is the index type, as in Go, so there is no `usize`.
 - `byte` and `rune` name a meaning rather than a width and stay because strings are UTF-8 as in Go.
 - Integer arithmetic wraps on overflow as in Go; checked arithmetic is a method returning `T?`, `CheckedAdd`, `CheckedSub` and `CheckedMul` on every integer type, not a language mode.
 - There is no `i128`, no complex type and no `uintptr`: the first two are library types if ever needed, the third waits for the foreign-function boundary.
@@ -176,7 +176,7 @@ The short names used by Rust, Zig, Odin, Hare, Carbon and by LLVM itself, plus G
 
 ### Other basic types, option and result, functions, traits
 
-- **Other basic types:** `bool`, `string`, `error`.
+- **Other basic types:** `bool`, `string`. There is no predeclared error type: an error is a value of a type that implements the `Error` trait, `io.Error` or a program's own, so one word, `Error`, says what an error is.
 - **Option and result:** `T?` with `Some` and `None`; `Result<T, E>` with `Ok` and `Err`. Both are enums the compiler knows, because `?` and `??` and `match` exhaustiveness are language features over them. Their methods: `Expect`, `Unwrap`, `UnwrapOr`, `UnwrapOrElse`, `IsSome`, `IsNone`, `IsOk`, `IsErr`, `Map`, `MapErr`, `AndThen`, `OrElse`, `Ok`, `Err`. The ones that give the inside away take their receiver; the tests lend it.
 - **Functions:** `len`, `cap`, `make`, `take`, `replace`, `panic`, `print`, `min`, `max` (`min` and `max` as Go has them since 1.21; `replace` moves a value out of a place and leaves another, for a type with no zero value as for any). The predeclared `min` and `max` answer `NaN` when an argument is `NaN` and take `-0` as below `+0`, as Go's specification has them, where `math.Min` and `math.Max` keep Go's own order of special cases.
 - **The standard traits:** `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, and the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`. Every number type is `Copy`, `Eq`, `Ord` and `Hash`, and implements the operator traits.

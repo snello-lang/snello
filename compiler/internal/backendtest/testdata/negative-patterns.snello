@@ -1,0 +1,37 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import "fmt"
+
+func sign(n int) string {
+	return match n {
+		-1 => "minus one",
+		0 => "zero",
+		_ => "other",
+	}
+}
+
+func band(b i8) string {
+	return match b {
+		-128..=-1 => "negative",
+		0 => "zero",
+		_ => "positive",
+	}
+}
+
+// least matches the smallest value of i64, whose magnitude no i64 holds.
+func least(n i64) bool {
+	return match n {
+		-9223372036854775808 => true,
+		_ => false,
+	}
+}
+
+func main() {
+	fmt.Println(sign(-1), sign(0), sign(5))
+	fmt.Println(band(-128), band(-1), band(0), band(127))
+	fmt.Println(least(-9223372036854775807-1), least(-1))
+}

@@ -1,0 +1,74 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import "fmt"
+
+struct Res impl Drop {
+	name string
+}
+
+func (r mut Res) Drop() {
+	fmt.Println("drop", r.name)
+}
+
+func consume(r Res) {
+	fmt.Println("consume", r.name)
+}
+
+func keep(s string) {
+	fmt.Println("kept", s)
+}
+
+func make(name string) Res {
+	return Res{name: name}
+}
+
+// deferred moves a capture into a deferred closure, which runs once, as
+// the function returns.
+func deferred() {
+	r := make("deferred".Clone())
+	defer func() { consume(r) }()
+	fmt.Println("deferred body")
+}
+
+// spawned moves a capture into a task.
+func spawned() {
+	r := make("spawned".Clone())
+	h := spawn func() { consume(r) }()
+	_ = h.Join()
+}
+
+// looped moves a fresh value into a closure called where it is written,
+// once a pass.
+func looped() {
+	for i := 0; i < 2; i++ {
+		s := fmt.Sprintf("pass %d", i)
+		func() { keep(s) }()
+	}
+}
+
+// reused is a closure held in a variable and run twice: it clones what
+// it captures, which stays its owner's and is dropped once.
+func reused() {
+	r := make("reused".Clone())
+	f := func() { consume(make(r.name.Clone())) }
+	f()
+	f()
+	fmt.Println("reused owner", r.name)
+}
+
+func main() {
+	r := make("now".Clone())
+	func() { consume(r) }()
+	s := "paren".Clone()
+	(func() { keep(s) })()
+	t := "nested".Clone()
+	func() { func() { keep(t) }() }()
+	deferred()
+	spawned()
+	looped()
+	reused()
+}

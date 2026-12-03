@@ -62,6 +62,19 @@ func (c *Checker) spawned(e *ast.CallExpr, f operand, sig *Signature) {
 			return
 		}
 	}
+
+	if kind, _ := sig.VariadicParam(); kind == VariadicAny { // ...ref any, the printing functions', which lend what they print
+		c.errorf(e.Pos(), "a spawned task cannot hold a borrow: "+exprText(e.Fun)+" lends what it is given; spawn a closure that calls it")
+	}
+}
+
+// notSpawned refuses the call e when a spawn starts it and its callee is
+// no function, what says which: a built-in, a conversion or a variant,
+// which the task would have no function to run.
+func (c *Checker) notSpawned(e *ast.CallExpr, what string) {
+	if e == c.spawning {
+		c.errorf(e.Pos(), "cannot spawn "+exprText(e.Fun)+", "+what+": spawn runs a function, a method or a function value; spawn a closure that calls it")
+	}
 }
 
 // spawnExpr checks spawn f(x) written as an expression, for a handle

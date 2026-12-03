@@ -64,9 +64,10 @@ func parseKey(kv ref map[string]string, key string) Result<int, ConfigError> {
 }
 
 func load(path string) Result<Config, LoadError> {
-	return Load(path.Clone()).MapErr(func(e ConfigError) LoadError { // two fields: the conversion is written
-		return LoadError{path: path, cause: e}
-	})
+	return match Load(path.Clone()) { // two fields: the conversion is written
+		Ok(c) => Ok(c),
+		Err(e) => Err(LoadError{path: path, cause: e}),
+	}
 }
 
 func main() {

@@ -8,22 +8,23 @@ Snello is a programming language: Go's syntax and concurrency, memory safety wit
 
 ## Read first, in this order
 
-1. `_docs/design/01-language-design.md`: every decision and why.
-2. `_docs/design/00-syntax-conventions.md`: the syntax the examples use.
-3. `_docs/design/02-` to `04-`: the memory model notes; `10-borrow-checking.md`: how the checker decides where a borrow is live, along a function's paths; `16-ownership-on-a-lowered-form.md`: the form in evaluation order the move and borrow passes are to run on, and why.
-4. `_docs/design/05-standard-library.md`: what the language predeclares, where every other name comes from, and the signature rules.
-5. `_docs/design/06-tasks-and-channels.md`: the runtime interface the compiler emits for tasks and channels, and the scheduler behind it.
-6. `_docs/design/07-lowering.md`: the shape of every value and the point of every release, as the emitter writes them.
-7. `_docs/design/08-packages.md`: a directory as a package, the module file, and how an import path is found.
-8. `_docs/design/12-platforms.md`: the platforms Snello supports, their tiers, the oldest version of each system, and the Windows port.
-9. `_docs/design/13-documentation.md`: doc comments, `snello doc`, examples and the pages in a browser.
-10. `_docs/design/14-distribution.md`: versions, the release cadence and channels, what a release holds and how it is trusted, and how Snello is installed.
-11. `_docs/design/15-language-server.md`: the language server, `snello lsp`, the protocol it speaks, how it keeps documents and checks their packages, its diagnostics, hover and definition, symbols, references and rename.
-12. `_docs/design/17-runtime-probes.md`: the probes the runtime announces its tasks and allocations through, to the system's own tracers on each platform, in place of a profiler of Snello's own; proposed, not built. `_docs/design/18-fast-builds.md`: a release build's link under ThinLTO with the optimizer's cache, the library's code compiled once for what a program reaches, and the compiler's version and the trace's table kept, built; the standard library compiled and checked once per compiler, its export data and objects in the cache, which a build reads and links by what its code calls, built; the predeclared methods' move into `strings` and `slices`, proposed. `_docs/design/19-formatting.md`: `snello fmt`, the formatter, its layout, the form of each construct, the groups of the imports and the check that it never changes a program; built: the command, the language server's formatting, and `make check` and `make fmt` over the repository's Snello files.
-13. `_docs/book/README.md`: the user-facing book and which chapters exist.
-14. `examples/README.md`: what each example shows, and where the feature programs and the refused programs live.
-15. `CODING_STANDARDS.md`: how code is written here.
-16. The [milestones](https://github.com/snello-lang/snello/milestones) and the issue of the current task: what is done, what is next, and the acceptance criteria for each task. See "Planning" below.
+1. `_docs/spec/`: the Snello Programming Language Specification, what a program means, being written section by section; where it is written, it is the definition the compiler is held to, and `compiler/spec`'s tests check its examples and grammar.
+2. `_docs/design/01-language-design.md`: every decision and why.
+3. `_docs/design/00-syntax-conventions.md`: the syntax the examples use.
+4. `_docs/design/02-` to `04-`: the memory model notes; `10-borrow-checking.md`: how the checker decides where a borrow is live, along a function's paths; `16-ownership-on-a-lowered-form.md`: the form in evaluation order the move and borrow passes are to run on, and why.
+5. `_docs/design/05-standard-library.md`: what the language predeclares, where every other name comes from, and the signature rules.
+6. `_docs/design/06-tasks-and-channels.md`: the runtime interface the compiler emits for tasks and channels, and the scheduler behind it.
+7. `_docs/design/07-lowering.md`: the shape of every value and the point of every release, as the emitter writes them.
+8. `_docs/design/08-packages.md`: a directory as a package, the module file, and how an import path is found.
+9. `_docs/design/12-platforms.md`: the platforms Snello supports, their tiers, the oldest version of each system, and the Windows port.
+10. `_docs/design/13-documentation.md`: doc comments, `snello doc`, examples and the pages in a browser.
+11. `_docs/design/14-distribution.md`: versions, the release cadence and channels, what a release holds and how it is trusted, and how Snello is installed.
+12. `_docs/design/15-language-server.md`: the language server, `snello lsp`, the protocol it speaks, how it keeps documents and checks their packages, its diagnostics, hover and definition, symbols, references and rename.
+13. `_docs/design/17-runtime-probes.md`: the probes the runtime announces its tasks and allocations through, to the system's own tracers on each platform, in place of a profiler of Snello's own; proposed, not built. `_docs/design/18-fast-builds.md`: a release build's link under ThinLTO with the optimizer's cache, the library's code compiled once for what a program reaches, and the compiler's version and the trace's table kept, built; the standard library compiled and checked once per compiler, its export data and objects in the cache, which a build reads and links by what its code calls, built; the predeclared methods' move into `strings` and `slices`, proposed. `_docs/design/19-formatting.md`: `snello fmt`, the formatter, its layout, the form of each construct, the groups of the imports and the check that it never changes a program; built: the command, the language server's formatting, and `make check` and `make fmt` over the repository's Snello files.
+14. `_docs/book/README.md`: the user-facing book and which chapters exist.
+15. `examples/README.md`: what each example shows, and where the feature programs and the refused programs live.
+16. `CODING_STANDARDS.md`: how code is written here.
+17. The [milestones](https://github.com/snello-lang/snello/milestones) and the issue of the current task: what is done, what is next, and the acceptance criteria for each task. See "Planning" below.
 
 Do not propose anything these documents already decided without saying which decision you are reopening and why.
 
@@ -91,6 +92,7 @@ go run ./cmd/snello build -target linux/arm64 FILE   # build for another platfor
 
 | Path | Contents |
 |---|---|
+| `_docs/spec/` | The language specification, normative, a section a file; each example is checked by `compiler/spec` |
 | `_docs/design/` | Design documents, numbered |
 | `_docs/book/` | The language book, written chapter by chapter as features land |
 | `examples/` | The programs a reader starts from, one folder each: `hello/`, the twenty design programs, with Go versions beside the first two in `tree/` and `pipeline/`, and two programs of several packages, `packaged/` with a package's tests and `bound/` binding C; each with what it prints beside it, `name.out`, and the files it reads in `name.files/`; `suite_test.go` builds and runs every one that has an `.out` and names the rest as pending |
@@ -99,6 +101,7 @@ go run ./cmd/snello build -target linux/arm64 FILE   # build for another platfor
 | `compiler/scanner/` | The lexer, modeled on `go/scanner` |
 | `compiler/ast/` | The syntax tree, modeled on `go/ast`; `encode.go` writes a tree to bytes and `decode.go` reads it back, for the bodies a package's export data carries |
 | `compiler/parser/` | The parser, modeled on `go/parser` |
+| `compiler/spec/` | Reads the language specification under `_docs/spec`, its examples with the marker that says how each is checked and its grammar, and holds the compiler to it: every example compiles or is refused where it says, and the grammar names nothing it does not define |
 | `compiler/diff/` | The shortest edit script between two lists of lines, Myers' algorithm in linear space, for `snello fmt -d` and the language server's formatting |
 | `compiler/format/` | The formatter `snello fmt` runs: a printer over the syntax tree that walks the source's tokens beside it, placing each comment and keeping each line break the author wrote (`printer.go`, `nodes.go`), the imports grouped (`imports.go`), and the check that the formatted text parses back to the same tree and comments (`compare.go`) |
 | `compiler/types/` | Types, objects, scopes and the checker, modeled on `go/types`; `format.go` is the grammar of `fmt`'s formats, which the checker checks and the emitter lowers; `flow.go` the graph of each body the borrow pass decides liveness on; `export.go` and `exportread.go` a checked package written as export data and read back, which a build reads in place of a standard package's files; `init.go` how each package variable gets its value, which every module that names it reads alike; `testdata/errors/` the programs the checker must refuse, one per rule with its message |

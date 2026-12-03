@@ -125,11 +125,6 @@ func (c *Checker) checkAttrs(f *ast.File) {
 			st, _ := tn.typ.Underlying().(*Struct)
 			at := 0 // the struct's field the ast field's first name declares
 			for _, af := range def.Fields {
-				if len(af.Names) == 0 && len(f.Attrs[af]) > 0 { // an embedded field is no field of its own
-					c.errorf(f.Attrs[af][0].At, "an embedded field takes no attribute")
-					continue
-				}
-
 				for j := range af.Names {
 					if st != nil && at+j < len(st.fields) {
 						c.attrsOn(st.fields[at+j], onField, f.Attrs[af])

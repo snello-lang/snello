@@ -176,7 +176,7 @@ func (c *Checker) matchArm(arm *ast.MatchArm, tp *TypeParam) armKnown {
 
 		ta.Binds = c.shapeNames(p.Types[0])
 		if nt, ok := p.Types[0].(*ast.NamedType); ok && len(nt.Args) > 0 && c.namesTrait(nt) {
-			c.errorf(p.Types[0].Pos(), "an arm names a trait without type arguments in this version: "+ast.SourceType(nt)+" is a generic trait's instance")
+			c.errorf(p.Types[0].Pos(), "an arm names a trait, not an instance of a generic one: "+ast.SourceType(nt)+" names its type arguments")
 			ta.Type = Typ[Invalid]
 		} else {
 			c.shaping = true

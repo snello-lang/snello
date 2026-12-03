@@ -101,20 +101,23 @@ func fieldOwner(t Type, f *Var) *Package {
 }
 
 // zeroConversion refuses converting between two types when either has
-// no zero value: a value of such a type is built only by its own
-// package, and a type declared over its struct would otherwise build
-// one with any fields it chose, sync.Counter(MyCounter{h: 5}), or take
-// one apart and lose its Drop. A struct without one only for the
+// no zero value of its own: such a type converts to and from no other,
+// since a type declared over its struct would otherwise build a value
+// of it with any fields it chose, sync.Counter(MyCounter{h: 5}), or
+// take one apart and lose its Drop. A struct without one only for the
 // defaults it declares is no such type: any literal builds it, and the
-// type declared over it shares its defaults.
+// type declared over it shares its defaults. Nor is a type without one
+// only for its type parameters, Pair<T> over (T, T): a value of it is
+// built from values of the arguments' types, which were made as those
+// types are.
 func (c *Checker) zeroConversion(e *ast.CallExpr, from, to Type) {
 	if Identical(from, to) {
 		return
 	}
 
 	for _, t := range []Type{to, from} {
-		if !hasOwnZero(t) {
-			c.errorf(e.Args[0].Pos(), "cannot convert "+from.String()+" to "+to.String()+": "+t.String()+" has no zero value, and a value of it is built and taken apart only by its own package")
+		if !hasOwnZeroGiven(t) {
+			c.errorf(e.Args[0].Pos(), "cannot convert "+from.String()+" to "+to.String()+": "+t.String()+" has no zero value, so it converts to and from no other type")
 			return
 		}
 	}

@@ -83,12 +83,10 @@ const (
 
 // basicNames are the C names of the basic types: the types a binding's
 // header writes values as, and the names the backend describes them
-// to a debugger by. An error is its message for now; a local holds
-// nothing, but C has no empty type.
+// to a debugger by. A local holds nothing, but C has no empty type.
 var basicNames = map[types.BasicKind]string{
 	types.Bool:    "bool",
 	types.String:  "sn_string",
-	types.Error:   "sn_string",
 	types.Int8:    "int8_t",
 	types.Int16:   "int16_t",
 	types.Int32:   "int32_t",

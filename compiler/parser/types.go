@@ -427,13 +427,12 @@ func (p *Parser) parseStructType() *ast.StructType {
 }
 
 // parseFieldList parses a brace-delimited list of fields: names followed
-// by a type, or an embedded type alone, one per line. The scanner's
-// semicolon insertion ends each line, so a field is a line.
+// by a type, one per line. The scanner's semicolon insertion ends each
+// line, so a field is a line.
 //
 //	{
 //		id   int           Field{Names: [id], Type: int}
 //		next *Node?        Field{Names: [next], Type: OptionType}
-//		Point              Field{Names: nil, Type: NamedType Point}
 //	}
 //
 // On a line that cannot start a field it reports one error and skips to
@@ -488,17 +487,16 @@ func (p *Parser) skipFieldLine() bool {
 	return false
 }
 
-// parseField parses: ident {"," ident} Type ["=" ExprList] | Type. As in
+// parseField parses: ident {"," ident} Type ["=" ExprList]. As in
 // parseParams, an identifier is a name only if a comma or a type follows
-// it; an identifier followed by the end of the line is an embedded type.
-// The expressions after = are the fields' defaults, which the checker
+// it; a type alone is refused, since no type is embedded. The
+// expressions after = are the fields' defaults, which the checker
 // requires to be constant, one for each name.
 //
 //	id int          Field{Names: [id], Type: int}
 //	w, h float64    Field{Names: [w, h], Type: float64}
 //	port int = 80   Field{Names: [port], Type: int, Defaults: {Values: [80]}}
-//	Point           Field{Names: nil, Type: Point}
-//	pkg.Base        Field{Names: nil, Type: NamedType{Pkg: pkg}}
+//	Point           refused: a field needs a name
 func (p *Parser) parseField() *ast.Field {
 	field := &ast.Field{}
 	if p.tok == token.IDENT && (p.peek() == token.COMMA || typeStart[p.peek()]) {
@@ -513,6 +511,10 @@ func (p *Parser) parseField() *ast.Field {
 	}
 
 	field.Type = p.parseType()
+	if len(field.Names) == 0 {
+		p.error(field.Type.Pos(), "a field needs a name before its type: no type is embedded in another")
+	}
+
 	if p.tok == token.ASSIGN {
 		pos := p.pos
 		p.next()

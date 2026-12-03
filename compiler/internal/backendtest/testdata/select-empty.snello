@@ -1,0 +1,39 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+// stop ends the program from a task of its own, once main waits.
+func stop(done chan<- int) {
+	time.Sleep(20 * time.Millisecond)
+	done <- 1
+	fmt.Println("stopping")
+	os.Exit(0)
+}
+
+// waits is a function whose body never finishes: select {} is a
+// statement that ends a function, so it returns no value.
+func waits() int {
+	select {
+	}
+}
+
+func main() {
+	ready := make(chan int, 1)
+	spawn stop(ready.Clone())
+	select {
+	case <-ready:
+		fmt.Println("never first")
+	default:
+		fmt.Println("nothing ready")
+	}
+
+	fmt.Println(waits())
+}
