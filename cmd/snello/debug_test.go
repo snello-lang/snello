@@ -97,6 +97,7 @@ class MadeUp(snello.Memory):
         return None
 
 
+sys.stdout.reconfigure(newline="\n")  # a line ends the same on every system, as the test reads it
 snello.list_tasks(MadeUp(), sys.stdout.write)
 `
 
