@@ -121,6 +121,13 @@ func TestUDPRefused() {
 	_ = expect.IsErr(c.WriteTo("x".Bytes(), to))
 	six := expect.IsOk(net.ListenUDP("", 0))
 	_ = expect.IsErr(six.WriteTo("x".Bytes(), expect.IsOk(net.ParseAddrPort("[fe80::1%-1]:53")))) // a zone no interface has
+	noZone := expect.IsErr(six.WriteTo("x".Bytes(), expect.IsOk(net.ParseAddrPort("[fe80::1%nosuchzone0]:53"))))
+	expect.Equal(ref noZone.Error(), "write udp: zone nosuchzone0: no such interface")
+	four := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	otherFamily := expect.IsErr(four.WriteTo("x".Bytes(), to))
+	expect.Equal(ref otherFamily.Error(), "write udp: address [2001:db8::1]:53: not of the socket's family")
+	expect.Equal(ref expect.IsErr(net.DialUDP("fe80::1%nosuchzone0", 53)).Error(), "dial udp: zone nosuchzone0: no such interface")
+	expect.Equal(ref expect.IsErr(net.ListenUDP("fe80::1%nosuchzone0", 0)).Error(), "listen udp: zone nosuchzone0: no such interface")
 	unbound := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
 	_ = expect.IsErr(unbound.Write("x".Bytes())) // no peer to write to
 }

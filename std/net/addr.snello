@@ -4,10 +4,7 @@
 
 package net
 
-import (
-	"strconv"
-	"sync"
-)
+import "strconv"
 
 // The families an Addr is of: IPv4, which the zero Addr is, 0.0.0.0,
 // and IPv6.
@@ -27,6 +24,13 @@ const ipv6Groups = 8
 const groupDigits = 4
 const fieldDigits = 3
 
+// What the digits of a field and of a group are written by: the power
+// of ten of a field's first digit, the bits a hexadecimal digit holds,
+// and the mask of one.
+const fieldTop u64 = 100
+const digitBits = 4
+const digitMask u64 = 0xf
+
 // The characters an address is written with.
 const dot byte = '.'
 const colon byte = ':'
@@ -40,12 +44,12 @@ const mappedMark u64 = 0xffff
 const low32 u64 = 0xffffffff
 
 // The bases addresses are written in, the digits of each, and the room
-// the longest address's text takes, an IPv6 address with an IPv4 one in
-// its last two groups, with a port after it in brackets.
+// the longest text without a zone takes, an IPv6 address of eight full
+// groups in brackets with a port after it, 47 bytes.
 const decimal = 10
 const hexadecimal = 16
 const digits = "0123456789abcdef"
-const addrTextRoom = 56
+const addrTextRoom = 48
 
 // The largest value of a field of an IPv4 address and of a group of an
 // IPv6 address.
@@ -67,7 +71,7 @@ struct Addr impl Copy, Eq, Ord, Hash {
 	family u8
 	hi     u64 // the first eight bytes, in network order; zero for IPv4
 	lo     u64 // the last eight, or the IPv4 address in the low four
-	zone   u32 // the zone's place in zoneNames, 0 for none
+	zone   u32 // the zone's place in the zones' table, 0 for none
 }
 
 // An AddrPort is an IP address and a port, the address a socket is
@@ -88,12 +92,6 @@ struct AddrError impl Error, Clone {
 	msg string
 	why string // what is wrong with the text, the end of msg
 }
-
-// zoneNames is every zone an Addr has named, each kept once, so that an
-// Addr names its zone by its place and stays a Copy value; the first
-// place is no zone. It only grows, by the zones a program writes, which
-// are its machine's few interfaces.
-var zoneNames = sync.NewMutex([]string{""})
 
 // ParseAddr reads an IPv4 address in dotted decimal, 192.0.2.1, or an
 // IPv6 address, 2001:db8::1, with a zone after a %, fe80::1%en0, or an
@@ -218,7 +216,7 @@ func (a ref Addr) WithZone(zone ref string) Addr {
 		return *a
 	}
 
-	return Addr{family: a.family, hi: a.hi, lo: a.lo, zone: zoneIndex(zone)}
+	return Addr{family: a.family, hi: a.hi, lo: a.lo, zone: zonePlace(zone)}
 }
 
 // IsUnspecified reports whether a is the address of no host, 0.0.0.0 or
@@ -302,10 +300,13 @@ func (a ref Addr) IsGlobalUnicast() bool {
 // the first of the longest, written ::, 2001:db8::1, an IPv4 address
 // mapped into IPv6 as ::ffff:192.0.2.1, and a zone after a %.
 func (a ref Addr) String() string {
-	out := []byte{}
-	out.Grow(addrTextRoom) // one block, which the string takes over
-	a.appendTo(mut out)
-	return string(out)
+	text := [addrTextRoom]byte{}
+	end := a.write(mut text, 0)
+	if a.zone == 0 {
+		return string(text[:end])
+	}
+
+	return string(zonedText(ref text[:end], a.zone, 0))
 }
 
 // Cmp orders a against o: IPv4 before IPv6, then by the address, then
@@ -369,18 +370,28 @@ func (p ref AddrPort) Port() u16 {
 // String writes p as its text, an IPv4 address and its port after a
 // colon, 192.0.2.1:80, and an IPv6 address in brackets, [::1]:80.
 func (p ref AddrPort) String() string {
-	out := []byte{}
-	out.Grow(addrTextRoom)
+	text := [addrTextRoom]byte{}
+	end := 0
 	if p.ip.Is6() {
-		out.Push(openBracket)
-		p.ip.appendTo(mut out)
-		out.Push(closeBracket)
-	} else {
-		p.ip.appendTo(mut out)
+		text[0] = openBracket
+		end = 1
 	}
 
-	out.Push(colon)
-	pushNumber(mut out, u64(p.port), u64(decimal))
+	end = p.ip.write(mut text, end)
+	address := end // where the address ends, and its zone goes
+	if p.ip.Is6() {
+		text[end] = closeBracket
+		end++
+	}
+
+	text[end] = colon
+	end = writeDecimal(mut text, end+1, u64(p.port))
+	if p.ip.zone == 0 {
+		return string(text[:end])
+	}
+
+	out := zonedText(ref text[:address], p.ip.zone, end-address) // a zone is as long as its name: a block of the whole text's length
+	out.Extend(ref text[address:end])
 	return string(out)
 }
 
@@ -605,18 +616,23 @@ func hexValue(c byte) int? {
 	}
 }
 
-// appendTo writes a's text after out's bytes.
-func (a ref Addr) appendTo(out mut []byte) {
+// write writes a's text without its zone into text from the place at,
+// and returns the place after it: the address is put together in the
+// caller's frame, by places a register holds, and the string made of
+// it is one block of its own length.
+func (a ref Addr) write(text mut [addrTextRoom]byte, at int) int {
 	if a.Is4() {
-		append4(out, a.lo)
-		return
+		return write4(text, at, a.lo)
 	}
 
+	end := at
 	if a.Is4In6() {
-		out.Extend("::ffff:".Bytes())
-		append4(out, a.lo&low32)
-		appendZone(out, a.zone)
-		return
+		for _, c := range "::ffff:".Bytes() {
+			text[end] = c
+			end++
+		}
+
+		return write4(text, end, a.lo&low32)
 	}
 
 	groups := [8]u64{}
@@ -650,89 +666,88 @@ func (a ref Addr) appendTo(out mut []byte) {
 
 	for i := 0; i < ipv6Groups; i++ {
 		if i == runAt {
-			out.Push(colon)
-			out.Push(colon)
+			text[end] = colon
+			text[end+1] = colon
+			end += 2
 			i += runLen - 1
 			continue
 		}
 
 		if i > 0 && i != runAt+runLen {
-			out.Push(colon)
+			text[end] = colon
+			end++
 		}
 
-		pushNumber(out, groups[i], u64(hexadecimal))
+		end = writeGroup(text, end, groups[i])
 	}
 
-	appendZone(out, a.zone)
+	return end
 }
 
-// append4 writes the IPv4 address v in dotted decimal after out's
-// bytes.
-func append4(out mut []byte, v u64) {
+// write4 writes the IPv4 address v in dotted decimal into text from the
+// place at, and returns the place after it.
+func write4(text mut [addrTextRoom]byte, at int, v u64) int {
+	end := at
 	for shift := 24; shift >= 0; shift -= 8 {
-		pushNumber(out, v>>u64(shift)&u64(fieldMax), u64(decimal))
+		end = writeField(text, end, v>>u64(shift)&u64(fieldMax))
 		if shift > 0 {
-			out.Push(dot)
-		}
-	}
-}
-
-// appendZone writes the zone at place z after a %, after out's bytes,
-// and nothing for no zone.
-func appendZone(out mut []byte, z u32) {
-	if z == 0 {
-		return
-	}
-
-	out.Push(zoneSign)
-	g := zoneNames.Lock()
-	out.Extend(g.Get()[int(z)].Bytes()) // copied under the lock, with no string of its own between
-}
-
-// pushNumber writes v in the base after out's bytes, with no leading
-// zeros: a field of an IPv4 address, a group of an IPv6 one, a port.
-func pushNumber(out mut []byte, v u64, base u64) {
-	text := [20]byte{}
-	at := len(text)
-	for {
-		at--
-		text[at] = digits[int(v%base)]
-		v /= base
-		if v == 0 {
-			break
+			text[end] = dot
+			end++
 		}
 	}
 
-	out.Extend(ref text[at:])
+	return end
 }
 
-// zoneIndex returns the place of the zone named name in zoneNames,
-// adding it the first time; an empty name is no zone.
-func zoneIndex(name ref string) u32 {
-	if name.Len() == 0 {
-		return 0
-	}
-
-	g := zoneNames.Lock()
-	names := g.Get()
-	for i, n := range ref names {
-		if n == name {
-			return u32(i)
+// writeField writes a field of an IPv4 address, at most fieldMax, in
+// decimal with no leading zeros into text from the place at, and
+// returns the place after it: a digit for each power of ten the field
+// reaches, from fieldTop down, by divisions the compiler knows.
+func writeField(text mut [addrTextRoom]byte, at int, v u64) int {
+	end := at
+	for power := fieldTop; power > 1; power /= u64(decimal) {
+		if v >= power {
+			text[end] = digits[int(v/power%u64(decimal))]
+			end++
 		}
 	}
 
-	names.Push(name.Clone())
-	return u32(len(names) - 1)
+	text[end] = digits[int(v%u64(decimal))]
+	return end + 1
 }
 
-// zoneName returns the name of the zone at place z, empty for none.
-func zoneName(z u32) string {
-	if z == 0 {
-		return ""
+// writeGroup writes a group of an IPv6 address, at most groupMax, in
+// hexadecimal with no leading zeros into text from the place at, and
+// returns the place after it: a digit for each four bits the group
+// reaches, from its first digit's down.
+func writeGroup(text mut [addrTextRoom]byte, at int, v u64) int {
+	end := at
+	for shift := u64(digitBits * (groupDigits - 1)); shift > 0; shift -= u64(digitBits) {
+		if v>>shift != 0 {
+			text[end] = digits[int(v>>shift&digitMask)]
+			end++
+		}
 	}
 
-	g := zoneNames.Lock()
-	return g.Get()[int(z)].Clone()
+	text[end] = digits[int(v&digitMask)]
+	return end + 1
+}
+
+// writeDecimal writes v, a port, in decimal with no leading zeros into
+// text from the place at, and returns the place after it.
+func writeDecimal(text mut [addrTextRoom]byte, at int, v u64) int {
+	count := 1
+	for rest := v / u64(decimal); rest > 0; rest /= u64(decimal) {
+		count++
+	}
+
+	rest := v
+	for i := count - 1; i >= 0; i-- {
+		text[at+i] = digits[int(rest%u64(decimal))]
+		rest /= u64(decimal)
+	}
+
+	return at + count
 }
 
 // addrError returns the Error of ParseAddr for the text s, with why it

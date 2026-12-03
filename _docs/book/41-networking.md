@@ -127,7 +127,7 @@ The listener's `Drop` removes its file, so a server started again listens at the
 
 ## Addresses as values
 
-An `Addr` is an IP address as a value, IPv4 or IPv6, with an IPv6 address's zone, the interface a link-local address is on. It is copied like an integer, compared with `==`, ordered and a map's key, and its zero value is `0.0.0.0`, a real address, so an `Addr` is always one. `ParseAddr` reads one and `String` writes it back in its canonical text, an IPv6 address by RFC 5952, lower case, no leading zeros and its longest run of zero groups as `::`:
+An `Addr` is an IP address as a value, IPv4 or IPv6, with an IPv6 address's zone, the interface a link-local address is on. It is copied like an integer, compared with `==`, ordered and a map's key, and its zero value is `0.0.0.0`, a real address, so an `Addr` is always one. `ParseAddr` reads one and `String` writes it back in its canonical text, an IPv6 address by RFC 5952, lower case, no leading zeros and its longest run of zero groups as `::`: A zone is an interface's name, `en0`, or its index in digits, `fe80::1%3`: the name is tried first. The system is asked which interface a zone is when a socket first uses it, and its answer is kept for a minute, so an interface that changes is seen within that time; an address a datagram came from is named as the system names its interface.
 
 ```go
 a := net.ParseAddr("2001:0db8:0000:0000:0000:0000:0000:0001")?

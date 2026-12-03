@@ -27,4 +27,6 @@ func TestLookupPort() {
 	expect.True(expect.IsErr(net.LookupPort("tcp", "+80")).Kind() == io.NotExist) // a sign makes it a name, which no service has
 	other := expect.IsErr(net.LookupPort("ip", "http"))
 	expect.True(other.Kind() == io.Other)
+	expect.Equal(ref other.Error(), "lookup ip/http: unknown network")
+	expect.Equal(ref expect.IsErr(net.LookupPort("tcp", "65536")).Error(), "lookup tcp/65536: invalid port")
 }

@@ -7,7 +7,11 @@ package net_test
 import (
 	"expect"
 	"net"
+	"strconv"
 )
+
+// manyZones is more zones than the zones' table searches one by one.
+const manyZones = 40
 
 // An addrCase is a text ParseAddr reads and the text the Addr writes
 // back, by RFC 5952.
@@ -175,6 +179,34 @@ func TestParseAddrPort() {
 	expect.Equal(ref q.Addr().Zone(), "en0")
 	expect.Equal(ref q.String(), "[fe80::1%en0]:65535")
 	expect.Equal(ref net.AddrPortFrom(p.Addr(), 80), ref p)
+	long := "averyveryveryverylongzonenamethatnointerfacehasandnoframeblockholds0"
+	for _, text := range []string{
+		"[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:65535", // the longest text without a zone
+		"[::1]:0",
+		"[::]:1",
+		"[2001:db8::]:443",
+		"[::ffff:255.255.255.255]:65535",
+		"255.255.255.255:65535",
+		"0.0.0.0:0",
+		"[fe80::1%" + long + "]:65535", // a zone longer than the block a text is written in
+		"[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff%" + long + "]:65535",
+	} {
+		expect.Equal(ref expect.IsOk(net.ParseAddrPort(ref text)).String(), ref text)
+	}
+
+	expect.Equal(ref expect.IsOk(net.ParseAddr(ref ("fe80::1%" + long))).String(), ref ("fe80::1%" + long))
+	many := []net.Addr{}
+	for i := 0; i < manyZones; i++ { // more zones than the table searches one by one: each is found again, the same
+		many.Push(expect.IsOk(net.ParseAddr(ref ("fe80::1%zone" + strconv.Itoa(i)))))
+	}
+
+	for i := 0; i < manyZones; i++ {
+		again := expect.IsOk(net.ParseAddr(ref ("fe80::1%zone" + strconv.Itoa(i))))
+		expect.Equal(ref again, ref many[i])
+		expect.Equal(ref again.Zone(), ref ("zone" + strconv.Itoa(i)))
+	}
+
+	expect.Equal(ref expect.IsOk(net.ParseAddr("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")).String(), "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
 	for _, bad := range []string{"192.0.2.1", "[192.0.2.1]:80", "::1:80", "[::1]:http", "[::1]:65536", "1.2.3:80"} {
 		_ = expect.IsErr(net.ParseAddrPort(ref bad))
 	}

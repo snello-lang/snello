@@ -121,11 +121,16 @@ func DialUDP(host ref string, port int) Result<UDPConn, io.Error> {
 	ip := if host.Len() == 0 { AddrFrom4([4]byte{127, 0, 0, 1}) } else { resolve("dial", "udp", host, false)? }
 	to := AddrPortFrom(ip, u16(port))
 	family := familyOf(ip)
-	fd := openSocket(family, sockDgram, "dial", ref ("udp " + to.String()))?
+	fd := 0
+	code := socketOpen(family, sockDgram, mut fd)
+	if code != 0 {
+		return Err(opError("dial", ref ("udp " + to.String()), "socket", code))
+	}
+
 	c := UDPConn{fd: fd, family: family, local: to, remote: None}
 	space := [sockaddrRoom]byte{}
 	n := sockaddrOf(to, family, mut space[:]) ?? return Err(addressError("dial", "udp", "zone "+ip.Zone()+": no such interface"))
-	code := connectTo(c.fd, ref space[:n])
+	code = connectTo(c.fd, ref space[:n])
 	if code != 0 {
 		return Err(opError("dial", ref ("udp " + to.String()), "connect", code))
 	}
@@ -161,7 +166,7 @@ func (c mut UDPConn) ReadFrom(buf mut []byte) Result<(int, AddrPort), io.Error> 
 //	c.WriteTo("ping".Bytes(), from)?
 func (c mut UDPConn) WriteTo(buf ref []byte, to AddrPort) Result<int, io.Error> {
 	space := [sockaddrRoom]byte{}
-	n := sockaddrOf(to, c.family, mut space[:]) ?? return Err(addressError("write", "udp", "address "+to.String()+": not of the socket's family"))
+	n := sockaddrOf(to, c.family, mut space[:]) ?? return Err(addressError("write", "udp", unreachable(to, c.family)))
 	return c.send(buf, ref space[:n])
 }
 
@@ -294,18 +299,22 @@ func ListenUnix(path ref string) Result<UnixListener, io.Error> {
 		Err(why) => return Err(addressError("listen", "unix", "path "+path+": "+why)),
 	}
 
-	where := "unix " + path
-	fd := openSocket(afUnix, sockStream, "listen", ref where)?
+	fd := 0
+	code := socketOpen(afUnix, sockStream, mut fd)
+	if code != 0 {
+		return Err(opError("listen", ref unixPath(path), "socket", code))
+	}
+
 	l := UnixListener{fd: fd, path: path.Clone()}
-	code := bindTo(fd, ref space[:n])
+	code = bindTo(fd, ref space[:n])
 	if code != 0 {
 		l.path = "" // not this listener's file to remove
-		return Err(opError("listen", ref where, "bind", code))
+		return Err(opError("listen", ref unixPath(path), "bind", code))
 	}
 
 	code = listenOn(fd)
 	if code != 0 {
-		return Err(opError("listen", ref where, "listen", code))
+		return Err(opError("listen", ref unixPath(path), "listen", code))
 	}
 
 	return Ok(l)
@@ -371,16 +380,20 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 		Err(why) => return Err(addressError("dial", "unix", "path "+path+": "+why)),
 	}
 
-	where := "unix " + path
-	fd := openSocket(afUnix, sockStream, "dial", ref where)?
+	fd := 0
+	code := socketOpen(afUnix, sockStream, mut fd)
+	if code != 0 {
+		return Err(opError("dial", ref unixPath(path), "socket", code))
+	}
+
 	c := Conn{fd: fd, network: "unix", local: "", remote: path.Clone(), readsClosed: false}
-	code := connectTo(fd, ref space[:n])
+	code = connectTo(fd, ref space[:n])
 	for code != 0 {
 		match {
 			code == errInterrupted || code == errConnecting || code == errAlready => {
 				waited := waitReady(fd, deadlineWrites)
 				if waited != 0 {
-					return Err(callError("dial", where, "connect", waited))
+					return Err(callError("dial", unixPath(path), "connect", waited))
 				}
 
 				pending := 0
@@ -393,7 +406,7 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 				}
 			},
 			code == errIsConnected => code = 0,
-			_ => return Err(opError("dial", ref where, "connect", code)),
+			_ => return Err(opError("dial", ref unixPath(path), "connect", code)),
 		}
 	}
 
@@ -425,7 +438,7 @@ func (c mut Conn) CloseWrite() Result<(), io.Error> {
 // small writes are gathered into fewer packets. A Unix connection has no
 // delay to set: an Error.
 func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
-	return setOptionOn(c.fd, "set no delay", ref c.errorPath(), ipprotoTCP, tcpNoDelay, if on { 1 } else { 0 })
+	return c.option("set no delay", ipprotoTCP, tcpNoDelay, if on { 1 } else { 0 })
 }
 
 // SetKeepAlive sets the probes the system sends on an idle connection,
@@ -435,16 +448,15 @@ func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
 //
 //	c.SetKeepAlive(Some(30 * time.Second))?
 func (c mut Conn) SetKeepAlive(idle time.Duration?) Result<(), io.Error> {
-	path := c.errorPath()
-	d := idle ?? return setOptionOn(c.fd, "set keep alive", ref path, solSocket, soKeepAlive, 0)
+	d := idle ?? return c.option("set keep alive", solSocket, soKeepAlive, 0)
 	seconds := int(d / time.Second)
 	if seconds < 1 {
 		seconds = 1
 	}
 
-	setOptionOn(c.fd, "set keep alive", ref path, solSocket, soKeepAlive, 1)?
-	setOptionOn(c.fd, "set keep alive", ref path, ipprotoTCP, tcpKeepIdle, seconds)?
-	return setOptionOn(c.fd, "set keep alive", ref path, ipprotoTCP, tcpKeepInterval, seconds)
+	c.option("set keep alive", solSocket, soKeepAlive, 1)?
+	c.option("set keep alive", ipprotoTCP, tcpKeepIdle, seconds)?
+	return c.option("set keep alive", ipprotoTCP, tcpKeepInterval, seconds)
 }
 
 // bindUDP opens a UDP socket bound to at, taking IPv4's addresses as
@@ -473,18 +485,6 @@ func bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
 
 	c.local = socketName(fd) ?? at
 	return Ok(c)
-}
-
-// openSocket makes a socket of the family and kind, readied for the
-// poller, for the operation op on the address path.
-func openSocket(family int, kind int, op string, path ref string) Result<int, io.Error> {
-	fd := 0
-	code := socketOpen(family, kind, mut fd)
-	if code != 0 {
-		return Err(opError(op, path, "socket", code))
-	}
-
-	return Ok(fd)
 }
 
 // resolve reads host as an IP address, or looks it up as a name and
@@ -567,7 +567,12 @@ func (c mut UDPConn) send(buf ref []byte, to ref []byte) Result<int, io.Error> {
 // option sets the socket's option, named by level and name, to v, for
 // the operation op.
 func (c mut UDPConn) option(op string, level int, name int, v int) Result<(), io.Error> {
-	return setOptionOn(c.fd, op, ref c.errorPath(), level, name, v)
+	code := setOptionInt(c.fd, level, name, v)
+	if code != 0 {
+		return Err(opError(op, ref c.errorPath(), "setsockopt", code))
+	}
+
+	return Ok(())
 }
 
 // familyOption sets the option of the socket's family to v: the one
@@ -647,6 +652,18 @@ func (c ref UDPConn) errorPath() string {
 	return "udp " + c.local.String()
 }
 
+// option sets the option of the connection named by level and name to
+// the int v, for the operation op: the Error's path is made when the
+// call fails, and not before.
+func (c mut Conn) option(op string, level int, name int, v int) Result<(), io.Error> {
+	code := setOptionInt(c.fd, level, name, v)
+	if code != 0 {
+		return Err(opError(op, ref c.errorPath(), "setsockopt", code))
+	}
+
+	return Ok(())
+}
+
 // shut ends the connection's reads or its writes, as how says.
 func (c mut Conn) shut(op string, how int) Result<(), io.Error> {
 	code := shutdownSocket(c.fd, how)
@@ -657,17 +674,19 @@ func (c mut Conn) shut(op string, how int) Result<(), io.Error> {
 	return Ok(())
 }
 
-// setOptionOn sets the option of the socket fd, named by level and
-// name, to the int v, reporting a failure for the operation op on path.
-func setOptionOn(fd int, op string, path ref string, level int, name int, v int) Result<(), io.Error> {
+// setOptionInt sets the option of the socket fd, named by level and
+// name, to the int v, and returns the system's error number, 0 for
+// none: the caller makes the Error, and its path, of a failure alone.
+func setOptionInt(fd int, level int, name int, v int) int {
 	value := [4]byte{}
 	putU32(mut value[:], 0, u32(v))
-	code := setOption(fd, level, name, ref value[:])
-	if code != 0 {
-		return Err(opError(op, path, "setsockopt", code))
-	}
+	return setOption(fd, level, name, ref value[:])
+}
 
-	return Ok(())
+// unixPath names a Unix socket in the Errors it reports: "unix
+// /run/app.sock".
+func unixPath(path ref string) string {
+	return "unix " + path
 }
 
 // again decides what a socket call that failed with code does next: it
@@ -721,6 +740,17 @@ func socketName(fd int) AddrPort? {
 	return sockaddrAddrPort(ref space[:n])
 }
 
+// unreachable says why p has no sockaddr for a socket of the family:
+// its zone is no interface, or the address is of another family.
+func unreachable(p AddrPort, family int) string {
+	ip := p.Addr()
+	if family != afInet && scopeOf(ip.zone).IsNone() {
+		return "zone " + ip.Zone() + ": no such interface"
+	}
+
+	return "address " + p.String() + ": not of the socket's family"
+}
+
 // sockaddrOf writes the sockaddr of p for a socket of the family into
 // out, an IPv4 address mapped into IPv6 for an IPv6 socket, and returns
 // its length; None when an IPv6 address is for an IPv4 socket, or its
@@ -739,12 +769,7 @@ func sockaddrOf(p AddrPort, family int, out mut []byte) int? {
 		return Some(sockaddr4Len)
 	}
 
-	zone := ip.Zone()
-	scope := strconv.Atoi(ref zone).Ok() ?? interfaceIndex(ref zone)
-	if zone.Len() > 0 && scope <= 0 {
-		return None
-	}
-
+	scope := scopeOf(ip.zone) ?? return None
 	putFamily(out, afInet6, sockaddr6Len)
 	out[2] = byte(p.Port() >> 8)
 	out[3] = byte(p.Port())
@@ -783,8 +808,7 @@ func sockaddrAddrPort(b ref []byte) AddrPort? {
 	ip := AddrFrom16(sixteen)
 	scope := int(b[24]) | int(b[25])<<8 | int(b[26])<<16 | int(b[27])<<24
 	if scope != 0 {
-		name := interfaceName(scope)
-		ip = ip.WithZone(ref (if name.Len() > 0 { name } else { strconv.Itoa(scope) }))
+		ip.zone = zoneOf(scope)
 	}
 
 	return Some(AddrPortFrom(ip.Unmap(), port))
