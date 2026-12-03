@@ -14,6 +14,88 @@ import (
 	"github.com/snello-lang/snello/compiler/importer"
 )
 
+// TestAddOwnName requires a module by the name its module line gives,
+// when add is given its URL alone: at its latest release, and at the
+// version named; a module required already keeps the name it is
+// required by; a module with no module file is refused, saying to give
+// the name, and so is the program's own name, given or read, the module
+// file left as it was each time; and a URL the rules refuse is refused
+// before git is asked anything.
+func TestAddOwnName(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git here")
+	}
+
+	t.Setenv(importer.ModCacheEnv, t.TempDir())
+	named := t.TempDir()
+	gitIn(t, named, "init", "--quiet", "--initial-branch", "main")
+	writeFile(t, filepath.Join(named, importer.ModFile), "module greet\nsnello 0.1.0\n")
+	writeFile(t, filepath.Join(named, "greet.snello"), "package greet\n\nfunc Hello() string { return \"hello\" }\n")
+	gitIn(t, named, "add", "--all")
+	gitIn(t, named, "commit", "--quiet", "--message", "0.1.0")
+	gitIn(t, named, "tag", "v0.1.0")
+	gitIn(t, named, "commit", "--quiet", "--allow-empty", "--message", "0.2.0")
+	gitIn(t, named, "tag", "v0.2.0")
+	unnamed := t.TempDir()
+	gitIn(t, unnamed, "init", "--quiet", "--initial-branch", "main")
+	writeFile(t, filepath.Join(unnamed, "x.snello"), "package x\n")
+	gitIn(t, unnamed, "add", "--all")
+	gitIn(t, unnamed, "commit", "--quiet", "--message", "0.1.0")
+	gitIn(t, unnamed, "tag", "v0.1.0")
+	mod := t.TempDir()
+	modFile := filepath.Join(mod, importer.ModFile)
+	writeFile(t, modFile, "module app\n\nsnello 0.1.0\n")
+	writeFile(t, filepath.Join(mod, "main.snello"), "package main\n\nimport \"greet\"\n\nfunc main() { greet.Hello() }\n")
+	t.Chdir(mod)
+	snello := func(want int, args ...string) string {
+		t.Helper()
+		var out, errs strings.Builder
+		if code := run(args, &out, &errs); code != want {
+			t.Fatalf("snello %s exited %d, want %d: %s%s", strings.Join(args, " "), code, want, out.String(), errs.String())
+		}
+
+		return out.String() + errs.String()
+	}
+
+	url := fileURL(named)
+	if got := snello(exitSuccess, addCommand, url, "0.1.0"); got != "required greet "+url+" 0.1.0\n" {
+		t.Errorf("add of a URL at a version: %q", got)
+	}
+
+	if got := snello(exitSuccess, addCommand, url); got != "greet "+url+" 0.1.0 -> 0.2.0\n" {
+		t.Errorf("add of a URL required already: %q", got)
+	}
+
+	snello(exitSuccess, checkCommand, ".")
+	before := readText(t, modFile)
+	if got := snello(exitFailure, addCommand, fileURL(unnamed)); !strings.Contains(got, fileURL(unnamed)+" 0.1.0 names itself nowhere, with no snello.mod: give the name to require it by") || readText(t, modFile) != before {
+		t.Errorf("add of a module that names itself nowhere: %q", got)
+	}
+
+	if got := snello(exitFailure, addCommand, fileURL(unnamed)+"/"); !strings.Contains(got, "ends with /: write it without") || strings.Contains(got, "listing the releases") {
+		t.Errorf("add of a URL the rules refuse, by its URL alone: %q", got)
+	}
+
+	if got := snello(exitFailure, addCommand, "app", url, "0.1.0"); !strings.Contains(got, "require app: the module's own name, which names its root") || readText(t, modFile) != before {
+		t.Errorf("add under the module's own name: %q", got)
+	}
+
+	same := t.TempDir() // a library that names itself as the program's module is named
+	gitIn(t, same, "init", "--quiet", "--initial-branch", "main")
+	writeFile(t, filepath.Join(same, importer.ModFile), "module app\n\nsnello 0.1.0\n")
+	writeFile(t, filepath.Join(same, "app.snello"), "package app\n")
+	gitIn(t, same, "add", "--all")
+	gitIn(t, same, "commit", "--quiet", "--message", "0.1.0")
+	gitIn(t, same, "tag", "v0.1.0")
+	if got := snello(exitFailure, addCommand, fileURL(same)); !strings.Contains(got, "names itself app, this module's own name, which names its root: require it under another name, snello add NAME "+fileURL(same)) || readText(t, modFile) != before {
+		t.Errorf("add of a library named as the program's module: %q", got)
+	}
+
+	if got := snello(exitUsage, addCommand, "greet"); !strings.Contains(got, "usage: snello add [NAME] URL [VERSION]") {
+		t.Errorf("add of a name alone: %q", got)
+	}
+}
+
 // TestDependencyCommands drives the commands that change and show a
 // module's dependencies over a repository with three releases, 0.1.0,
 // 0.1.1 with one more function, and 1.0.0: add without a version
@@ -52,7 +134,7 @@ func TestDependencyCommands(t *testing.T) {
 	url := fileURL(repo)
 	mod := t.TempDir()
 	modFile := filepath.Join(mod, importer.ModFile)
-	writeFile(t, modFile, "snello 0.1.0\n")
+	writeFile(t, modFile, "module app\n\nsnello 0.1.0\n")
 	writeFile(t, filepath.Join(mod, "main.snello"), "package main\n\nfunc main() {}\n")
 	t.Chdir(mod)
 	snello := func(want int, args ...string) string {
@@ -146,7 +228,7 @@ func TestDependencyCommands(t *testing.T) {
 		t.Errorf("remove: %q", got)
 	}
 
-	if got := readText(t, modFile); got != "snello 0.1.0\n" {
+	if got := readText(t, modFile); got != "module app\n\nsnello 0.1.0\n" {
 		t.Errorf("snello.mod after remove: %q", got)
 	}
 
@@ -166,12 +248,12 @@ func TestDependencyCommands(t *testing.T) {
 func TestCommandsCheckFirst(t *testing.T) {
 	const unreachable = "file:///nonexistent/repo"
 	mod := t.TempDir()
-	writeFile(t, filepath.Join(mod, importer.ModFile), "snello 0.1.0\n\nrequire ext ./ext\nrequire far "+unreachable+" 1.0.0\n")
+	writeFile(t, filepath.Join(mod, importer.ModFile), "module app\n\nsnello 0.1.0\n\nrequire ext ./ext\nrequire far "+unreachable+" 1.0.0\n")
 	if err := os.Mkdir(filepath.Join(mod, "ext"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	writeFile(t, filepath.Join(mod, "ext", importer.ModFile), "snello 0.1.0\n")
+	writeFile(t, filepath.Join(mod, "ext", importer.ModFile), "module ext\n\nsnello 0.1.0\n")
 	t.Chdir(mod)
 	for _, c := range []struct {
 		args []string

@@ -424,13 +424,15 @@ func visibleFrom(t types.Type, name string, from *types.Package) bool {
 // importPaths returns the items of the import paths that begin with
 // what the quoted text of ctx holds up to offset, in order: every
 // package of the standard library, and every package of the module of
-// the file at path but its root's, each written over the quoted text.
+// the file at path that is no program, which no import reaches, its
+// root by the module's name, each written over the quoted text.
 func (s *Server) importPaths(path string, text []byte, ctx context, offset int) []protocol.CompletionItem {
 	paths := slices.DeleteFunc(importer.Paths(), func(p string) bool { return p == builtinPackage })
 	if m, err := importer.FindModule(filepath.Dir(path)); err == nil && m != nil {
 		for _, dir := range importer.Packages(m.Dir) {
-			if rel, err := filepath.Rel(m.Dir, dir); err == nil && rel != "." {
-				paths = append(paths, filepath.ToSlash(rel))
+			names, err := importer.SourceFiles(dir, platform.Host())
+			if p, ok := m.PathOf(dir); ok && err == nil && !importer.IsProgram(names) {
+				paths = append(paths, p)
 			}
 		}
 	}

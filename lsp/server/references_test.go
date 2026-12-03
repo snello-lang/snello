@@ -433,12 +433,12 @@ func TestRenameScope(t *testing.T) {
 		"lib/use_darwin.snello":  "package lib\n\nfunc mine() int { return Foo() }\n",
 		"lib/use_linux.snello":   "package lib\n\nfunc mine() int { return Foo() }\n",
 		"lib/use_windows.snello": "package lib\n\nfunc mine() int { return Foo() }\n",
-		"third/vend/snello.mod":  "snello 0.1.0\n",
+		"third/vend/snello.mod":  "snello 0.1.0\nmodule testmod\n",
 		"third/vend/vend.snello": "package vend\n\nfunc Hello() int { return 2 }\n",
 		"lib/inner/inner.snello": "package inner\n",
 	})
 
-	if err := os.WriteFile(filepath.Join(dir, importer.ModFile), []byte("snello 0.1.0\nrequire vend ./third/vend\n"), fileMode); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, importer.ModFile), []byte("module testmod\n\nsnello 0.1.0\nrequire vend ./third/vend\n"), fileMode); err != nil {
 		t.Fatal(err)
 	}
 

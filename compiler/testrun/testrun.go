@@ -142,17 +142,12 @@ func PlanDirFrom(dir string, read func(name string) ([]byte, error)) (*Plan, err
 		return nil, errors.New(dir + ": no snello.mod above the package; snello test needs the module to name it")
 	}
 
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
+	path, ok := m.PathOf(dir)
+	if !ok {
+		return nil, errors.New(dir + ": no import path names the package")
 	}
 
-	rel, err := filepath.Rel(m.Dir, abs)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return nil, errors.New(dir + ": the package is the module's root, which no import path names; snello test needs it in a directory under the root")
-	}
-
-	p.Path = filepath.ToSlash(rel)
+	p.Path = path
 	if external(pkg, p.Path) {
 		p.Path += importer.TestSuffix
 	}

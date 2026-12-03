@@ -98,7 +98,7 @@ func TestEnv(t *testing.T) {
 	t.Setenv(toolchain.ClangEnv, clang)
 	t.Setenv(native.CacheEnv, native.CacheOff)
 	t.Setenv(sysroot, "/opt/sysroot")
-	if err := os.WriteFile(importer.ModFile, []byte("snello 0.1.0\n"), 0o644); err != nil {
+	if err := os.WriteFile(importer.ModFile, []byte("module app\n\nsnello 0.1.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -108,7 +108,7 @@ func TestEnv(t *testing.T) {
 		toolchain.ClangEnv: {clang, toolchain.ClangEnv + namesIt},
 		native.CacheEnv:    {native.CacheOff, native.CacheEnv},
 		sysroot:            {"/opt/sysroot", sysroot},
-		moduleSetting:      {filepath.Join(cwd, importer.ModFile), "snello 0.1.0"},
+		moduleSetting:      {filepath.Join(cwd, importer.ModFile), "module app, snello 0.1.0"},
 	} {
 		if got[name] != want {
 			t.Errorf("with the variables set, %s is %q, want %q", name, got[name], want)

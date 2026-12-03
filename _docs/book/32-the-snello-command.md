@@ -44,15 +44,15 @@ A command line given wrongly says how, and what to run for help, and exits 2: `s
 
 ## Starting a module
 
-`snello new DIR` makes the directory `DIR`, in one that exists, and starts a module in it: a `snello.mod` holding the version line, a `main.snello` that prints a greeting, and a `main_test.snello` with its test. It prints the commands that enter the directory and build, run and test the module, the directory quoted as a shell reads it. A directory that exists is refused, and one that `new` fails to fill is removed, so it leaves a module whole or nothing.
+`snello new DIR` makes the directory `DIR`, in one that exists, and starts a module in it: a `snello.mod` holding the module's name, the directory's unless `-name NAME` gives another, and the version line, a `main.snello` that prints a greeting, and a `main_test.snello` with its test. It prints the commands that enter the directory and build, run and test the module, the directory quoted as a shell reads it. A directory that exists is refused, and one that `new` fails to fill is removed, so it leaves a module whole or nothing.
 
-`snello init` makes the current directory a module, and `snello init DIR` another directory that exists: it writes `snello.mod` with the version line alone, and refuses a directory that has one, with the file's path.
+`snello init` makes the current directory a module, and `snello init DIR` another directory that exists: it writes `snello.mod` with the module's name, the directory's unless `-name NAME` gives another, and the version line, and refuses a directory that has one, with the file's path. A directory whose name is no module's, one with a space or a standard package's name, `net`, is refused unless `-name` names the module: `snello new -name netkit net`.
 
 Both write the line `snello 0.1.0`, the version of the compiler that ran them: the oldest release that compiles the module. A compiler older than the line refuses the module and says to upgrade it, and a module file with no line is read as written for 0.1.0, the first release, with a warning on every command that builds, checks or tests it. Chapter 2 and the design say why.
 
 ## Dependencies
 
-`snello add NAME URL [VERSION]` requires a module from a git repository, at its latest release or at the version named; `snello remove NAME...` takes requirements out, refusing one a file of the module still imports; `snello update [NAME...]` raises dependencies to their latest compatible releases, and with `-major` past their major versions; `snello deps` prints every dependency with who requires which version, and `snello deps -why NAME` the chain that brings one in; `snello fetch` fills the module cache so that a build needs no network. Each works on the module of the current directory and changes `snello.mod` only when its dependencies still fetch, select and lock after the change, leaving the file as it was otherwise. Chapter 35 is the guide.
+`snello add [NAME] URL [VERSION]` requires a module from a git repository, at its latest release or at the version named, under the name given or, with none, the name the module's own `module` line gives; `snello remove NAME...` takes requirements out, refusing one a file of the module still imports; `snello update [NAME...]` raises dependencies to their latest compatible releases, and with `-major` past their major versions; `snello deps` prints every dependency with who requires which version, and `snello deps -why NAME` the chain that brings one in; `snello fetch` fills the module cache so that a build needs no network. Each works on the module of the current directory and changes `snello.mod` only when its dependencies still fetch, select and lock after the change, leaving the file as it was otherwise. Chapter 35 is the guide.
 
 ## Building and running
 
@@ -150,7 +150,7 @@ SNELLO_SYSROOT_linux_arm64    not set                                     a buil
 SNELLO_SYSROOT_windows_amd64  /opt/xwin                                   SNELLO_SYSROOT_windows_amd64
 SNELLO_SYSROOT_windows_arm64  not set                                     a build for windows/arm64 reads it when set
 TMPDIR                        /var/folders/4m/T                           TMPDIR
-MODULE                        /Users/ana/app/snello.mod                   snello 0.1.0
+MODULE                        /Users/ana/app/snello.mod                   module app, snello 0.1.0
 ```
 
 A compiler is shown as the file that would run, found on the path or named by its variable, or noted as not found with `snello doctor` to run; a sysroot is listed for each target that takes one, which is why there is none for macOS; the module is the nearest `snello.mod` here or above, with its version line, or none. A module file that does not read is named with why in the source column, so that a build's failure is foreseen here. `snello env NAME` prints one value alone, for a script, `snello env CLANG`, and an empty line for a setting that is not set; `snello env -json` prints every setting as JSON, name to value, for an editor, and `-json NAME` the one named. There is no way to set a value through `snello`: the environment is the one source, so what `env` prints is what a build sees, and nothing is kept in a file to forget. `snello doctor` says whether the toolchain works; `snello env` says what is set.

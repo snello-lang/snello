@@ -50,7 +50,7 @@ $ snello test .
 ok  	hello	0.001s
 ```
 
-The directory holds three files: `snello.mod`, the line `snello 0.1.0`, which the section on packages comes to; `main.snello`, the program; and `main_test.snello`, its test, which chapter 16 teaches.
+The directory holds three files: `snello.mod`, the lines `module hello` and `snello 0.1.0`, which the section on packages comes to; `main.snello`, the program; and `main_test.snello`, its test, which chapter 16 teaches.
 
 ```go
 package main
@@ -179,7 +179,7 @@ A file `snello.mod` at the root of the tree marks the module, and an import name
 
 ```
 app/
-    snello.mod          snello 0.1.0: it marks the root and names the version
+    snello.mod          module app, snello 0.1.0: it marks the root, names the module and the version
     main.snello         package main; import "shapes"
     shapes/
         shape.snello    package shapes
@@ -200,14 +200,18 @@ func main() {
 }
 ```
 
-`snello init` makes the current directory the root of a module, `snello init DIR` another directory: it writes `snello.mod` with one line, the version of Snello the module is written for, the version of the compiler that ran it, and refuses a directory that has a module file already. The line is a Semantic Versioning version, the oldest release that compiles the module; it may stand anywhere in the file, and `init` writes it first, where a reader looks:
+`snello init` makes the current directory the root of a module, `snello init DIR` another directory: it writes `snello.mod` with two lines, the module's name, which is the directory's, and the version of Snello the module is written for, the version of the compiler that ran it, and refuses a directory that has a module file already. The module may be named other than its directory, `snello init -name geo`, as it must be when the directory's name is no module's, a name with a space in it or a standard package's, `net`. The version is a Semantic Versioning version, the oldest release that compiles the module; the lines may stand anywhere in the file, and `init` writes them first, where a reader looks:
 
 ```
 $ snello init
 snello init: wrote /home/me/app/snello.mod
 $ cat snello.mod
+module app
+
 snello 0.1.0
 ```
+
+The name is what the module calls itself, and every module file has one: a file without the line is refused, `no module line: name the module, module NAME`. It names the package at the module's root. A library of one package keeps its files at the root, beside `snello.mod`, as a Go module does, and `snello test .`, `snello check .` and `snello doc` take it there: its tests and the packages under it import it by the name, `import "geo"` in a module named `geo`. Every other package of the module is named by its directory, `import "shapes"`, never by the name and the directory, `geo/shapes`, which is refused with the path to write. A program that requires the library imports it by the name its `require` line gives, the module's own unless the program chooses another. `examples/geometry` is such a library: `snello test examples/geometry` runs the tests that import it as `"geometry"`, and its package `polygon` imports it the same way.
 
 A compiler older than the version refuses the module and says so, `/home/me/app/snello.mod:1: this module needs snello 0.3.0; this is snello 0.1.0: upgrade the compiler`, rather than failing on what it does not know; a pre-release, `0.1.0-alpha.1`, compiles a module written `snello 0.1.0`, since it is that release in the making; a module the program requires is checked the same way, by its own file. A module file without the line is read as written for the first release, 0.1.0, so a new release never changes what it means, and every command that builds, checks or tests the module says so on standard error, with the line to add:
 
@@ -230,18 +234,18 @@ poll/
 
 Snello builds for `linux`, `darwin` and `windows`, on `amd64` and `arm64`, and the files chosen are the ones for the platform the program is built for, the machine you are on unless `-target` says otherwise. A file named for another system or processor, `poll_freebsd.snello` or `cpu_riscv64.c`, is left out, so a package can carry the files of every system. The words a name may end in are the systems `aix`, `android`, `darwin`, `dragonfly`, `freebsd`, `hurd`, `illumos`, `ios`, `js`, `linux`, `nacl`, `netbsd`, `openbsd`, `plan9`, `solaris`, `wasip1`, `windows` and `zos`, and the processors `386`, `amd64`, `amd64p32`, `arm`, `armbe`, `arm64`, `arm64be`, `loong64`, `mips`, `mipsle`, `mips64`, `mips64le`, `mips64p32`, `mips64p32le`, `ppc`, `ppc64`, `ppc64le`, `riscv`, `riscv64`, `s390`, `s390x`, `sparc`, `sparc64` and `wasm`, Go's list, and `unix` for every system of that list that is a Unix: a name ending in one of them, `decode_js.snello`, is for that platform and no other. A last word that is not among them is part of the name, `string_builder.snello`, and so is a misspelt one, `poll_linx.snello`, which is built everywhere: check the spelling. A file whose name begins with a dot or an underscore, an editor's lock or a file set aside, is no file of the package. A directory whose every file is for another platform is no package on this one, `every .snello file in poll is for another platform than darwin/arm64`. A file named on the command line, `snello build tool_linux.snello`, is built as named. The same names choose a package's C files, chapter 15.
 
-An import is answered by the standard library first, then by the module's directories, then by a `require` line in `snello.mod`, which names a dependency and where it is. A dependency on your own disk is a directory, `require regexp ../regexp`, after which the program imports `"regexp"` and `"regexp/syntax"`; it is read where it is, as Go's `replace` reads one, and nothing about it is recorded. The module has no name, since nothing needs one: a dependency is the directory it is, so two dependencies that each require a third share one copy of it, and a value of the third's types passes between them. A directory or a dependency named as a standard package is refused, so `strings` is always the standard `strings`.
+An import is answered by the standard library first, then by the module's directories, then by a `require` line in `snello.mod`, which names a dependency and where it is. A dependency on your own disk is a directory, `require regexp ../regexp`, after which the program imports `"regexp"` and `"regexp/syntax"`; it is read where it is, as Go's `replace` reads one, and nothing about it is recorded. A dependency is the directory it is, whatever it is required as, so two dependencies that each require a third share one copy of it, and a value of the third's types passes between them. A directory or a dependency named as a standard package is refused, so `strings` is always the standard `strings`.
 
 ### Dependencies by version
 
 A library someone publishes lives in a git repository, and a program requires it by the repository and a release:
 
 ```
-$ snello add regexp https://github.com/snello-lang/regexp
+$ snello add https://github.com/snello-lang/regexp
 required regexp https://github.com/snello-lang/regexp 0.2.0
 ```
 
-`snello add` writes `require regexp https://github.com/snello-lang/regexp 0.2.0` into `snello.mod`; the program imports `"regexp"`, and the build fetches the release, tagged `v0.2.0`, and records its commit and a hash of its files in `snello.lock`, which you commit with the module file. `snello update`, `snello remove`, `snello deps` and `snello fetch` raise, remove, show and fetch dependencies. Chapter 35 is the guide: versions, the lock file, updating, offline builds, private repositories, publishing a library, and what each error means.
+`snello add` requires the library by the name its own `module` line gives, `regexp`, and writes `require regexp https://github.com/snello-lang/regexp 0.2.0` into `snello.mod`; the program imports `"regexp"`, and the build fetches the release, tagged `v0.2.0`, and records its commit and a hash of its files in `snello.lock`, which you commit with the module file. `snello update`, `snello remove`, `snello deps` and `snello fetch` raise, remove, show and fetch dependencies. Chapter 35 is the guide: versions, the lock file, updating, offline builds, private repositories, publishing a library, and what each error means.
 
 ## A second program
 

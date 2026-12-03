@@ -6,16 +6,18 @@ A Snello program uses a library someone else wrote by naming the library's git r
 
 ## Using a library
 
-In a module (chapter 2 starts one with `snello new` or `snello init`), `snello add` requires a library by the name you will import it under and its repository's address:
+In a module (chapter 2 starts one with `snello new` or `snello init`), `snello add` requires a library by its repository's address:
 
 ```
-$ snello add regexp https://github.com/snello-lang/regexp
+$ snello add https://github.com/snello-lang/regexp
 required regexp https://github.com/snello-lang/regexp 0.2.0
 ```
 
-`add` asks the repository for its releases, takes the latest, fetches it, and writes one line into `snello.mod`:
+`add` asks the repository for its releases, takes the latest, fetches it, reads the name the library gives itself in its own `snello.mod`, `module regexp`, and writes one line into yours:
 
 ```
+module app
+
 snello 0.1.0
 
 require regexp https://github.com/snello-lang/regexp 0.2.0
@@ -37,7 +39,9 @@ func main() {
 }
 ```
 
-`snello build`, `run` and `test` work as before. The first build on a machine fetches what it lacks; every build after finds it in the module cache. You can also write the `require` line by hand; `add` is the way that checks the name, the address and the version before it asks the repository anything, fetches and locks before it changes the file, and leaves `snello.mod` as it was when anything fails, or when you stop it part way. The name must not be a directory of your module, since `import "regexp"` would then name both.
+`snello build`, `run` and `test` work as before. The first build on a machine fetches what it lacks; every build after finds it in the module cache. You can also write the `require` line by hand; `add` is the way that checks the name, the address and the version before it asks the repository anything, fetches and locks before it changes the file, and leaves `snello.mod` as it was when anything fails, or when you stop it part way.
+
+To import a library under another name, give it before the address, `snello add re https://github.com/snello-lang/regexp`, and import `"re"`: two libraries that call themselves by one name can then live in one program. A library with no `snello.mod` at all names itself nowhere, and `add` asks you for the name, `names itself nowhere, with no snello.mod: give the name to require it by`; one whose `snello.mod` has no `module` line is refused, as every module file without one is. The name must not be a directory of your module, since `import "regexp"` would then name both, nor your module's own name, which names your module's root.
 
 The address is the repository's URL with its scheme: `https://` or `ssh://` and a host, or `file:///` and a path for a repository on your own disk. It is written one way, so that one repository is one module: the host in lower case, no `/` at the end, no `.` or `..` in the path, and no password, which would end up in the lock file; let git's own credentials hold it.
 
@@ -45,7 +49,7 @@ The address is the repository's URL with its scheme: `https://` or `ssh://` and 
 
 A version is a Semantic Versioning version, `0.2.0`, and it names the repository's tag `v0.2.0`. That is the whole contract: a library's author releases a version by pushing a tag, and a program builds against that tag and nothing else, never a branch, even one named like the tag.
 
-`snello add NAME URL` takes the latest release, the highest tag `vMAJOR.MINOR.PATCH` with no pre-release. A pre-release, `0.3.0-rc.1`, is never chosen for you; name it to use it, `snello add regexp URL 0.3.0-rc.1`. For a library required already, `add` with no version raises it to the latest release whatever its major version, as asking for the latest means, and never lowers it: a requirement at the latest release, or at a pre-release above it, is kept, `regexp https://github.com/snello-lang/regexp 0.2.0 is required already`. Naming a version changes the version of a library required already, down as well as up:
+`snello add URL` takes the latest release, the highest tag `vMAJOR.MINOR.PATCH` with no pre-release. A pre-release, `0.3.0-rc.1`, is never chosen for you; name it to use it, `snello add regexp URL 0.3.0-rc.1`. For a library required already, `add` with no version raises it to the latest release whatever its major version, as asking for the latest means, and never lowers it: a requirement at the latest release, or at a pre-release above it, is kept, `regexp https://github.com/snello-lang/regexp 0.2.0 is required already`. Naming a version changes the version of a library required already, down as well as up:
 
 ```
 $ snello add regexp https://github.com/snello-lang/regexp 0.1.4
@@ -148,7 +152,7 @@ The build fetches with your own `git`, as you run it: an SSH key, a credential h
 
 ## Publishing a library
 
-A library is a module like any other: a directory with `snello.mod` and its packages, in a git repository. To release a version, tag a commit and push the tag:
+A library is a module like any other: a directory with `snello.mod` and its packages, in a git repository. Its `module` line is the name a program requires it by when `snello add` is given none, and the name your README tells your users to import; a library of one package keeps it at the root, which that name imports. To release a version, tag a commit and push the tag:
 
 ```
 $ git tag v0.2.0

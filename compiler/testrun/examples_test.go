@@ -129,7 +129,7 @@ func TestSourceExamples(t *testing.T) {
 // with no output comment is not run, and -run picks among them.
 func TestRunExamples(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":     "snello 0.1.0\n",
+		"snello.mod":     "snello 0.1.0\nmodule testmod\n",
 		"geo/geo.snello": "package geo\n\n// Area returns the area of a square of side s.\nfunc Area(s int) int { return s * s }\n",
 		"geo/geo_test.snello": `package geo
 

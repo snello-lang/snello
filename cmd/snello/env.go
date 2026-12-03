@@ -27,31 +27,31 @@ import (
 // a build reads, the temporary directory's on each system, and how
 // the settings are laid out and described.
 const (
-	envArgs         = "[NAME]"
-	versionSetting  = "VERSION"
-	targetSetting   = "TARGET"
-	moduleSetting   = "MODULE"
-	tmpSetting      = "TMPDIR"
-	tmpWindows      = "TMP"
-	tempWindows     = "TEMP"
-	notSet          = "not set"
-	noModule        = "none"
-	thisBinary      = "this binary"
-	thisMachine     = "this machine; -target names another"
-	onPath          = "on the path"
-	namesIt         = " names it"
-	notFoundNote    = "; not found: run snello doctor"
-	systemCache     = "the system's cache directory"
-	noCacheDir      = "no cache directory the system names: nothing is kept"
-	besideCache     = "beside the runtime's cache"
-	systemTemp      = "the system's"
-	noModuleNote    = "no snello.mod here or above: the standard library alone"
-	sysrootUnset    = "a build for %s reads it when set"
-	columnPad       = 2
-	jsonIndent      = "  "
-	unknownSetting  = "snello env: no setting %s; the settings are %s\n"
-	settingSep      = ", "
-	moduleLineStart = "snello "
+	envArgs          = "[NAME]"
+	versionSetting   = "VERSION"
+	targetSetting    = "TARGET"
+	moduleSetting    = "MODULE"
+	tmpSetting       = "TMPDIR"
+	tmpWindows       = "TMP"
+	tempWindows      = "TEMP"
+	notSet           = "not set"
+	noModule         = "none"
+	thisBinary       = "this binary"
+	thisMachine      = "this machine; -target names another"
+	onPath           = "on the path"
+	namesIt          = " names it"
+	notFoundNote     = "; not found: run snello doctor"
+	systemCache      = "the system's cache directory"
+	noCacheDir       = "no cache directory the system names: nothing is kept"
+	besideCache      = "beside the runtime's cache"
+	systemTemp       = "the system's"
+	noModuleNote     = "no snello.mod here or above: the standard library alone"
+	sysrootUnset     = "a build for %s reads it when set"
+	columnPad        = 2
+	jsonIndent       = "  "
+	unknownSetting   = "snello env: no setting %s; the settings are %s\n"
+	settingSep       = ", "
+	versionLineStart = "snello "
 )
 
 // A setting is one thing a build reads: its name, the value a build
@@ -167,10 +167,10 @@ func moduleSettingOf(dir string) setting {
 	case m == nil:
 		return setting{moduleSetting, noModule, noModuleNote}
 	case m.Version == "":
-		return setting{moduleSetting, filepath.Join(m.Dir, importer.ModFile), "no snello line: read as " + moduleLineStart + version.First}
+		return setting{moduleSetting, filepath.Join(m.Dir, importer.ModFile), "module " + m.Name + ", no snello line: read as " + versionLineStart + version.First}
 	}
 
-	return setting{moduleSetting, filepath.Join(m.Dir, importer.ModFile), moduleLineStart + m.Version}
+	return setting{moduleSetting, filepath.Join(m.Dir, importer.ModFile), "module " + m.Name + ", " + versionLineStart + m.Version}
 }
 
 // nearestModFile returns the path of the nearest module file in dir or

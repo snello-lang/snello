@@ -1,0 +1,25 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package polygon is a package under the module's root, named by its
+// directory, polygon, which imports the library at the root by the
+// module's name.
+package polygon
+
+import "geometry"
+
+// Perimeter returns the length of the closed path through points, back
+// to the first: 0 for fewer than two points.
+func Perimeter(points ref []geometry.Point) f64 {
+	if len(points) < 2 {
+		return 0
+	}
+
+	total := 0.0
+	for i, p := range points {
+		total += geometry.Distance(*p, points[(i+1)%len(points)])
+	}
+
+	return total
+}

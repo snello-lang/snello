@@ -69,7 +69,7 @@ An import path is one or more elements separated by `/`. An element is not empty
 An import path is found in three places, in this order, and the first that has it answers:
 
 1. **The standard library.** A path that names a standard package is that package; nothing else answers it.
-2. **The module's directories.** A path names the directory at that place under the root of the module the importing file is in, each element spelled as the path spells it, upper and lower case apart even on a file system that folds case: `shapes` is the directory `shapes` beside the module file, and `cycle/a` is `cycle/a`. The directory must hold a source file, else the import is refused, `no package at`; one whose source files are all for other platforms is refused as [a file for one platform](#a-file-for-one-platform) says.
+2. **The module's directories.** A path names the directory at that place under the root of the module the importing file is in, each element spelled as the path spells it, upper and lower case apart even on a file system that folds case: `shapes` is the directory `shapes` beside the module file, and `cycle/a` is `cycle/a`. The module's name ([the module file](#the-module-file)) names the root itself, the directory of the module file: in a module named `geo`, `geo` is the package at the root. A path that begins with the module's name and continues, `geo/shapes`, is no path of the module's own and is refused, `import "geo/shapes": in its own module a package is named by its directory under the root, import "shapes"`, unless a directory of the module is spelled so. The directory must hold a source file, else the import is refused, `no package at`; one whose source files are all for other platforms is refused as [a file for one platform](#a-file-for-one-platform) says.
 3. **The require lines.** A path whose first element is the name a `require` line of the module gives names the directory the line leads to, and the rest of the path a directory under it: with `require regexp ../regexp`, `regexp` is the directory `../regexp` and `regexp/syntax` is `../regexp/syntax`.
 
 A path that both a directory of the module and a require line answer is refused, `import "twin" is both a directory of the module and under the required twin`. A require line names a directory without its being checked: a directory that does not exist, or holds no package where the path leads, is refused at the import, `no package at`. A path none of the three answers is refused, `package other is not in the standard library, in the module's directories or in its require lines`; a file in no module finds the standard library alone, and a path the standard library does not have is refused, `is not in the standard library, and no snello.mod above the program marks a module`.
@@ -83,20 +83,21 @@ import "nosuch" // ERROR "package nosuch is not in the standard library"
 func main() {}
 ```
 
-A required module's own files are answered within that module: by the standard library, by the module's directories and by its own module file's require lines, never by the program's. A required module is its directory: one directory reached through several require lines, under one name or several, is one module and its packages one set of packages. Its packages are named by the first require name that reached it and their directory under it, so that a package `util` of a dependency `regexp` is the package `regexp/util`, apart from the program's own `util`.
+A required module's own files are answered within that module: by the standard library, by the module's directories, its root by its own name among them, and by its own module file's require lines, never by the program's. A required module is its directory: one directory reached through several require lines, under one name or several, is one module and its packages one set of packages. Its packages are named by the first require name that reached it and their directory under it, so that a package `util` of a dependency `regexp` is the package `regexp/util`, apart from the program's own `util`; its root is named by that require name alone, whether the program reaches it by the require line or the module's own files by its name.
 
 An import cycle is refused at the import that closes it, with the cycle written out, `import cycle: cycle/a imports cycle/b imports cycle/a`. Two import paths of packages of the program's own whose characters outside letters, digits and `/` differ alone, `a.b` and `a_b`, are refused when the program is built, `import paths a.b and a_b would share one symbol prefix` ([why](../design/08-packages.md#4-how-an-import-path-is-found)).
 
 ## The module file
 
-The module of a program is marked by the nearest file `snello.mod` in the program's directory or in a directory above it; a module file deeper in the tree, or above the nearest, is not read for the program, and a program with no module file above it is in no module. A module file names no module: an import names a directory under the root, or a required name.
+The module of a program is marked by the nearest file `snello.mod` in the program's directory or in a directory above it; a module file deeper in the tree, or above the nearest, is not read for the program, and a program with no module file above it is in no module. A module file names its module, and the name names the package at its root; every other package of the module is named by its directory under the root, and a dependency by the name a require line gives.
 
 The module file is text. It is read a line at a time, each line split into words at white space, a carriage return among it, and the last line need not end in a newline. A word that begins with `//` starts a comment, which runs to the end of the line; a `//` inside a word, as in a URL, starts none. A line of no word is passed over. Every other line is one directive, named by its first word. Its grammar is the module file's own, apart from the language's:
 
 ```text
 ModFile     = { ModLine } .
 ModLine     = [ ModDirective ] [ mod_comment ] newline .
-ModDirective = ModVersion | ModRequire | ModLink .
+ModDirective = ModModule | ModVersion | ModRequire | ModLink .
+ModModule   = "module" mod_name .
 ModVersion  = "snello" mod_version .
 ModRequire  = "require" mod_name ( mod_directory | mod_url mod_version ) .
 ModLink     = "link" mod_library .
@@ -116,6 +117,8 @@ Words are separated by spaces and tabs; in `mod_identifier`, `letter` is an ASCI
 
 ```text
 // The module of the program in this directory.
+module app
+
 snello 0.1.0
 
 require regexp ../regexp
@@ -126,18 +129,26 @@ link m // the system's math library
 
 The directives:
 
+- **`module NAME`** names the module, and every module file holds it once. `NAME` is one element of an import path, under the rules of [import paths](#import-paths), not the first element of a standard package's path, and not ending in `_test`, which names a package's external tests. In the module, the import path `NAME` names the package at the module's root ([import paths](#import-paths)), which the module's commands check, test and document by it. A program requires the module under a name its require line gives, the module's own or another. A directory a require line leads to that holds no module file is a directory of packages with no name of its own, named by the require line alone.
 - **`snello VERSION`** names the version of the language the module is written for ([the language version](#the-language-version)).
 - **`require NAME DIR`** says that the import path `NAME`, and every path under it, is found in the directory `DIR`, relative to the module file's directory or absolute. `NAME` is one element of an import path, under the rules of [import paths](#import-paths), and not the first element of a standard package's path. `DIR` may hold a module file of its own, whose require lines and link lines are its module's, or none. A directory is read as it is on disk and is not locked.
 - **`require NAME URL VERSION`** says that `NAME` is found in the git repository at `URL`, at the release `VERSION` ([versions and the lock file](#versions-and-the-lock-file)).
 - **`link NAME`** names a system library the module's packages need, which the system's linker finds by its name; a program that imports any package of the module is linked with it, as `-lNAME`. A library named twice is linked once. A module's link lines go with its packages, wherever the module is required from. On Windows, whose C library holds the C library's mathematics, `link c` and `link m` ask for nothing more ([the boundary with C](14-boundary-with-c.md#a-system-library)).
 
-The directives may come in any order, and a file may be empty or hold comments alone.
+The directives may come in any order. A file holds its `module` line, and may hold nothing else beside comments.
 
 What the module file refuses, each with the file and the line:
 
 | Line | Refused with |
 |---|---|
-| a first word that is no directive, `exclude`, `module`, `go` | `snello.mod:3: unknown directive "exclude"` |
+| a first word that is no directive, `exclude`, `go` | `snello.mod:3: unknown directive "exclude"` |
+| a file with no `module` line | `snello.mod: no module line: name the module, module NAME, as snello init writes it` |
+| a second `module` line | `a second module line` |
+| `module` with no name, or with two | `module needs one name, module NAME` |
+| a module's name with a `/` | `a module's name is one element, and "a/b" has a /: it names the module's root` |
+| a module's name that is no element of an import path, `./a`, or the first element of a standard package's path | `malformed import path "./a": a relative path`, `strings is a standard package` |
+| a module's name ending in `_test` | `a module's name does not end in _test, which names a package's external tests` |
+| a required name that is the module's own | `require geo: the module's own name, which names its root` |
 | a second `snello` line | `a second snello line` |
 | `snello` with no version, or with two | `snello needs one version, snello 0.1.0` |
 | `snello` with a version SemVer does not write, `0.1`, `v0.1.0` | `malformed version "0.1": a version is MAJOR.MINOR.PATCH, snello 0.1.0` |
@@ -149,7 +160,7 @@ What the module file refuses, each with the file and the line:
 | a `link` with no library or with two | `link needs a library name` |
 | a `link` of a flag or a path, `-lm`, `/usr/lib/m` | `link names a library the system's linker finds, as -l does, not a flag or a path` |
 
-A directory at the module's root whose name is the first element of a standard package's path, `strings` or `encoding`, and which holds a source file for any platform, is refused when the module file is read, `the directory strings shadows the standard package strings; rename it`. A directory under it that is no standard package, `strings/extra`, is a directory of the module as any other is. A required module's file is read under the same rules when an import first reaches the module ([why](../design/08-packages.md#3-the-module-file)).
+A directory at the module's root whose name is the first element of a standard package's path, `strings` or `encoding`, and which holds a source file for any platform, is refused when the module file is read, `the directory strings shadows the standard package strings; rename it`; so is a directory at the root that has the module's name and holds a source file, which the name would also name, `the directory geo has the module's name, which names the module's root; rename one`. A directory under it that is no standard package, `strings/extra`, is a directory of the module as any other is. A required module's file is read under the same rules when an import first reaches the module ([why](../design/08-packages.md#3-the-module-file)).
 
 ## The language version
 

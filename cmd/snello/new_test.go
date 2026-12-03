@@ -32,7 +32,7 @@ func TestNewModule(t *testing.T) {
 		t.Errorf("new said %q, want %q", said.String(), want)
 	}
 
-	for name, text := range map[string]string{"snello.mod": "snello " + version.Current + "\n", "main.snello": mainSource, "main_test.snello": mainTestSource} {
+	for name, text := range map[string]string{"snello.mod": "module hello\n\nsnello " + version.Current + "\n", "main.snello": mainSource, "main_test.snello": mainTestSource} {
 		if src, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(src) != text {
 			t.Errorf("%s holds %q, %v", name, src, err)
 		}
@@ -70,6 +70,39 @@ func TestNewModule(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(parent, "none")); !os.IsNotExist(err) {
 		t.Errorf("new under a directory that does not exist made it: %v", err)
+	}
+}
+
+// TestNewModuleName refuses a directory whose name is no module's, a
+// name with a space or a standard package's, and leaves nothing behind,
+// unless -name gives the module a name, which the module file holds and
+// the module's tests pass under.
+func TestNewModuleName(t *testing.T) {
+	for _, name := range []string{"my app", "math"} {
+		dir := filepath.Join(t.TempDir(), name)
+		var said strings.Builder
+		if code := run([]string{newCommand, dir}, io.Discard, &said); code != exitFailure || !strings.Contains(said.String(), "the directory's name is the module's") {
+			t.Errorf("new %q exited %d and said %q", name, code, said.String())
+		}
+
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("new %q left %s behind: %v", name, dir, err)
+		}
+	}
+
+	dir := filepath.Join(t.TempDir(), "net")
+	var said strings.Builder
+	if code := run([]string{newCommand, "-" + nameFlag, "netkit", dir}, io.Discard, &said); code != exitSuccess {
+		t.Fatalf("new -name netkit net exited %d and said %q", code, said.String())
+	}
+
+	if src, err := os.ReadFile(filepath.Join(dir, "snello.mod")); err != nil || !strings.HasPrefix(string(src), "module netkit\n\n") {
+		t.Errorf("new -name netkit wrote %q, %v", src, err)
+	}
+
+	var out, errs strings.Builder
+	if code := runWith([]string{testCommand, dir}, &out, &errs, testproc.Command); code != exitSuccess {
+		t.Errorf("the tests of the module named netkit exited %d, printed %q and said %q", code, out.String(), errs.String())
 	}
 }
 

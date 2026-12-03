@@ -1,0 +1,29 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The tests of package geometry, run by snello test examples/geometry:
+// a package of their own, geometry_test, which imports the library by
+// the module's name, as a program that requires it does.
+package geometry_test
+
+import (
+	"expect"
+	"fmt"
+
+	"geometry"
+)
+
+func TestDistance() {
+	expect.Equal(ref geometry.Distance(geometry.Point{X: 0, Y: 0}, geometry.Point{X: 3, Y: 4}), ref 5.0)
+}
+
+func TestMidpoint() {
+	got := geometry.Midpoint(geometry.Point{X: 0, Y: 0}, geometry.Point{X: 4, Y: 2})
+	expect.Equal(ref got, ref geometry.Point{X: 2, Y: 1})
+}
+
+func ExampleDistance() {
+	fmt.Println(geometry.Distance(geometry.Point{X: 1, Y: 1}, geometry.Point{X: 4, Y: 5}))
+	// Output: 5
+}

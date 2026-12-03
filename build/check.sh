@@ -6,7 +6,7 @@
 # snello check over every example program that has its expected
 # output beside it, which is the examples suite's own rule for a
 # program that is finished; one without is pending on a library it
-# waits for. Then the two examples of several packages, and the
+# waits for. Then the examples of several packages, and the
 # programs the backend's tests share. Last, every .snello file of the
 # repository is held to snello fmt's layout, but the parser's refused
 # programs, which do not parse by design: a file that would change is
@@ -19,7 +19,7 @@ for file in examples/*/*.snello; do
     fi
 done
 
-for dir in examples/packaged examples/bound; do
+for dir in examples/packaged examples/bound examples/geometry examples/geometry/polygon; do
     bin/snello check "$dir"
 done
 

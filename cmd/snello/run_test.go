@@ -95,7 +95,7 @@ func TestRunByVersion(t *testing.T) {
 	gitIn(t, repo, "commit", "--quiet", "--message", "the library")
 	gitIn(t, repo, "tag", "v0.1.0")
 	prog := writePrograms(t, map[string]string{
-		"app/" + importer.ModFile: "snello 0.1.0\n\nrequire greet " + fileURL(repo) + " 0.1.0\n",
+		"app/" + importer.ModFile: "snello 0.1.0\n\nrequire greet " + fileURL(repo) + " 0.1.0\n" + "\nmodule testmod\n",
 		"app/main.snello":         "package main\n\nimport (\n\t\"fmt\"\n\t\"greet\"\n)\n\nfunc main() { fmt.Println(greet.Hello()) }\n",
 	})
 	app := filepath.Join(prog, "app")

@@ -290,7 +290,10 @@ func (imp *Importer) resolveOwn(importPath, dir string) (canonical, pkgDir strin
 	}
 
 	canonical = importPath
-	if r.id != "" {
+	switch {
+	case req == nil && importPath == r.module.Name && r.id != "":
+		canonical = r.id // a required module's root, by its own name: the package its users reach by the id
+	case r.id != "":
 		canonical = r.id + "/" + importPath
 	}
 
@@ -792,8 +795,16 @@ func (imp *Importer) enter(req *Require) (*root, error) {
 	return r, nil
 }
 
-// taken reports whether a module reached already carries the id.
+// taken reports whether the id would name a package another already
+// has: a module reached already carries it, or the program's own module
+// answers it, by its name or by a directory at its root, whose packages
+// are named without an id, so that a dependency's root or its util/x
+// never shares a path with the program's own geo or util/x.
 func (imp *Importer) taken(id string) bool {
+	if m := imp.Module; m != nil && (id == m.Name || exists(m.Dir, id)) {
+		return true
+	}
+
 	for _, r := range imp.roots {
 		if r != nil && r.id == id {
 			return true

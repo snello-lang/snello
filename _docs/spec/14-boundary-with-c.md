@@ -117,6 +117,8 @@ A system library the C side calls is named in the module file of the package's m
 
 ```text
 // snello.mod
+module bound
+
 snello 0.1.0
 
 link m // the system's math library, for mathx

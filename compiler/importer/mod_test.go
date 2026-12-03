@@ -17,8 +17,9 @@ import (
 	"github.com/snello-lang/snello/compiler/version"
 )
 
-// TestModFile reads module files: what a require line gives, an empty
-// file marking the root, and the message for each kind of bad line.
+// TestModFile reads module files: what a require line gives, a file of
+// its module line alone marking the root, the module's name, and the
+// message for each kind of bad line.
 func TestModFile(t *testing.T) {
 	dir := filepath.FromSlash("/m")
 	abs, err := filepath.Abs(filepath.FromSlash("/abs/other")) // with the volume an absolute path has on Windows
@@ -33,7 +34,18 @@ func TestModFile(t *testing.T) {
 	}{
 		{"", nil, ""},
 		{"// the app\n\nrequire dep ../dep // a library beside it\nrequire other " + abs + "\n", []Require{{Name: "dep", Dir: filepath.Join(dir, "..", "dep")}, {Name: "other", Dir: abs}}, ""},
-		{"module example.com/app\n", nil, `snello.mod:1: unknown directive "module"`},
+		{"module app\n", nil, ""},
+		{"module app // the name\nrequire dep ../dep\n", []Require{{Name: "dep", Dir: filepath.Join(dir, "..", "dep")}}, ""},
+		{"module example.com/app\n", nil, `snello.mod:1: a module's name is one element, and "example.com/app" has a /: it names the module's root`},
+		{"module\n", nil, "snello.mod:1: module needs one name, module NAME"},
+		{"module a b\n", nil, "snello.mod:1: module needs one name, module NAME"},
+		{"module a\nmodule b\n", nil, "snello.mod:2: a second module line"},
+		{"module strings\n", nil, "snello.mod:1: strings is a standard package"},
+		{"module ./a\n", nil, `snello.mod:1: malformed import path "./a": a relative path; name the package by its directory under the module`},
+		{"module my~app\n", nil, `snello.mod:1: malformed import path "my~app": invalid character '~'`},
+		{"module geo_test\n", nil, `snello.mod:1: a module's name does not end in _test, which names a package's external tests, and "geo_test" does`},
+		{"module app\nrequire app ../app\n", nil, "snello.mod:2: require app: the module's own name, which names its root"},
+		{"require app https://example.com/app 0.1.0\nmodule app\n", nil, "snello.mod:1: require app: the module's own name, which names its root"},
 		{"require dep\n", nil, "snello.mod:1: require needs a name and a directory, or a name, a repository's URL and a version"},
 		{"require re https://example.com/re 0.2.0 // a comment after a URL\n", []Require{{Name: "re", URL: "https://example.com/re", Version: "0.2.0"}}, ""},
 		{"require dep ../dep// no space before the comment, which is part of the word\n", nil, "snello.mod:1: require needs a name and a directory, or a name, a repository's URL and a version"},
@@ -61,7 +73,7 @@ func TestModFile(t *testing.T) {
 		{"link /usr/lib/libm.a\n", nil, "snello.mod:1: link names a library the system's linker finds, as -l does, not a flag or a path"},
 	}
 	for _, tt := range tests {
-		m, err := ParseModFile(filepath.Join(dir, ModFile), []byte(tt.src))
+		m, err := ParseModFile(filepath.Join(dir, ModFile), []byte(named(tt.src)))
 		if tt.err != "" {
 			if err == nil || !strings.HasSuffix(err.Error(), tt.err) {
 				t.Errorf("%q: got %v, want an error ending in %q", tt.src, err, tt.err)
@@ -73,6 +85,10 @@ func TestModFile(t *testing.T) {
 		if err != nil {
 			t.Errorf("%q: %v", tt.src, err)
 			continue
+		}
+
+		if want := moduleNameOf(named(tt.src)); m.Name != want {
+			t.Errorf("%q: named %q, want %q", tt.src, m.Name, want)
 		}
 
 		if m.Dir != dir || !slices.Equal(m.Requires, tt.requires) {
@@ -92,13 +108,45 @@ func TestModFile(t *testing.T) {
 	}
 }
 
+// TestModFileUnnamed refuses a module file with no module line, empty
+// or not, since a module names itself.
+func TestModFileUnnamed(t *testing.T) {
+	for _, src := range []string{"", "snello 0.1.0\n", "// the app\nsnello 0.1.0\n\nrequire dep ../dep\n"} {
+		if _, err := ParseModFile(filepath.Join("/m", ModFile), []byte(src)); err == nil || !strings.HasSuffix(err.Error(), "snello.mod: no module line: name the module, module NAME, as snello init writes it") {
+			t.Errorf("%q: %v", src, err)
+		}
+	}
+}
+
+// named returns the text of a module file with a module line, m, after
+// it when it has none of its own, for a test of another directive.
+func named(src string) string {
+	if moduleNameOf(src) != "" {
+		return src
+	}
+
+	return src + "\nmodule m\n"
+}
+
+// moduleNameOf returns the name the first module line of src gives, or
+// "" when it has none.
+func moduleNameOf(src string) string {
+	for _, line := range strings.Split(src, "\n") {
+		if fields := directive(line); len(fields) > 1 && fields[0] == moduleDirective {
+			return fields[1]
+		}
+	}
+
+	return ""
+}
+
 // TestFindModule finds the nearest module file above a directory, none
 // where there is none, and refuses a module whose directory would
-// shadow a standard package.
+// shadow a standard package or take the module's name.
 func TestFindModule(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":           "",
-		"deep/snello.mod":      "// an inner module\n",
+		"snello.mod":           "module testmod\n",
+		"deep/snello.mod":      "// an inner module\nmodule testmod\n",
 		"deep/pkg/x.snello":    "package pkg\n",
 		"shallow/pkg/x.snello": "package pkg\n",
 	})
@@ -119,19 +167,28 @@ func TestFindModule(t *testing.T) {
 		t.Errorf("a directory with no module file: got %+v, %v, want none", m, err)
 	}
 
-	bad := writeTree(t, map[string]string{"snello.mod": "module app\n", "pkg/x.snello": "package pkg\n"})
-	if m, err := FindModule(filepath.Join(bad, "pkg")); m != nil || err == nil || !strings.Contains(err.Error(), `unknown directive "module"`) {
+	bad := writeTree(t, map[string]string{"snello.mod": "go 1.22\nmodule testmod\n", "pkg/x.snello": "package pkg\n"})
+	if m, err := FindModule(filepath.Join(bad, "pkg")); m != nil || err == nil || !strings.Contains(err.Error(), `unknown directive "go"`) {
 		t.Errorf("a module file that does not read: got %+v, %v, want its error", m, err)
 	}
 
-	shadow := writeTree(t, map[string]string{"snello.mod": "", "strings/s.snello": "package strings\n", "docs/notes.txt": ""})
+	named := writeTree(t, map[string]string{"snello.mod": "module app\n", "app/x.snello": "package app\n"})
+	if m, err := FindModule(named); m != nil || err == nil || !strings.Contains(err.Error(), "the directory app has the module's name, which names the module's root; rename one") {
+		t.Errorf("a directory with the module's name: got %+v, %v, want its error", m, err)
+	}
+
+	if m, err := FindModule(writeTree(t, map[string]string{"snello.mod": "module app\n", "app/notes.txt": ""})); m == nil || err != nil || m.Name != "app" {
+		t.Errorf("a directory with the module's name and no source: got %+v, %v, want the module", m, err)
+	}
+
+	shadow := writeTree(t, map[string]string{"snello.mod": "module testmod\n", "strings/s.snello": "package strings\n", "docs/notes.txt": ""})
 	if m, err := FindModule(shadow); m != nil || err == nil || !strings.Contains(err.Error(), "the directory strings shadows the standard package strings; rename it") {
 		t.Errorf("a directory shadowing a standard package: got %+v, %v, want its error", m, err)
 	}
 
 	for name, files := range map[string]map[string]string{ // a package on one platform shadows on all; a file no package holds does not
-		"for one platform": {"snello.mod": "", "strings/s_linux.snello": "package strings\n"},
-		"ignored":          {"snello.mod": "", "strings/.#s.snello": "", "strings/_s.snello": ""},
+		"for one platform": {"snello.mod": "module testmod\n", "strings/s_linux.snello": "package strings\n"},
+		"ignored":          {"snello.mod": "module testmod\n", "strings/.#s.snello": "", "strings/_s.snello": ""},
 	} {
 		dir := writeTree(t, files)
 		m, err := FindModule(dir)
@@ -143,10 +200,11 @@ func TestFindModule(t *testing.T) {
 }
 
 // TestLookup resolves an import path to a directory under the module's
-// root or under a require line, and refuses a path both answer.
+// root or under a require line, the module's name to its root, and
+// refuses a path both answer and a path under the module's own name.
 func TestLookup(t *testing.T) {
 	root := writeTree(t, map[string]string{"shapes/s.snello": "package shapes\n", "a/b/x.snello": "package b\n", "both/x.snello": "package both\n", "note.txt": ""})
-	m := &Module{Dir: root, Requires: []Require{{Name: "dep", Dir: "/d"}, {Name: "both", Dir: "/b"}}}
+	m := &Module{Dir: root, Name: "app", Requires: []Require{{Name: "dep", Dir: "/d"}, {Name: "both", Dir: "/b"}}}
 	tests := []struct {
 		path     string
 		dir      string
@@ -163,6 +221,9 @@ func TestLookup(t *testing.T) {
 		{"note.txt", "", false, ""},
 		{"Shapes", "", false, ""}, // spelled as the directory is, or not at all, on every file system
 		{"both", "", false, `import "both" is both a directory of the module and under the required both`},
+		{"app", root, false, ""},
+		{"app/shapes", "", false, `import "app/shapes": in its own module a package is named by its directory under the root, import "shapes"`},
+		{"apps", "", false, ""},
 	}
 	for _, tt := range tests {
 		dir, req, err := m.Lookup(tt.path)
@@ -176,6 +237,77 @@ func TestLookup(t *testing.T) {
 
 		if err != nil || dir != tt.dir || (req != nil) != tt.required {
 			t.Errorf("%s: got %q, required %v, %v, want %q, required %v", tt.path, dir, req != nil, err, tt.dir, tt.required)
+		}
+	}
+}
+
+// TestPathOf names a directory of the module by its place under the
+// root, and the root by the module's name, or by no path when the
+// module has none; a directory outside the module has none either.
+func TestPathOf(t *testing.T) {
+	root := writeTree(t, map[string]string{"a/b/x.snello": "package b\n"})
+	named := &Module{Dir: root, Name: "app"}
+	unnamed := &Module{Dir: root}
+	for _, c := range []struct {
+		m    *Module
+		dir  string
+		path string
+		ok   bool
+	}{
+		{named, filepath.Join(root, "a", "b"), "a/b", true},
+		{named, filepath.Join(root, "a", "b", ".."), "a", true},
+		{named, root, "app", true},
+		{unnamed, root, "", false},
+		{unnamed, filepath.Join(root, "a"), "a", true},
+		{named, filepath.Dir(root), "", false},
+		{named, filepath.Join(filepath.Dir(root), "other"), "", false},
+	} {
+		if path, ok := c.m.PathOf(c.dir); path != c.path || ok != c.ok {
+			t.Errorf("PathOf(%s) in the module named %q = %q, %v, want %q, %v", c.dir, c.m.Name, path, ok, c.path, c.ok)
+		}
+	}
+}
+
+// TestModuleRoot loads the package at a module's root by the module's
+// name: in its own module, from a package under it; and in a required
+// module, whose root its own package imports by the module's name and a
+// program by its require name, which is one package, its one type
+// passed from the one import to the other.
+func TestModuleRoot(t *testing.T) {
+	lib := writeTree(t, map[string]string{
+		"snello.mod":          "module lib\n",
+		"lib.snello":          "package lib\n\nstruct T { n int }\n\nfunc Make() T { return T{n: 4} }\n\nfunc N(t T) int { return t.n }\n",
+		"sub/sub.snello":      "package sub\n\nimport \"lib\"\n\nfunc Make() lib.T { return lib.Make() }\n",
+		"../app/snello.mod":   "module app\nrequire renamed ../m\n",
+		"../app/own.snello":   "package app\n\nfunc Own() int { return 1 }\n",
+		"../app/use/u.snello": "package use\n\nimport \"app\"\n\nfunc N() int { return app.Own() }\n",
+	})
+	app := filepath.Join(filepath.Dir(lib), "app")
+	for _, c := range []struct {
+		dir  string
+		src  string
+		want string
+	}{
+		{lib, "import \"lib/sub\"\nfunc f() int { return 0 }", `import "lib/sub": in its own module a package is named by its directory under the root, import "sub"`},
+		{lib, "import \"sub\"\nimport \"lib\"\nfunc f() int { return lib.N(sub.Make()) }", ""},
+		{app, "import \"use\"\nfunc f() int { return use.N() }", ""},
+		{app, "import \"renamed\"\nimport \"renamed/sub\"\nfunc f() int { return lib.N(sub.Make()) }", ""}, // the required module's root, by the program's name and by its own inside it: one package, one type, named by its package clause
+		{app, "import \"lib\"\nfunc f() {}", "package lib is not in the standard library, in the module's directories or in its require lines"},
+	} {
+		f, file, err := parser.ParseFile(filepath.Join(c.dir, "main.snello"), []byte("package main\n"+c.src+"\n"))
+		if err != nil {
+			t.Fatalf("%q: parse error: %v", c.src, err)
+		}
+
+		info := &types.Info{}
+		imp := NewImporter(info)
+		if imp.Module, err = FindModule(c.dir); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = (&types.Config{Importer: imp}).Check("", file, f, info)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q: %v, want %q", c.src, err, c.want)
 		}
 	}
 }
@@ -211,21 +343,21 @@ func TestCheckRequire(t *testing.T) {
 // message for each kind of import that cannot be.
 func TestOwnPackages(t *testing.T) {
 	dep := writeTree(t, map[string]string{
-		"snello.mod":              "require leaf ../leaf\nrequire third ../third\n",
+		"snello.mod":              "require leaf ../leaf\nrequire third ../third\nmodule testmod\n",
 		"chain/chain.snello":      "package chain\n\nimport \"third/pkg\"\n\nfunc N() int { return pkg.N() }\n",
 		"util/util.snello":        "package util\n\nfunc U() int { return 7 }\n",
 		"own/own.snello":          "package own\n\nimport \"util\"\n\nfunc N() int { return util.U() }\n",
-		"../third/snello.mod":     "",
+		"../third/snello.mod":     "module testmod\n",
 		"../third/pkg/pkg.snello": "package pkg\n\nstruct T { n int }\n\nfunc N() int { return 3 }\n\nfunc Make() T { return T{n: 3} }\n",
 		"make/make.snello":        "package make\n\nimport \"third/pkg\"\n\nfunc Make() pkg.T { return pkg.Make() }\n",
-		"../dia/snello.mod":       "require third ../third\n",
+		"../dia/snello.mod":       "require third ../third\nmodule testmod\n",
 		"../dia/via/via.snello":   "package via\n\nimport \"third/pkg\"\n\nfunc Take(t pkg.T) int { return pkg.N() }\n",
 		"greet/greet.snello":      "package greet\n\nimport \"leaf\"\n\nfunc Hello() string { return leaf.Word().Clone() + \", hello\" }\n",
 		"../leaf/leaf.snello":     "package leaf\n\nfunc Word() string { return \"leaf\" }\n",
 		"../bare/bare.snello":     "package bare\n\nfunc N() int { return 1 }\n",
 	})
 	root := writeTree(t, map[string]string{
-		"snello.mod":                 "require dep " + dep + "\nrequire bare " + filepath.Join(dep, "..", "bare") + "\nrequire twin " + filepath.Join(dep, "..", "bare") + "\nrequire dia " + filepath.Join(dep, "..", "dia") + "\nrequire also " + dep + "\n",
+		"snello.mod":                 "require dep " + dep + "\nrequire bare " + filepath.Join(dep, "..", "bare") + "\nrequire twin " + filepath.Join(dep, "..", "bare") + "\nrequire dia " + filepath.Join(dep, "..", "dia") + "\nrequire also " + dep + "\n" + "\nmodule testmod\n",
 		"twin/t.snello":              "package twin\n",
 		"shapes/shapes.snello":       shapesSrc,
 		"shapes/area.snello":         areaSrc,
@@ -454,7 +586,7 @@ func TestModFileVersion(t *testing.T) {
 		{"go 1.22\n", "", `snello.mod:1: unknown directive "go"`},
 	}
 	for _, tt := range tests {
-		m, err := ParseModFile(filepath.Join("/m", ModFile), []byte(tt.src))
+		m, err := ParseModFile(filepath.Join("/m", ModFile), []byte(named(tt.src)))
 		if tt.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.err) {
 				t.Errorf("%q: got %v, want an error with %q", tt.src, err, tt.err)
@@ -487,16 +619,16 @@ func TestModFilePreRelease(t *testing.T) {
 // add; and to nothing for a file with the line, a program in no module,
 // and a file that does not read, which the load reports.
 func TestModuleWarning(t *testing.T) {
-	bare := writeTree(t, map[string]string{"snello.mod": "// no version\n", "app/main.snello": "package main\n"})
+	bare := writeTree(t, map[string]string{"snello.mod": "// no version\nmodule testmod\n", "app/main.snello": "package main\n"})
 	want := "warning: " + filepath.Join(bare, ModFile) + ` has no snello line: it is read as snello 0.1.0, the first release; add the line "snello 0.1.0"`
 	if got := ModuleWarning(filepath.Join(bare, "app")); got != want {
 		t.Errorf("a module with no line warns %q, want %q", got, want)
 	}
 
 	for name, files := range map[string]map[string]string{
-		"a module with the line": {"snello.mod": "snello 0.1.0\n"},
-		"a broken module file":   {"snello.mod": "exclude x\n"},
-		"a later version":        {"snello.mod": "snello 9.0.0\n"},
+		"a module with the line": {"snello.mod": "snello 0.1.0\nmodule testmod\n"},
+		"a broken module file":   {"snello.mod": "exclude x\nmodule testmod\n"},
+		"a later version":        {"snello.mod": "snello 9.0.0\nmodule testmod\n"},
 		"no module":              {"main.snello": "package main\n"},
 	} {
 		if got := ModuleWarning(writeTree(t, files)); got != "" {
@@ -505,25 +637,31 @@ func TestModuleWarning(t *testing.T) {
 	}
 }
 
-// TestWriteModFile starts a module: the file holds the snello line of
-// this compiler's version, which reads back as the module's version
+// TestWriteModFile starts a module: the file holds the module line,
+// the module named after its directory, and after a blank line the
+// snello line of this compiler's version, which read back as the module's name and version
 // with no warning; a second start in the directory is refused and
-// leaves the file as it was, and a directory that does not exist is an
-// error.
+// leaves the file as it was, a directory whose name is no module's is
+// refused unless a name is given, a name given that is no module's is
+// refused, and a directory that does not exist is an error.
 func TestWriteModFile(t *testing.T) {
-	dir := t.TempDir()
-	name, err := WriteModFile(dir)
+	dir := filepath.Join(t.TempDir(), "app")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	name, err := WriteModFile(dir, "")
 	if err != nil || name != filepath.Join(dir, ModFile) {
 		t.Fatalf("WriteModFile: %q, %v", name, err)
 	}
 
 	src, err := os.ReadFile(name)
-	if err != nil || string(src) != "snello "+version.Current+"\n" {
+	if err != nil || string(src) != "module app\n\nsnello "+version.Current+"\n" {
 		t.Errorf("the file holds %q, %v", src, err)
 	}
 
 	m, err := ParseModFile(name, src)
-	if err != nil || m.Version != version.Current {
+	if err != nil || m.Version != version.Current || m.Name != "app" {
 		t.Errorf("the file reads back as %+v, %v", m, err)
 	}
 
@@ -535,7 +673,7 @@ func TestWriteModFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := WriteModFile(dir); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := WriteModFile(dir, ""); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("a second start: %v", err)
 	}
 
@@ -543,11 +681,11 @@ func TestWriteModFile(t *testing.T) {
 		t.Errorf("a refused start changed the file to %q", src)
 	}
 
-	if _, err := WriteModFile(filepath.Join(dir, "nosuch")); err == nil {
+	if _, err := WriteModFile(filepath.Join(dir, "nosuch"), ""); err == nil {
 		t.Error("a directory that does not exist was given a module file")
 	}
 
-	if _, err := WriteModFile(name); err == nil {
+	if _, err := WriteModFile(name, ""); err == nil {
 		t.Error("a file given as the directory was given a module file")
 	}
 
@@ -556,13 +694,42 @@ func TestWriteModFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := WriteModFile(inTheWay); err == nil || !strings.Contains(err.Error(), "is in the way") {
+	if _, err := WriteModFile(inTheWay, ""); err == nil || !strings.Contains(err.Error(), "is in the way") {
 		t.Errorf("a directory named as the module file: %v", err)
+	}
+
+	for _, bad := range []string{"my app", "strings"} {
+		badDir := filepath.Join(t.TempDir(), bad)
+		if err := os.Mkdir(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := WriteModFile(badDir, ""); err == nil || !strings.Contains(err.Error(), "the directory's name is the module's") || !strings.Contains(err.Error(), "give the module another name with -name") {
+			t.Errorf("a directory named %q: %v", bad, err)
+		}
+
+		if _, err := os.Stat(filepath.Join(badDir, ModFile)); err == nil {
+			t.Errorf("a directory named %q was given a module file", bad)
+		}
+
+		if _, err := WriteModFile(badDir, "geo"); err != nil {
+			t.Errorf("a directory named %q, the module named geo: %v", bad, err)
+		}
+
+		if src, _ := os.ReadFile(filepath.Join(badDir, ModFile)); !strings.HasPrefix(string(src), "module geo\n\n") {
+			t.Errorf("a directory named %q, the module named geo, holds %q", bad, src)
+		}
+	}
+
+	for _, bad := range []string{"my app", "net", "geo/x", "geo_test"} {
+		if _, err := WriteModFile(t.TempDir(), bad); err == nil || strings.Contains(err.Error(), "directory's name") {
+			t.Errorf("a name given, %q: %v", bad, err)
+		}
 	}
 
 	relative := t.TempDir()
 	t.Chdir(relative)
-	if name, err := WriteModFile("."); err != nil || name != filepath.Join(relative, ModFile) {
+	if name, err := WriteModFile(".", ""); err != nil || name != filepath.Join(relative, ModFile) {
 		t.Errorf("WriteModFile(\".\") = %q, %v, want the absolute path", name, err)
 	}
 }

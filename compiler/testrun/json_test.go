@@ -284,7 +284,7 @@ func TestConvertSplit(t *testing.T) {
 // its failure.
 func TestRunJSON(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":        "snello 0.1.0\n",
+		"snello.mod":        "snello 0.1.0\nmodule testmod\n",
 		"p/p.snello":        jsonSrc,
 		"p/p_test.snello":   jsonTest,
 		"bad/bad.snello":    "package bad\n\nfunc Two() int { return \"two\" }\n",

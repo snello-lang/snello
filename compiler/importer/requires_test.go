@@ -12,8 +12,9 @@ import (
 	"testing"
 )
 
-// TestSetRequire adds a require line after the last one, or at the end
-// of a file with none, changes the version of a line already requiring
+// TestSetRequire adds a require line after the last one, or in a file
+// with none as a group of its own, before the link lines or at the end,
+// changes the version of a line already requiring
 // the name from the URL, its comment and the blanks before it kept,
 // keeps each line's end, \n or \r\n, in a file of one or of both,
 // ending a line it adds as the file's first line ends, and refuses a
@@ -25,6 +26,11 @@ func TestSetRequire(t *testing.T) {
 		{"snello 0.1.0\n", "snello 0.1.0\n\nrequire re " + url + " 0.2.0\n", ""},
 		{"", "require re " + url + " 0.2.0\n", ""},
 		{"snello 0.1.0\n\nrequire a ../a\nlink m\n", "snello 0.1.0\n\nrequire a ../a\nrequire re " + url + " 0.2.0\nlink m\n", ""},
+		{"module app\n\nsnello 0.1.0\n\nlink m\n", "module app\n\nsnello 0.1.0\n\nrequire re " + url + " 0.2.0\n\nlink m\n", ""}, // the first require line, its own group before the links
+		{"snello 0.1.0\nlink m\nlink z\n", "snello 0.1.0\n\nrequire re " + url + " 0.2.0\n\nlink m\nlink z\n", ""},
+		{"snello 0.1.0\r\n\r\nlink m\r\n", "snello 0.1.0\r\n\r\nrequire re " + url + " 0.2.0\r\n\r\nlink m\r\n", ""},
+		{"link m\n", "require re " + url + " 0.2.0\n\nlink m\n", ""},
+		{"snello 0.1.0\n\n// The libraries the bindings need.\nlink m\n", "snello 0.1.0\n\nrequire re " + url + " 0.2.0\n\n// The libraries the bindings need.\nlink m\n", ""}, // the comment stays with the links
 		{"require re " + url + " 0.1.0 // the regexps\n", "require re " + url + " 0.2.0 // the regexps\n", ""},
 		{"require re " + url + " 0.1.0\t// the regexps\n", "require re " + url + " 0.2.0\t// the regexps\n", ""},
 		{"snello 0.1.0\r\n\r\nrequire a ../a\r\n", "snello 0.1.0\r\n\r\nrequire a ../a\r\nrequire re " + url + " 0.2.0\r\n", ""},
@@ -88,8 +94,8 @@ func TestDropRequire(t *testing.T) {
 func TestRewrite(t *testing.T) {
 	modCache(t)
 	_, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.1.0")
-	dir := writeTree(t, map[string]string{ModFile: "snello 0.1.0\n"})
-	m, err := Rewrite(dir, "snello 0.1.0\n\nrequire greet "+url+" 0.1.0\n")
+	dir := writeTree(t, map[string]string{ModFile: "snello 0.1.0\nmodule testmod\n"})
+	m, err := Rewrite(dir, "module testmod\n\nsnello 0.1.0\n\nrequire greet "+url+" 0.1.0\n")
 	if err != nil || len(m.Requires) != 1 || m.Requires[0].Dir == "" {
 		t.Fatalf("a rewrite requiring a tag: %+v, %v", m, err)
 	}
@@ -125,7 +131,7 @@ func TestRewrite(t *testing.T) {
 			writeFiles(t, dir, map[string]string{LockFile: kept})
 		}
 
-		if _, err := Rewrite(dir, "snello 0.1.0\n\nrequire greet "+url+" 0.1.0\n"); err == nil {
+		if _, err := Rewrite(dir, "module testmod\n\nsnello 0.1.0\n\nrequire greet "+url+" 0.1.0\n"); err == nil {
 			t.Fatal("a rewrite over a directory succeeded")
 		}
 
@@ -143,11 +149,11 @@ func TestRewrite(t *testing.T) {
 // a hidden directory, in an ignored file, or of a longer name.
 func TestImportsOf(t *testing.T) {
 	dir := writeTree(t, map[string]string{
-		ModFile:                 "snello 0.1.0\n",
+		ModFile:                 "snello 0.1.0\nmodule testmod\n",
 		"main.snello":           "package main\n\nimport \"greet\"\n\nfunc main() { greet.Hello() }\n",
 		"tool/tool_test.snello": "package tool\n\nimport (\n\t\"testing\"\n\tg \"greet/fmt\"\n)\n",
 		"other/other.snello":    "package other\n\nimport \"greeting\"\n",
-		"nested/snello.mod":     "snello 0.1.0\n",
+		"nested/snello.mod":     "snello 0.1.0\nmodule testmod\n",
 		"nested/n.snello":       "package n\n\nimport \"greet\"\n",
 		"_gen/gen.snello":       "package gen\n\nimport \"greet\"\n",
 		"broken/broken.snello":  "package broken\n\nimport \"greet\"\nfunc {",

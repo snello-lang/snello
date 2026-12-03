@@ -32,9 +32,10 @@ import (
 
 // programs returns the paths of the example programs of one file: the
 // Snello files in each example's folder, one in most, two in tree. A
-// folder with a snello.mod holds one program of several packages,
-// packaged and bound, which the backend's tests build as snello build
-// DIR takes it.
+// folder with a snello.mod holds a module: one program of several
+// packages, packaged and bound, which the backend's tests build as
+// snello build DIR takes it, or a library, geometry, which its tests
+// run.
 func programs(t testing.TB) []string {
 	matches, err := filepath.Glob(filepath.Join("*", "*.snello"))
 	if err != nil {

@@ -38,7 +38,7 @@ func TestResolveLocks(t *testing.T) {
 	cache := modCache(t)
 	repo, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.1.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	if err := loadDir(prog); err != nil {
@@ -108,7 +108,7 @@ func TestResolveLocks(t *testing.T) {
 		t.Errorf("a commit whose files hash otherwise: %v", err)
 	}
 
-	writeFiles(t, prog, map[string]string{ModFile: "snello 0.1.0\n", "main.snello": "package main\n\nfunc main() {}\n"})
+	writeFiles(t, prog, map[string]string{ModFile: "snello 0.1.0\nmodule testmod\n", "main.snello": "package main\n\nfunc main() {}\n"})
 	if err := loadDir(prog); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestResolveStaleCache(t *testing.T) {
 	mine := modCache(t)
 	repo, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.1.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	if err := loadDir(prog); err != nil {
@@ -136,7 +136,7 @@ func TestResolveStaleCache(t *testing.T) {
 	writeFiles(t, repo, map[string]string{"lib.snello": greetBye})
 	commit(t, repo, "0.1.0")
 	teammate := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": "package main\n\nimport \"greet\"\n\nfunc main() { greet.Bye() }\n",
 	})
 	t.Setenv(ModCacheEnv, t.TempDir()) // the teammate's machine, which fetches the tag as it is now
@@ -157,7 +157,7 @@ func TestResolveLayout(t *testing.T) {
 	modCache(t)
 	_, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.1.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	if err := loadDir(prog); err != nil {
@@ -190,11 +190,11 @@ func TestResolveSelects(t *testing.T) {
 	commit(t, repo, "1.0.0")
 	commit(t, repo, "2.0.0")
 	_, midURL := gitRepo(t, map[string]string{
-		ModFile:      "snello 0.1.0\n\nrequire greet " + url + " 0.1.1\n",
+		ModFile:      "snello 0.1.0\n\nrequire greet " + url + " 0.1.1\n" + "\nmodule testmod\n",
 		"mid.snello": "package mid\n\nimport \"greet\"\n\nfunc Twice() int { return greet.Bye() * 2 }\n",
 	}, "1.0.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\nrequire mid " + midURL + " 1.0.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\nrequire mid " + midURL + " 1.0.0\n" + "\nmodule testmod\n",
 		"main.snello": "package main\n\nimport (\n\t\"greet\"\n\t\"mid\"\n)\n\nfunc main() { greet.Bye(); mid.Twice() }\n",
 	})
 	if err := loadDir(prog); err != nil {
@@ -208,15 +208,15 @@ func TestResolveSelects(t *testing.T) {
 		}
 	}
 
-	writeFiles(t, prog, map[string]string{ModFile: "snello 0.1.0\n\nrequire greet " + url + " 0.2.0\nrequire mid " + midURL + " 1.0.0\n"})
+	writeFiles(t, prog, map[string]string{ModFile: "snello 0.1.0\n\nrequire greet " + url + " 0.2.0\nrequire mid " + midURL + " 1.0.0\n" + "\nmodule testmod\n"})
 	want := url + " is required at 0.1.1 by " + midURL + " 1.0.0 and at 0.2.0 by the program; a program builds against one"
 	if err := loadDir(prog); err == nil || err.Error() != want {
 		t.Errorf("0.1.1 and 0.2.0 required: %v, want %q", err, want)
 	}
 
-	_, majorURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire greet " + url + " 1.0.0\n", "m.snello": "package major\n"}, "1.0.0")
+	_, majorURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire greet " + url + " 1.0.0\n" + "\nmodule testmod\n", "m.snello": "package major\n"}, "1.0.0")
 	writeFiles(t, prog, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 2.0.0\nrequire major " + majorURL + " 1.0.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 2.0.0\nrequire major " + majorURL + " 1.0.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	want = url + " is required at 1.0.0 by " + majorURL + " 1.0.0 and at 2.0.0 by the program; a program builds against one"
@@ -233,12 +233,12 @@ func TestResolveLoser(t *testing.T) {
 	modCache(t)
 	cRepo, cURL := gitRepo(t, map[string]string{"c.snello": "package c\n\nfunc C() int { return 2 }\n"}, "0.2.0")
 	commit(t, cRepo, "0.3.0")
-	xRepo, xURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire c " + cURL + " 0.2.0\n", "x.snello": "package x\n"}, "1.0.0")
-	writeFiles(t, xRepo, map[string]string{ModFile: "snello 0.1.0\n\nrequire c " + cURL + " 0.3.0\n"})
+	xRepo, xURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire c " + cURL + " 0.2.0\n" + "\nmodule testmod\n", "x.snello": "package x\n"}, "1.0.0")
+	writeFiles(t, xRepo, map[string]string{ModFile: "snello 0.1.0\n\nrequire c " + cURL + " 0.3.0\n" + "\nmodule testmod\n"})
 	commit(t, xRepo, "1.1.0")
-	_, zURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire x " + xURL + " 1.0.0\n", "z.snello": "package z\n"}, "1.0.0")
+	_, zURL := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire x " + xURL + " 1.0.0\n" + "\nmodule testmod\n", "z.snello": "package z\n"}, "1.0.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire z " + zURL + " 1.0.0\nrequire x " + xURL + " 1.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire z " + zURL + " 1.0.0\nrequire x " + xURL + " 1.1.0\n" + "\nmodule testmod\n",
 		"main.snello": "package main\n\nfunc main() {}\n",
 	})
 	if err := loadDir(prog); err != nil {
@@ -254,9 +254,9 @@ func TestResolveLocalRequirer(t *testing.T) {
 	repo, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.2.0")
 	commit(t, repo, "0.3.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:              "snello 0.1.0\n\nrequire util ../util\nrequire greet " + url + " 0.3.0\n",
+		ModFile:              "snello 0.1.0\n\nrequire util ../util\nrequire greet " + url + " 0.3.0\n" + "\nmodule testmod\n",
 		"main.snello":        greetUser,
-		"../util/" + ModFile: "snello 0.1.0\n\nrequire greet " + url + " 0.2.0\n",
+		"../util/" + ModFile: "snello 0.1.0\n\nrequire greet " + url + " 0.2.0\n" + "\nmodule testmod\n",
 	})
 	want := "by " + filepath.Join(prog, "..", "util", ModFile)
 	if err := loadDir(prog); err == nil || !strings.Contains(err.Error(), want) {
@@ -274,11 +274,11 @@ func TestResolveRequiresRoot(t *testing.T) {
 	repo, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "1.0.0")
 	commit(t, repo, "2.0.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:          "snello 0.1.0\n\nrequire lib ./lib\nrequire greet " + url + " 1.0.0\n",
-		"lib/" + ModFile: "snello 0.1.0\n\nrequire app ..\n",
+		ModFile:          "snello 0.1.0\n\nrequire lib ./lib\nrequire greet " + url + " 1.0.0\n" + "\nmodule testmod\n",
+		"lib/" + ModFile: "snello 0.1.0\n\nrequire app ..\nmodule testmod\n",
 		"lib/lib.snello": "package lib\n",
 	})
-	m, err := ParseModFile(filepath.Join(prog, ModFile), []byte("snello 0.1.0\n\nrequire lib ./lib\nrequire greet "+url+" 2.0.0\n"))
+	m, err := ParseModFile(filepath.Join(prog, ModFile), []byte("module testmod\n\nsnello 0.1.0\n\nrequire lib ./lib\nrequire greet "+url+" 2.0.0\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,9 +298,9 @@ func TestResolveRequiresRoot(t *testing.T) {
 // alone.
 func TestResolveFetchedReach(t *testing.T) {
 	modCache(t)
-	_, url := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire lexer ../lexer\n", "lib.snello": greetLib}, "0.1.0")
+	_, url := gitRepo(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire lexer ../lexer\nmodule testmod\n", "lib.snello": greetLib}, "0.1.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	if err := loadDir(prog); err == nil || !strings.Contains(err.Error(), url+" 0.1.0 requires lexer by a directory") {
@@ -341,7 +341,7 @@ func TestResolveNoCache(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("LocalAppData", "")
 	prog := writeTree(t, map[string]string{
-		ModFile:               "snello 0.1.0\n\nrequire util ../util\n",
+		ModFile:               "snello 0.1.0\n\nrequire util ../util\nmodule testmod\n",
 		"main.snello":         "package main\n\nimport \"util\"\n\nfunc main() { util.F() }\n",
 		"../util/util.snello": "package util\n\nfunc F() {}\n",
 	})
@@ -358,7 +358,7 @@ func TestResolveNoCache(t *testing.T) {
 // with no git on the path, the lock file left as it was.
 func TestResolveCached(t *testing.T) {
 	modCache(t)
-	plain := writeTree(t, map[string]string{ModFile: "snello 0.1.0\n", "main.snello": "package main\n\nfunc main() {}\n", LockFile: "stale\n"})
+	plain := writeTree(t, map[string]string{ModFile: "snello 0.1.0\nmodule testmod\n", "main.snello": "package main\n\nfunc main() {}\n", LockFile: "stale\n"})
 	m, err := FindModule(plain)
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +370,7 @@ func TestResolveCached(t *testing.T) {
 
 	_, url := gitRepo(t, map[string]string{"lib.snello": greetLib}, "0.1.0")
 	prog := writeTree(t, map[string]string{
-		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n",
+		ModFile:       "snello 0.1.0\n\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n",
 		"main.snello": greetUser,
 	})
 	if m, err = FindModule(prog); err != nil {
@@ -422,10 +422,10 @@ func TestDependencies(t *testing.T) {
 	writeFiles(t, repo, map[string]string{"lib.snello": greetBye})
 	commit(t, repo, "0.1.1")
 	_, midURL := gitRepo(t, map[string]string{
-		ModFile:      "snello 0.1.0\n\nrequire greet " + url + " 0.1.1\n",
+		ModFile:      "snello 0.1.0\n\nrequire greet " + url + " 0.1.1\n" + "\nmodule testmod\n",
 		"mid.snello": "package mid\n",
 	}, "1.0.0")
-	dir := writeTree(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire mid " + midURL + " 1.0.0\nrequire greet " + url + " 0.1.0\n"})
+	dir := writeTree(t, map[string]string{ModFile: "snello 0.1.0\n\nrequire mid " + midURL + " 1.0.0\nrequire greet " + url + " 0.1.0\n" + "\nmodule testmod\n"})
 	m, err := FindModule(dir)
 	if err != nil {
 		t.Fatal(err)

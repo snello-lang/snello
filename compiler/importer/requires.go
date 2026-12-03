@@ -33,11 +33,14 @@ const (
 // SetRequire returns the text of a module file, src, with name required
 // from the repository at url at version: the version of name's line
 // changed, its comment kept, when name is required from url already,
-// and else a line added after the last require line, or at the end. A
-// name required by a directory, or from another repository, is refused,
-// since what to do with the other line is the user's to say. Each
-// line's end, \n or \r\n, is kept, and a line added ends as the file's
-// first line that ends does.
+// and else a line added after the last require line. The first require
+// line starts a group of its own, a blank line before it and after it:
+// before the first link line and the comment lines that lead into it,
+// so that the require lines come before the link lines, or at the end.
+// A name required by a directory, or from another repository, is
+// refused, since what to do with the other line is the user's to say.
+// Each line's end, \n or \r\n, is kept, and a line added ends as the
+// file's first line that ends does.
 func SetRequire(src, name, url, version string) (string, error) {
 	cr := lineEndOf(src)
 	lines := strings.Split(src, lineEnd)
@@ -76,12 +79,37 @@ func SetRequire(src, name, url, version string) (string, error) {
 		return strings.Join(lines, lineEnd), nil
 	}
 
+	if link := slices.IndexFunc(lines, isLinkLine); link >= 0 {
+		for link > 0 && isCommentLine(lines[link-1]) { // a comment that leads into the links stays with them
+			link--
+		}
+
+		group := []string{added, cr}
+		if link > 0 && !isBlank(lines[link-1]) {
+			group = slices.Insert(group, 0, cr)
+		}
+
+		lines = slices.Insert(lines, link, group...)
+		return strings.Join(lines, lineEnd), nil
+	}
+
 	src = strings.TrimRight(src, crlf)
 	if src != "" {
 		src += cr + lineEnd + cr + lineEnd
 	}
 
 	return src + added + lineEnd, nil
+}
+
+// isCommentLine reports whether line holds a comment and nothing else.
+func isCommentLine(line string) bool {
+	return !isBlank(line) && len(directive(line)) == 0
+}
+
+// isLinkLine reports whether line is a link directive's.
+func isLinkLine(line string) bool {
+	fields := directive(line)
+	return len(fields) > 0 && fields[0] == linkDirective
 }
 
 // DropRequire returns the text of a module file, src, without the

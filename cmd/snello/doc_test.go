@@ -14,7 +14,7 @@ import (
 // docModule is a module with a library package, geo, whose comments the
 // command prints, and a name it must not.
 var docModule = map[string]string{
-	"snello.mod": "// the module\nsnello 0.1.0\n",
+	"snello.mod": "// the module\nsnello 0.1.0\nmodule testmod\n",
 	"main.snello": `// Command shapes draws.
 package main
 
@@ -122,6 +122,62 @@ func TestDocModule(t *testing.T) {
 	}
 }
 
+// docLibrary is a module whose root is a library, named by the
+// module's name, with a package under it.
+var docLibrary = map[string]string{
+	"snello.mod": "module geo\nsnello 0.1.0\n",
+	"geo.snello": `// Package geo measures.
+package geo
+
+// Area returns the area of a square of side s.
+func Area(s int) int { return s * s }
+`,
+	"draw/draw.snello": "// Package draw draws.\npackage draw\n",
+	"geo_test.snello": `package geo_test
+
+import (
+	"fmt"
+	"geo"
+)
+
+func ExampleArea() {
+	fmt.Println(geo.Area(3))
+	// Output: 9
+}
+`,
+}
+
+// TestDocModuleRoot prints the package at a module's root, from the
+// root and by the module's name, with the examples its tests hold, and
+// serves it among the module's packages; and prints a program at a
+// root, which no import path reaches, as the program it is.
+func TestDocModuleRoot(t *testing.T) {
+	mod := writeDocModule(t, docLibrary)
+	for _, args := range [][]string{nil, {"geo"}, {"geo.Area"}, {"."}} {
+		code, out, errs := runDoc(t, mod, args...)
+		if code != exitSuccess || !strings.Contains(out, "Area") {
+			t.Errorf("%v at the root: exit %d, %s\n%s", args, code, errs, out)
+		}
+	}
+
+	if code, out, errs := runDoc(t, mod, "geo.Area"); code != exitSuccess || !strings.Contains(out, "fmt.Println(geo.Area(3))") {
+		t.Errorf("the root's example: exit %d, %s\n%s", code, errs, out)
+	}
+
+	program := writeDocModule(t, map[string]string{"snello.mod": "module hello\n\nsnello 0.1.0\n", "main.snello": "// Command hello greets.\npackage main\n\nfunc main() {}\n"})
+	for _, args := range [][]string{nil, {"."}} {
+		if code, out, errs := runDoc(t, program, args...); code != exitSuccess || !strings.Contains(out, "Command hello greets.") {
+			t.Errorf("%v at a program's root: exit %d, %s\n%s", args, code, errs, out)
+		}
+	}
+
+	for target, has := range map[string]string{"/pkg/geo": "Package geo measures.", "/pkg/draw": "Package draw draws.", "/": `href="/pkg/geo"`} {
+		if r := testServer(t, mod, docPort).respond(methodGet, target, "localhost:6060"); r.status != http200 || !strings.Contains(string(r.body), has) {
+			t.Errorf("%s: %d, want %q:\n%.500s", target, r.status, has, r.body)
+		}
+	}
+}
+
 // TestDocErrors holds the command to its messages and exit codes for a
 // name or a package it cannot find, and a name several packages have.
 func TestDocErrors(t *testing.T) {
@@ -143,7 +199,7 @@ func TestDocErrors(t *testing.T) {
 // page.
 func TestDocBrokenLink(t *testing.T) {
 	mod := writeDocModule(t, map[string]string{
-		"snello.mod":     "// the module\nsnello 0.1.0\n",
+		"snello.mod":     "// the module\nsnello 0.1.0\nmodule testmod\n",
 		"geo/geo.snello": "// Package geo measures, see [Nowhere].\npackage geo\n",
 	})
 	code, out, errs := runDoc(t, mod, "geo")
@@ -157,7 +213,7 @@ func TestDocBrokenLink(t *testing.T) {
 // in a line of code between them.
 func TestDocBrokenLinkTwice(t *testing.T) {
 	mod := writeDocModule(t, map[string]string{
-		"snello.mod":     "// the module\nsnello 0.1.0\n",
+		"snello.mod":     "// the module\nsnello 0.1.0\nmodule testmod\n",
 		"geo/geo.snello": "// Package geo measures, see [Nowhere].\n//\n//\tidx := m[Nowhere]\n//\n// And [Nowhere] once more.\npackage geo\n",
 	})
 	code, _, errs := runDoc(t, mod, "geo")
@@ -172,7 +228,7 @@ func TestDocBrokenLinkTwice(t *testing.T) {
 // line at that line.
 func TestDocBrokenLinkBlock(t *testing.T) {
 	mod := writeDocModule(t, map[string]string{
-		"snello.mod":     "// the module\nsnello 0.1.0\n",
+		"snello.mod":     "// the module\nsnello 0.1.0\nmodule testmod\n",
 		"geo/geo.snello": "/* Package geo measures.\n\n See [Nowhere]. */\npackage geo\n",
 	})
 	code, _, errs := runDoc(t, mod, "geo")
@@ -185,7 +241,7 @@ func TestDocBrokenLinkBlock(t *testing.T) {
 // on its page.
 func TestDocExamples(t *testing.T) {
 	mod := writeDocModule(t, map[string]string{
-		"snello.mod":     "// the module\nsnello 0.1.0\n",
+		"snello.mod":     "// the module\nsnello 0.1.0\nmodule testmod\n",
 		"geo/geo.snello": "// Package geo measures.\npackage geo\n\n// Area returns the area of a square of side s.\nfunc Area(s int) int { return s * s }\n",
 		"geo/geo_test.snello": `package geo
 

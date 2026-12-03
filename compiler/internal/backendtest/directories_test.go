@@ -14,7 +14,8 @@ import (
 
 // TestDirectories checks that the examples' programs of several
 // packages are found, and only they: a folder of separate programs of
-// one file, as tree and pipeline are, is not one program.
+// one file, as tree and pipeline are, is not one program, and a module
+// whose root is a library, as geometry is, holds none.
 func TestDirectories(t *testing.T) {
 	dirs, err := Directories(filepath.Join("..", "..", "..", "examples"))
 	if err != nil {

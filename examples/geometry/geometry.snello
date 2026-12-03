@@ -1,0 +1,28 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package geometry is a library at the root of its module, beside
+// snello.mod, whose module line names it: the tests beside it, and the
+// package polygon under it, import it as "geometry", as a program that
+// requires the module does, and snello test examples/geometry runs its
+// tests where it is.
+package geometry
+
+import "math"
+
+// A Point is a place in the plane.
+struct Point impl Copy, Eq {
+	X f64
+	Y f64
+}
+
+// Distance returns how far apart a and b are.
+func Distance(a Point, b Point) f64 {
+	return math.Hypot(b.X-a.X, b.Y-a.Y)
+}
+
+// Midpoint returns the point halfway between a and b.
+func Midpoint(a Point, b Point) Point {
+	return Point{X: (a.X + b.X) / 2, Y: (a.Y + b.Y) / 2}
+}
