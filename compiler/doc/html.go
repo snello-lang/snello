@@ -99,6 +99,10 @@ var pages = sync.OnceValue(func() *template.Template {
 	return template.Must(template.New("pages").Parse(pageTemplates))
 })
 
+// anchorSafe writes a type with no name as an anchor holds it: a
+// channel's direction as a word, and no spaces.
+var anchorSafe = strings.NewReplacer("<-chan", "recv-chan", "chan<-", "send-chan", " ", "")
+
 // A Nav is what every page's sidebar shows: the version of Snello and
 // the packages the pages are served for, in their groups.
 type Nav struct {
@@ -137,8 +141,19 @@ type Link struct {
 	Href string
 }
 
-// The views a page is written from, which the templates escape.
+// The views a page is written from, which the templates escape, and
+// an entry of the search.
 type (
+	// searchItem is one entry of the search: a package or a name, with
+	// its page, its first sentence and its kind, in short keys, since
+	// the search loads every one.
+	searchItem struct {
+		Text     string `json:"t"`
+		Href     string `json:"h"`
+		Synopsis string `json:"s,omitempty"`
+		Kind     string `json:"k"`
+	}
+
 	navView struct {
 		Site, Version string
 		Group         string // the title of the group the page is in, "" for the index
@@ -190,12 +205,12 @@ type (
 	}
 
 	declView struct {
-		Anchor, Text string
-		More         []string // the anchors of a group's other names
-		Doc          []blockView
-		Examples     []exampleView
-		Members      []declView // a type's functions and methods
-		Implementors []Link
+		Anchor, Name, Text string   // Name is what the outline calls it, as written
+		More               []string // the anchors of a group's other names
+		Doc                []blockView
+		Examples           []exampleView
+		Members            []declView // a type's functions and methods
+		Implementors       []Link
 	}
 
 	blockView struct {
@@ -297,14 +312,14 @@ func (p *Package) WriteHTML(w io.Writer, nav Nav) error {
 	var forms, types, funcs, values sectionView
 	var formRows, typeRows, funcRows, valueRows []Name
 	for _, form := range p.Forms {
-		forms.Decls = append(forms.Decls, declView{Anchor: form.Name, Text: form.Written, Doc: p.blocks(form.Doc)})
+		forms.Decls = append(forms.Decls, declView{Anchor: form.Name, Name: form.Written, Text: form.Written, Doc: p.blocks(form.Doc)})
 		formRows = append(formRows, Name{form.Written, PageHref(p.Path, form.Name), Synopsis(form.Doc), kindType})
 	}
 
 	for _, t := range p.Types {
 		var b strings.Builder
 		p.WriteTypeDecl(&b, t)
-		d := declView{Anchor: t.Name, Text: b.String(), Doc: p.blocks(t.Doc), Examples: p.examples(t.Name)}
+		d := declView{Anchor: t.Name, Name: t.Name, Text: b.String(), Doc: p.blocks(t.Doc), Examples: p.examples(t.Name)}
 		for _, fn := range t.functions() {
 			d.Members = append(d.Members, p.funcView(fn))
 		}
@@ -320,7 +335,7 @@ func (p *Package) WriteHTML(w io.Writer, nav Nav) error {
 	for _, fn := range p.Funcs {
 		d := p.funcView(fn)
 		funcs.Decls = append(funcs.Decls, d)
-		funcRows = append(funcRows, Name{d.Anchor, PageHref(p.Path, d.Anchor), Synopsis(fn.Doc), kindFunc})
+		funcRows = append(funcRows, Name{d.Name, PageHref(p.Path, d.Anchor), Synopsis(fn.Doc), funcKind(fn.Decl)})
 	}
 
 	for _, group := range p.values() {
@@ -332,7 +347,7 @@ func (p *Package) WriteHTML(w io.Writer, nav Nav) error {
 			}
 		}
 
-		values.Decls = append(values.Decls, declView{Anchor: names[0], More: names[1:], Text: p.valuesText(group), Doc: p.blocks(group.Doc)})
+		values.Decls = append(values.Decls, declView{Anchor: names[0], Name: names[0], More: names[1:], Text: p.valuesText(group), Doc: p.blocks(group.Doc)})
 	}
 
 	for _, s := range []struct {
@@ -356,7 +371,7 @@ func (p *Package) WriteHTML(w io.Writer, nav Nav) error {
 	for _, section := range v.Sections {
 		v.TOC = append(v.TOC, tocEntry{Text: section.Title, Href: anchorMark + section.Anchor})
 		for _, d := range section.Decls {
-			v.TOC = append(v.TOC, tocEntry{d.Anchor, anchorMark + d.Anchor, true})
+			v.TOC = append(v.TOC, tocEntry{d.Name, anchorMark + d.Anchor, true})
 		}
 	}
 
@@ -395,25 +410,28 @@ func (n Nav) view(current string, names []Name) navView {
 // then its functions, constants and variables.
 func (p *Package) shownNames() []Name {
 	var out []Name
-	add := func(name, doc, kind string) {
-		out = append(out, Name{name, PageHref(p.Path, name), Synopsis(doc), kind})
+	add := func(name, anchor, doc, kind string) {
+		out = append(out, Name{name, PageHref(p.Path, anchor), Synopsis(doc), kind})
+	}
+	addFunc := func(fn *Func) {
+		add(funcName(fn.Decl), funcAnchor(fn.Decl), fn.Doc, funcKind(fn.Decl))
 	}
 	for _, t := range p.Types {
-		add(t.Name, t.Doc, t.kind())
+		add(t.Name, t.Name, t.Doc, t.kind())
 		for _, fn := range t.functions() {
-			add(funcAnchor(fn.Decl), fn.Doc, funcKind(fn.Decl))
+			addFunc(fn)
 		}
 	}
 
 	for _, fn := range p.Funcs {
-		add(funcAnchor(fn.Decl), fn.Doc, kindFunc)
+		addFunc(fn)
 	}
 
 	for _, group := range p.values() {
 		for _, d := range group.Decls {
 			for _, n := range d.Names {
 				if p.Shown(n.Name) {
-					add(n.Name, group.Doc, p.valueKind(group))
+					add(n.Name, n.Name, group.Doc, p.valueKind(group))
 				}
 			}
 		}
@@ -465,16 +483,6 @@ func funcKind(fn *ast.FuncDecl) string {
 	return kindFunc
 }
 
-// A searchItem is one entry of the search: a package or a name, with
-// its page, its first sentence and its kind, in short keys, since the
-// search loads every one.
-type searchItem struct {
-	Text     string `json:"t"`
-	Href     string `json:"h"`
-	Synopsis string `json:"s,omitempty"`
-	Kind     string `json:"k"`
-}
-
 // WriteSearch writes what the filter looks through, as JSON: every
 // package and every shown name of each, with its page, its first
 // sentence and its kind.
@@ -504,16 +512,12 @@ func implementorLink(impl Implementor) Link {
 	return Link{text.String(), PageHref(impl.Path, impl.Name)}
 }
 
-// anchorSafe writes a type with no name as an anchor holds it: a
-// channel's direction as a word, and no spaces.
-var anchorSafe = strings.NewReplacer("<-chan", "recv-chan", "chan<-", "send-chan", " ", "")
-
-// funcAnchor returns a function's anchor on its package's page: its
-// name; a method's or a function of a type's, its type's name and its
-// own, Builder.Len; a method of a type with no name, as builtin has,
-// the type as written, a channel's direction as a word and no spaces,
-// and its name, []T.Push or recv-chanT.Clone.
-func funcAnchor(fn *ast.FuncDecl) string {
+// funcName returns a function's name as the page's lists, its outline
+// and the search show it: its name; a method's or a function of a
+// type's, its type's name and its own, Builder.Len; a method of a type
+// with no name, as builtin has, the type as written and its name,
+// []T.Push or <-chan T.Clone.
+func funcName(fn *ast.FuncDecl) string {
 	var b strings.Builder
 	switch {
 	case fn.Recv != nil:
@@ -525,7 +529,7 @@ func funcAnchor(fn *ast.FuncDecl) string {
 				t = r.Elem
 			}
 
-			b.WriteString(anchorSafe.Replace(ast.SourceType(t)))
+			b.WriteString(ast.SourceType(t))
 		}
 
 		b.WriteByte(memberSep)
@@ -535,6 +539,13 @@ func funcAnchor(fn *ast.FuncDecl) string {
 
 	b.WriteString(fn.Name.Name)
 	return b.String()
+}
+
+// funcAnchor returns a function's anchor on its package's page: its
+// name as shown, with a channel's direction as a word and no spaces,
+// Builder.Len, []T.Push or recv-chanT.Clone.
+func funcAnchor(fn *ast.FuncDecl) string {
+	return anchorSafe.Replace(funcName(fn))
 }
 
 // valuesText returns a group of constants or variables as written, each
@@ -561,7 +572,7 @@ func (p *Package) funcView(fn *Func) declView {
 	var sig strings.Builder
 	ast.WriteSignature(&sig, fn.Decl)
 	anchor := funcAnchor(fn.Decl)
-	return declView{Anchor: anchor, Text: sig.String(), Doc: p.blocks(fn.Doc), Examples: p.examples(anchor)}
+	return declView{Anchor: anchor, Name: funcName(fn.Decl), Text: sig.String(), Doc: p.blocks(fn.Doc), Examples: p.examples(anchor)}
 }
 
 // examples returns the examples of a name, "" for the package's.

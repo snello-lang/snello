@@ -116,6 +116,7 @@ Performance is measured against Go on every pull request: the same programs in b
 ## Documentation
 
 - [The book](_docs/book/): the language, one feature per chapter, from [the introduction](_docs/book/01-introduction.md).
+- [The specification](_docs/spec/): the definition of the language, what a program means and what the compiler refuses; where it and the book differ, the specification is right.
 - [The design](_docs/design/): every decision behind the language and the reasoning for it.
 - [Examples](examples/): programs that build and run, and programs that break each rule with the message the compiler gives.
 - `snello doc -http`: the standard library's documentation, and your module's, in a browser.
