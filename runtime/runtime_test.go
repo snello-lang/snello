@@ -77,6 +77,12 @@ var (
 // and the workers each wake found. A worker the monitor adds is given a
 // spinner of its own after the wake that found it, so that every
 // worker stays held and each wake needs a preemption or a new worker.
+//
+// exiting is a probe's program that ends while its tasks are taken off
+// their workers and put back: twice as many spinners as cores, and the
+// main task returning once two tasks a core have been preempted;
+// exitRuns is how many times a test runs it, since few runs end at the
+// moment a task is put back.
 const (
 	probeOpen = "SN_OPEN_CODE\n"
 	spinners  = `static void spin(void *arg) {
@@ -118,6 +124,28 @@ int main(int argc, char **argv) {
     return 0;
 }
 `
+	exiting = `static void spin(void *arg) {
+    (void)arg;
+    volatile int64_t x = 0;
+    for (;;) {
+        x++;
+    }
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    for (int64_t i = 0; i < 2 * sn_cores(); i++) {
+        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+    }
+
+    while (sn_sched_preempted() < 2 * sn_cores()) {
+        sn_sleep(1000000);
+    }
+
+    printf("preempted\n");
+    return 0;
+}
+`
+	exitRuns = 40
 )
 
 // What a probe is built with where the system differs: the C compiler
@@ -2068,6 +2096,33 @@ func TestPreempted(t *testing.T) {
 		}
 
 		preemptedBefore, workersBefore = preemptedThen, workersThen
+	}
+}
+
+// TestPreemptedAtExit has the main task return while tasks are taken
+// off their workers and put back, again and again: a process that is
+// ending takes no more signals, so a task a worker resumes at that
+// moment never has its registers put back, and its thread waits for
+// the process's end. Every run ends as the main task ended it, with
+// its one line and nothing reported.
+func TestPreemptedAtExit(t *testing.T) {
+	if !opensCode() {
+		t.Skip("the probes' compiler cannot open code to preemption")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+` + probeOpen + exiting
+	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
+	for run := 1; run <= exitRuns; run++ {
+		out, err := runProbe(bin)
+		if err != nil {
+			t.Fatalf("run %d, ending while tasks are put back: %v\n%s", run, err, out)
+		}
+
+		if strings.TrimSpace(string(out)) != "preempted" {
+			t.Fatalf("run %d, ending while tasks are put back, printed more than its line:\n%s", run, out)
+		}
 	}
 }
 

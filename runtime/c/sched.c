@@ -259,6 +259,12 @@ enum { teb_stack_base = 0x08, teb_stack_limit = 0x10, teb_last_error = 0x68, teb
 #endif
 #else
 enum { preempt_signal = SIGURG }; // unused by the system but for out-of-band data, and ignored by default
+
+// How long a thread whose raise of preempt_signal returned waits for
+// the process's end before it reports the task's registers lost: on
+// macOS a process that is ending takes no more signals, and ends its
+// threads within microseconds, milliseconds on a loaded machine.
+enum { restore_wait_ns = 1000000000 }; // 1 s
 #endif
 
 #if defined(__APPLE__) && defined(__x86_64__)
@@ -3287,6 +3293,14 @@ SN_HELD_STATIC static _Noreturn void preempt_restore(task *t) {
 #endif
     b->restoring = true;
     raise(preempt_signal);
+    // The raise returns only where the handler did not run. On macOS
+    // a process that is ending takes no more signals, and its threads
+    // run on until the system ends them: this one waits for that end,
+    // which comes whoever began it, the program's exit or a fault on
+    // another thread. A thread still here after the wait has a signal
+    // that is not delivered, blocked or handled by other code, and
+    // its task's registers are lost.
+    sn_sleep_ns(restore_wait_ns);
 #endif
     static const char message[] =
         "fatal error: a preempted task's registers were not put back\n"; // the restore returned
