@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/native"
@@ -158,6 +159,16 @@ func TestDefinition(t *testing.T) {
 
 	if info, err := os.Stat(copied); err != nil || runtime.GOOS != windows && info.Mode().Perm() != copyMode {
 		t.Errorf("the copy is not read-only: %v, %v", info.Mode(), err)
+	}
+
+	copies, then := filepath.Join(cache, stdCopies, version.Current), time.Now().Add(-2*time.Hour)
+	if err := os.Chtimes(copies, then, then); err != nil {
+		t.Fatal(err)
+	}
+
+	n.definition(place{"main.snello", "fmt.", "Println(c.Name()"})
+	if info, err := os.Stat(copies); err != nil || time.Since(info.ModTime()) > time.Hour {
+		t.Errorf("a definition opened in the copies left their time as it was: %v", err)
 	}
 
 	if err := os.Chmod(copied, fileMode); err != nil {

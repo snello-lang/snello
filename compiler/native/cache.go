@@ -39,9 +39,9 @@ import (
 // place, so that a build sees an entry whole or not at all; of two
 // builds that make one at once, the second to rename keeps the first's
 // and drops its own. Builds of one process that miss the same key wait
-// for the first. An entry unused for five days is removed when another
-// is made, and its time is renewed at most once an hour when used, as
-// Go trims its cache.
+// for the first. An entry's time is renewed when a build uses it, and
+// the cache's one trimmer removes it once it is unused, as it does
+// every kind of entry.
 
 // CacheEnv names the cache's directory, and CacheOff is the value
 // that keeps none.
@@ -68,7 +68,7 @@ const (
 // under the developer directory, or under each of appleDeveloperDirs
 // when none is chosen.
 const (
-	compilerDir     = "compiler"
+	compilerDir     = KindCompiler
 	appleShims      = "/usr/bin/"
 	developerDirEnv = "DEVELOPER_DIR"
 	xcodeSelectLink = "/var/db/xcode_select_link"
@@ -80,9 +80,6 @@ const (
 
 const (
 	cacheVersion = "snello runtime cache 1" // a change to what an entry holds or how its key is made
-	trimAfter    = 5 * 24 * time.Hour       // an entry unused this long is removed
-	renewAfter   = time.Hour                // how stale an entry's time may be before a use renews it
-	leftoverAge  = time.Hour                // a directory being made, or set aside as stale, this old was left by a build that stopped
 	manifestName = "manifest"
 )
 
@@ -180,7 +177,7 @@ func cacheRoot() (string, bool) {
 		return "", false
 	}
 
-	return filepath.Join(dir, "runtime"), true
+	return filepath.Join(dir, KindRuntime), true
 }
 
 func (e cacheError) Error() string { return "runtime cache: " + e.err.Error() }
@@ -376,7 +373,7 @@ func CompilerID(cc string) (string, error) {
 	if record, ok := cacheRecord(compilerDir, stamp); ok && known {
 		kept = record
 		if data, err := os.ReadFile(kept); err == nil {
-			used(kept)
+			UseEntry(kept)
 			if launcher = string(data) == launcherRecord; !launcher {
 				id := stamp + "\n" + string(data)
 				compilerIDs.Store(stamp, id)
@@ -402,7 +399,6 @@ func CompilerID(cc string) (string, error) {
 		}
 
 		KeepFile(kept, record)
-		Trim(filepath.Dir(kept))
 	}
 
 	id := stamp + "\n" + string(version)
@@ -438,29 +434,6 @@ func KeepFile(path string, data []byte) {
 	cerr := f.Close()
 	if werr != nil || cerr != nil || os.Rename(f.Name(), path) != nil {
 		os.Remove(f.Name())
-	}
-}
-
-// Trim removes the entries under root unused for five days, and the
-// directories left being made or set aside by builds that stopped.
-func Trim(root string) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
-	}
-
-	for _, e := range entries {
-		fi, err := e.Info()
-		if err != nil {
-			continue
-		}
-
-		age := time.Since(fi.ModTime())
-		name := e.Name()
-		leftover := strings.HasPrefix(name, "tmp-") || strings.Contains(name, ".stale-")
-		if leftover && age > leftoverAge || age > trimAfter {
-			os.RemoveAll(filepath.Join(root, name)) // another build may be removing it too
-		}
 	}
 }
 
@@ -640,18 +613,8 @@ func lookup(entry string) ([]string, bool) {
 		}
 	}
 
-	used(entry)
+	UseEntry(entry)
 	return objs, true
-}
-
-// used renews the time of the cache's entry at path, a directory or a
-// record, when a build uses it and its time is older than renewAfter,
-// so that trim keeps what builds use.
-func used(path string) {
-	if fi, err := os.Stat(path); err == nil && time.Since(fi.ModTime()) > renewAfter {
-		now := time.Now()
-		os.Chtimes(path, now, now) // a failure only lets the entry be trimmed sooner
-	}
 }
 
 // headersUnchanged reports whether every header a manifest lists has
@@ -677,15 +640,15 @@ func headersUnchanged(manifest []byte) bool {
 }
 
 // SetAside renames a stale entry out of the way, so that it can be made
-// anew under its name; the trim removes it later. A build that looked
-// the entry up just before, and has not yet read its objects, fails
-// its link once, and succeeds when run again: this happens only when a
-// system header changes while builds run, or an entry lost a file.
+// anew under its name; the trimmer removes it at its next look. A build
+// that looked the entry up just before, and has not yet read its
+// objects, finds them gone at its link and makes them again
+// (EntryGoneError).
 func SetAside(entry string) {
-	stale := entry + ".stale-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	stale := entry + staleEntry + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if os.Rename(entry, stale) == nil { // another build may have done it first
 		now := time.Now()
-		os.Chtimes(stale, now, now) // the trim removes it an hour from now
+		os.Chtimes(stale, now, now) // left an hour from now, by the trimmer's count
 	}
 }
 
@@ -702,7 +665,7 @@ func fill(root, entry, cc string, args []string) ([]string, []byte, error) {
 		return nil, nil, cacheError{err}
 	}
 
-	work, err := os.MkdirTemp(root, "tmp-")
+	work, err := os.MkdirTemp(root, NewEntry)
 	if err != nil {
 		return nil, nil, cacheError{err}
 	}
@@ -746,7 +709,6 @@ func fill(root, entry, cc string, args []string) ([]string, []byte, error) {
 		}
 	}
 
-	Trim(root)
 	return runtimeObjectPaths(entry), output, nil
 }
 

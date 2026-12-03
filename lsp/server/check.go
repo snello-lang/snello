@@ -62,6 +62,7 @@ func (s *Server) checkAll() {
 		if path, ok := stdCopyOf(dir); ok {
 			s.reports[dir] = nil
 			if path != "" {
+				useStdCopies() // an editor still has one open: the cache's trimmer keeps them
 				s.keep(dir, s.checkStd(path), last)
 			}
 

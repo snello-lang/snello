@@ -33,7 +33,7 @@ const (
 	// the standard library's sources, under stdDir; supportTemp names
 	// the directory of the system's temporary one a debugger's session
 	// writes its own copy into when the cache is off.
-	supportDir  = "debug"
+	supportDir  = native.KindDebug
 	scriptName  = "snello.py"
 	jsName      = "snello.js"
 	stdDir      = "std"
@@ -334,6 +334,7 @@ func debugSupport() (dir string, done func(), err error) {
 	dir = filepath.Join(parent, hex.EncodeToString(sum.Sum(nil))[:hashChars])
 	keep := func() {} // the cache's copy stays for the next session
 	if _, err := os.Stat(filepath.Join(dir, scriptName)); err == nil {
+		native.UseEntry(dir)
 		return dir, keep, nil
 	}
 
