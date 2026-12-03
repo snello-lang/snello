@@ -304,8 +304,9 @@ func TestTrimEntries(t *testing.T) {
 	if locked {
 		want = append(want, "packages/held")
 		sort.Strings(want)
-	} else {
-		os.Rename(filepath.Join(packages, "moved"), filepath.Join(packages, "held")) // a user or a system no mode stops
+	} else { // a user or a system no mode stops: the directory as it was, since a system that takes the mode for a mark of its own then refuses to remove the directory once it is empty
+		os.Rename(filepath.Join(packages, "moved"), filepath.Join(packages, "held"))
+		os.Chmod(packages, 0o755)
 	}
 
 	trimmer{root: root, now: now, bound: cacheBound}.run()
