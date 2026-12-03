@@ -297,11 +297,18 @@ jobs:
           restore-keys: snello-image-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
       - name: Time the benchmarks
         run: mkdir -p bin && build/run.sh env SNELLO_BENCH=1 SNELLO_BENCH_OUT=/src/bin/bench.md go test ./bench -run TestBenchmarks -v -timeout 25m # an absolute path, since go test runs in bench/; the repository is /src in the image
+      - name: Read the smallest programs' memory # where a megabyte of the table's peaks is on this runner: the mappings resident as each program exits, with the kernel and the processor; a reading that fails, on a runner that lets no program be traced, fails no check
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: mkdir -p bin && build/run.sh env SNELLO_BENCH_MAPS=/src/bin/maps.txt go test ./bench -run TestMemoryMaps -timeout 5m
       - name: Write the table to the summary
         if: always()
         run: |
           echo "## Benchmarks on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
           if [ -r bin/bench.md ]; then cat bin/bench.md >> "$GITHUB_STEP_SUMMARY"; else echo "no table: the timing did not finish" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -r bin/maps.txt ]; then
+            { echo; echo "<details><summary>The smallest programs' memory, by mapping</summary>"; echo; echo '```'; cat bin/maps.txt; echo '```'; echo; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   all:
     # The one check the branch rule requires, standing for every job

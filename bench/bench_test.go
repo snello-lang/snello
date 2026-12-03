@@ -14,7 +14,9 @@
 // a program's peak memory is what it keeps alive, however much it
 // allocates and frees on the way. With SNELLO_BENCH_OUT naming a file,
 // the table is written there too, which is how the CI workflow puts it
-// in the job's summary.
+// in the job's summary. On Linux, with SNELLO_BENCH_MAPS naming a file,
+// TestMemoryMaps writes there what of the smallest programs' memory is
+// resident as each exits, mapping by mapping, for the summary too.
 package bench
 
 import (

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/internal/measure"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -32,6 +33,23 @@ import (
 const (
 	probeTimeout  = 30 * time.Second
 	stacksTimeout = time.Minute
+)
+
+// footprintRuns is how many times TestAllocFootprint measures each
+// form of its probe, the least peak kept, and footprintLimit the most a
+// block of each class may add to a program's peak: half of what one
+// span whole to each class's first block would, 1,280 KB, and above
+// what a batch to each does, 160 KB where a page is 4 KB and 400 KB
+// where it is 16; footprintSpan is a span's size, which a system whose
+// page is as large gives a class whole whatever is cut of it.
+// allocThreads and allocBlocks are the threads of TestAllocThreads and
+// the blocks each takes of each size.
+const (
+	footprintRuns  = 3
+	footprintLimit = 640 << 10
+	footprintSpan  = 64 << 10
+	allocThreads   = 8
+	allocBlocks    = 2500
 )
 
 // wakeRuns is how many processes TestWakeAfterWaitEnds runs its rounds
@@ -3963,6 +3981,165 @@ int main(void) {
 		if got, want := string(out), "40000 1920000 2 1000\n"; got != want {
 			t.Errorf("%v: blocks and bytes of four threads, then of two blocks more: got %q, want %q", mode, got, want)
 		}
+	}
+}
+
+// TestAllocThreads has several threads grow the same classes at once,
+// each taking many blocks of each size without freeing one, so that
+// every thread cuts spans the others cut too: every block is one
+// thread's alone, as the tag each thread fills its blocks with still
+// says once all have run, and no two blocks overlap. The sizes are of
+// classes whose span ends on a batch of one block among them, and of
+// the smallest and the largest. A second pass frees another thread's
+// blocks while it takes more, and the tags hold again. The blocks of a
+// span are taken under the class's lock: taken outside it, two threads
+// are given the same ones.
+func TestAllocThreads(t *testing.T) {
+	probe := fmt.Sprintf(`#include "internal.h"
+#include "probe.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+enum { threads = %d, blocks = %d, sizes = 8 };
+static const size_t size_of[sizes] = {16, 48, 112, 160, 448, 640, 896, 1024};
+static unsigned char *held[threads][sizes][blocks];
+static unsigned char *more[threads][sizes][blocks];
+static void *take(void *arg) {
+    int id = (int)(intptr_t)arg;
+    for (int i = 0; i < blocks; i++) {
+        for (int s = 0; s < sizes; s++) {
+            held[id][s][i] = sn_alloc(size_of[s]);
+            memset(held[id][s][i], id + 1, size_of[s]);
+        }
+    }
+    return NULL;
+}
+static void *swap(void *arg) {
+    int id = (int)(intptr_t)arg, neighbour = (id + 1) %% threads;
+    for (int i = 0; i < blocks; i++) {
+        for (int s = 0; s < sizes; s++) {
+            sn_free(held[neighbour][s][i]);
+            more[id][s][i] = sn_alloc(size_of[s]);
+            memset(more[id][s][i], id + 101, size_of[s]);
+        }
+    }
+    return NULL;
+}
+static int by_address(const void *a, const void *b) {
+    const unsigned char *x = *(unsigned char *const *)a, *y = *(unsigned char *const *)b;
+    return x < y ? -1 : x > y;
+}
+static long wrong(unsigned char *(*of)[sizes][blocks], int tag) {
+    static unsigned char *sorted[threads * blocks];
+    long bad = 0;
+    for (int s = 0; s < sizes; s++) {
+        for (int id = 0; id < threads; id++) {
+            for (int i = 0; i < blocks; i++) {
+                unsigned char *p = of[id][s][i];
+                sorted[id * blocks + i] = p;
+                for (size_t b = 0; b < size_of[s]; b++) {
+                    if (p[b] != (unsigned char)(id + tag)) {
+                        bad++;
+                        break;
+                    }
+                }
+            }
+        }
+        qsort(sorted, threads * blocks, sizeof sorted[0], by_address);
+        for (int i = 1; i < threads * blocks; i++) {
+            if ((size_t)(sorted[i] - sorted[i - 1]) < size_of[s]) {
+                bad++;
+            }
+        }
+    }
+    return bad;
+}
+static void run(void *(*work)(void *)) {
+    probe_thread started[threads];
+    for (int id = 0; id < threads; id++) {
+        started[id] = probe_thread_start(work, (void *)(intptr_t)id);
+    }
+    for (int id = 0; id < threads; id++) {
+        probe_thread_join(started[id]);
+    }
+}
+int main(void) {
+    run(take);
+    long first = wrong(held, 1);
+    run(swap);
+    printf("%%ld %%ld\n", first, wrong(more, 101));
+    return 0;
+}
+`, allocThreads, allocBlocks)
+	for _, mode := range [][]string{{"-O1", "-DSN_DEBUG"}, {"-O2"}} {
+		bin := buildProbeAs(t, filepath.Join(t.TempDir(), "threads"), probe, mode...)
+		out, err := runProbe(bin)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", mode, err, out)
+		}
+
+		if got, want := string(out), "0 0\n"; got != want {
+			t.Errorf("%v: blocks not one thread's alone, growing and then swapping: got %q, want %q", mode, got, want)
+		}
+	}
+}
+
+// TestAllocFootprint holds what a program's first block of a class
+// costs it in memory to the batch the block is cut with: a program that
+// allocates one block of each class holds little more than one that
+// allocates none, since a span is cut a batch at a time and the rest of
+// its pages stay the system's. Cut whole for its first block, each
+// class's span was 64 KB resident, more than a megabyte for the twenty.
+// The probe has Linux give it no huge pages, which a kernel set to give
+// them to every mapping makes resident two megabytes at a time, at the
+// first block of any size.
+func TestAllocFootprint(t *testing.T) {
+	if os.Getpagesize() >= footprintSpan {
+		t.Skip("a page of this system is as large as a span: the first block of a class makes its span resident whole")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+int main(int argc, char **argv) {
+    (void)argv;
+#if defined(__linux__)
+    prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+#endif
+    static const size_t sizes[] = {16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024};
+    int classes = argc > 1 ? (int)(sizeof sizes / sizeof sizes[0]) : 0;
+    long sum = 0;
+    for (int i = 0; i < classes; i++) {
+        char *p = sn_alloc(sizes[i]);
+        p[0] = (char)i;
+        sum += p[0];
+    }
+    printf("%ld\n", sum);
+    return 0;
+}
+`
+	bin := buildProbeAs(t, filepath.Join(t.TempDir(), "footprint"), probe, "-O2")
+	measurer := measure.New(t)
+	peak := func(args ...string) int64 {
+		least := int64(math.MaxInt64)
+		for run := 0; run < footprintRuns; run++ {
+			var printed bytes.Buffer
+			res, err := measurer.Run(&printed, &printed, bin, args...)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, printed.Bytes())
+			}
+
+			least = min(least, res.Peak)
+		}
+
+		return least
+	}
+
+	none, each := peak(), peak("each")
+	if each-none > footprintLimit {
+		t.Errorf("a block of each class adds %d KB to the peak of %d KB, want under %d KB: a span is resident whole at its first block", (each-none)>>10, none>>10, footprintLimit>>10)
 	}
 }
 
