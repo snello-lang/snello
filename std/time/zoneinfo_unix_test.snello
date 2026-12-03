@@ -28,3 +28,28 @@ func TestDatabaseDirectory() {
 	_ = scratchDir
 	_ = tzdir
 }
+
+// A zone is named as its directory spells it, read from the directory's
+// own entries: the spelling asked for where the directory has it so,
+// whatever other spelling it also holds, and else the one it holds,
+// matched without regard to case. A file system that ignores case
+// keeps one of two spellings written; one that does not keeps both.
+func TestDatabaseSpelling() {
+	paris := expect.IsOk(os.ReadFile(ref (zoneDir() + "/Europe/Paris")))
+	scratch := testing.TempDir()
+	parents := []string{"Zone", "zone"}
+	files := []string{"Exact", "exact"}
+	for i := 0; i < len(parents); i++ {
+		expect.IsOk(os.MkdirAll(ref (scratch.Path() + "/" + parents[i]), 0o755))
+		expect.IsOk(os.WriteFile(ref (scratch.Path() + "/" + parents[i] + "/" + files[i]), ref paris, 0o644))
+	}
+
+	both := len(expect.IsOk(os.ReadDir(scratch.Path()))) == 2
+	tzdir := testing.Setenv("TZDIR", scratch.Path())
+	expect.Equal(ref expect.IsOk(time.LoadLocation("Zone/Exact")).Name(), ref "Zone/Exact")
+	lower := expect.IsOk(time.LoadLocation("zone/exact")).Name()
+	expect.Equal(ref lower, ref (if both { "zone/exact" } else { "Zone/Exact" }))
+	upper := expect.IsOk(time.LoadLocation("ZONE/EXACT")).Name()
+	expect.True(upper == "Zone/Exact" || upper == "zone/exact")
+	_ = tzdir
+}
