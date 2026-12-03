@@ -300,7 +300,7 @@ jobs:
       - name: Read the smallest programs' memory # where a megabyte of the table's peaks is on this runner: the mappings resident as each program exits, with the kernel and the processor; a reading that fails, on a runner that lets no program be traced, fails no check
         if: ${{ !cancelled() }}
         continue-on-error: true
-        run: mkdir -p bin && build/run.sh env SNELLO_BENCH_MAPS=/src/bin/maps.txt go test ./bench -run TestMemoryMaps -timeout 5m
+        run: mkdir -p bin && build/run.sh env SNELLO_BENCH_MAPS=/src/bin/maps.txt go test ./bench -run TestMemoryMaps -v -timeout 5m # -v, so that the reading is in the job's log too
       - name: Write the table to the summary
         if: always()
         run: |
