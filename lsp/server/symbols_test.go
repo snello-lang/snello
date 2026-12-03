@@ -191,7 +191,7 @@ func TestWorkspaceSymbol(t *testing.T) {
 	folder.shutdown()
 
 	above := t.TempDir()
-	for name, src := range map[string]string{"a/" + importer.ModFile: "snello 0.1.0\n", "a/a.snello": "package main\n\nfunc Alpha() {}\n", "b/" + importer.ModFile: "snello 0.1.0\n", "b/b.snello": "package main\n\nfunc Beta() {}\n"} {
+	for name, src := range map[string]string{"a/" + importer.ModFile: "snello 0.1.0\nmodule testmod\n", "a/a.snello": "package main\n\nfunc Alpha() {}\n", "b/" + importer.ModFile: "snello 0.1.0\nmodule testmod\n", "b/b.snello": "package main\n\nfunc Beta() {}\n"} {
 		path := filepath.Join(above, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

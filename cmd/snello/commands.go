@@ -75,6 +75,7 @@ const (
 	clientFlag   = "clientProcessId"
 	listFlag     = "l"
 	diffFlag     = "d"
+	nameFlag     = "name"
 	flagStart    = "-"
 	defaultCount = 1
 
@@ -107,6 +108,9 @@ const (
 
 	// debugUsage describes the debug flag of a build.
 	debugUsage = "build for a debugger, unoptimized, with the runtime's checks"
+
+	// nameUsage describes the name flag of new and init.
+	nameUsage = "the module's `NAME`, which names the package at its root; the directory's name when not given"
 
 	// testProgramSuffix ends the name of the program test -c builds.
 	testProgramSuffix = ".test"
@@ -224,7 +228,7 @@ func commands() []*command {
 // build, and debug its debugger, through start.
 func commandsFor(start testrun.Command) []*command {
 	return []*command{
-		{name: addCommand, args: addArgs, minArgs: 2, maxArgs: 3, short: "require a dependency by version, its latest release unless one is named", declare: declareAdd},
+		{name: addCommand, args: addArgs, minArgs: 1, maxArgs: 3, short: "require a dependency by version, its latest release unless one is named", declare: declareAdd},
 		{name: buildCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "compile a program, a file or a directory, to a binary", declare: declareCompile(buildCommand, true, build)},
 		{name: checkCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "check a program, or a package, and print its errors", declare: declareCheck},
 		{name: debugCommand, args: debugArgs, minArgs: 0, maxArgs: anyArgs, short: "build a program for a debugger and run it under one", declare: declareDebug(start)},
@@ -454,15 +458,16 @@ func declareHelp(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string)
 	}
 }
 
-// declareInit declares init, which has no flags.
+// declareInit declares init's flag, -name.
 func declareInit(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
+	name := fs.String(nameFlag, "", nameUsage)
 	return func(args []string) int {
 		dir := currentDir
 		if len(args) == 1 {
 			dir = args[0]
 		}
 
-		return initModule(dir, stderr)
+		return initModule(dir, *name, stderr)
 	}
 }
 
@@ -471,9 +476,10 @@ func declareLex(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) 
 	return func(args []string) int { return lex(args[0]) }
 }
 
-// declareNew declares new, which has no flags.
+// declareNew declares new's flag, -name.
 func declareNew(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
-	return func(args []string) int { return newModule(args[0], stderr) }
+	name := fs.String(nameFlag, "", nameUsage)
+	return func(args []string) int { return newModule(args[0], *name, stderr) }
 }
 
 // declareRun declares the flags of run, build's; the arguments after

@@ -215,8 +215,8 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 
 // CheckDir checks the package in dir as snello check DIR does: as a
 // program when the package of its first file is main, or the directory
-// is a module's root or under none; and otherwise under a library's
-// rules, named by its directory under the root, with the packages it
+// is under no module; and otherwise under a library's rules, named by
+// its directory under the root, or the root by the module's name, with the packages it
 // imports, since a library checked as a program would be refused its
 // binding to C. A standard package's directory in a checkout of the
 // compiler is checked as the library's package, with the library read
@@ -314,17 +314,42 @@ func Chosen(name string, t platform.Target) bool {
 	return !ignored(name) && t.Builds(name)
 }
 
+// IsProgram reports whether the source files names, of one package,
+// are a main package, a program, by the package clause of the first,
+// which every file of a package shares. It reads one file.
+func IsProgram(names []string) bool {
+	return len(names) > 0 && isMainFile(names[0], nil)
+}
+
 // isMainFile reports whether the file name, read through read or from
-// the disk, is of the main package; a file that does not read or parse
-// is taken for one, so that the program's own load reports why.
+// the disk, is of the main package, by its package clause alone; a file
+// that does not read or opens with no clause is taken for one, so that
+// the program's own load reports why.
 func isMainFile(name string, read func(name string) ([]byte, error)) bool {
 	src, err := readSource(name, read)
 	if err != nil {
 		return true
 	}
 
-	f, _, _ := parser.ParseFile(name, src)
-	return f == nil || f.Name == nil || f.Name.Name == mainPackage
+	clause := packageName(src)
+	return clause == "" || clause == mainPackage
+}
+
+// packageName returns the name a file's package clause gives, read from
+// the file's first two tokens, or "" when it opens with no clause, so
+// that what a file's package is is known without the file parsed.
+func packageName(src []byte) string {
+	var s scanner.Scanner
+	s.Init(token.NewFile("", len(src)), src, func(token.Position, string) {})
+	if _, tok, _ := s.Scan(); tok != token.PACKAGE {
+		return ""
+	}
+
+	if _, tok, lit := s.Scan(); tok == token.IDENT {
+		return lit
+	}
+
+	return ""
 }
 
 // loadPackage checks the package in dir, whose source files are names,
@@ -335,22 +360,17 @@ func loadPackage(dir string, names []string, info *types.Info, o Options) error 
 		return err
 	}
 
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-
-	if m == nil || abs == m.Dir {
+	if m == nil {
 		_, _, err = LoadProgramFrom(o.Load(names), info)
 		return err
 	}
 
-	rel, err := filepath.Rel(m.Dir, abs)
-	if err != nil {
-		return err
+	path, ok := m.PathOf(dir)
+	if !ok {
+		return errors.New(dir + ": no import path of the module names the package")
 	}
 
-	return importIn(m, filepath.ToSlash(rel), "", info, o)
+	return importIn(m, path, "", info, o)
 }
 
 // importIn resolves the module m as o says and loads the package at the

@@ -218,7 +218,7 @@ func main() {
 // table.
 func TestPackageVariables(t *testing.T) {
 	files := map[string]string{
-		"snello.mod":       "snello 0.1.0\n",
+		"snello.mod":       "snello 0.1.0\nmodule testmod\n",
 		"made/made.snello": madeSource,
 		"main.snello":      mainSource,
 	}

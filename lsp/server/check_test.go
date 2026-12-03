@@ -300,7 +300,7 @@ func sourceNames(t testing.TB, dir string) []string {
 func writeModule(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	files[importer.ModFile] = "snello 0.1.0\n"
+	files[importer.ModFile] = "module testmod\n\nsnello 0.1.0\n"
 	for name, src := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

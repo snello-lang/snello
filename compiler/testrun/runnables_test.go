@@ -96,7 +96,7 @@ func TestOnly(t *testing.T) {
 // expression reads, ends the run before any test, with status 2.
 func TestOnlyRuns(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":      "snello 0.1.0\n",
+		"snello.mod":      "snello 0.1.0\nmodule testmod\n",
 		"p/p.snello":      onlySrc,
 		"p/p_test.snello": onlyTest,
 	})

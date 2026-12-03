@@ -247,3 +247,46 @@ func (n *navigation) complete(file, text string, version int32, offset int) []st
 
 	return labels
 }
+
+// TestImportPathsModuleName completes an import's string with the
+// module's packages: its root by the module's name, and each directory
+// under it by its place; a root that is a program, which no import
+// reaches, is not offered.
+func TestImportPathsModuleName(t *testing.T) {
+	for _, c := range []struct {
+		mod          string // the source of the file at the root
+		want, refuse []string
+	}{
+		{"package geo\n", []string{"geo", "draw"}, nil},
+		{"package main\n\nfunc main() {}\n", []string{"draw"}, []string{"geo"}},
+	} {
+		root := t.TempDir()
+		for name, text := range map[string]string{"snello.mod": "module geo\n", "geo.snello": c.mod, "draw/draw.snello": "package draw\n"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		text := []byte(`""`)
+		var labels []string
+		for _, item := range (&Server{}).importPaths(filepath.Join(root, "geo.snello"), text, context{start: 1, end: 1}, 1) {
+			labels = append(labels, item.Label)
+		}
+
+		for _, w := range c.want {
+			if !slices.Contains(labels, w) {
+				t.Errorf("%q: no %s among %d paths", c.mod, w, len(labels))
+			}
+		}
+
+		for _, r := range c.refuse {
+			if slices.Contains(labels, r) {
+				t.Errorf("%q: %s offered", c.mod, r)
+			}
+		}
+	}
+}

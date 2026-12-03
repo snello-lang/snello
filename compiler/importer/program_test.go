@@ -30,7 +30,7 @@ import (
 // variable.
 func TestLoadProgram(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":           "// the root of the module\nsnello 0.1.0\nlink m\n",
+		"snello.mod":           "// the root of the module\nsnello 0.1.0\nlink m\nmodule testmod\n",
 		"shapes/shape.snello":  shapesSrc,
 		"shapes/area.snello":   areaSrc,
 		"nomain/a.snello":      "package main\nfunc f() {}\n",
@@ -116,7 +116,7 @@ func TestLoadProgram(t *testing.T) {
 // testing.
 func TestTestFiles(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                "",
+		"snello.mod":                "module testmod\n",
 		"tested/tested.snello":      "package tested\n\nfunc N() int { return 1 }\n",
 		"tested/tested_test.snello": "package tested\n\nimport \"expect\"\n\nfunc TestN() { expect.Equal(ref N(), ref 1) }\n",
 		"harness/harness.snello":    "package harness\n\nimport \"testing\"\n\nfunc F() string? { return testing.Catch(func() {}) }\n",
@@ -246,7 +246,7 @@ func TestLoadComments(t *testing.T) {
 // whose module file does not read: Standalone leaves the module unread,
 // and without it the file is what the load reports.
 func TestLoadStandalone(t *testing.T) {
-	root := writeTree(t, map[string]string{"snello.mod": "exclude x\n"})
+	root := writeTree(t, map[string]string{"snello.mod": "exclude x\nmodule testmod\n"})
 	name := filepath.Join(root, "main.snello")
 	src := []byte("package main\n\nimport \"strings\"\n\nfunc main() { _ = strings.ToUpper(\"x\") }\n")
 	imp, _, err := LoadProgramFrom(Load{Names: []string{name}, Srcs: [][]byte{src}, Standalone: true}, &types.Info{})
@@ -273,7 +273,7 @@ func TestLoadStandalone(t *testing.T) {
 // platform says so.
 func TestPlatformFiles(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                      "snello 0.1.0\n",
+		"snello.mod":                      "snello 0.1.0\nmodule testmod\n",
 		"app/main.snello":                 "package main\nimport (\n\t\"poll\"\n\t\"plat\"\n\t\"windows\"\n\t\"cwin\"\n)\nfunc main() { _ = poll.Name() + width() + plat.Name() + windows.Name() + cwin.Name() }\n",
 		"app/width_arm64.snello":          "package main\nfunc width() string { return \"arm64\" }\n",
 		"app/width_amd64.snello":          "package main\nfunc width() string { return \"amd64\" }\n",
@@ -427,7 +427,7 @@ func bases(paths []string) []string {
 // disk, whose copies compile while the buffers do not.
 func TestRead(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:          "snello 0.1.0\n",
+		ModFile:          "snello 0.1.0\nmodule testmod\n",
 		"main.snello":    "package main\n\nimport \"lib\"\n\nfunc main() {\n\tlib.F()\n}\n",
 		"lib/lib.snello": "package lib\n\n// F does nothing.\nfunc F() {}\n",
 	})
@@ -462,7 +462,7 @@ func TestRead(t *testing.T) {
 // load a position in common, so that a position names its file.
 func TestParsed(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:          "snello 0.1.0\n",
+		ModFile:          "snello 0.1.0\nmodule testmod\n",
 		"main.snello":    "package main\n\nimport (\n\t\"lib\"\n\t\"strings\"\n)\n\nfunc main() {\n\tlib.F(strings.ToUpper(\"a\"))\n}\n",
 		"lib/lib.snello": "package lib\n\nfunc F(s string) {}\n",
 	})
@@ -509,7 +509,7 @@ func TestParsed(t *testing.T) {
 // parsed once, and the error reaches the program.
 func TestFailedOnce(t *testing.T) {
 	const depth, width = 6, 3
-	files := map[string]string{ModFile: "snello 0.1.0\n", "main.snello": "package main\n\nimport \"p5\"\n\nfunc main() { p5.F0() }\n"}
+	files := map[string]string{ModFile: "snello 0.1.0\nmodule testmod\n", "main.snello": "package main\n\nimport \"p5\"\n\nfunc main() { p5.F0() }\n"}
 	for p := range depth {
 		for f := range width {
 			src := "package p" + strconv.Itoa(p) + "\n\n"
@@ -555,7 +555,7 @@ func TestFailedOnce(t *testing.T) {
 // resolves, and the record is made as it does.
 func TestAt(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:          "snello 0.1.0\n",
+		ModFile:          "snello 0.1.0\nmodule testmod\n",
 		"main.snello":    "package main\n\nimport \"lib\"\n\nfunc main() {\n\tmine := 1\n\t_ = mine + lib.F()\n}\n",
 		"lib/lib.snello": "package lib\n\nfunc F() int {\n\tlibs := 2\n\treturn libs\n}\n",
 	})
@@ -718,7 +718,7 @@ func TestUnexportedMembers(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		root := writeTree(t, map[string]string{ModFile: "snello 0.1.0\n", "lib/lib.snello": lib, "lib2/lib2.snello": lib2, "main.snello": "package main\n\nimport \"lib\"\n\n" + tt.body})
+		root := writeTree(t, map[string]string{ModFile: "snello 0.1.0\nmodule testmod\n", "lib/lib.snello": lib, "lib2/lib2.snello": lib2, "main.snello": "package main\n\nimport \"lib\"\n\n" + tt.body})
 		_, _, err := LoadProgramFrom(Load{Names: []string{filepath.Join(root, "main.snello")}}, &types.Info{})
 		if tt.want == "" {
 			if err != nil {
@@ -751,7 +751,7 @@ func TestUnexportedMembers(t *testing.T) {
 // source file refused.
 func TestCheckDir(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:            "snello 0.1.0\n",
+		ModFile:            "snello 0.1.0\nmodule testmod\n",
 		"main.snello":      "package main\n\nimport \"lib\"\n\nfunc main() {\n\tlib.F()\n}\n",
 		"lib/lib.snello":   "package lib\n\n// F does nothing.\nfunc F() {}\n",
 		"bad/bad.snello":   "package main\n\nfunc main() {\n\tmissing()\n}\n",
@@ -795,7 +795,7 @@ func TestCheckDir(t *testing.T) {
 // no module is refused, since its tests could not name it.
 func TestCheckTests(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:               "snello 0.1.0\n",
+		ModFile:               "snello 0.1.0\nmodule testmod\n",
 		"lib/lib.snello":      "package lib\n\n// F is one.\nfunc F() int {\n\treturn 1\n}\n",
 		"lib/lib_test.snello": "package lib\n\nimport \"expect\"\n\nfunc TestF() {\n\texpect.Equal(ref F(), ref 1)\n}\n",
 		"ext/ext.snello":      "package ext\n\n// G is two.\nfunc G() int {\n\treturn 2\n}\n",
@@ -859,5 +859,35 @@ func TestCheckStdCheckout(t *testing.T) {
 
 	if err := CheckTests(builtin, builtinPath+TestSuffix, &types.Info{}, Options{}); err != nil {
 		t.Errorf("builtin's tests: %v", err)
+	}
+}
+
+// TestIsProgram tells a program from a library by the package clause of
+// its first file alone, with comments before the clause and the rest of
+// the file not parsed, and takes a file that opens with no clause, or
+// does not read, for a program, whose own load says why.
+func TestIsProgram(t *testing.T) {
+	dir := t.TempDir()
+	for name, c := range map[string]struct {
+		src     string
+		program bool
+	}{
+		"main.snello":     {"// Command tool.\npackage main\n\nfunc main() {}\n", true},
+		"lib.snello":      {"/* a library */\npackage geo\n\nfunc broken( {\n", false},
+		"noclause.snello": {"func f() {}\n", true},
+		"empty.snello":    {"", true},
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(c.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := IsProgram([]string{path}); got != c.program {
+			t.Errorf("%s: IsProgram = %v, want %v", name, got, c.program)
+		}
+	}
+
+	if !IsProgram([]string{filepath.Join(dir, "nosuch.snello")}) || IsProgram(nil) {
+		t.Error("a file that does not read is no program's, or no file is one")
 	}
 }

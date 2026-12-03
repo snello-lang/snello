@@ -251,11 +251,12 @@ func checkStdFile(name string, target platform.Target, info *types.Info) error {
 }
 
 // initModule writes a module file into dir through
-// importer.WriteModFile, and says on w, standard error, which file it
+// importer.WriteModFile, the module named name, or after the directory
+// when name is empty, and says on w, standard error, which file it
 // wrote; a module file already there is refused, and the command exits
 // 1. It creates and writes one file.
-func initModule(dir string, w io.Writer) int {
-	name, err := importer.WriteModFile(dir)
+func initModule(dir, moduleName string, w io.Writer) int {
+	name, err := importer.WriteModFile(dir, moduleName)
 	if err != nil {
 		fmt.Fprintln(w, program+" "+initCommand+": "+err.Error())
 		return exitFailure

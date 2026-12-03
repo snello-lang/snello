@@ -445,3 +445,34 @@ func git(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 }
+
+// TestModuleName reads the name a module gives itself at a version,
+// fetching it into the module cache; refuses a module with no module
+// file, saying to give the name; and refuses a URL or a version the
+// rules refuse before git is asked anything.
+func TestModuleName(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git here")
+	}
+
+	modCache(t)
+	_, named := gitRepo(t, map[string]string{ModFile: "module geo\n\nsnello 0.1.0\n", "geo.snello": "package geo\n"}, "0.1.0")
+	if name, err := ModuleName(named, "0.1.0"); err != nil || name != "geo" {
+		t.Errorf("a module named geo: %q, %v", name, err)
+	}
+
+	_, bare := gitRepo(t, map[string]string{"x.snello": "package x\n"}, "0.1.0")
+	if _, err := ModuleName(bare, "0.1.0"); err == nil || !strings.Contains(err.Error(), "names itself nowhere, with no snello.mod: give the name to require it by") {
+		t.Errorf("a module with no file: %v", err)
+	}
+
+	for _, c := range []struct{ url, version, err string }{
+		{named + "/", "0.1.0", "ends with /: write it without"},
+		{"https://user:pw@example.com/x", "0.1.0", "carries a password"},
+		{named, "v0.1.0", "malformed version"},
+	} {
+		if _, err := ModuleName(c.url, c.version); err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "fetching") {
+			t.Errorf("ModuleName(%s, %s): %v, want %q", c.url, c.version, err, c.err)
+		}
+	}
+}

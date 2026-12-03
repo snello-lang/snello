@@ -188,7 +188,7 @@ func TestTestForward(t *testing.T) {
 	}
 
 	root := writePrograms(t, map[string]string{
-		"snello.mod":                "snello 0.1.0\n",
+		"snello.mod":                "snello 0.1.0\nmodule testmod\n",
 		"sleeps/sleeps.snello":      "package sleeps\n\nfunc One() int { return 1 }\n",
 		"sleeps/sleeps_test.snello": "package sleeps\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\nfunc TestSleeps() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(60 * time.Second)\n}\n",
 	})

@@ -245,13 +245,13 @@ func TestImports(t *testing.T) {
 // import reaches leads to a file never read.
 func TestRequiredVersion(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                 "snello 0.1.0\nrequire later ../later\nrequire bare ../bare\nrequire none ../none\n",
+		"snello.mod":                 "snello 0.1.0\nrequire later ../later\nrequire bare ../bare\nrequire none ../none\nmodule testmod\n",
 		"uselater/main.snello":       "package main\n\nimport \"later/pkg\"\n\nfunc main() { pkg.F() }\n",
 		"usebare/main.snello":        "package main\n\nimport (\n\t\"bare/pkg\"\n\t\"none/other\"\n)\n\nfunc main() { pkg.F(); other.G() }\n",
 		"useneither/main.snello":     "package main\n\nfunc main() {}\n",
-		"../later/snello.mod":        "snello 9.0.0\n",
+		"../later/snello.mod":        "snello 9.0.0\nmodule testmod\n",
 		"../later/pkg/pkg.snello":    "package pkg\n\nfunc F() {}\n",
-		"../bare/snello.mod":         "// no version\n",
+		"../bare/snello.mod":         "// no version\nmodule testmod\n",
 		"../bare/pkg/pkg.snello":     "package pkg\n\nfunc F() {}\n",
 		"../none/other/other.snello": "package other\n\nfunc G() {}\n",
 	})
@@ -285,7 +285,7 @@ func TestRequiredVersion(t *testing.T) {
 // message is the one a terminal shows.
 func TestCompileError(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:          "snello 0.1.0\n",
+		ModFile:          "snello 0.1.0\nmodule testmod\n",
 		"lib/lib.snello": "package lib\n\n// F does nothing.\nfunc F() {}\n",
 	})
 	libPath := filepath.Join(root, "lib", "lib.snello")
@@ -346,10 +346,52 @@ func TestStdPackage(t *testing.T) {
 	}
 
 	foreign := writeTree(t, map[string]string{
-		ModFile:                      "snello 0.1.0\n",
+		ModFile:                      "snello 0.1.0\nmodule testmod\n",
 		"std/strings/strings.snello": "package strings\n\nfunc N() int { return 1 }\n",
 	})
 	if _, _, ok := StdPackage(filepath.Join(foreign, "std", "strings")); ok {
 		t.Error("a project's own std/strings is seen as the library's")
+	}
+}
+
+// TestDependencyIDs keeps a dependency's packages apart from the
+// program's own when the dependency is required under a name the
+// program's module answers already: the module's name, which names its
+// root, or a directory at its root. The program's geo returns an int
+// and the dependency's a string, so that one package standing for the
+// other is a type error, whichever of the two is imported first.
+func TestDependencyIDs(t *testing.T) {
+	for trigger, files := range map[string]map[string]string{
+		"the module's name": {
+			"snello.mod": "module geo\n\nsnello 0.1.0\n\nrequire lib ../lib\n",
+			"geo.snello": "package geo\n\nfunc Two() int { return 99 }\n",
+		},
+		"a directory at the root": {
+			"snello.mod":     "module app\n\nsnello 0.1.0\n\nrequire lib ../lib\n",
+			"geo/geo.snello": "package geo\n\nfunc Two() int { return 99 }\n",
+		},
+	} {
+		files["../lib/snello.mod"] = "module lib\n\nsnello 0.1.0\n\nrequire geo ../geo2\n"
+		files["../lib/lib.snello"] = "package lib\n\nimport \"geo\"\n\nfunc L() string { return geo.Two() }\n"
+		files["../geo2/snello.mod"] = "module geo\n\nsnello 0.1.0\n"
+		files["../geo2/geo.snello"] = "package geo\n\nfunc Two() string { return \"two\" }\n"
+		root := writeTree(t, files)
+		for _, imports := range []string{"import \"geo\"\nimport \"lib\"", "import \"lib\"\nimport \"geo\""} {
+			src := "package main\n" + imports + "\nfunc f() (int, string) { return (geo.Two(), lib.L()) }\n"
+			f, file, err := parser.ParseFile(filepath.Join(root, "main.snello"), []byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			info := &types.Info{}
+			imp := NewImporter(info)
+			if imp.Module, err = FindModule(root); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
+				t.Errorf("%s, %q: %v", trigger, imports, err)
+			}
+		}
 	}
 }

@@ -213,9 +213,9 @@ func TestWarnModule(t *testing.T) {
 
 	loose := write("loose/main.snello", "package main\n\nfunc main() {}\n")
 	bare := write("bare/main.snello", "package main\n\nfunc main() {}\n")
-	write("bare/snello.mod", "// no version\n")
+	write("bare/snello.mod", "// no version\nmodule bare\n")
 	versioned := write("versioned/main.snello", "package main\n\nfunc main() {}\n")
-	write("versioned/snello.mod", "snello 0.1.0\n")
+	write("versioned/snello.mod", "module versioned\n\nsnello 0.1.0\n")
 	for _, tt := range []struct {
 		name, want string
 	}{
@@ -231,9 +231,11 @@ func TestWarnModule(t *testing.T) {
 	}
 }
 
-// TestInitModule starts a module in a directory, and says which file it
-// wrote; a second init there is refused with the command's exit code,
-// and two directories are a usage error.
+// TestInitModule starts a module in a directory, named after it or by
+// -name, and says which file it wrote; a second init there is refused
+// with the command's exit code, so is a directory whose name is no
+// module's unless -name gives one, and two directories are a usage
+// error.
 func TestInitModule(t *testing.T) {
 	dir := t.TempDir()
 	var b strings.Builder
@@ -242,8 +244,27 @@ func TestInitModule(t *testing.T) {
 	}
 
 	src, err := os.ReadFile(filepath.Join(dir, "snello.mod"))
-	if err != nil || string(src) != "snello "+version.Current+"\n" {
+	if err != nil || string(src) != "module "+filepath.Base(dir)+"\n\nsnello "+version.Current+"\n" {
 		t.Errorf("the module file holds %q, %v", src, err)
+	}
+
+	b.Reset()
+	spaced := filepath.Join(t.TempDir(), "my app")
+	if err := os.Mkdir(spaced, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := run([]string{initCommand, spaced}, io.Discard, &b); code != exitFailure || !strings.Contains(b.String(), "the directory's name is the module's, and malformed import path \"my app\": invalid character ' ': give the module another name with -name, or rename the directory") {
+		t.Errorf("init in a directory named with a space exited %d and said %q", code, b.String())
+	}
+
+	b.Reset()
+	if code := run([]string{initCommand, "-" + nameFlag, "app", spaced}, io.Discard, &b); code != exitSuccess {
+		t.Errorf("init -name app in a directory named with a space exited %d and said %q", code, b.String())
+	}
+
+	if src, _ := os.ReadFile(filepath.Join(spaced, "snello.mod")); string(src) != "module app\n\nsnello "+version.Current+"\n" {
+		t.Errorf("init -name app wrote %q", src)
 	}
 
 	b.Reset()
@@ -259,7 +280,7 @@ func TestInitModule(t *testing.T) {
 	}
 
 	b.Reset()
-	if code := run([]string{initCommand, "a", "b"}, io.Discard, &b); code != exitUsage || !strings.HasPrefix(b.String(), "usage: snello init [DIR]") {
+	if code := run([]string{initCommand, "a", "b"}, io.Discard, &b); code != exitUsage || !strings.HasPrefix(b.String(), "usage: snello init [flags] [DIR]") {
 		t.Errorf("init with two directories exited %d and said %q", code, b.String())
 	}
 }
@@ -271,7 +292,7 @@ func TestInitModule(t *testing.T) {
 func TestCommandsWarn(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"snello.mod":         "// no version\n",
+		"snello.mod":         "// no version\nmodule testmod\n",
 		"good/main.snello":   "package main\n\nfunc main() {}\n",
 		"broken/main.snello": "package main\n\nfunc main() { x }\n",
 	}

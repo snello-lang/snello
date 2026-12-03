@@ -337,7 +337,7 @@ func BenchmarkRound() {
 // away, as on Linux.
 func TestAllocsAcrossTasks(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":              "snello 0.1.0\n",
+		"snello.mod":              "snello 0.1.0\nmodule testmod\n",
 		"tasks/tasks.snello":      tasksSrc,
 		"tasks/tasks_test.snello": tasksTest,
 	})
@@ -357,7 +357,7 @@ func TestAllocsAcrossTasks(t *testing.T) {
 // a benchmark, and the flags, with the forms of the failures pinned.
 func TestMore(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":            "snello 0.1.0\n",
+		"snello.mod":            "snello 0.1.0\nmodule testmod\n",
 		"more/more.snello":      moreSrc,
 		"more/more_test.snello": moreTest,
 		"more/testdata/.keep":   "",
@@ -499,7 +499,7 @@ func TestStdDir(t *testing.T) {
 	// A project's own std/strings is not the library's: the whole
 	// library is not beside it.
 	foreign := writeTree(t, map[string]string{
-		"snello.mod":                 "snello 0.1.0\n",
+		"snello.mod":                 "snello 0.1.0\nmodule testmod\n",
 		"std/strings/strings.snello": "package strings\n\nfunc N() int { return 1 }\n",
 		"std/strings/s_test.snello":  "package strings_test\n\nimport (\n\t\"expect\"\n\t\"strings\"\n)\n\nfunc TestN() { expect.Equal(ref strings.N(), ref 1) }\n",
 	})
@@ -611,7 +611,7 @@ func TestSetenv() {
 // Chdir from the inside, and holds every one of them to passing.
 func TestProcessSettings(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                    "snello 0.1.0\n",
+		"snello.mod":                    "snello 0.1.0\nmodule testmod\n",
 		"settings/settings.snello":      "package settings\n",
 		"settings/settings_test.snello": settingsTest,
 	})
@@ -703,7 +703,7 @@ var helpersWant = []string{
 // TestHelpers runs helpersTest and holds its report to helpersWant.
 func TestHelpers(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                  "snello 0.1.0\n",
+		"snello.mod":                  "snello 0.1.0\nmodule testmod\n",
 		"helpers/helpers.snello":      "package helpers\n",
 		"helpers/helpers_test.snello": helpersTest,
 	})
@@ -722,7 +722,7 @@ func TestHelpers(t *testing.T) {
 
 func TestRun(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":                "snello 0.1.0\n",
+		"snello.mod":                "snello 0.1.0\nmodule testmod\n",
 		"shapes/shapes.snello":      shapesSrc,
 		"shapes/shapes_test.snello": shapesTest,
 		"app/main.snello":           "package main\n\nimport \"fmt\"\n\nfunc greet(name ref string) string { return \"hello \" + name }\n\nfunc main() { fmt.Println(greet(\"world\")) }\n",
@@ -868,7 +868,7 @@ func TestMain(m *testing.M) {
 // does not read, which they are not part of, wherever they run from.
 func TestRunVersion(t *testing.T) {
 	bare := writeTree(t, map[string]string{
-		"snello.mod":           "// no version\n",
+		"snello.mod":           "// no version\nmodule testmod\n",
 		"app/main.snello":      "package main\n\nfunc main() {}\n",
 		"app/main_test.snello": "package main\n\nimport \"expect\"\n\nfunc TestA() { expect.True(true) }\n",
 	})
@@ -884,12 +884,46 @@ func TestRunVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Chdir(writeTree(t, map[string]string{"snello.mod": "exclude x\n"}))
+	t.Chdir(writeTree(t, map[string]string{"snello.mod": "exclude x\nmodule testmod\n"}))
 	stdout.Reset()
 	stderr.Reset()
 	code, err = Run(sort, nil, &stdout, &stderr, nil, testproc.Command)
 	if err != nil || code != 0 || stderr.Len() != 0 || !strings.HasPrefix(stdout.String(), "ok  \tsort\t") {
 		t.Errorf("a standard package from inside another module: exit %d, %v, stdout %q, stderr %q", code, err, stdout.String(), stderr.String())
+	}
+}
+
+// TestRunModuleRoot runs the tests of the package at a module's root,
+// named by the module's name: its external tests, which import it by
+// that name, and the tests of a package under it that imports it; and
+// refuses a module whose file names it nowhere, saying how to name it.
+func TestRunModuleRoot(t *testing.T) {
+	named := writeTree(t, map[string]string{
+		"snello.mod":        "module geo\nsnello 0.1.0\n",
+		"geo.snello":        "package geo\n\nfunc Double(n int) int { return n * 2 }\n",
+		"geo_test.snello":   "package geo_test\n\nimport (\n\t\"expect\"\n\t\"geo\"\n)\n\nfunc TestDouble() { expect.Equal(ref geo.Double(2), ref 4) }\n\nfunc TestFromOutside() { expect.Equal(ref geo.Double(3), ref 6) }\n",
+		"sub/sub.snello":    "package sub\n\nimport \"geo\"\n\nfunc Quad(n int) int { return geo.Double(geo.Double(n)) }\n",
+		"sub/s_test.snello": "package sub\n\nimport \"expect\"\n\nfunc TestQuad() { expect.Equal(ref Quad(1), ref 4) }\n",
+	})
+	for dir, want := range map[string]string{named: "ok  \tgeo\t", filepath.Join(named, "sub"): "ok  \tsub\t"} {
+		var stdout, stderr bytes.Buffer
+		code, err := Run(dir, []string{"-v"}, &stdout, &stderr, nil, testproc.Command)
+		if err != nil || code != 0 || !strings.Contains(stdout.String(), want) {
+			t.Errorf("%s: exit %d, %v, stdout %q, stderr %q", dir, code, err, stdout.String(), stderr.String())
+		}
+
+		if dir == named && (!strings.Contains(stdout.String(), "TestDouble") || !strings.Contains(stdout.String(), "TestFromOutside")) {
+			t.Errorf("the root's tests ran without one of its two tests: %q", stdout.String())
+		}
+	}
+
+	unnamed := writeTree(t, map[string]string{
+		"snello.mod":      "snello 0.1.0\n",
+		"geo.snello":      "package geo\n\nfunc Double(n int) int { return n * 2 }\n",
+		"geo_test.snello": "package geo\n\nfunc TestDouble() {}\n",
+	})
+	if _, err := PlanDirFrom(unnamed, nil); err == nil || !strings.Contains(err.Error(), "snello.mod: no module line: name the module, module NAME") {
+		t.Errorf("a module with no name: %v", err)
 	}
 }
 
@@ -922,7 +956,7 @@ func TestMainLabel(t *testing.T) {
 // same package read from the disk has only the test the file there has.
 func TestPlanDirFrom(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":          "snello 0.1.0\n",
+		"snello.mod":          "snello 0.1.0\nmodule testmod\n",
 		"lib/lib.snello":      "package lib\n\n// F is one.\nfunc F() int {\n\treturn 1\n}\n",
 		"lib/lib_test.snello": "package lib\n\nfunc TestA() {}\n",
 	})
@@ -959,7 +993,7 @@ func TestPlanDirFrom(t *testing.T) {
 // is run in the package's directory, as snello test runs it.
 func TestBuildTest(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"snello.mod":      "snello 0.1.0\n",
+		"snello.mod":      "snello 0.1.0\nmodule testmod\n",
 		"p/p.snello":      onlySrc,
 		"p/p_test.snello": onlyTest,
 	})

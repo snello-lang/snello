@@ -20,7 +20,7 @@ import (
 // one group, its body indented by spaces, and a line, the comment's,
 // already as the formatter writes it.
 const (
-	formattingModule = "snello 0.1.0\n\nrequire geo ../geo\n"
+	formattingModule = "module app\n\nsnello 0.1.0\n\nrequire geo ../geo\n"
 	unformatted      = "package main\n\nimport (\n\t\"geo\"\n\t\"strings\"\n\t\"report\"\n)\n\n// main reports.\nfunc main() {\n    report.Print(strings.ToUpper(geo.Name()))\n}\n"
 	formatted        = "package main\n\nimport (\n\t\"strings\"\n\n\t\"report\"\n\n\t\"geo\"\n)\n\n// main reports.\nfunc main() {\n\treport.Print(strings.ToUpper(geo.Name()))\n}\n"
 )

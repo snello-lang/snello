@@ -16,7 +16,7 @@ import (
 // every platform's files of a package, but an ignored one.
 func TestModulePackages(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:                     "snello 0.1.0\n",
+		ModFile:                     "snello 0.1.0\nmodule testmod\n",
 		"main.snello":               "package main\n",
 		"lib/lib.snello":            "package lib\n",
 		"lib/poll_linux.snello":     "package lib\n",
@@ -26,7 +26,7 @@ func TestModulePackages(t *testing.T) {
 		".hidden/h.snello":          "package h\n",
 		"_old/o.snello":             "package o\n",
 		"lib/testdata/t.snello":     "package t\n",
-		"nested/" + ModFile:         "snello 0.1.0\n",
+		"nested/" + ModFile:         "snello 0.1.0\nmodule testmod\n",
 		"nested/n.snello":           "package n\n",
 		"docs/README.md":            "no package\n",
 		"tested/tested_test.snello": "package tested\n",
@@ -48,12 +48,12 @@ func TestModulePackages(t *testing.T) {
 // it, nested ones among them, but none hidden, under _ or in testdata.
 func TestModules(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		ModFile:                     "snello 0.1.0\n",
-		"tools/" + ModFile:          "snello 0.1.0\n",
-		"tools/deep/" + ModFile:     "snello 0.1.0\n",
-		".hidden/" + ModFile:        "snello 0.1.0\n",
-		"_old/" + ModFile:           "snello 0.1.0\n",
-		"lib/testdata/m/" + ModFile: "snello 0.1.0\n",
+		ModFile:                     "snello 0.1.0\nmodule testmod\n",
+		"tools/" + ModFile:          "snello 0.1.0\nmodule testmod\n",
+		"tools/deep/" + ModFile:     "snello 0.1.0\nmodule testmod\n",
+		".hidden/" + ModFile:        "snello 0.1.0\nmodule testmod\n",
+		"_old/" + ModFile:           "snello 0.1.0\nmodule testmod\n",
+		"lib/testdata/m/" + ModFile: "snello 0.1.0\nmodule testmod\n",
 	})
 
 	want := []string{root, filepath.Join(root, "tools"), filepath.Join(root, "tools", "deep")}

@@ -44,6 +44,7 @@ The binary is written to the current directory, named after the file, or after t
 | channels/ | Channels that end by ownership: a producer that returns ends its channel and the consumer's range with it, a stop that is the drop of the one sending handle, and a sender whose receiver is gone dropping its value and asking `Open` |
 | packaged/ | A program of two files with a package of its own beside it, and the package's tests: `snello test examples/packaged/shapes` |
 | bound/ | A program with three packages beside it that bind C, one with a C file and a Snello file per system, Linux, macOS and Windows: `snello build examples/bound` |
+| geometry/ | A library at the root of its module, named by the module line, `module geometry`: its tests import it as `"geometry"`, and so does the package `polygon` under it: `snello test examples/geometry` |
 
 A program that reads files has them in `name.files/` beside it, copied beside the binary before it runs. The cache server serves rather than prints, so `cache-server.script` beside it holds what the suite sends and expects back, a section per connection.
 

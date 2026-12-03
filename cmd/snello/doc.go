@@ -248,17 +248,16 @@ func (l *docLoader) dirPackage(dir string) (*doc.Package, string, error) {
 		return nil, "", err
 	}
 
-	if l.module != nil {
-		rel, err := filepath.Rel(l.module.Dir, abs)
-		if err == nil && rel != currentDir && !strings.HasPrefix(rel, parentDir) { // under the root, not the root itself
-			p, err := l.load(filepath.ToSlash(rel))
-			return p, "", err
-		}
-	}
-
 	names, err := importer.SourceFiles(abs, platform.Host())
 	if err != nil {
 		return nil, "", err
+	}
+
+	if l.module != nil && !importer.IsProgram(names) {
+		if path, ok := l.module.PathOf(abs); ok { // a library of the module: its root by the module's name, or a directory under it
+			p, err := l.load(path)
+			return p, "", err
+		}
 	}
 
 	srcs := make([][]byte, len(names))
@@ -326,12 +325,9 @@ func (l *docLoader) testFiles(path string) []doc.TestFile {
 		return nil
 	}
 
-	dir := filepath.Join(l.module.Dir, filepath.FromSlash(path))
-	first, rest, _ := strings.Cut(path, pathSeparator)
-	for _, r := range l.module.Requires {
-		if r.Name == first {
-			dir = filepath.Join(r.Dir, filepath.FromSlash(rest))
-		}
+	dir, _, err := l.module.Lookup(path) // the root by the module's name, a directory under it, or under a require line
+	if err != nil || dir == "" {
+		return nil
 	}
 
 	return testFilesIn(dir)
@@ -379,8 +375,8 @@ func (l *docLoader) importPkg(path string) *types.Package {
 }
 
 // isPackage reports whether path is a standard package or one of the
-// module's: a directory under its root, or a dependency's name and a
-// directory under it.
+// module's: its root by the module's name, a directory under its root,
+// or a dependency's name and a directory under it.
 func (l *docLoader) isPackage(path string) bool {
 	if slices.Contains(importer.Paths(), path) {
 		return true
@@ -388,6 +384,10 @@ func (l *docLoader) isPackage(path string) bool {
 
 	if l.module == nil {
 		return false
+	}
+
+	if path == l.module.Name { // the module's root, by its name
+		return true
 	}
 
 	first, _, _ := strings.Cut(path, pathSeparator)
@@ -457,8 +457,8 @@ func (l *docLoader) everyPackage() []doc.Source {
 }
 
 // modulePaths returns the import paths of the module's packages: each
-// directory under its root that holds a package for the host, the root
-// itself, a program, aside.
+// directory under its root that holds a package for the host, and the
+// root when the module's name names it and it is no program.
 func (l *docLoader) modulePaths() []string {
 	var paths []string
 	filepath.WalkDir(l.module.Dir, func(path string, d os.DirEntry, err error) error {
@@ -470,9 +470,10 @@ func (l *docLoader) modulePaths() []string {
 			return filepath.SkipDir // a hidden directory, one a build leaves out, or test data
 		}
 
-		if names, err := importer.SourceFiles(path, platform.Host()); path != l.module.Dir && err == nil && len(names) > 0 {
-			rel, _ := filepath.Rel(l.module.Dir, path)
-			paths = append(paths, filepath.ToSlash(rel))
+		if importPath, ok := l.module.PathOf(path); ok {
+			if names, err := importer.SourceFiles(path, platform.Host()); err == nil && len(names) > 0 && (path != l.module.Dir || !importer.IsProgram(names)) {
+				paths = append(paths, importPath)
+			}
 		}
 
 		return nil

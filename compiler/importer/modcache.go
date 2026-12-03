@@ -210,8 +210,13 @@ func HashDir(dir string) (string, error) {
 
 // ReleaseVersions returns the versions the repository at rawURL has
 // released, those of its tags vMAJOR.MINOR.PATCH with no pre-release,
-// as git ls-remote lists them, highest first.
+// as git ls-remote lists them, highest first. The URL is checked as a
+// require line's before git is asked anything.
 func ReleaseVersions(rawURL string) ([]string, error) {
+	if err := checkRepository(rawURL); err != nil { // before git is given it: a URL the rules refuse may carry a password
+		return nil, err
+	}
+
 	if _, err := exec.LookPath(gitName); err != nil {
 		return nil, errors.New("listing the releases of " + rawURL + " needs " + gitName + ", which is not found: install it with " + toolchain.GitInstall())
 	}
@@ -243,6 +248,52 @@ func ReleaseVersions(rawURL string) ([]string, error) {
 	}
 
 	return names, nil
+}
+
+// ModuleName returns the name the module in the repository at rawURL
+// gives itself, by its module line, at version: the name a program
+// requires it by when it names none of its own. It checks the URL and
+// the version as a require line's, then fetches the version into the
+// module cache as a build does, so that the build that follows finds
+// it there, and reads its module file. A module with no file names
+// itself nowhere, and is an error that says to give the name.
+//
+//	name, err := importer.ModuleName("https://github.com/example/geo", "0.1.0")
+func ModuleName(rawURL, version string) (string, error) {
+	if err := checkRepository(rawURL); err != nil {
+		return "", err
+	}
+
+	if err := checkTagVersion(version); err != nil {
+		return "", err
+	}
+
+	root, err := ModCacheDir()
+	if err != nil {
+		return "", err
+	}
+
+	dir, _, _, err := fetchModule(root, rawURL, version)
+	if err != nil {
+		return "", err
+	}
+
+	name := filepath.Join(dir, ModFile)
+	src, err := os.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New(rawURL + " " + version + " names itself nowhere, with no " + ModFile + ": give the name to require it by")
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	m, err := ParseModFile(name, src)
+	if err != nil {
+		return "", err
+	}
+
+	return m.Name, nil
 }
 
 // moduleDir returns the directory of the repository at rawURL at

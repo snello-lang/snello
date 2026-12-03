@@ -27,7 +27,7 @@ const (
 	depsCommand   = "deps"
 	fetchCommand  = "fetch"
 
-	addArgs    = "NAME URL [VERSION]"
+	addArgs    = "[NAME] URL [VERSION]"
 	removeArgs = "NAME..."
 	updateArgs = "[NAME...]"
 
@@ -42,13 +42,27 @@ const (
 	chainArrow     = " -> "
 
 	// urlSchemeEnd ends the scheme of a URL, which tells -why's URL from
-	// a name, which never holds it.
+	// a name, which never holds it; schemeMark ends any URL's scheme,
+	// file:/path's too, and no name holds it either, which tells add's
+	// URL from a name.
 	urlSchemeEnd = "://"
+	schemeMark   = ":"
 )
 
-// declareAdd declares add, which has no flags.
+// declareAdd declares add, which has no flags. Its first argument is
+// the name to require the dependency by, or its URL when the name is
+// left out, which the module's own name then gives.
 func declareAdd(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 	return func(args []string) int {
+		if strings.Contains(args[0], schemeMark) {
+			args = append([]string{""}, args...)
+		}
+
+		if len(args) < 2 || len(args) > 3 {
+			fmt.Fprintln(stderr, "usage: "+program+" "+addCommand+" "+addArgs)
+			return exitUsage
+		}
+
 		v := ""
 		if len(args) == 3 {
 			v = args[2]
@@ -85,15 +99,27 @@ func declareFetch(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string
 // current directory: the require line is added, or its version changed
 // when name is required from url already, and the module fetched,
 // selected and locked as a build would, the module file left as it was
-// when that fails. The name, the URL and the version are checked before
-// the repository is asked anything. With no version, a requirement
-// already at the latest release or above it, a pre-release, is kept.
-// It says what it did on stdout.
+// when that fails. An empty name is the module's own, which its module
+// line gives at the version required. The name, the URL and the
+// version are checked before the repository is asked anything, but for
+// a name the module gives, checked once it is read. With no version, a
+// requirement already at the latest release or above it, a
+// pre-release, is kept. It says what it did on stdout.
 func addDependency(name, url, v string, stdout, stderr io.Writer) int {
 	fail := failer(addCommand, stderr)
 	m, src, err := moduleHere()
 	if err != nil {
 		return fail(err)
+	}
+
+	if name == "" {
+		if name, v, err = ownName(m, url, v); err != nil {
+			return fail(err)
+		}
+
+		if name == m.Name {
+			return fail(errors.New(url + " names itself " + name + ", this module's own name, which names its root: require it under another name, " + program + " " + addCommand + " NAME " + url))
+		}
 	}
 
 	if err := m.CheckRequire(name, url, v); err != nil {
@@ -102,16 +128,10 @@ func addDependency(name, url, v string, stdout, stderr io.Writer) int {
 
 	before := requiredVersion(m, name, url)
 	if v == "" {
-		releases, err := importer.ReleaseVersions(url)
-		if err != nil {
+		if v, err = latestRelease(url); err != nil {
 			return fail(err)
 		}
 
-		if len(releases) == 0 {
-			return fail(errors.New(url + " has no release tag, vMAJOR.MINOR.PATCH: name a version"))
-		}
-
-		v = releases[0]
 		if before != "" && compareVersions(v, before) <= 0 {
 			v = before
 		}
@@ -136,6 +156,46 @@ func addDependency(name, url, v string, stdout, stderr io.Writer) int {
 	}
 
 	return exitSuccess
+}
+
+// ownName returns the name the module at url gives itself at v, or at
+// its latest release when v is empty, and the version it read the name
+// at: the name a requirement that names none takes. A program that
+// requires url already is given the name it requires it by and v as it
+// is, so that adding it again changes its version alone, as add
+// decides.
+func ownName(m *importer.Module, url, v string) (string, string, error) {
+	for _, r := range m.Requires {
+		if r.URL == url {
+			return r.Name, v, nil
+		}
+	}
+
+	if v == "" {
+		var err error
+		if v, err = latestRelease(url); err != nil {
+			return "", "", err
+		}
+	}
+
+	name, err := importer.ModuleName(url, v)
+	return name, v, err
+}
+
+// latestRelease returns the latest release of the repository at url,
+// its highest tag vMAJOR.MINOR.PATCH with no pre-release, and an error
+// when it has none.
+func latestRelease(url string) (string, error) {
+	releases, err := importer.ReleaseVersions(url)
+	if err != nil {
+		return "", err
+	}
+
+	if len(releases) == 0 {
+		return "", errors.New(url + " has no release tag, vMAJOR.MINOR.PATCH: name a version")
+	}
+
+	return releases[0], nil
 }
 
 // removeDependencies takes the require lines of names out of the module

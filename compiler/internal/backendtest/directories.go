@@ -28,9 +28,10 @@ const (
 // snello build DIR takes them, in name order: each a directory holding
 // a snello.mod and a .snello file, a main package with the packages of
 // its own beside it; a folder of separate programs of one file holds
-// no snello.mod. Its expected output is inside the directory, named
-// after it, name.out, and the suites ask for it as they do for a
-// program of one file. No fixtures are copied beside a directory
+// no snello.mod, and a module whose root is a library, geometry, holds
+// no program, which its tests run. Its expected output is inside the
+// directory, named after it, name.out, and the suites ask for it as
+// they do for a program of one file. No fixtures are copied beside a directory
 // program's binary yet, since none reads a file.
 func Directories(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
@@ -53,7 +54,7 @@ func Directories(dir string) ([]string, error) {
 			return nil, err
 		}
 
-		if len(files) > 0 {
+		if len(files) > 0 && importer.IsProgram(files) { // a library at a module's root is tested, not built
 			dirs = append(dirs, filepath.Join(dir, e.Name()))
 		}
 	}

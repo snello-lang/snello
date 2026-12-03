@@ -65,13 +65,14 @@ func TestGreeting() {
 
 // newModule starts a module in a directory it makes, dir, which must not
 // exist, in one that does: the module file, written through
-// importer.WriteModFile as init writes it, a program that prints a
+// importer.WriteModFile as init writes it, the module named name, or
+// after the directory when name is empty, a program that prints a
 // greeting, and its test. It says on w, standard error, what it wrote
 // and the commands that enter it and build, run and test it, the path
 // written as a shell reads it. A directory that exists is refused, and
 // one new fails to fill is removed, so that it leaves a module whole or
 // nothing. It makes one directory and writes three files.
-func newModule(dir string, w io.Writer) int {
+func newModule(dir, name string, w io.Writer) int {
 	dir = filepath.Clean(dir)
 	if err := os.Mkdir(dir, newDirMode); err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -81,7 +82,7 @@ func newModule(dir string, w io.Writer) int {
 		return newFailed(w, err)
 	}
 
-	if err := writeModule(dir); err != nil {
+	if err := writeModule(dir, name); err != nil {
 		os.RemoveAll(dir) // the directory new made, and what it wrote in it
 		return newFailed(w, err)
 	}
@@ -94,10 +95,10 @@ func newModule(dir string, w io.Writer) int {
 	return exitSuccess
 }
 
-// writeModule writes into dir the module file, the program and its
-// test.
-func writeModule(dir string) error {
-	if _, err := importer.WriteModFile(dir); err != nil {
+// writeModule writes into dir the module file, the module named name or
+// after the directory, the program and its test.
+func writeModule(dir, name string) error {
+	if _, err := importer.WriteModFile(dir, name); err != nil {
 		return err
 	}
 

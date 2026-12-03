@@ -43,14 +43,18 @@ const (
 	ModFile     = "snello.mod"
 	modFileMode = 0o644
 
-	// The directives of a module file: the version of Snello the
-	// module is written for, a dependency, a system library.
+	// The directives of a module file: the module's name, the version
+	// of Snello the module is written for, a dependency, a system
+	// library.
+	moduleDirective  = "module"
 	versionDirective = "snello"
 	requireDirective = "require"
 	linkDirective    = "link"
 
-	// The words of each directive's line, its name among them: snello
-	// VERSION, require NAME DIR or require NAME URL VERSION, link NAME.
+	// The words of each directive's line, its name among them: module
+	// NAME, snello VERSION, require NAME DIR or require NAME URL
+	// VERSION, link NAME.
+	moduleFields         = 2
 	versionFields        = 2
 	requireFields        = 3
 	requireVersionFields = 4
@@ -91,13 +95,15 @@ const (
 )
 
 // A Module is a directory tree of packages, marked by a file snello.mod
-// at its root: the directory holding the file, the version of Snello it
-// is written for, and its require lines, each naming a dependency and
-// the directory on disk that holds it. A module has no name, since an
-// import names a directory under the root, and a dependency is known
-// by the name its require line gives.
+// at its root: the directory holding the file, its name, the version of
+// Snello it is written for, and its require lines, each naming a
+// dependency and the directory on disk that holds it. The name, which
+// its module line gives, names the package at the root; every other
+// package of the module is named by its directory under the root, and a
+// dependency by the name its require line gives.
 type Module struct {
 	Dir      string
+	Name     string // the name its module line gives, which names the package at its root, or "" for a required directory with no module file
 	Version  string // the version of Snello the module is written for, as its snello line writes it, or "" for a file with no line, read as written for version.First
 	Requires []Require
 	Links    []string // the system libraries its link lines name, -lNAME at the link of a program that imports a package of the module
@@ -170,15 +176,16 @@ func FindModule(dir string) (*Module, error) {
 }
 
 // ParseModFile reads a module file, named for its errors, whose
-// directory is the module's root. The file holds snello, require and
-// link directives, one a line, with // comments, and may be empty,
-// since marking the root is its first job. A snello line names the
-// version of Snello the module is written for, a SemVer version, and
-// a module written for a later version than this compiler is refused
-// before any other line is read, since a later release may have
-// written a line this compiler does not know, and what to say then is
-// that the compiler is too old. Any other word that begins a line is
-// an unknown directive.
+// directory is the module's root. The file holds module, snello,
+// require and link directives, one a line, with // comments. Its
+// module line, which it must hold once, names the module and the
+// package at its root, and no require line may take that name. A
+// snello line names the version of Snello the module is written for, a
+// SemVer version, and a module written for a later version than this
+// compiler is refused before any other line is read, since a later
+// release may have written a line this compiler does not know, and what
+// to say then is that the compiler is too old. Any other word that
+// begins a line is an unknown directive.
 func ParseModFile(name string, src []byte) (*Module, error) {
 	lines := strings.Split(string(src), lineEnd)
 	if err := checkLater(name, lines); err != nil {
@@ -186,6 +193,7 @@ func ParseModFile(name string, src []byte) (*Module, error) {
 	}
 
 	m := &Module{Dir: filepath.Dir(name)}
+	requiredAt := make(map[string]string) // each required name's line, for a refusal that comes after the file is read
 	for i, line := range lines {
 		fields := directive(line)
 		if len(fields) == 0 {
@@ -194,6 +202,20 @@ func ParseModFile(name string, src []byte) (*Module, error) {
 
 		at := lineAt(name, i)
 		switch fields[0] {
+		case moduleDirective:
+			if m.Name != "" {
+				return nil, errors.New(at + "a second module line")
+			}
+
+			if len(fields) != moduleFields {
+				return nil, errors.New(at + "module needs one name, module NAME")
+			}
+
+			if err := checkModuleName(fields[1]); err != nil {
+				return nil, errors.New(at + err.Error())
+			}
+
+			m.Name = fields[1]
 		case versionDirective:
 			if m.Version != "" {
 				return nil, errors.New(at + "a second snello line")
@@ -233,6 +255,7 @@ func ParseModFile(name string, src []byte) (*Module, error) {
 				}
 
 				m.Requires = append(m.Requires, Require{Name: fields[1], URL: fields[2], Version: fields[3]})
+				requiredAt[fields[1]] = at
 				continue
 			}
 
@@ -242,6 +265,7 @@ func ParseModFile(name string, src []byte) (*Module, error) {
 			}
 
 			m.Requires = append(m.Requires, Require{Name: fields[1], Dir: dir})
+			requiredAt[fields[1]] = at
 		case linkDirective:
 			if len(fields) != linkFields {
 				return nil, errors.New(at + "link needs a library name")
@@ -257,6 +281,14 @@ func ParseModFile(name string, src []byte) (*Module, error) {
 		default:
 			return nil, errors.New(at + "unknown directive " + strconv.Quote(fields[0]))
 		}
+	}
+
+	if m.Name == "" {
+		return nil, errors.New(name + ": no module line: name the module, module NAME, as snello init writes it")
+	}
+
+	if at, ok := requiredAt[m.Name]; ok {
+		return nil, errors.New(at + "require " + m.Name + ": the module's own name, which names its root")
 	}
 
 	return m, nil
@@ -279,23 +311,38 @@ func ModuleWarning(dir string) string {
 }
 
 // WriteModFile starts a module in dir: it writes the module file there,
-// holding the snello line of this compiler's version, and returns the
-// file's absolute path. A module file already in dir is refused and
-// left as it is, a file another command or person creates at the same
-// moment included, since the file is created only when none exists; so
-// is anything else under the file's name, a directory or a link to
-// nothing, which is in its way. A file it fails to write is removed.
-// Every command that starts a module writes its file through it. It
-// creates and writes one file.
+// holding the module line, the module named name, or after the
+// directory when name is empty, and after a blank line the snello line
+// of this compiler's version, each directive's group apart as
+// SetRequire keeps the require lines, and returns the file's absolute
+// path. A name that is no module's, one with a space or a standard
+// package's, is refused before anything is written, saying why, and for
+// the directory's name that the name may be given instead. A module
+// file already in dir is refused and left as it is, a file another
+// command or person creates at the same moment included, since the file
+// is created only when none exists; so is anything else under the
+// file's name, a directory or a link to nothing, which is in its way. A
+// file it fails to write is removed. Every command that starts a module
+// writes its file through it. It creates and writes one file.
 //
-//	path, err := importer.WriteModFile(".")
-func WriteModFile(dir string) (string, error) {
+//	path, err := importer.WriteModFile(".", "")
+func WriteModFile(dir, name string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
 
-	name := filepath.Join(dir, ModFile)
+	moduleName := name
+	if moduleName == "" {
+		moduleName = filepath.Base(dir)
+		if err := checkModuleName(moduleName); err != nil {
+			return "", errors.New("the directory's name is the module's, and " + err.Error() + ": give the module another name with -name, or rename the directory")
+		}
+	} else if err := checkModuleName(moduleName); err != nil {
+		return "", err
+	}
+
+	name = filepath.Join(dir, ModFile)
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, modFileMode)
 	if err != nil {
 		// What has the name, whatever the system said of the create: a
@@ -312,7 +359,7 @@ func WriteModFile(dir string) (string, error) {
 		return "", err
 	}
 
-	_, err = f.WriteString(versionDirective + fieldSeparator + version.Current + lineEnd)
+	_, err = f.WriteString(moduleDirective + fieldSeparator + moduleName + lineEnd + lineEnd + versionDirective + fieldSeparator + version.Current + lineEnd)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -325,18 +372,29 @@ func WriteModFile(dir string) (string, error) {
 	return name, nil
 }
 
-// Lookup returns the directory the import path names: the directory
-// at that place under the module's root, when there is one spelled as
-// the path spells it, or the directory a require line gives for the
-// path's first element, with the line. A path both answer is refused
-// as ambiguous, and one neither answers gives nothing.
+// Lookup returns the directory the import path names: the root for
+// the module's name; the directory at that place under the module's
+// root, when there is one spelled as the path spells it; or the
+// directory a require line gives for the path's first element, with
+// the line. A path under the module's name that no directory answers is
+// refused with the path to write, a path both a directory and a require
+// line answer is refused as ambiguous, and one none answers gives
+// nothing.
 func (m *Module) Lookup(path string) (dir string, req *Require, err error) {
+	if m.Name != "" && path == m.Name {
+		return m.Dir, nil, nil // checkShadows refuses a directory that would answer it too
+	}
+
 	own := ""
 	if exists(m.Dir, path) {
 		own = filepath.Join(m.Dir, filepath.FromSlash(path))
 	}
 
 	first, rest, _ := strings.Cut(path, pathSeparator)
+	if m.Name != "" && first == m.Name && own == "" {
+		return "", nil, errors.New("import " + strconv.Quote(path) + ": in its own module a package is named by its directory under the root, import " + strconv.Quote(rest))
+	}
+
 	for i := range m.Requires {
 		if m.Requires[i].Name != first {
 			continue
@@ -358,14 +416,18 @@ func (m *Module) Lookup(path string) (dir string, req *Require, err error) {
 
 // CheckRequire says what is wrong with a requirement by version a
 // command is about to write into m's file, before anything is fetched:
-// the name, which must not be required already by a directory or from
-// another repository, since what to do with that line is the user's to
-// say, nor be a directory of the module, since an import of it would
-// then name both; the repository's URL; and the version, when it is not
-// empty.
+// the name, which must not be the module's own, which names its root,
+// nor be required already by a directory or from another repository,
+// since what to do with that line is the user's to say, nor be a
+// directory of the module, since an import of it would then name both;
+// the repository's URL; and the version, when it is not empty.
 func (m *Module) CheckRequire(name, rawURL, v string) error {
 	if err := checkRequireName(name); err != nil {
 		return err
+	}
+
+	if name == m.Name {
+		return errors.New("require " + name + ": the module's own name, which names its root")
 	}
 
 	for _, r := range m.Requires {
@@ -425,9 +487,33 @@ func exists(root, path string) bool {
 	return true
 }
 
+// PathOf returns the import path that names the package in dir in the
+// module: the directory's place under the root, or the module's name
+// for the root itself. It reports false for a directory outside the
+// module, and for the root of a required directory with no module
+// file, which only a require line names.
+func (m *Module) PathOf(dir string) (string, bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+
+	rel, err := filepath.Rel(m.Dir, abs)
+	if err != nil || !filepath.IsLocal(rel) && rel != currentDir {
+		return "", false
+	}
+
+	if rel == currentDir {
+		return m.Name, m.Name != ""
+	}
+
+	return filepath.ToSlash(rel), true
+}
+
 // checkShadows refuses a directory of the root that holds a package
 // under a standard package's name, since the standard library answers
-// an import first and the directory could never be reached.
+// an import first and the directory could never be reached, and one
+// under the module's name, which names the root.
 func (m *Module) checkShadows() error {
 	entries, err := os.ReadDir(m.Dir)
 	if err != nil {
@@ -435,13 +521,19 @@ func (m *Module) checkShadows() error {
 	}
 
 	for _, e := range entries {
-		if !e.IsDir() || !standard[e.Name()] {
+		if !e.IsDir() || !standard[e.Name()] && e.Name() != m.Name {
 			continue
 		}
 
-		if holdsSource(filepath.Join(m.Dir, e.Name())) {
-			return errors.New(filepath.Join(m.Dir, ModFile) + ": the directory " + e.Name() + " shadows the standard package " + e.Name() + "; rename it")
+		if !holdsSource(filepath.Join(m.Dir, e.Name())) {
+			continue
 		}
+
+		if e.Name() == m.Name {
+			return errors.New(filepath.Join(m.Dir, ModFile) + ": the directory " + e.Name() + " has the module's name, which names the module's root; rename one")
+		}
+
+		return errors.New(filepath.Join(m.Dir, ModFile) + ": the directory " + e.Name() + " shadows the standard package " + e.Name() + "; rename it")
 	}
 
 	return nil
@@ -610,6 +702,30 @@ func checkRequireName(name string) error {
 
 	if standard[name] {
 		return errors.New(name + " is a standard package")
+	}
+
+	return nil
+}
+
+// checkModuleName says what is wrong with a module's name: it is one
+// element of an import path, as a required name is, not a standard
+// package's, which the standard library would answer first, and not
+// one ending in _test, which names a package's external tests.
+func checkModuleName(name string) error {
+	if err := checkImportPath(name); err != nil {
+		return err
+	}
+
+	if strings.Contains(name, pathSeparator) {
+		return errors.New("a module's name is one element, and " + strconv.Quote(name) + " has a /: it names the module's root")
+	}
+
+	if standard[name] {
+		return errors.New(name + " is a standard package")
+	}
+
+	if strings.HasSuffix(name, TestSuffix) {
+		return errors.New("a module's name does not end in " + TestSuffix + ", which names a package's external tests, and " + strconv.Quote(name) + " does")
 	}
 
 	return nil
