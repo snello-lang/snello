@@ -591,9 +591,13 @@ func entryWhole(entry string) bool {
 // package's path, and whether the cache is on: the entry's key is the
 // compiler's own build, which the packages' code and its own copy of
 // their sources are part of, clang's, the flags, which name the target,
-// and the box size; and for a library read from a directory, the text
-// of the package's files and of every package it imports, which the
-// compiler's build says nothing of.
+// the box size, and the names of the package's own test files, so that
+// a package compiled with them, as its internal tests compile it, never
+// shares an entry with the package compiled without them, while a
+// package keys alike whether a program filled it or not; and for a
+// library read from a directory, the
+// text of the package's files and of every package it imports, which
+// the compiler's build says nothing of.
 func packagesRoot(args []string, words int, prog Program) (func(path string) string, bool) {
 	root, ok := native.CacheDir()
 	self, selfErr := native.SelfID()
@@ -606,6 +610,12 @@ func packagesRoot(args []string, words int, prog Program) (func(path string) str
 	return func(path string) string {
 		h := sha256.New()
 		fmt.Fprintf(h, "%s\n%s\n%s\n%q\n%d\n%s\n", packagesCacheKey, self, clang, args, words, path)
+		for _, l := range prog.Libraries {
+			if l.Path == path && l.File != nil && strings.HasSuffix(l.File.Name(), importer.TestFileSuffix) { // a package no program filled has no files, and is never under test
+				fmt.Fprintf(h, "%s\n", l.File.Name())
+			}
+		}
+
 		if prog.StdDir != "" && !sourcesOf(h, prog.Libraries, path) {
 			return "" // a file that cannot be read keys nothing: the package is compiled for the build alone
 		}
