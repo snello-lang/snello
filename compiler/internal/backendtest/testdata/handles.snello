@@ -29,8 +29,7 @@ struct Ticket impl Drop {
 func (t mut Ticket) Drop() { fmt.Println("ticket", t.n, "dropped") }
 
 // A Note counts its drop off a WaitGroup, so main can wait for the drop
-// of a result no one joined. It holds no channel: a channel carrying a
-// value that holds a channel is a drop the stack analysis cannot bound.
+// of a result no one joined.
 struct Note impl Drop {
 	n    int
 	done sync.WaitGroup

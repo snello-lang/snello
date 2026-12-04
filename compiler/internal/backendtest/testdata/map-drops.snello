@@ -1,0 +1,58 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Maps whose values own maps, freed by a task: a map of structs that
+// hold a map, a map of slices of maps, and a map of maps, each value's
+// Drop printing its name, so that every value is seen dropped once. The
+// compiler writes each map type's drop, calling its keys' and values'
+// drops directly, as it does a slice's elements', so the test that
+// every spawn's stack is bounded holds the task.
+
+package main
+
+import "fmt"
+
+// A Named prints its name when it is dropped.
+struct Named impl Drop {
+	name string
+}
+
+func (n mut Named) Drop() {
+	fmt.Println("dropped", n.name)
+}
+
+// An entry holds a map of its own.
+struct entry {
+	arity int
+	names map[string]Named
+}
+
+// fill fills maps of every shape and frees them as it returns, the
+// count of their entries.
+func fill() int {
+	table := map[string]entry{}
+	table.Insert("a".Clone(), entry{arity: 1, names: map[string]Named{"a1": Named{name: "a1".Clone()}}})
+	table.Insert("b".Clone(), entry{arity: 2, names: map[string]Named{"b1": Named{name: "b1".Clone()}}})
+
+	groups := map[int][]map[string]Named{}
+	groups.Insert(1, []map[string]Named{map[string]Named{"g1": Named{name: "g1".Clone()}}})
+
+	nested := map[string]map[string]Named{}
+	nested.Insert("n".Clone(), map[string]Named{"n1": Named{name: "n1".Clone()}})
+
+	return len(table) + len(groups) + len(nested)
+}
+
+// build fills and frees the maps in a task of its own, and tells main
+// how many entries they had.
+func build(done chan int) {
+	count := fill()
+	done <- count
+}
+
+func main() {
+	done := make(chan int)
+	spawn build(done.Clone())
+	fmt.Println("made", <-done ?? 0)
+}

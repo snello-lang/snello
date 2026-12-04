@@ -281,6 +281,7 @@ CASE(read, read(accepted, text, 1))
 CASE(write, write(accepted, "y", 1))
 CASE(getsockopt, { int e; socklen_t n = sizeof e; getsockopt(client, SOL_SOCKET, SO_ERROR, &e, &n); })
 CASE(getpeername, { struct sockaddr_storage p; socklen_t n = sizeof p; getpeername(client, (struct sockaddr *)&p, &n); })
+CASE(shutdown, shutdown(accepted, SHUT_WR))
 CASE(close, { close(accepted); close(client); close(server); })
 CASE(inet_pton, { struct in6_addr a; inet_pton(AF_INET6, "fe80::1:2:3:4", &a); inet_pton(AF_INET, "127.0.0.1", &a); })
 CASE(inet_ntop, { struct in6_addr a; inet_pton(AF_INET6, "fe80::1:2:3:4", &a); inet_ntop(AF_INET6, &a, text, sizeof text); })
@@ -439,7 +440,7 @@ int main(void) {
         MEASURE(clock_gettime), MEASURE(nanosleep), MEASURE(sched_yield), MEASURE(sysconf), MEASURE(getpid), MEASURE(getrlimit),
         MEASURE(setrlimit), MEASURE(getentropy), MEASURE(gethostname),
         MEASURE(socket), MEASURE_AFTER(setsockopt), MEASURE_AFTER(bind), MEASURE(listen), MEASURE(getsockname), MEASURE_AFTER(connect), MEASURE(accept),
-        MEASURE(fcntl), MEASURE(send), MEASURE(read), MEASURE(write), MEASURE(getsockopt), MEASURE(getpeername), MEASURE(close),
+        MEASURE(fcntl), MEASURE(send), MEASURE(read), MEASURE(write), MEASURE(getsockopt), MEASURE(getpeername), MEASURE(shutdown), MEASURE(close),
         MEASURE(inet_pton), MEASURE(inet_ntop), MEASURE(if_nametoindex), MEASURE(if_indextoname), MEASURE_AFTER(freeaddrinfo),
         MEASURE_AFTER(open), MEASURE(lseek), MEASURE(fstat), MEASURE(fsync), MEASURE(stat), MEASURE(lstat), MEASURE(chmod), MEASURE(fstatat),
         MEASURE(openat), MEASURE(fdopendir), MEASURE(readdir), MEASURE(rewinddir), MEASURE(dirfd), MEASURE(closedir), MEASURE_AFTER(mkdir),

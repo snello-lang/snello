@@ -51,11 +51,15 @@ enum { lap_least = 2, stamp_bytes = sizeof(uint32_t) };
 // an end already gone, since the low half would borrow from the high
 // one. The last sending handle to go ends the channel: the receivers
 // waiting wake with nothing, and a receive yields nothing once the ring
-// is empty. The last receiving handle to go frees the senders: one
-// waiting wakes and drops its value, and a send from then on drops its
-// value at once. The last of either kind frees the channel, dropping
-// the values still in the ring with the element's drop the compiler
-// gave, NULL for one that owns nothing. No task can be waiting on it
+// is empty. The last receiving handle to go frees the senders: each
+// waiting wakes with its value undelivered, and a send from then on
+// reports its value undelivered at once, for the sending code to drop.
+// The last of either kind frees the channel. The runtime drops no value
+// of a channel: the code the compiler writes for the element's type
+// drops, by direct calls, as it drops a slice's elements, a value a
+// send did not deliver, and the values still in the ring when the last
+// handle goes, which sn_chan_drop_held gives back to that handle's
+// drop. No task can be waiting on it
 // then, since a waiting task holds a handle, and nothing else can reach
 // it. The last handle of each kind has work to do in the channel as it
 // goes, and the two may go at once in two tasks, so the channel is freed
@@ -117,7 +121,6 @@ struct sn_chan {
     char apart[SN_CACHE_LINE - sizeof(uintptr_t) - sizeof(int32_t)]; // the line's spacer, less the word and its
                                                                      // alignment: the fields after it keep their places
     sn_qlock mu;                 // over the queues, and over an unbuffered channel's meetings
-    void (*drop)(void *);        // drops one element
     size_t size;                 // of one element
     size_t stride;               // of one place of the ring: its stamp and the element, in whole stamps
     int64_t cap;                 // zero for an unbuffered channel, which has no ring
@@ -245,32 +248,33 @@ SN_HELD_STATIC static bool ring_pop(sn_chan *c, void *out) {
     }
 }
 
-static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, void (*drop)(void *), const char *made);
+static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, const char *made);
+static bool last_to_free(sn_chan *c, int dir, int64_t before);
 
 // sn_chan_make makes a channel with its first handle. Its memory is
 // sn_alloc's, so a debug build reports a channel no handle freed.
-SN_HELD sn_chan *sn_chan_make(size_t size, int64_t cap, void (*drop)(void *), const char *made) {
+SN_HELD sn_chan *sn_chan_make(size_t size, int64_t cap, const char *made) {
     size_t stride = stamp_bytes + ((size + stamp_bytes - 1) & ~(stamp_bytes - 1));
     if (cap < 0 || (uint64_t)cap > (SIZE_MAX - sizeof(sn_ring)) / stride) {
         sn_panic(SN_STR("makechan: size out of range", 27));
     }
 
-    return chan_init(sn_alloc(sizeof(sn_chan)), size, cap, drop, made);
+    return chan_init(sn_alloc(sizeof(sn_chan)), size, cap, made);
 }
 
 // sn_chan_handle makes the channel of one slot a spawn for a handle
 // gives the task and the handle: with two handles, the handle's and the
 // task's, counted at once, since no one else has it yet, so that the
 // spawn makes no clone.
-SN_HELD sn_chan *sn_chan_handle(size_t size, void (*drop)(void *), const char *made) {
-    sn_chan *c = chan_init(sn_alloc(sizeof(sn_chan)), size, 1, drop, made);
+SN_HELD sn_chan *sn_chan_handle(size_t size, const char *made) {
+    sn_chan *c = chan_init(sn_alloc(sizeof(sn_chan)), size, 1, made);
     atomic_store_explicit(&c->handles, 2 * weight(SN_CHAN_BOTH), memory_order_relaxed);
     c->handle = true;
     return c;
 }
 
 // chan_init makes the block c a channel of cap places of size bytes.
-SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, void (*drop)(void *), const char *made) {
+SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, const char *made) {
     size_t stride = stamp_bytes + ((size + stamp_bytes - 1) & ~(stamp_bytes - 1));
     memset(c, 0, sizeof *c);
     c->cap = cap;
@@ -292,23 +296,9 @@ SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, v
     atomic_init(&c->handles, weight(SN_CHAN_BOTH));
     atomic_init(&c->timer, -1); // none; home stays 0, none yet, as the timers read it
     sn_qlock_init(&c->mu);
-    c->drop = drop;
     c->size = size;
     c->made = made;
     return c;
-}
-
-// chan_drop_value drops one value with the element's drop, out of line
-// so that the analysis of a task's stack sees a call through a function
-// pointer here and nowhere else in a channel's operations.
-SN_HELD_STATIC static __attribute__((noinline)) void chan_drop_value(sn_chan *c, void *v) { c->drop(v); }
-
-// drop_value drops a value a send could not deliver, with the element's
-// drop when the element owns something.
-SN_HELD_STATIC static void drop_value(sn_chan *c, void *v) {
-    if (c->drop != NULL) {
-        chan_drop_value(c, v);
-    }
 }
 
 // gone stops a debug build's program that gives up a handle of an end
@@ -334,17 +324,10 @@ SN_HELD_STATIC static int64_t give_up(sn_chan *c, int dir) {
     return before;
 }
 
-// chan_free frees the channel and the values still in its ring, once
-// no handle is left and no task is in it.
+// chan_free frees the channel, once no handle is left and no task is
+// in it, and the values still in its ring were dropped by the code the
+// compiler wrote for their type, when they own something.
 SN_HELD_STATIC static void chan_free(sn_chan *c) {
-    if (c->drop != NULL && c->cap > 0) {
-        uint64_t tail = atomic_load_explicit(&c->ring->tail, memory_order_relaxed);
-        for (uint64_t pos = atomic_load_explicit(&c->ring->head, memory_order_relaxed); pos != tail;
-             pos = next_position(c, pos)) {
-            chan_drop_value(c, value_of(c, index_of(c, pos)));
-        }
-    }
-
     sn_qlock_free(&c->mu);
     if (c->ring != NULL) {
         sn_free(c->ring);
@@ -371,7 +354,8 @@ SN_HELD_STATIC static void wake_all(sn_waitq *q, _Atomic bool *waits) {
 // the count having been before: a handle that was not the last of its
 // kind asks nothing. The last sender ends the channel and wakes the
 // receivers waiting with nothing; the last receiver marks the channel
-// receiverless and wakes the senders waiting, each dropping its value.
+// receiverless and wakes the senders waiting, each with its value
+// undelivered.
 // The mark is written before the lock is taken and the waiters woken,
 // so that a task registering on the queue reads the mark after its
 // registration, which is under the lock, and either sees the end or is
@@ -383,16 +367,25 @@ SN_HELD_STATIC static void wake_all(sn_waitq *q, _Atomic bool *waits) {
 // the channel at once, since no other was ever the last of either, so
 // no task is in it.
 SN_HELD void sn_chan_given(sn_chan *c, int dir, int64_t before) {
+    if (last_to_free(c, dir, before)) {
+        chan_free(c);
+    }
+}
+
+// last_to_free is sn_chan_given's work, which reports whether the
+// caller is the one to free the channel, rather than freeing it, so
+// that the code the compiler writes for a channel whose values own
+// something drops them first.
+SN_HELD_STATIC static bool last_to_free(sn_chan *c, int dir, int64_t before) {
     int64_t after_count = before - weight(dir);
     bool last_sender = senders(before) != 0 && senders(after_count) == 0;
     bool last_receiver = receivers(before) != 0 && receivers(after_count) == 0;
     if (!last_sender && !last_receiver) {
-        return;
+        return false;
     }
 
     if (last_sender && last_receiver) {
-        chan_free(c);
-        return;
+        return true;
     }
 
     if (last_sender) {
@@ -406,9 +399,7 @@ SN_HELD void sn_chan_given(sn_chan *c, int dir, int64_t before) {
     }
 
     sn_qlock_give(&c->mu);
-    if (atomic_exchange(&c->half_gone, true)) {
-        chan_free(c); // the other kind went first and has finished
-    }
+    return atomic_exchange(&c->half_gone, true); // true when the other kind went first and has finished
 }
 
 // sn_chan_release takes a handle of direction dir away, for
@@ -435,7 +426,7 @@ SN_HELD _Atomic bool *sn_chan_failed(sn_chan *c) { return &c->failed; }
 SN_HELD void sn_chan_placeTimer(sn_chan *c, int64_t at) { atomic_store(&c->timer, at); }
 
 // sn_chan_open reports whether a receiving handle remains: whether a
-// send would deliver its value, or drop it.
+// send would deliver its value, or report it undelivered.
 SN_HELD bool sn_chan_open(sn_chan *c) { return receivers(atomic_load(&c->handles)) > 0; }
 
 // sn_chan_clone gives another handle on c of direction dir, for another
@@ -450,13 +441,15 @@ SN_HELD sn_chan *sn_chan_clone(sn_chan *c, int dir) {
 // where a <-chan T or a chan<- T is wanted. The end kept holds the
 // channel, so the giving up never frees it.
 SN_HELD sn_chan *sn_chan_narrow(sn_chan *c, int kept) {
-    int given = SN_CHAN_BOTH & ~kept;
-    sn_chan_given(c, given, give_up(c, given));
+    int gone_end = SN_CHAN_BOTH & ~kept;
+    sn_chan_given(c, gone_end, give_up(c, gone_end));
     return c;
 }
 
 // sn_chan_drop drops the handle at *c, leaving the place empty, as a
-// move does; the last handle frees the channel and what it holds. When
+// move does; the last handle frees the channel. It is the drop of a
+// handle of a channel whose values own nothing, a timer's and a signal
+// notifier's among them; sn_chan_drop_held is the other's. When
 // the one left is a pending timer's, which only a timer still in the
 // wheel holds, no one can receive from the channel again, and the timer
 // is taken out and its handle dropped at once, so a select that took
@@ -486,6 +479,82 @@ SN_HELD void sn_chan_drop(sn_chan **h, int dir) {
 // drops once it has taken the timer out, or a handle sn_chan_drop has
 // found no timer for.
 SN_HELD void sn_chan_drop_untimed(sn_chan *c, int dir) { sn_chan_given(c, dir, give_up(c, dir)); }
+
+// held_check stops a debug build's program that drops a handle of a
+// channel with a timer through sn_chan_drop_held: a timer's values are
+// times, which own nothing, so no such channel takes that drop, and the
+// timer would be left in its wheel.
+SN_HELD_STATIC static void held_check(sn_chan *c) {
+#ifdef SN_DEBUG
+    if (atomic_load(&c->timer) >= 0) {
+        fflush(stdout);
+        fputs("fatal error: a timer's channel dropped as one whose values own something\n", stderr);
+        exit(2);
+    }
+#else
+    (void)c;
+#endif
+}
+
+// drained_check stops a debug build's program that walks or frees a
+// channel some handle still holds: only the last handle's drop is given
+// it.
+SN_HELD_STATIC static void drained_check(sn_chan *c) {
+#ifdef SN_DEBUG
+    if (atomic_load(&c->handles) != 0) {
+        fflush(stdout);
+        fputs("fatal error: a channel walked or freed while a handle holds it\n", stderr);
+        exit(2);
+    }
+#else
+    (void)c;
+#endif
+}
+
+// sn_chan_drop_held drops the handle at *h as sn_chan_drop does, for a
+// channel whose values own something, and returns the channel when it
+// was its last handle, rather than freeing it: the code the compiler
+// wrote for the element's type drops the values it still holds, which
+// sn_chan_first_held and sn_chan_next_held walk, then frees it with
+// sn_chan_free. It returns NULL when a handle remains. No timer is ever
+// on such a channel: a timer's values are times, which own nothing.
+SN_HELD sn_chan *sn_chan_drop_held(sn_chan **h, int dir) {
+    sn_chan *c = *h;
+    *h = NULL;
+    if (c == NULL) {
+        return NULL;
+    }
+
+    held_check(c);
+    return last_to_free(c, dir, give_up(c, dir)) ? c : NULL;
+}
+
+// sn_chan_first_held returns the position of the first value c still
+// holds, which sn_chan_next_held starts from.
+SN_HELD uint64_t sn_chan_first_held(sn_chan *c) {
+    drained_check(c);
+    return c->ring == NULL ? 0 : atomic_load_explicit(&c->ring->head, memory_order_relaxed);
+}
+
+// sn_chan_next_held returns the place of the value at *pos, and moves
+// *pos to the next, or NULL past the last value c holds: no handle is
+// left and no task is in the channel, so the ring stands still.
+SN_HELD void *sn_chan_next_held(sn_chan *c, uint64_t *pos) {
+    if (c->ring == NULL || *pos == atomic_load_explicit(&c->ring->tail, memory_order_relaxed)) {
+        return NULL;
+    }
+
+    void *v = value_of(c, index_of(c, *pos));
+    *pos = next_position(c, *pos);
+    return v;
+}
+
+// sn_chan_free frees a channel sn_chan_drop_held returned, once its
+// values are dropped.
+SN_HELD void sn_chan_free(sn_chan *c) {
+    drained_check(c);
+    chan_free(c);
+}
 
 // wait_on parks the task t on c in direction dir until the operation
 // that takes its waiter wakes it, recording what it waits on for the
@@ -577,9 +646,9 @@ SN_HELD_STATIC static void leave(sn_waitq *q, _Atomic bool *waits, sn_waiter *w)
 
 // withdraw takes the waiter w of a wait the task took back off q, and
 // reports false, the receive's result: as from a channel that has
-// ended. unsent does the same for a send, and drops the value, as a
-// send no receiver will take. Both are out of line and cold, as
-// take_back in sched.c is, so that a channel's operations compile as
+// ended, and a send's: its value undelivered, as a send no receiver
+// will take, for the sending code to drop. It is out of line and cold,
+// as take_back in sched.c is, so that a channel's operations compile as
 // they did before a cancel could end their waits.
 SN_HELD_STATIC static __attribute__((noinline, cold)) bool withdraw(sn_chan *c, sn_waitq *q, _Atomic bool *waits,
                                                                     sn_waiter *w) {
@@ -587,12 +656,6 @@ SN_HELD_STATIC static __attribute__((noinline, cold)) bool withdraw(sn_chan *c, 
     leave(q, waits, w);
     sn_qlock_give(&c->mu);
     return false;
-}
-
-SN_HELD_STATIC static __attribute__((noinline, cold)) void unsent(sn_chan *c, sn_waitq *q, _Atomic bool *waits,
-                                                                  sn_waiter *w) {
-    withdraw(c, q, waits, w);
-    drop_value(c, w->elem);
 }
 
 // meet_receiver hands v to a receiver waiting on an unbuffered channel,
@@ -625,21 +688,20 @@ SN_HELD_STATIC static bool meet_sender(sn_chan *c, void *out, sn_task **woken) {
 
 // send_unbuffered sends v on a channel with no ring: to a receiver
 // waiting, or after a wait for one, which takes the value from the
-// waiter; a wait the last receiver ended leaves the value with the
-// sender, to drop.
-SN_HELD_STATIC static void send_unbuffered(sn_chan *c, const void *v) {
+// waiter, and reports whether it delivered it; a wait the last receiver
+// ended leaves the value with the sender, undelivered.
+SN_HELD_STATIC static bool send_unbuffered(sn_chan *c, const void *v) {
     sn_qlock_take(&c->mu);
     if (atomic_load_explicit(&c->receiverless, memory_order_relaxed)) {
         sn_qlock_give(&c->mu);
-        drop_value(c, (void *)v);
-        return;
+        return false;
     }
 
     sn_task *woken;
     if (meet_receiver(c, v, &woken)) {
         sn_qlock_give(&c->mu);
         sn_queue_claimed(woken);
-        return;
+        return true;
     }
 
     sn_wait_state ws = { 0 };
@@ -647,13 +709,10 @@ SN_HELD_STATIC static void send_unbuffered(sn_chan *c, const void *v) {
     sn_enqueue(&c->sendq, &me);
     sn_qlock_give(&c->mu);
     if (!wait_on(me.t, c, SN_CHAN_SEND, &ws)) {
-        unsent(c, &c->sendq, NULL, &me);
-        return;
+        return withdraw(c, &c->sendq, NULL, &me);
     }
 
-    if (!me.success) {
-        drop_value(c, (void *)v); // the last receiver went while the send waited
-    }
+    return me.success; // false when the last receiver went while the send waited
 }
 
 // send_buffered sends v on a channel with a ring: into the ring, or
@@ -661,17 +720,17 @@ SN_HELD_STATIC static void send_unbuffered(sn_chan *c, const void *v) {
 // under the lock and tries the ring once more before it parks, so that
 // a receiver's move it did not see finds it registered; it wakes with
 // the value in the ring, put there by the receiver that woke it, or to
-// try again when the ring moved meanwhile.
-SN_HELD_STATIC static void send_buffered(sn_chan *c, const void *v) {
+// try again when the ring moved meanwhile. It reports whether it
+// delivered the value: not once no receiving handle remains.
+SN_HELD_STATIC static bool send_buffered(sn_chan *c, const void *v) {
     for (;;) {
         if (atomic_load_explicit(&c->receiverless, memory_order_seq_cst)) {
-            drop_value(c, (void *)v);
-            return;
+            return false;
         }
 
         if (ring_push(c, v)) {
             notify(c, &c->recvq, &c->receivers_wait);
-            return;
+            return true;
         }
 
         sn_wait_state ws = { 0 };
@@ -682,38 +741,37 @@ SN_HELD_STATIC static void send_buffered(sn_chan *c, const void *v) {
             leave(&c->sendq, &c->senders_wait, &me);
             sn_qlock_give(&c->mu);
             notify(c, &c->recvq, &c->receivers_wait);
-            return;
+            return true;
         }
 
         if (atomic_load_explicit(&c->receiverless, memory_order_seq_cst)) {
             leave(&c->sendq, &c->senders_wait, &me);
             sn_qlock_give(&c->mu);
-            drop_value(c, (void *)v);
-            return;
+            return false;
         }
 
         sn_qlock_give(&c->mu);
         if (!wait_on(me.t, c, SN_CHAN_SEND, &ws)) {
-            unsent(c, &c->sendq, &c->senders_wait, &me);
-            return;
+            return withdraw(c, &c->sendq, &c->senders_wait, &me);
         }
 
         if (me.success) {
-            return; // the value went into the ring with the wake
+            return true; // the value went into the ring with the wake
         }
     }
 }
 
 // sn_chan_send sends v on c: into the ring, to a waiting receiver, or
-// after a wait for either; when no receiving handle remains, now or by
-// the time the wait ends, the value is dropped here, in the sending
-// task, since no one can ever take it.
-SN_HELD void sn_chan_send(sn_chan *c, const void *v) {
+// after a wait for either, and reports whether it delivered it; when no
+// receiving handle remains, now or by the time the wait ends, or the
+// task's wait is cancelled, it reports false, and the sending code
+// drops the value, since no one can ever take it.
+SN_HELD bool sn_chan_send(sn_chan *c, const void *v) {
     if (c->cap == 0) {
-        send_unbuffered(c, v);
-    } else {
-        send_buffered(c, v);
+        return send_unbuffered(c, v);
     }
+
+    return send_buffered(c, v);
 }
 
 // recv_unbuffered receives from a channel with no ring: a waiting
@@ -810,15 +868,14 @@ SN_HELD bool sn_chan_recv(sn_chan *c, void *out) {
     return c->cap == 0 ? recv_unbuffered(c, out) : recv_buffered(c, out);
 }
 
-// sn_chan_offer puts v in a buffered channel that has room, and drops it
-// otherwise. It never waits, so a thread that is not a task may call
-// it: the timer does, for After and Tick, whose channels only it sends
-// on. An unbuffered channel has no room to offer into, and a value
-// offered to one would be lost without a word: that is a fault of the
-// runtime's own, not a full channel, and it stops the program as the
-// scheduler's fatal errors do, since the thread offering may be no task.
-// It reports whether a receiving handle remains: when none does, no one
-// can ever receive, the value is not put, and the timer stops.
+// sn_chan_offer puts v in a buffered channel that has room, and leaves
+// it otherwise: the timer's values own nothing, and a task's result
+// the code the compiler writes drops when the offer reports false. It never waits, so a thread that is not a task may
+// call it: the timer does, for After and Tick, whose channels only it sends on. An unbuffered channel has no room to
+// offer into, and a value offered to one would be lost without a word: that is a fault of the runtime's own, not a full
+// channel, and it stops the program as the scheduler's fatal errors do, since the thread offering may be no task. It
+// reports whether a receiving handle remains: when none does, no one can ever receive, the value is not put, and the
+// timer stops.
 SN_HELD bool sn_chan_offer(sn_chan *c, const void *v) {
     if (c->cap == 0) {
         fflush(stdout);
@@ -947,23 +1004,22 @@ SN_HELD_STATIC static void unlock_all(sn_chan **chans, int m) {
 
 // try_case performs the case k without waiting, the caller holding the
 // lock of its channel, and reports whether it could: a send into a ring
-// or to a waiting receiver, or dropped when the receivers are gone; a
-// receive from a ring or a waiting sender, or with nothing once the
-// channel has ended and is empty. What waits for the locks to be given
-// back is left for the caller: a task to queue in *woken, a queue to
-// notify in *notified, and in *dropping a send whose value no one can
-// ever take, dropped only once the locks are let go, since the
-// element's drop is the program's code and may drop a handle of one of
-// the select's own channels.
+// or to a waiting receiver, or settled undelivered when the receivers
+// are gone; a receive from a ring or a waiting sender, or with nothing
+// once the channel has ended and is empty. What waits for the locks to
+// be given back is left for the caller: a task to queue in *woken, a
+// queue to notify in *notified, and in *undelivered a send whose value
+// no one can ever take, which the select's code drops once sn_select
+// returns.
 SN_HELD_STATIC static bool try_case(sn_case *k, sn_task **woken, sn_waitq **notified, _Atomic bool **waits,
-                                    bool *dropping) {
+                                    bool *undelivered) {
     sn_chan *c = k->chan;
     *woken = NULL;
     *notified = NULL;
-    *dropping = false;
+    *undelivered = false;
     if (k->send) {
         if (atomic_load_explicit(&c->receiverless, memory_order_seq_cst)) { // no one can ever take the value
-            *dropping = true;
+            *undelivered = true;
             return true;
         }
 
@@ -1054,17 +1110,17 @@ SN_HELD_STATIC static _Atomic bool *waits_of(const sn_case *k) {
 }
 
 // settled finishes the case i a try settled, the locks let go: the task
-// it took is queued, the queue it moved the ring for notified, and the
-// value no one can ever take dropped. Returns i.
+// it took is queued, the queue it moved the ring for notified, and a
+// send's ok set to whether it delivered its value. Returns i.
 SN_HELD_STATIC static int settled(sn_case *cases, int i, sn_task *woken, sn_waitq *notified, _Atomic bool *waits,
-                                  bool dropping) {
+                                  bool undelivered) {
     sn_queue_claimed(woken);
     if (notified != NULL) {
         notify(cases[i].chan, notified, waits);
     }
 
-    if (dropping) {
-        drop_value(cases[i].chan, cases[i].value);
+    if (cases[i].send) {
+        cases[i].ok = !undelivered;
     }
 
     return i;
@@ -1075,12 +1131,7 @@ SN_HELD_STATIC static int settled(sn_case *cases, int i, sn_task *woken, sn_wait
 // first of the random order, is taken. Out of line and cold, as
 // withdraw is.
 SN_HELD_STATIC static __attribute__((noinline, cold)) int cancelled_case(sn_case *cases, int i) {
-    if (cases[i].send) {
-        drop_value(cases[i].chan, cases[i].value);
-    } else {
-        cases[i].ok = false;
-    }
-
+    cases[i].ok = false; // a send undelivered, a receive with nothing
     return i;
 }
 
@@ -1107,12 +1158,12 @@ SN_HELD_STATIC static int select_in(sn_case *cases, int n, bool has_default, sn_
         sn_task *woken;
         sn_waitq *notified;
         _Atomic bool *waits;
-        bool dropping;
+        bool undelivered;
         for (int o = 0; o < n; o++) {
             int i = order[o];
-            if (try_case(&cases[i], &woken, &notified, &waits, &dropping)) {
+            if (try_case(&cases[i], &woken, &notified, &waits, &undelivered)) {
                 unlock_all(chans, m);
-                return settled(cases, i, woken, notified, waits, dropping);
+                return settled(cases, i, woken, notified, waits, undelivered);
             }
         }
 
@@ -1129,13 +1180,13 @@ SN_HELD_STATIC static int select_in(sn_case *cases, int n, bool has_default, sn_
 
         for (int o = 0; o < n; o++) { // the rings once more, registered: a move since the try finds the waiters
             int i = order[o];
-            if (cases[i].chan->cap > 0 && try_case(&cases[i], &woken, &notified, &waits, &dropping)) {
+            if (cases[i].chan->cap > 0 && try_case(&cases[i], &woken, &notified, &waits, &undelivered)) {
                 for (int j = 0; j < n; j++) {
                     leave(queue_of(&cases[j]), waits_of(&cases[j]), &waiters[j]);
                 }
 
                 unlock_all(chans, m);
-                return settled(cases, i, woken, notified, waits, dropping);
+                return settled(cases, i, woken, notified, waits, undelivered);
             }
         }
 
@@ -1156,14 +1207,7 @@ SN_HELD_STATIC static int select_in(sn_case *cases, int n, bool has_default, sn_
             continue; // the ring moved: the select tries again
         }
 
-        if (cases[i].send) {
-            if (!waiters[i].success) {
-                drop_value(cases[i].chan, cases[i].value); // the last receiver went while the send waited
-            }
-        } else {
-            cases[i].ok = waiters[i].success;
-        }
-
+        cases[i].ok = waiters[i].success; // a send undelivered when the last receiver went while it waited
         return i;
     }
 }

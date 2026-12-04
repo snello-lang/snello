@@ -38,12 +38,10 @@ const (
 	onBoundedStack = "sn_on_stack_bounded"
 	longJump       = "sn_longjmp_regs"
 
-	// chanDropCaller is the runtime's function that calls the drop a
-	// channel holds, through a pointer to one of the functions named
-	// with lower.ChanDropPrefix; lazyMaker calls a package variable's
-	// initializer, one of those named with lower.LazyInitPrefix.
-	chanDropCaller = "chan_drop_value"
-	lazyMaker      = "sn_lazy_make"
+	// lazyMaker is the runtime's function that calls a package
+	// variable's initializer, one of those named with
+	// lower.LazyInitPrefix.
+	lazyMaker = "sn_lazy_make"
 
 	// catcher is the runtime's function that runs a function under a
 	// mark, through a pointer to one of those named with
@@ -227,7 +225,7 @@ func (img *Image) runtimeOptions() Options {
 		return out
 	}
 
-	targets := map[string][]string{chanDropCaller: named(lower.ChanDropPrefix), lazyMaker: named(lower.LazyInitPrefix), catcher: named(lower.CaughtPrefix)}
+	targets := map[string][]string{lazyMaker: named(lower.LazyInitPrefix), catcher: named(lower.CaughtPrefix)}
 	keys := named(lower.KeyHashPrefix, lower.KeyEqPrefix, lower.ElemDropPrefix)
 	for _, name := range append(named(mapPrefix), mapHelpers...) {
 		targets[img.origin(name)] = keys

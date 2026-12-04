@@ -61,12 +61,22 @@ func (e *Emitter) receive(x *ast.UnaryExpr) value {
 }
 
 // sendStmt writes ch <- v: the value, moved out of its place, goes to
-// the runtime by address and is copied into the channel.
+// the runtime by address and is copied into the channel; a value the
+// runtime reports undelivered, since no receiving handle remains, is
+// dropped here.
 func (e *Emitter) sendStmt(s *ast.SendStmt) {
 	ch := e.chanOperand(s.Chan)
 	elem := lower.ValueType(e.typeOf(s.Chan)).Underlying().(*types.Chan).Elem()
 	v := e.spill(e.valueTo(s.Value, elem))
-	e.rt("sn_chan_send", "void", ch, value{"ptr", v})
+	delivered := e.rt("sn_chan_send", "i1", ch, value{"ptr", v})
+	if needsDrop(elem) {
+		drop, done := e.block("undelivered"), e.block("delivered")
+		e.branch(delivered.s, done, drop)
+		e.label(drop)
+		e.dropOf(v, elem, s.Pos())
+		e.jump(done)
+		e.label(done)
+	}
 }
 
 // rangeChan writes a loop receiving from the channel ch until it has
@@ -363,8 +373,8 @@ func (e *Emitter) spawnCall(stem string, results types.Type, wants []types.Type,
 	}
 
 	if h != nil {
-		h.done = e.rt("sn_chan_handle", "ptr", e.sizeOf(h.elem), value{"ptr", "@" + e.elemDropper(lower.ChanDrop(h.elem), h.elem, pos)}, value{"ptr", e.constBytes(e.madeAt(pos))}) // one slot, with the task's handle counted
-		e.store(h.done, e.gep(st, block.s, len(values)))                                                                                                                            // the task's handle, which sn_chan_handle counted
+		h.done = e.rt("sn_chan_handle", "ptr", e.sizeOf(h.elem), value{"ptr", e.constBytes(e.madeAt(pos))}) // one slot, with the task's handle counted
+		e.store(h.done, e.gep(st, block.s, len(values)))                                                    // the task's handle, which sn_chan_handle counted
 	}
 
 	bound := e.op("load volatile i32, ptr @"+e.spawnBound(stem), "i32") // the bound the analysis of the linked program writes, read as it stands
@@ -427,7 +437,7 @@ func (e *Emitter) caughtEntry(stem string, st string, call func() value, results
 		e.dropOf(r, elem, pos)
 		e.jump(end)
 		e.label(end)
-		e.rt("sn_chan_drop", "void", value{"ptr", done}, value{"i32", strconv.Itoa(lower.HandleBoth)})
+		e.dropOf(done, types.NewChan(types.SendRecv, elem), pos) // the task's handle, of both ends
 		e.endEntry()
 	})
 }
@@ -500,8 +510,9 @@ func (e *Emitter) calleeName(id *ast.Ident, fn *types.Func) (string, *types.Sign
 // ordinary receive would build, pre-evaluated for the case's own
 // statement, so a binding, an assignment and a bare receive are
 // written by the paths that write them anywhere else. The value of a
-// send case that was not chosen is dropped after the select, since the
-// move out of its place happened on entry.
+// send case that was not chosen, or was chosen and not delivered, since
+// no receiver remained, is dropped after the select, since the move out
+// of its place happened on entry.
 
 // selectStmt writes a select statement.
 func (e *Emitter) selectStmt(s *ast.SelectStmt) {
@@ -569,12 +580,12 @@ func (e *Emitter) selectStmt(s *ast.SelectStmt) {
 	}
 
 	chosen := e.rt("sn_select", "i32", value{"ptr", cases}, value{"i32", strconv.Itoa(n)}, value{"i1", strconv.FormatBool(hasDefault)})
-	for _, snd := range sends {
+	for _, snd := range sends { // a case not taken, or taken and undelivered, leaves its value here: ok is set only for one delivered
 		if !needsDrop(snd.typ) {
 			continue
 		}
 
-		unsent := e.op("icmp ne "+chosen.typed()+", "+strconv.Itoa(snd.index), "i1")
+		unsent := e.op("icmp eq "+e.load("i8", e.gep("%sn_case", at(snd.index), 3)).typed()+", 0", "i1")
 		drop, next := e.block("unsent"), e.block("sent")
 		e.branch(unsent.s, drop, next)
 		e.label(drop)

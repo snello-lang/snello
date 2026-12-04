@@ -175,9 +175,9 @@ func (e *Emitter) dropIfNeeded(p string, t types.Type, pos token.Pos) {
 }
 
 // elemDropper returns name, the function the runtime is given to drop
-// an element of type elem of a channel, or a key or a value of a map,
-// writing it on first use: dropper's under the name of lower.ChanDrop
-// or lower.ElemDrop, which the analysis of the linked program takes for
+// a key or a value of a map with, as a remove, a clear or an overwrite
+// does, writing it on first use: dropper's under the name of
+// lower.ElemDrop, which the analysis of the linked program takes for
 // the targets of the runtime's calls of such drops.
 func (e *Emitter) elemDropper(name string, elem types.Type, pos token.Pos) string {
 	if e.state[name] {
@@ -336,11 +336,17 @@ func (e *Emitter) dropper(t types.Type, pos token.Pos) string {
 				e.dropOf(e.gep(ir, "%v", int(i)), u.Elem(), pos)
 			}
 		case *types.Map:
-			e.declare("sn_map_free", "declare void @sn_map_free(ptr, ptr)")
-			e.inst("call void @sn_map_free(ptr %v, ptr " + e.mapType(u, pos) + ")")
+			if needsDrop(u.Key()) || needsDrop(u.Value()) { // each key and value dropped by a direct call, as a slice's elements are, so that no drop goes through the runtime's pointers
+				e.eachEntry("%v", u, pos, func(_, k, v string) {
+					e.dropIfNeeded(k, u.Key(), pos)
+					e.dropIfNeeded(v, u.Value(), pos)
+				})
+			}
+
+			e.declare("sn_map_release", "declare void @sn_map_release(ptr)")
+			e.inst("call void @sn_map_release(ptr %v)")
 		case *types.Chan:
-			e.declare("sn_chan_drop", "declare void @sn_chan_drop(ptr, i32)")
-			e.inst("call void @sn_chan_drop(ptr %v, i32 ", strconv.Itoa(lower.HandleDir(u)), ")")
+			e.dropHandle("%v", u.Elem(), lower.HandleDir(u), pos)
 		case *types.Trait:
 			tab := e.load("ptr", e.gep(ir, "%v", 0))
 			isNull := e.op("icmp eq ptr "+tab.s+", null", "i1")
@@ -364,6 +370,41 @@ func (e *Emitter) dropper(t types.Type, pos token.Pos) string {
 		e.fn.terminated = true
 	})
 	return name
+}
+
+// dropHandle writes the drop of the channel handle in the place h, of
+// direction dir: for a channel whose values own something, the last
+// handle's drop takes the channel back from the runtime, drops each
+// value it still holds by a direct call, as a slice's elements are
+// dropped, and frees it, so that no drop goes through the runtime's
+// pointers; the runtime frees any other channel itself.
+func (e *Emitter) dropHandle(h string, elem types.Type, dir int, pos token.Pos) {
+	if !needsDrop(elem) {
+		e.declare("sn_chan_drop", "declare void @sn_chan_drop(ptr, i32)")
+		e.inst("call void @sn_chan_drop(ptr " + h + ", i32 " + strconv.Itoa(dir) + ")")
+		return
+	}
+
+	c := e.rt("sn_chan_drop_held", "ptr", value{"ptr", h}, value{"i32", strconv.Itoa(dir)})
+	last := e.op("icmp ne ptr "+c.s+", null", "i1")
+	lastHandle, done := e.block("chan.last"), e.block("chan.done")
+	e.branch(last.s, lastHandle, done)
+	e.label(lastHandle)
+	position := e.slot("i64")
+	e.store(e.rt("sn_chan_first_held", "i64", c), position)
+	cond, each, freed := e.block("held.cond"), e.block("held"), e.block("held.done")
+	e.jump(cond)
+	e.label(cond)
+	v := e.rt("sn_chan_next_held", "ptr", c, value{"ptr", position})
+	more := e.op("icmp ne ptr "+v.s+", null", "i1")
+	e.branch(more.s, each, freed)
+	e.label(each)
+	e.dropOf(v.s, elem, pos)
+	e.jump(cond)
+	e.label(freed)
+	e.rt("sn_chan_free", "void", c)
+	e.jump(done)
+	e.label(done)
 }
 
 // anyOwned reports whether a variant's fields own something.

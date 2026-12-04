@@ -1,0 +1,110 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The sends a channel cannot deliver once they waited, each value seen
+// dropped once by the sending code: an unbuffered send, and one on a
+// full ring, parked until the last receiving handle goes; a send whose
+// wait a deadline cancels; a select's send parked until the last
+// receiver goes, unbuffered and on a full ring; and a select whose wait
+// a deadline cancels. A value still in a ring goes with the channel's
+// last handle. Each parked sender waits in a task of its own, joined
+// before the next case, so the order is fixed; the cancelled waits run
+// in main, since task.Within calls a function value, which no task's
+// bound can follow.
+
+package main
+
+import (
+	"fmt"
+	"task"
+	"time"
+)
+
+// How long a sender is given to park before its receiver goes, and how
+// long a cancelled wait waits.
+const parkTime = 20 * time.Millisecond
+
+// A Named prints its name when it is dropped.
+struct Named impl Drop {
+	name string
+}
+
+func (n mut Named) Drop() {
+	fmt.Println("dropped", n.name)
+}
+
+// send sends a value of name on ch, which no one receives.
+func send(ch chan<- Named, name string) {
+	ch <- Named{name: name}
+}
+
+// selectSend sends a value of name on ch in a select, which no one
+// receives.
+func selectSend(ch chan<- Named, name string) {
+	select {
+	case ch <- Named{name: name}:
+		fmt.Println("the send case ran")
+	}
+}
+
+// sendBy sends a value of name on ch, in a select or not.
+func sendBy(ch chan<- Named, viaSelect bool, name string) {
+	if viaSelect {
+		selectSend(ch, name)
+	} else {
+		send(ch, name)
+	}
+}
+
+// parked spawns a sender on a channel of places, full when it holds one,
+// lets it park, then drops the last receiving handle, and joins it.
+func parked(places int, viaSelect bool, name string) {
+	ch := make(chan Named, places)
+
+	if places > 0 {
+		ch <- Named{name: "in the ring".Clone()}
+	}
+
+	var sender chan<- Named = ch.Clone()
+	handle := spawn sendBy(sender, viaSelect, name.Clone())
+
+	time.Sleep(parkTime)
+	{
+		receiver := ch // the last receiving handle, dropped as the block ends
+		_ = receiver
+	}
+
+	handle.Join().Expect("sender")
+}
+
+// cancelled sends, or selects to send, on a channel a receiving handle
+// keeps open, until a deadline cancels the wait.
+func cancelled(viaSelect bool, name string) {
+	ch := make(chan Named)
+	var sender chan<- Named = ch.Clone()
+
+	sent := task.Within(parkTime, func() bool {
+		sendBy(sender.Clone(), viaSelect, name.Clone())
+		return true
+	})
+
+	fmt.Println("cut short", sent.IsNone())
+}
+
+// work runs each parked case in turn and tells main it is done.
+func work(done chan bool) {
+	parked(0, false, "parked, unbuffered".Clone())
+	parked(1, false, "parked on a full ring".Clone())
+	parked(0, true, "selected, parked, unbuffered".Clone())
+	parked(1, true, "selected, parked on a full ring".Clone())
+	done <- true
+}
+
+func main() {
+	done := make(chan bool)
+	spawn work(done.Clone())
+	fmt.Println("parked", <-done ?? false)
+	cancelled(false, "cancelled send".Clone())
+	cancelled(true, "cancelled select".Clone())
+}

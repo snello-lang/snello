@@ -1,0 +1,45 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A type that holds itself: a Tree holds its children's Trees in a map,
+// so its drop drops theirs, a recursion as deep as the tree, and the
+// analysis of the linked program must go on reporting the task that
+// drops one unbounded, as backendtest's Recursions says, since a bound
+// would be too small for a deep tree. The Drop runs once for every
+// tree, a parent's before its children's, which its map holds.
+
+package main
+
+import "fmt"
+
+// A Tree is a name and the trees under it.
+struct Tree impl Drop {
+	name     string
+	children map[string]Tree
+}
+
+func (t mut Tree) Drop() {
+	fmt.Println("dropped", t.name)
+}
+
+// grow makes a tree of three levels and drops it as it returns.
+func grow() int {
+	leaf := Tree{name: "leaf".Clone(), children: map[string]Tree{}}
+	branch := Tree{name: "branch".Clone(), children: map[string]Tree{"leaf": leaf}}
+	root := Tree{name: "root".Clone(), children: map[string]Tree{"branch": branch}}
+
+	return len(root.children)
+}
+
+// work grows the tree in a task of its own.
+func work(done chan int) {
+	count := grow()
+	done <- count
+}
+
+func main() {
+	done := make(chan int)
+	spawn work(done.Clone())
+	fmt.Println("grown", <-done ?? 0)
+}
