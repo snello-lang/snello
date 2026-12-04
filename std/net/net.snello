@@ -110,13 +110,13 @@ struct Listener impl Drop {
 // implements io.Reader and io.Writer, so bufio and io.Copy work over
 // it, and Drop: the connection closes when the Conn goes out of scope,
 // unless Close closed it first. A Conn is not Copy: it is moved, or
-// lent with ref and mut, and one task reads and writes it at a time.
+// lent with ref and mut, and one task reads and writes it at a time;
+// Split gives its two halves to two tasks, one reading while others
+// write.
 struct Conn impl Drop, io.Reader, io.Writer {
 	fd          int
-	network     string // "tcp", or "unix" for a Unix socket's
-	local       string // this side's address, "127.0.0.1:50338", or a Unix socket's path
-	remote      string // the other side's, "127.0.0.1:8080"
-	readsClosed bool   // CloseRead ended its reads, which each return 0 since, whatever the system says of them
+	names       endpoint
+	readsClosed bool     // CloseRead ended its reads, which each return 0 since, whatever the system says of them
 }
 
 // Listen opens a TCP socket listening on host at port and returns its
@@ -332,17 +332,7 @@ func (c mut Conn) Read(buf mut []byte) Result<int, io.Error> {
 		return Ok(0) // the end, as Linux and macOS read it after a CloseRead, where Windows says the pipe is broken
 	}
 
-	n := 0
-	code := read(c.fd, buf, mut n)
-	if stopped(code) {
-		return Err(stopError("read", c.errorPath(), code))
-	}
-
-	if code != 0 {
-		return Err(opError("read", ref c.errorPath(), "read", code))
-	}
-
-	return Ok(n)
+	return readSocket(c.fd, buf, ref c.names)
 }
 
 // Write writes all of buf to the connection and returns how many bytes
@@ -353,17 +343,7 @@ func (c mut Conn) Read(buf mut []byte) Result<int, io.Error> {
 // broken, has written the Error's Written() bytes; a connection the
 // other side closed is an Error of Kind io.Reset.
 func (c mut Conn) Write(buf ref []byte) Result<int, io.Error> {
-	n := 0
-	code := write(c.fd, buf, mut n)
-	if stopped(code) {
-		return Err(stopError("write", c.errorPath(), code).WithWritten(n))
-	}
-
-	if code != 0 {
-		return Err(opError("write", ref c.errorPath(), "write", code).WithWritten(n))
-	}
-
-	return Ok(n)
+	return writeSocket(c.fd, buf, ref c.names)
 }
 
 // SetDeadline sets the deadline of the connection's reads and writes
@@ -375,8 +355,8 @@ func (c mut Conn) Write(buf ref []byte) Result<int, io.Error> {
 //
 //	c.SetDeadline(time.Now().Add(10 * time.Second))?
 func (c mut Conn) SetDeadline(t time.Time) Result<(), io.Error> {
-	setSocketDeadline(c.fd, ref c.network, deadlineReads, t)?
-	return setSocketDeadline(c.fd, ref c.network, deadlineWrites, t)
+	setSocketDeadline(c.fd, ref c.names.network, deadlineReads, t)?
+	return setSocketDeadline(c.fd, ref c.names.network, deadlineWrites, t)
 }
 
 // SetReadDeadline sets the deadline of the connection's reads alone to
@@ -384,14 +364,14 @@ func (c mut Conn) SetDeadline(t time.Time) Result<(), io.Error> {
 // sets one per request, so that a client that stops sending cannot
 // hold its task.
 func (c mut Conn) SetReadDeadline(t time.Time) Result<(), io.Error> {
-	return setSocketDeadline(c.fd, ref c.network, deadlineReads, t)
+	return setSocketDeadline(c.fd, ref c.names.network, deadlineReads, t)
 }
 
 // SetWriteDeadline sets the deadline of the connection's writes alone
 // to t, as SetDeadline does for both; the zero Time means none. It
 // bounds a write to a peer that stops reading.
 func (c mut Conn) SetWriteDeadline(t time.Time) Result<(), io.Error> {
-	return setSocketDeadline(c.fd, ref c.network, deadlineWrites, t)
+	return setSocketDeadline(c.fd, ref c.names.network, deadlineWrites, t)
 }
 
 // WriteString writes all of s to the connection, as Write writes a
@@ -413,7 +393,7 @@ func (c Conn) Close() Result<(), io.Error> {
 	code := closeConn(c.fd)
 	c.fd = closedFD
 	if code != 0 {
-		return Err(opError("close", ref c.errorPath(), "close", code))
+		return Err(opError("close", ref c.names.errorPath(), "close", code))
 	}
 
 	return Ok(())
@@ -423,14 +403,14 @@ func (c Conn) Close() Result<(), io.Error> {
 // host in brackets: "127.0.0.1:50338", "[::1]:50338". It is a borrow
 // of the Conn's own string, with nothing copied.
 func (c ref Conn) LocalAddr() ref string {
-	return ref c.local
+	return ref c.names.local
 }
 
 // RemoteAddr returns the other side's address, written as LocalAddr
 // writes this side's: "127.0.0.1:8080". It is a borrow of the Conn's
 // own string, with nothing copied.
 func (c ref Conn) RemoteAddr() ref string {
-	return ref c.remote
+	return ref c.names.remote
 }
 
 // Drop closes the connection when the Conn goes out of scope, unless
@@ -442,19 +422,60 @@ func (c mut Conn) Drop() {
 	}
 }
 
+// The names a connection goes by: its network and its two addresses,
+// which its Errors give and LocalAddr and RemoteAddr lend; a Conn's,
+// and the halves' Split gives.
+struct endpoint {
+	network string // "tcp", or "unix" for a Unix socket's
+	local   string // this side's address, "127.0.0.1:50338", or a Unix socket's path
+	remote  string // the other side's, "127.0.0.1:8080"
+}
+
+// errorPath names the connection in the Errors it reports: the network
+// and both addresses, "tcp 127.0.0.1:50338->127.0.0.1:8080".
+func (e ref endpoint) errorPath() string {
+	return e.network + " " + e.local + "->" + e.remote
+}
+
 // newConn makes the Conn of a connected socket, with its two
 // addresses.
 func newConn(fd int) Conn {
 	local := ""
 	remote := ""
 	addrs(fd, mut local, mut remote)
-	return Conn{fd: fd, network: "tcp", local: local, remote: remote, readsClosed: false}
+	return Conn{fd: fd, names: endpoint{network: "tcp", local: local, remote: remote}, readsClosed: false}
 }
 
-// errorPath names the connection in the Errors it reports: the network
-// and both addresses, "tcp 127.0.0.1:50338->127.0.0.1:8080".
-func (c ref Conn) errorPath() string {
-	return c.network + " " + c.local + "->" + c.remote
+// readSocket reads what the socket fd has into buf, as a Conn's Read
+// does, naming the connection by names in an Error.
+func readSocket(fd int, buf mut []byte, names ref endpoint) Result<int, io.Error> {
+	n := 0
+	code := read(fd, buf, mut n)
+	if stopped(code) {
+		return Err(stopError("read", names.errorPath(), code))
+	}
+
+	if code != 0 {
+		return Err(opError("read", ref names.errorPath(), "read", code))
+	}
+
+	return Ok(n)
+}
+
+// writeSocket writes all of buf to the socket fd, as a Conn's Write
+// does, naming the connection by names in an Error.
+func writeSocket(fd int, buf ref []byte, names ref endpoint) Result<int, io.Error> {
+	n := 0
+	code := write(fd, buf, mut n)
+	if stopped(code) {
+		return Err(stopError("write", names.errorPath(), code).WithWritten(n))
+	}
+
+	if code != 0 {
+		return Err(opError("write", ref names.errorPath(), "write", code).WithWritten(n))
+	}
+
+	return Ok(n)
 }
 
 // dialError is the Error of a dial of the IP address addr at the port

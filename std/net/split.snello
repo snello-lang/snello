@@ -1,0 +1,157 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net
+
+import (
+	"io"
+	"sync"
+	"time"
+)
+
+// Split takes the connection and returns its read half and its write
+// half, each of one owner, so that one task reads while others write:
+// a task waiting in a read of the read half holds up no write of the
+// write half. Each half keeps its own deadline, as the connection kept
+// one for each direction. The socket closes when the last half is
+// dropped; a half dropped first leaves the other working. A half has no
+// Close, since closing the socket under the other half would end its
+// work without its owner's word: CloseRead and CloseWrite end one
+// direction, as on a Conn.
+//
+//	reader, writer := conn.Split()
+//	spawn readCommands(reader)
+//	writers.Lock().Get().Push(writer)
+func (c Conn) Split() (ConnReader, ConnWriter) {
+	names := replace(mut c.names, endpoint{network: "", local: "", remote: ""})
+	socket := sync.NewArc(sharedSocket{fd: c.fd, names: names})
+	reader := ConnReader{socket: socket.Clone(), readsClosed: c.readsClosed}
+	c.fd = closedFD
+
+	return (reader, ConnWriter{socket: socket})
+}
+
+// A ConnReader is the read half of a connection Split took apart: it
+// reads what the other side sends while another task writes through
+// the write half. It is Send, so it may be moved into the task that
+// reads. The socket closes when both halves are gone, whichever goes
+// last.
+//
+//	reader, writer := conn.Split()
+//	spawn readCommands(reader)
+struct ConnReader impl io.Reader {
+	socket      sync.Arc<sharedSocket>
+	readsClosed bool                   // CloseRead ended its reads, which each return 0 since
+}
+
+// Read reads what the connection has into buf, as a Conn's Read does:
+// how many bytes it read, 0 once the other side has closed its end or
+// after CloseRead. The task parks until a byte comes, the other side
+// closes, or the read deadline passes, an Error of Kind io.TimedOut.
+func (r mut ConnReader) Read(buf mut []byte) Result<int, io.Error> {
+	if r.readsClosed {
+		return Ok(0)
+	}
+
+	held := r.socket.Get()
+	return readSocket(held.fd, buf, ref held.names)
+}
+
+// SetReadDeadline sets the deadline of the half's reads to t, as a
+// Conn's does; the zero Time means none. It bounds this half's reads
+// alone: the write half's writes keep their own deadline.
+func (r mut ConnReader) SetReadDeadline(t time.Time) Result<(), io.Error> {
+	held := r.socket.Get()
+	return setSocketDeadline(held.fd, ref held.names.network, deadlineReads, t)
+}
+
+// CloseRead ends the connection's reads, as a Conn's does: a read after
+// it returns 0, while the write half writes on.
+func (r mut ConnReader) CloseRead() Result<(), io.Error> {
+	held := r.socket.Get()
+	shutSocket(held.fd, "close read", shutReads, ref held.names)?
+	r.readsClosed = true
+
+	return Ok(())
+}
+
+// LocalAddr returns this side's address, as a Conn's does.
+func (r ref ConnReader) LocalAddr() ref string {
+	return ref r.socket.Get().names.local
+}
+
+// RemoteAddr returns the other side's address, as a Conn's does.
+func (r ref ConnReader) RemoteAddr() ref string {
+	return ref r.socket.Get().names.remote
+}
+
+// A ConnWriter is the write half of a connection Split took apart: it
+// writes to the other side while another task reads through the read
+// half. It is Send, so it may be moved into another task or held in a
+// sync type that several tasks write through.
+struct ConnWriter impl io.Writer {
+	socket sync.Arc<sharedSocket>
+}
+
+// Write writes all of buf to the connection, as a Conn's Write does,
+// and returns how many bytes it wrote. The task parks while the
+// system's buffer is full, until it has taken every byte or the write
+// deadline passes; a read of the read half meanwhile holds it up in no
+// way.
+func (w mut ConnWriter) Write(buf ref []byte) Result<int, io.Error> {
+	held := w.socket.Get()
+	return writeSocket(held.fd, buf, ref held.names)
+}
+
+// WriteString writes all of s, as Write writes a slice of bytes, with
+// nothing copied.
+func (w mut ConnWriter) WriteString(s ref string) Result<int, io.Error> {
+	return w.Write(s.Bytes())
+}
+
+// SetWriteDeadline sets the deadline of the half's writes to t, as a
+// Conn's does; the zero Time means none. It bounds this half's writes
+// alone.
+func (w mut ConnWriter) SetWriteDeadline(t time.Time) Result<(), io.Error> {
+	held := w.socket.Get()
+	return setSocketDeadline(held.fd, ref held.names.network, deadlineWrites, t)
+}
+
+// CloseWrite ends the connection's writes, as a Conn's does: the other
+// side reads the end once it has read what came before, while the read
+// half reads on.
+func (w mut ConnWriter) CloseWrite() Result<(), io.Error> {
+	held := w.socket.Get()
+	return shutSocket(held.fd, "close write", shutWrites, ref held.names)
+}
+
+// SetNoDelay turns Nagle's delay off or on, as a Conn's does.
+func (w mut ConnWriter) SetNoDelay(on bool) Result<(), io.Error> {
+	held := w.socket.Get()
+	return setNoDelay(held.fd, on, ref held.names)
+}
+
+// LocalAddr returns this side's address, as a Conn's does.
+func (w ref ConnWriter) LocalAddr() ref string {
+	return ref w.socket.Get().names.local
+}
+
+// RemoteAddr returns the other side's address, as a Conn's does.
+func (w ref ConnWriter) RemoteAddr() ref string {
+	return ref w.socket.Get().names.remote
+}
+
+// The socket a split connection's halves share, and its names: it
+// changes after Split in no way, and closes when the last half goes.
+struct sharedSocket impl Drop {
+	fd    int
+	names endpoint
+}
+
+// Drop closes the socket once the last half that held it is gone.
+func (s mut sharedSocket) Drop() {
+	if s.fd >= 0 {
+		closeConn(s.fd)
+	}
+}
