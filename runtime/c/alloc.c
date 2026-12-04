@@ -317,6 +317,13 @@ SN_HELD_STATIC static void give_back(cache *k, int c) {
 #define ENTRY  SN_HELD
 #define HELPER static inline __attribute__((always_inline))
 
+// HOT aligns sn_alloc and sn_free, the hottest functions of a program,
+// to 64 bytes, so that their speed never depends on the size of the
+// runtime's code before them: 132 bytes less of it moved sn_alloc off a
+// 64-byte boundary and made a program that builds and frees trees 8%
+// slower on an Apple M1, with the same instructions.
+#define HOT __attribute__((aligned(64)))
+
 HELPER void *heap_alloc(size_t n) {
     if (n > largest) {
         return malloc(n);
@@ -416,7 +423,7 @@ void sn_alloc_counts(int64_t *blocks, int64_t *bytes) {
 // The allocator of a release build; debug.c has the poisoning one of a
 // debug build, over the same heap and with the same counts.
 #ifndef SN_DEBUG
-ENTRY void *sn_alloc(size_t n) {
+ENTRY HOT void *sn_alloc(size_t n) {
     void *p = heap_alloc(n);
     if (p == NULL) {
         sn_panic(SN_STR("out of memory", 13));
@@ -426,5 +433,5 @@ ENTRY void *sn_alloc(size_t n) {
     return p;
 }
 
-ENTRY void sn_free(void *p) { heap_free(p); }
+ENTRY HOT void sn_free(void *p) { heap_free(p); }
 #endif
