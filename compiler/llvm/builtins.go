@@ -364,12 +364,7 @@ func (e *Emitter) makeCall(x *ast.CallExpr) value {
 			n = e.valueTo(x.Args[1], types.Typ[types.Int])
 		}
 
-		drop := value{"ptr", "null"} // what the last handle drops each value still in the channel with
-		if needsDrop(u.Elem()) {
-			drop.s = "@" + e.elemDropper(lower.ChanDrop(u.Elem()), u.Elem(), x.Pos())
-		}
-
-		return e.rt("sn_chan_make", "ptr", e.sizeOf(u.Elem()), n, drop, value{"ptr", e.constBytes(e.madeAt(x.Pos()))})
+		return e.rt("sn_chan_make", "ptr", e.sizeOf(u.Elem()), n, value{"ptr", e.constBytes(e.madeAt(x.Pos()))})
 	case *types.Slice:
 		wants := []types.Type{types.Typ[types.Int], types.Typ[types.Int]}[:len(x.Args)-1]
 		sizes := e.operands(x.Args[1:], wants)

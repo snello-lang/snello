@@ -1,0 +1,99 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Channels whose values own something, in a task: a channel of
+// channels, a request carrying the channel of its reply; the values a
+// channel still holds as its last handle goes; a send no receiver will
+// take; a select whose chosen send no receiver will take, beside a send
+// not chosen; a channel of maps and a map of channels. Each value's
+// Drop prints its name, so that every value is seen dropped once. The
+// compiler drops a channel's values by direct calls, as a slice's
+// elements, and the runtime calls no drop, so the test that every
+// spawn's stack is bounded holds both tasks.
+
+package main
+
+import "fmt"
+
+// A Named prints its name when it is dropped.
+struct Named impl Drop {
+	name string
+}
+
+func (n mut Named) Drop() {
+	fmt.Println("dropped", n.name)
+}
+
+// serve answers one request on the channel it carries.
+func serve(requests chan chan int) {
+	reply := <-requests ?? return
+	reply <- 1
+}
+
+// ask sends a request carrying its reply's channel, and returns the
+// answer once the server task has ended.
+func ask() int {
+	requests := make(chan chan int, 1)
+	server := spawn serve(requests.Clone())
+	reply := make(chan int, 1)
+	requests <- reply.Clone()
+	answer := <-reply ?? 0
+	server.Join().Expect("serve")
+
+	return answer
+}
+
+// held leaves two values in a channel whose last handle goes.
+func held() {
+	ch := make(chan Named, 2)
+	ch <- Named{name: "held 1".Clone()}
+	ch <- Named{name: "held 2".Clone()}
+}
+
+// unsent sends on a channel whose receiving end is gone.
+func unsent() {
+	ch := make(chan Named, 1)
+	var sender chan<- Named = ch
+	sender <- Named{name: "unsent".Clone()}
+}
+
+// selected selects between a send no receiver will take and a send that
+// cannot proceed.
+func selected() {
+	ended := make(chan Named, 1)
+	var sender chan<- Named = ended
+	blocked := make(chan Named)
+
+	select {
+	case sender <- Named{name: "selected, undelivered".Clone()}:
+		fmt.Println("chose the ended channel")
+	case blocked <- Named{name: "not chosen".Clone()}:
+		fmt.Println("chose the blocked channel")
+	}
+}
+
+// containers holds a map in a channel and a channel in a map.
+func containers() int {
+	ch := make(chan map[string]Named, 1)
+	ch <- map[string]Named{"m": Named{name: "in a map".Clone()}}
+	byName := map[string]chan int{"c": make(chan int, 1)}
+
+	return len(byName)
+}
+
+// work runs each case in turn, and tells main it is done.
+func work(done chan int) {
+	answer := ask()
+	held()
+	unsent()
+	selected()
+	count := containers()
+	done <- answer + count
+}
+
+func main() {
+	done := make(chan int)
+	spawn work(done.Clone())
+	fmt.Println("done", <-done ?? 0)
+}

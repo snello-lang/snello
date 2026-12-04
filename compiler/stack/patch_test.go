@@ -175,14 +175,10 @@ func TestPatchErrors(t *testing.T) {
 }
 
 func TestRuntimeOptions(t *testing.T) {
-	drop, chanDrop, hash, init := lower.ElemDropPrefix+"a", lower.ChanDropPrefix+"c", lower.KeyHashPrefix+"k", lower.LazyInitPrefix+"v"
+	drop, hash, init := lower.ElemDropPrefix+"a", lower.KeyHashPrefix+"k", lower.LazyInitPrefix+"v"
 	caught := lower.CatchAdapter(types.Typ[types.Int]) + " " + lower.SpawnBody("sn_main$spawn1") // by name
-	img := image(arm64, fn(drop, 8), fn(chanDrop, 8), fn(lower.ChanDropPrefix+"b.isra.0", 8), fn(hash, 8), fn(init, 8), fn(mapPrefix+"find", 8), fn("other", 8), fn(lower.SpawnBody("sn_main$spawn1"), 8), fn(lower.CatchAdapter(types.Typ[types.Int]), 8))
+	img := image(arm64, fn(drop, 8), fn(lower.ElemDropPrefix+"b.isra.0", 8), fn(hash, 8), fn(init, 8), fn(mapPrefix+"find", 8), fn("other", 8), fn(lower.SpawnBody("sn_main$spawn1"), 8), fn(lower.CatchAdapter(types.Typ[types.Int]), 8))
 	opts := img.runtimeOptions()
-	if got := strings.Join(opts.Targets[chanDropCaller], " "); got != chanDrop {
-		t.Errorf("the channel's drops %q, want the channels' one not a copy, and no map's", got)
-	}
-
 	if got := strings.Join(opts.Targets[lazyMaker], " "); got != init {
 		t.Errorf("the initializers %q", got)
 	}
@@ -193,7 +189,7 @@ func TestRuntimeOptions(t *testing.T) {
 
 	for _, f := range []string{mapPrefix + "find", "find_slot"} {
 		if got := strings.Join(opts.Targets[f], " "); got != drop+" "+hash {
-			t.Errorf("%s's targets %q, want the map's drop and the key hash, and no channel's", f, got)
+			t.Errorf("%s's targets %q, want the map's drop, not a copy, and the key hash", f, got)
 		}
 	}
 

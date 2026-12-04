@@ -408,18 +408,13 @@ void sn_map_remove_at(sn_map *m, const sn_map_type *t, int64_t i) {
     unlink_entry(m, t, s, (uint32_t)i);
 }
 
-void sn_map_free(sn_map *m, const sn_map_type *t) {
+// sn_map_release frees a map's storage, once the code the compiler
+// writes for its type has dropped every live entry's key and value with
+// direct calls, as it drops a slice's elements: nothing here calls
+// through a pointer, so the analysis of a task's stack sees no drop of
+// an element reach the runtime's maps again.
+void sn_map_release(sn_map *m) {
     sn_check_map(m);
-    for (int64_t i = sn_map_next(m, 0); i >= 0; i = sn_map_next(m, i + 1)) {
-        if (t->kdrop != NULL) {
-            t->kdrop(key_at(m, t, i));
-        }
-
-        if (t->vdrop != NULL) {
-            t->vdrop(val_at(m, t, i));
-        }
-    }
-
     sn_free(m->keys);
     sn_free(m->ctrl);
     memset(m, 0, sizeof *m);

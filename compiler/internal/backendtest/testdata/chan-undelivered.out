@@ -1,0 +1,14 @@
+dropped parked, unbuffered
+dropped parked on a full ring
+dropped in the ring
+dropped selected, parked, unbuffered
+the send case ran
+dropped selected, parked on a full ring
+the send case ran
+dropped in the ring
+parked true
+dropped cancelled send
+cut short true
+dropped cancelled select
+the send case ran
+cut short true

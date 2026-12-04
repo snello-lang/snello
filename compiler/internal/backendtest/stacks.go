@@ -16,12 +16,16 @@ import (
 	"github.com/snello-lang/snello/compiler/stack"
 )
 
-// functionValue begins the analysis's reason for a task that calls a
-// function value, through a pointer whose targets it does not know.
-const functionValue = "a call through a pointer"
+const (
+	// functionValue begins the analysis's reason for a task that calls a
+	// function value, through a pointer whose targets it does not know,
+	// and recursion its reason for a task that runs a recursion.
+	functionValue = "a call through a pointer"
+	recursion     = "a recursion through"
 
-// windows names Windows, as runtime.GOOS does.
-const windows = "windows"
+	// windows names Windows, as runtime.GOOS does.
+	windows = "windows"
+)
 
 // FunctionValues are the programs a spawn of which calls a function
 // value, by name, with the call: such a task keeps a guarded stack,
@@ -33,13 +37,22 @@ var FunctionValues = map[string]string{
 	"spawn-values":         "a spawn of a function value calls it",
 }
 
+// Recursions are the programs a spawn of which drops a value of a type
+// that holds itself, by name, with the type: its drop is a recursion as
+// deep as the value, which the analysis must go on reporting, since a
+// bound would be too small for a deep one.
+var Recursions = map[string]string{
+	"drop-recursion": "a Tree holds its children's Trees in a map",
+}
+
 // Bounded fails t for each spawn of the program name built at bin whose
 // task the analysis of the linked program left without a bound of its
 // stack, naming the analysis's reason: such a task runs on a guarded
 // stack, which costs a spawn two system calls and nothing a program
 // prints shows, so a change that loses a bound fails here instead. A
-// spawn the linker removed has no task to bound, and one of the
-// FunctionValues programs may call a function value. A binary of a
+// spawn the linker removed has no task to bound, one of the
+// FunctionValues programs may call a function value, and one of the
+// Recursions programs must keep the recursion its type's drop is. A binary of a
 // platform whose C library's stacks are not measured is not checked:
 // every task of its programs runs on a guarded stack.
 func Bounded(t *testing.T, name, bin string) {
@@ -64,6 +77,11 @@ func Bounded(t *testing.T, name, bin string) {
 	slices.Sort(lost)
 
 	if len(lost) == 0 {
+		if why, ok := Recursions[name]; ok {
+			t.Errorf("%s's spawns are all bounded, though %s: "+
+				"the analysis no longer sees the recursion of its drop", name, why)
+		}
+
 		return
 	}
 
@@ -96,12 +114,15 @@ func linkMapOf(bin string) string {
 
 // unexpected returns, of the spawns' tasks lost of program name, by the
 // names of their functions, with the analysis's reasons, those a change
-// lost: not a call of a function value in one of the FunctionValues.
+// lost: not a call of a function value in one of the FunctionValues,
+// nor a recursion in one of the Recursions.
 func unexpected(name string, lost []string, reasons []string) []string {
 	_, calls := FunctionValues[name]
+	_, recurs := Recursions[name]
 	var why []string
 	for i, task := range lost {
-		if !(calls && strings.HasPrefix(reasons[i], functionValue)) {
+		allowed := (calls && strings.HasPrefix(reasons[i], functionValue)) || (recurs && strings.HasPrefix(reasons[i], recursion))
+		if !allowed {
 			why = append(why, task+": "+reasons[i])
 		}
 	}

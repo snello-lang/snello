@@ -557,7 +557,7 @@ void sn_map_reserve(sn_map *m, const sn_map_type *t, int64_t n);
 bool sn_map_remove(sn_map *m, const sn_map_type *t, const void *key, void *out);
 void sn_map_remove_at(sn_map *m, const sn_map_type *t, int64_t i);
 void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out);
-void sn_map_free(sn_map *m, const sn_map_type *t);
+void sn_map_release(sn_map *m);
 int64_t sn_map_next(const sn_map *m, int64_t i);
 void sn_hash_init(void);
 void sn_cpu_init(void); // the processor's features the library chooses its paths by, read once (cpu.c)
@@ -842,13 +842,16 @@ int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_string *rea
 // of its handles of each direction: sn_chan_clone gives another of a
 // handle's direction, sn_chan_drop takes one away and empties its
 // place, sn_chan_narrow gives up one end of a handle that had both,
-// and the last of either kind frees the channel, with the values still
-// in it dropped by the drop sn_chan_make was given, NULL for an
-// element that owns nothing. The channel ends when its last sending
-// handle is gone: sn_chan_recv returns false once it has ended and is
-// empty, which the emitted code turns into None. A send on a channel
-// whose last receiving handle is gone drops the value, and
-// sn_chan_open says whether one remains. A value is copied into the
+// and the last of either kind frees the channel. The runtime drops no
+// value: for a channel whose values own something, the emitted code
+// drops its handles with sn_chan_drop_held, which returns the channel
+// when the handle was its last, and drops the values it still holds,
+// by sn_chan_first_held and sn_chan_next_held, before sn_chan_free. The
+// channel ends when its last sending handle is gone: sn_chan_recv
+// returns false once it has ended and is empty, which the emitted code
+// turns into None. A send on a channel whose last receiving handle is
+// gone reports its value undelivered, which the emitted code drops,
+// and sn_chan_open says whether one remains. A value is copied into the
 // channel by its bytes and out again: the sender's place was emptied
 // by the move, and the receiver owns what it took.
 typedef struct sn_chan sn_chan;
@@ -858,12 +861,13 @@ typedef struct sn_chan sn_chan;
 enum { SN_CHAN_SEND = 1, SN_CHAN_RECV = 2, SN_CHAN_BOTH = 3 };
 
 // A case of a select: the channel, the value to send or the place to
-// receive into, and for a receive whether a value came, false once the
-// channel has ended and is empty. sn_select waits for a case that can
-// proceed, performs it and returns its index, choosing at random among
-// several; with a default it returns -1 at once when none can. A send
-// case on a channel whose receivers are gone proceeds by dropping its
-// value.
+// receive into, and ok: for a receive whether a value came, false once
+// the channel has ended and is empty, and for a send whether it
+// delivered its value. sn_select waits for a case that can proceed,
+// performs it and returns its index, choosing at random among several;
+// with a default it returns -1 at once when none can. A send case on a
+// channel whose receivers are gone proceeds with its value undelivered,
+// which the emitted code drops with every send value no case took.
 typedef struct {
     sn_chan *chan;
     void *value;
@@ -989,17 +993,20 @@ sn_task *sn_self(void);
 void sn_park(void);
 void sn_wake(sn_task *t);
 void sn_sleep(int64_t d);
-sn_chan *sn_chan_make(size_t size, int64_t cap, void (*drop)(void *), const char *made);
+sn_chan *sn_chan_make(size_t size, int64_t cap, const char *made);
 // sn_chan_handle is sn_chan_make for the channel of one slot a spawn
 // for a handle gives the task and the handle, with both handles
 // counted.
-sn_chan *sn_chan_handle(size_t size, void (*drop)(void *),
-                        const char *made); // made is where the program made it, for the deadlock report
+sn_chan *sn_chan_handle(size_t size, const char *made); // made is where the program made it, for the deadlock report
 sn_chan *sn_chan_clone(sn_chan *c, int dir);
 void sn_chan_drop(sn_chan **c, int dir);
+sn_chan *sn_chan_drop_held(sn_chan **c, int dir);
+uint64_t sn_chan_first_held(sn_chan *c);
+void *sn_chan_next_held(sn_chan *c, uint64_t *pos);
+void sn_chan_free(sn_chan *c);
 sn_chan *sn_chan_narrow(sn_chan *c, int kept); // a handle of both ends keeps the end kept and gives the other up
 bool sn_chan_open(sn_chan *c);                 // whether a receiving handle remains
-void sn_chan_send(sn_chan *c, const void *v);
+bool sn_chan_send(sn_chan *c, const void *v);
 bool sn_chan_offer(sn_chan *c, const void *v);
 void sn_time_startTimer(sn_chan *ch, int64_t d, int64_t every);
 
