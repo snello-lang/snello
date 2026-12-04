@@ -563,6 +563,9 @@ void sn_hash_init(void);
 void sn_cpu_init(void); // the processor's features the library chooses its paths by, read once (cpu.c)
 uint64_t sn_hash_bytes(const void *p, size_t n);
 uint64_t sn_hash_mix(uint64_t h, uint64_t v);
+uint64_t sn_hash__maphash_bytesKeyed(sn_slice_u8 b, uint64_t key);
+uint64_t sn_hash__maphash_stringKeyed(sn_string s, uint64_t key);
+uint64_t sn_hash__maphash_mixKeyed(uint64_t h, uint64_t first, uint64_t second);
 
 // sn_hash_string hashes a map key, checked first in a debug build, as
 // a poisoned length would be read as an enormous one.

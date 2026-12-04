@@ -41,7 +41,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
+**Nine packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
@@ -1326,6 +1326,20 @@ FNV-1a, the hash of Fowler, Noll and Vo: a quick hash of a key, a name or a bloc
 **Design.** FNV-1a over 32 and 64 bits: each byte exclusive-ored into the hash, which is multiplied by the prime of its width. A hash is a plain value: a copy goes on from where it was made. The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits, and FNV is no defence against chosen keys, which the package says.
 
 **Measured.** A block of 64 KB in 82.5 µs, Go's in 82.5 µs, on an Apple M1, macOS 27.2.1, Go 1.27.4: each byte waits on the multiply of the one before, four cycles a byte, so neither can be faster on this processor.
+
+#### `hash/maphash`
+
+The hash a map files its keys under, keyed by a seed the program draws, for a table a program keeps itself: a server's keys held in one block with their values, a cache, an interner. A table indexed by an unkeyed hash, `hash/fnv`'s, can be filled by someone who chooses the keys with keys that all fall in one slot (HashDoS); the maps are keyed for that reason, and a table of the program's own needs the same key.
+
+**API.** `Seed`, made only by `MakeSeed()`, which draws it from the runtime's random source; `Bytes(seed, b)`, `String(seed, s)`, equal to `Bytes` of the string's bytes, and `Of<T: Hash>(seed, v)`, a type's `Hash()` keyed by the seed. A hash is the same for equal input under one seed, unrelated under two, and new on every run. Nothing panics or allocates.
+
+**Design.**
+
+- **A `Seed`, as Go's `maphash` has it.** A program may give each table a key of its own, so that a table's hashes learned, by timing or by a bug that prints them, tell nothing of another's; Swift's `Hasher`, .NET's `HashCode` and Python's `hash()` keep one key per process, which a single `Seed` for every table gives too. The `Seed`'s two words are fields no other package can name, and a `Seed` is a `fmt.Formatter` that prints `maphash.Seed{…}` by every verb, so its value never reaches a log.
+- **The maps' own hash, bound and not written again.** The runtime's wyhash takes its key as an argument; `sn_hash_bytes`, the maps', passes the program's seed, so a map hashes as it did, and the package binds the same function under the `Seed`'s first word, `sn_hash__maphash_bytesKeyed` and `sn_hash__maphash_stringKeyed`, one call each. `Of` keys a type's hash with both words through `sn_hash__maphash_mixKeyed`, the mix the maps key a type's hash with, one function the maps call with the program's seed and no second word. These three are the runtime proper, the maps' hashing, and no package logic: a second wyhash in Snello would duplicate the runtime's, untested by every map, which the rule against logic in C exists to prevent from the other side.
+- **`MakeSeed` is Snello**, two words of `math/rand`'s `Uint64`, the runtime's ChaCha8 generator keyed from the system's secure source at start-up.
+
+**Measured** against Go's `hash/maphash` on an Apple M1, macOS 27.2.1, Go 1.27.4: an eight-byte key in 2.4 ns against 4.1, a kilobyte in 36 ns against 84. The maps are unchanged: the `words` benchmark ran in 0.088 s before and after.
 
 #### `hash/crc32`
 

@@ -1,0 +1,80 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package maphash computes the hash Snello's maps file their keys
+// under, keyed by a Seed the program draws, for a table of the
+// program's own: a cache, an interner, or a server's keys held in one
+// block with their values.
+//
+// A Seed is a secret drawn from the runtime's random source, new on
+// every run, so the hashes of a key cannot be computed ahead of time by
+// someone who chooses the keys: a table indexed by them cannot be
+// filled with keys that all fall in one slot. A hash is the same for
+// equal input under one Seed, unrelated under two, and different from
+// run to run, so it is never stored or sent to another program.
+//
+//	seed := maphash.MakeSeed()
+//	slot := int(maphash.Bytes(seed, key) & mask)
+//
+// The hash is wyhash, the maps' own, under the Seed's key in place of
+// the program's. Nothing here panics or allocates.
+package maphash
+
+import (
+	"fmt"
+	"math/rand"
+)
+
+// What a Seed prints as, by every verb: never its words.
+const sealed = "maphash.Seed{…}"
+
+// A Seed is the key a hash is computed under: two words the package
+// alone reads, made only by MakeSeed. It prints as maphash.Seed{…} by
+// every verb, so that its value never reaches a log or an output. A
+// program draws one per table, or one for all of them.
+struct Seed impl Copy, Eq, fmt.Formatter {
+	first  u64
+	second u64
+}
+
+// Format writes maphash.Seed{…}, whatever the verb, padded to its width.
+func (s ref Seed) Format(f mut fmt.State, verb rune) {
+	f.Pad(sealed)
+}
+
+// MakeSeed draws a new Seed from the runtime's random source; two
+// Seeds differ.
+func MakeSeed() Seed {
+	return Seed{first: rand.Uint64(), second: rand.Uint64()}
+}
+
+// Bytes returns the hash of b under seed.
+func Bytes(seed Seed, b ref []byte) u64 {
+	return bytesKeyed(b, seed.first)
+}
+
+// String returns the hash of s's bytes under seed, which is Bytes of
+// them.
+func String(seed Seed, s ref string) u64 {
+	return stringKeyed(s, seed.first)
+}
+
+// Of returns the hash of v under seed: its type's Hash, keyed by seed as
+// a map keys a key, for any type that implements Hash.
+//
+//	slot := int(maphash.Of(seed, ref point{x: 1, y: 2}) & mask)
+func Of<T: Hash>(seed Seed, v ref T) u64 {
+	return mixKeyed(v.Hash(), seed.first, seed.second)
+}
+
+// bytesKeyed is the maps' hash of b under key. The runtime provides it.
+func bytesKeyed(b ref []byte, key u64) u64
+
+// stringKeyed is the maps' hash of s's bytes under key. The runtime
+// provides it.
+func stringKeyed(s ref string, key u64) u64
+
+// mixKeyed keys the hash h by the two words of a Seed, as a map keys a
+// type's hash. The runtime provides it.
+func mixKeyed(h u64, first u64, second u64) u64

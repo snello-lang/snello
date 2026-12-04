@@ -1,0 +1,81 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package maphash_test
+
+import (
+	"expect"
+	"fmt"
+	"hash/maphash"
+)
+
+// The longest input the tests hash, every length up to it: past 48
+// bytes, so that every path of the hash runs.
+const longest = 100
+
+// A point is a type of the tests' own that implements Hash.
+struct point impl Hash, Eq {
+	x int
+	y int
+}
+
+func (p ref point) Hash() u64 {
+	return u64(p.x)*31 + u64(p.y)
+}
+
+func (p ref point) Eq(other ref point) bool {
+	return p.x == other.x && p.y == other.y
+}
+
+// Equal input under one seed hashes equal, at every length the hash
+// treats apart, and String is Bytes of the string's bytes.
+func TestEqualInput() {
+	seed := maphash.MakeSeed()
+	text := []byte{}
+
+	for length := 0; length <= longest; length++ {
+		copied := text.Clone()
+		expect.Equal(ref maphash.Bytes(seed, ref text), ref maphash.Bytes(seed, ref copied))
+		expect.Equal(ref maphash.String(seed, text.Text()), ref maphash.Bytes(seed, ref text))
+		text.Push(byte('a' + length%26))
+	}
+}
+
+// Input that differs hashes apart: one byte changed, one byte more.
+func TestUnequalInput() {
+	seed := maphash.MakeSeed()
+
+	expect.NotEqual(ref maphash.String(seed, "key:1"), ref maphash.String(seed, "key:2"))
+	expect.NotEqual(ref maphash.String(seed, "key"), ref maphash.String(seed, "key "))
+	expect.NotEqual(ref maphash.String(seed, ""), ref maphash.String(seed, "\x00"))
+}
+
+// Two seeds differ, and hash the same input apart.
+func TestSeedsDiffer() {
+	first := maphash.MakeSeed()
+	second := maphash.MakeSeed()
+
+	expect.True(first != second)
+	expect.NotEqual(ref maphash.String(first, "key"), ref maphash.String(second, "key"))
+	expect.NotEqual(ref maphash.Of(first, ref point{x: 1, y: 2}), ref maphash.Of(second, ref point{x: 1, y: 2}))
+}
+
+// Of hashes any type that implements Hash: equal values equal, unequal
+// ones apart, a string as well as a type of the program's.
+func TestOf() {
+	seed := maphash.MakeSeed()
+
+	expect.Equal(ref maphash.Of(seed, ref point{x: 1, y: 2}), ref maphash.Of(seed, ref point{x: 1, y: 2}))
+	expect.NotEqual(ref maphash.Of(seed, ref point{x: 1, y: 2}), ref maphash.Of(seed, ref point{x: 2, y: 1}))
+	expect.Equal(ref maphash.Of(seed, "key"), ref maphash.Of(seed, "key"))
+	expect.NotEqual(ref maphash.Of(seed, "key"), ref maphash.Of(seed, "kez"))
+}
+
+// A Seed prints as maphash.Seed{…} by every verb, never its words.
+func TestSeedPrints() {
+	seed := maphash.MakeSeed()
+
+	expect.EqualText(ref fmt.Sprint(seed), "maphash.Seed{…}")
+	expect.EqualText(ref fmt.Sprintf("%v %d %x", seed, seed, seed), "maphash.Seed{…} maphash.Seed{…} maphash.Seed{…}")
+}
