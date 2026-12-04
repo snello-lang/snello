@@ -333,7 +333,7 @@ func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 		fd := 0
 		code := acceptFrom(l.fd, mut fd)
 		match {
-			code == 0 => return Ok(Conn{fd: fd, network: "unix", local: l.path.Clone(), remote: "", readsClosed: false}),
+			code == 0 => return Ok(Conn{fd: fd, names: endpoint{network: "unix", local: l.path.Clone(), remote: ""}, readsClosed: false}),
 			code == errConnAborted => {}, // a client gone before it was accepted, which stops no server
 			_ => {
 				code = again(l.fd, deadlineReads, code)
@@ -386,7 +386,7 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 		return Err(opError("dial", ref unixPath(path), "socket", code))
 	}
 
-	c := Conn{fd: fd, network: "unix", local: "", remote: path.Clone(), readsClosed: false}
+	c := Conn{fd: fd, names: endpoint{network: "unix", local: "", remote: path.Clone()}, readsClosed: false}
 	code = connectTo(fd, ref space[:n])
 	for code != 0 {
 		match {
@@ -417,7 +417,7 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 // at the other side's end, and what the other side sends after it is
 // dropped. Writes go on.
 func (c mut Conn) CloseRead() Result<(), io.Error> {
-	c.shut("close read", shutReads)?
+	shutSocket(c.fd, "close read", shutReads, ref c.names)?
 	c.readsClosed = true
 	return Ok(())
 }
@@ -430,7 +430,7 @@ func (c mut Conn) CloseRead() Result<(), io.Error> {
 //	c.CloseWrite()?
 //	response := io.ReadAll(mut c)?
 func (c mut Conn) CloseWrite() Result<(), io.Error> {
-	return c.shut("close write", shutWrites)
+	return shutSocket(c.fd, "close write", shutWrites, ref c.names)
 }
 
 // SetNoDelay turns Nagle's delay off, so that a small write leaves at
@@ -438,7 +438,7 @@ func (c mut Conn) CloseWrite() Result<(), io.Error> {
 // small writes are gathered into fewer packets. A Unix connection has no
 // delay to set: an Error.
 func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
-	return c.option("set no delay", ipprotoTCP, tcpNoDelay, if on { 1 } else { 0 })
+	return setNoDelay(c.fd, on, ref c.names)
 }
 
 // SetKeepAlive sets the probes the system sends on an idle connection,
@@ -653,22 +653,35 @@ func (c ref UDPConn) errorPath() string {
 }
 
 // option sets the option of the connection named by level and name to
-// the int v, for the operation op: the Error's path is made when the
-// call fails, and not before.
+// the int v, for the operation op.
 func (c mut Conn) option(op string, level int, name int, v int) Result<(), io.Error> {
-	code := setOptionInt(c.fd, level, name, v)
+	return setSocketOption(c.fd, op, level, name, v, ref c.names)
+}
+
+// setSocketOption sets the option of the socket fd named by level and
+// name to the int v, for the operation op: the Error's path, of names,
+// is made when the call fails, and not before.
+func setSocketOption(fd int, op string, level int, name int, v int, names ref endpoint) Result<(), io.Error> {
+	code := setOptionInt(fd, level, name, v)
 	if code != 0 {
-		return Err(opError(op, ref c.errorPath(), "setsockopt", code))
+		return Err(opError(op, ref names.errorPath(), "setsockopt", code))
 	}
 
 	return Ok(())
 }
 
-// shut ends the connection's reads or its writes, as how says.
-func (c mut Conn) shut(op string, how int) Result<(), io.Error> {
-	code := shutdownSocket(c.fd, how)
+// setNoDelay turns Nagle's delay off on the socket fd, or back on, as
+// a Conn's SetNoDelay does, naming the connection by names in an Error.
+func setNoDelay(fd int, on bool, names ref endpoint) Result<(), io.Error> {
+	return setSocketOption(fd, "set no delay", ipprotoTCP, tcpNoDelay, if on { 1 } else { 0 }, names)
+}
+
+// shutSocket ends the reads or the writes of the socket fd, as how
+// says, naming the connection by names in an Error.
+func shutSocket(fd int, op string, how int, names ref endpoint) Result<(), io.Error> {
+	code := shutdownSocket(fd, how)
 	if code != 0 {
-		return Err(opError(op, ref c.errorPath(), "shutdown", code))
+		return Err(opError(op, ref names.errorPath(), "shutdown", code))
 	}
 
 	return Ok(())

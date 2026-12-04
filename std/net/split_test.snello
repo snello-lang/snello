@@ -1,0 +1,205 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import (
+	"expect"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
+
+// How long a test waits to be sure a read has not ended, and the size
+// of its reads.
+const quiet time.Duration = 50 * time.Millisecond
+const chunk = 64
+
+// A task blocked reading the read half holds up no write of the write
+// half, over TCP and over a Unix socket: the writer, held in a lock as
+// a server holds its subscribers' writers, writes from a task of its
+// own while the reader waits, and the reader then gets what the client
+// sends.
+func TestSplitReadWhileWriting() {
+	server, client := connected()
+	readWhileWriting(server, client)
+
+	dir := expect.IsOk(os.MkdirTemp(ref os.TempDir(), "split"))
+	unixServer, unixClient := unixConnected(ref dir)
+	readWhileWriting(unixServer, unixClient)
+	_ = os.RemoveAll(ref dir)
+}
+
+// The socket closes when the last half is dropped, in either order, and
+// not before: the client reads no end while one half is left.
+func TestSplitDropOrder() {
+	for _, readerFirst := range []bool{true, false} {
+		server, client := connected()
+		reader, writer := server.Split()
+
+		if readerFirst {
+			release(reader)
+			_ = expect.IsOk(writer.WriteString("still"))
+			expect.EqualText(ref readText(mut client), "still")
+			expect.True(stillOpen(mut client))
+			release(writer)
+		} else {
+			release(writer)
+			_ = expect.IsOk(client.WriteString("still"))
+			expect.EqualText(ref readText(mut reader), "still")
+			expect.True(stillOpen(mut client))
+			release(reader)
+		}
+
+		buf := make([]byte, chunk)
+		expect.Equal(ref expect.IsOk(client.Read(mut buf)), ref 0)
+	}
+}
+
+// Each half's deadline bounds its own direction alone: a read deadline
+// passed fails the reads and no write, and a write deadline passed
+// fails the writes and no read.
+func TestSplitDeadlines() {
+	server, client := connected()
+	reader, writer := server.Split()
+	past := time.Now().Add(-time.Second)
+	buf := make([]byte, chunk)
+
+	_ = expect.IsOk(reader.SetReadDeadline(past))
+	expect.True(expect.IsErr(reader.Read(mut buf)).Kind() == io.TimedOut)
+	_ = expect.IsOk(writer.WriteString("written"))
+	expect.EqualText(ref readText(mut client), "written")
+
+	_ = expect.IsOk(reader.SetReadDeadline(time.Now().Add(time.Minute)))
+	_ = expect.IsOk(writer.SetWriteDeadline(past))
+	expect.True(expect.IsErr(writer.WriteString("late")).Kind() == io.TimedOut)
+	_ = expect.IsOk(client.WriteString("read"))
+	expect.EqualText(ref readText(mut reader), "read")
+}
+
+// CloseWrite on the write half ends what the client reads while the read
+// half reads on; CloseRead on the read half ends its reads.
+func TestSplitCloseHalves() {
+	server, client := connected()
+	reader, writer := server.Split()
+
+	_ = expect.IsOk(writer.CloseWrite())
+	buf := make([]byte, chunk)
+	expect.Equal(ref expect.IsOk(client.Read(mut buf)), ref 0)
+
+	_ = expect.IsOk(client.WriteString("after"))
+	expect.EqualText(ref readText(mut reader), "after")
+
+	_ = expect.IsOk(reader.CloseRead())
+	expect.Equal(ref expect.IsOk(reader.Read(mut buf)), ref 0)
+}
+
+// A connection whose reads CloseRead ended before Split gives a read
+// half whose reads end too, whatever the system says of them. The
+// client stays open throughout, so that the shutdown never meets a
+// connection its peer has closed.
+func TestSplitAfterCloseRead() {
+	server, client := connected()
+	_ = expect.IsOk(server.CloseRead())
+	reader, _ := server.Split()
+
+	buf := make([]byte, chunk)
+	expect.Equal(ref expect.IsOk(reader.Read(mut buf)), ref 0)
+	release(client)
+}
+
+// The halves give the connection's addresses.
+func TestSplitAddresses() {
+	server, client := connected()
+	local := server.LocalAddr().Clone()
+	remote := server.RemoteAddr().Clone()
+	reader, writer := server.Split()
+
+	expect.EqualText(reader.LocalAddr(), ref local)
+	expect.EqualText(writer.LocalAddr(), ref local)
+	expect.EqualText(writer.RemoteAddr(), ref remote)
+	expect.EqualText(reader.RemoteAddr(), client.LocalAddr())
+}
+
+// readWhileWriting splits server and checks that a write from another
+// task, through a lock, goes through while a task waits in a read of
+// the reader, which then reads what client sends.
+func readWhileWriting(server net.Conn, client net.Conn) {
+	reader, writer := server.Split()
+	got := make(chan string)
+	spawn readOne(reader, got.Clone())
+
+	time.Sleep(quiet) // the reader is parked in its read
+	writers := sync.NewArc(sync.NewMutex(writer))
+	written := make(chan bool)
+	spawn writeThrough(writers.Clone(), written.Clone())
+	expect.True(expect.IsSome(<-written))
+	expect.EqualText(ref readText(mut client), "hello")
+
+	_ = expect.IsOk(client.WriteString("ping"))
+	expect.EqualText(ref expect.IsSome(<-got), "ping")
+}
+
+// writeThrough writes hello through the writer the lock holds, and says
+// whether the write went through.
+func writeThrough(writers sync.Arc<sync.Mutex<net.ConnWriter>>, done chan<- bool) {
+	guard := writers.Get().Lock()
+	done <- guard.Get().WriteString("hello").IsOk()
+}
+
+// connected returns the two ends of a TCP connection on this machine:
+// the server's, accepted, and the client's.
+func connected() (net.Conn, net.Conn) {
+	listener := expect.IsOk(net.Listen("127.0.0.1", 0))
+	client := expect.IsOk(net.Dial("127.0.0.1", listener.Port()))
+	server := expect.IsOk(listener.Accept())
+	_ = expect.IsOk(client.SetDeadline(time.Now().Add(time.Minute)))
+
+	return (server, client)
+}
+
+// unixConnected returns the two ends of a Unix socket's connection, at
+// a path in dir.
+func unixConnected(dir ref string) (net.Conn, net.Conn) {
+	path := dir + "/split.sock"
+	listener := expect.IsOk(net.ListenUnix(ref path))
+	client := expect.IsOk(net.DialUnix(ref path))
+	server := expect.IsOk(listener.Accept())
+	_ = expect.IsOk(client.SetDeadline(time.Now().Add(time.Minute)))
+
+	return (server, client)
+}
+
+// readOne reads once from a read half and sends what it read.
+func readOne(reader net.ConnReader, out chan<- string) {
+	buf := make([]byte, chunk)
+	n := reader.Read(mut buf) ?? 0
+	out <- buf[0:n].Text().Clone()
+}
+
+// readText reads once and returns what it read.
+func readText<R: io.Reader>(r mut R) string {
+	buf := make([]byte, chunk)
+	n := expect.IsOk(r.Read(mut buf))
+	return buf[0:n].Text().Clone()
+}
+
+// stillOpen reports whether a read of the client waits rather than
+// ending: it times out, so the other side has not closed.
+func stillOpen(client mut net.Conn) bool {
+	_ = expect.IsOk(client.SetReadDeadline(time.Now().Add(quiet)))
+	buf := make([]byte, chunk)
+	open := match client.Read(mut buf) {
+		Ok(_) => false,
+		Err(failure) => failure.Kind() == io.TimedOut,
+	}
+
+	_ = expect.IsOk(client.SetReadDeadline(time.Now().Add(time.Minute)))
+	return open
+}
+
+// release takes a value and drops it, here and now.
+func release<T>(value T) {}

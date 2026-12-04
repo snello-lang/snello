@@ -789,6 +789,19 @@ func main() {
 }
 `
 
+// seedProbe prints the hash of one key under a Seed it draws.
+const seedProbe = `package main
+
+import (
+	"fmt"
+	"hash/maphash"
+)
+
+func main() {
+	fmt.Println(maphash.String(maphash.MakeSeed(), "key"))
+}
+`
+
 // TestPackages runs the standard library's own tests, written in
 // Snello in each package's _test.snello files, through the runner
 // snello test uses, under the library's privileges; every package with
@@ -828,6 +841,27 @@ func TestPackages(t *testing.T) {
 				t.Errorf("%s: %v\n%s", p, err, out.String())
 			}
 		})
+	}
+}
+
+// A maphash Seed is new on every run: a program that hashes one key
+// under a Seed it draws prints another hash each time it runs, so a
+// hash cannot be computed ahead of a run by someone who chooses keys.
+func TestMaphashSeedPerRun(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "seeded", seedProbe, false)
+	var hashes []string
+
+	for range 2 {
+		out, err := testproc.Command(bin).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		hashes = append(hashes, string(out))
+	}
+
+	if hashes[0] == hashes[1] {
+		t.Errorf("two runs hashed the key alike: %q", hashes[0])
 	}
 }
 

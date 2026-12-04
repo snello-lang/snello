@@ -16,11 +16,47 @@ import (
 
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
+	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
 )
+
+// A standard package's cache entry names its test files: compiled with
+// them, as its own tests compile it, the package keeps an entry apart
+// from the one it has compiled without them, so that a test build
+// never links an object that lacks the tests it calls; and a package
+// keys alike whether a program filled it with its files or not.
+func TestPackagesKeyNamesFiles(t *testing.T) {
+	t.Setenv("SNELLO_CACHE", t.TempDir())
+	files := token.NewFileSet()
+	source := files.AddFile("hash/maphash/maphash.snello", 1)
+	tests := files.AddFile("hash/maphash/maphash_test.snello", 1)
+	plain := Program{Libraries: []lower.Library{{Path: "hash/maphash", File: source, Std: true}}}
+	tested := Program{Libraries: []lower.Library{{Path: "hash/maphash", File: source, Std: true}, {Path: "hash/maphash", File: tests, Std: true}}}
+
+	plainRoot, keyed := packagesRoot(nil, 1, plain)
+	if !keyed {
+		t.Skip("no cache here")
+	}
+
+	testedRoot, _ := packagesRoot(nil, 1, tested)
+	if plainRoot("hash/maphash") == testedRoot("hash/maphash") {
+		t.Errorf("the package with its tests and without them share the entry %s", plainRoot("hash/maphash"))
+	}
+
+	if plainRoot("hash/maphash") != plainRoot("hash/maphash") {
+		t.Errorf("one package's entry differs between two asks")
+	}
+
+	unfilled := Program{Libraries: []lower.Library{{Path: "hash/maphash", Std: true}}} // registered, and filled by no program
+	unfilledRoot, _ := packagesRoot(nil, 1, unfilled)
+	if unfilledRoot("hash/maphash") != plainRoot("hash/maphash") {
+		t.Errorf("the package keys %s unfilled and %s filled", unfilledRoot("hash/maphash"), plainRoot("hash/maphash"))
+	}
+}
 
 // TestRuntimeCache checks the cache through this backend: two release
 // builds compile the runtime once, with clang, and two debug builds

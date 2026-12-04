@@ -1,0 +1,51 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Seeded hashing: twenty million hashes of an eight-byte key and two
+// million of a block of a kilobyte, each under a Seed, as a table of a
+// program's own hashes its keys; it prints the inputs hashed, then the
+// cost of a hash of each, in tenths of a nanosecond.
+
+package main
+
+import (
+	"fmt"
+	"hash/maphash"
+	"time"
+)
+
+// How many keys and blocks are hashed, a block's size, and the unit of
+// the timings, tenths of a nanosecond.
+const keyRounds = 20000000
+const blockRounds = 2000000
+const blockSize = 1024
+const tenthsPerNanosecond i64 = 10
+
+func main() {
+	seed := maphash.MakeSeed()
+	key := "user:042".Bytes().Clone()
+	block := make([]byte, blockSize)
+	mixed := u64(0)
+
+	start := time.Now()
+	for i := 0; i < keyRounds; i++ {
+		key[7] = byte(i)
+		mixed ^= maphash.Bytes(seed, ref key)
+	}
+
+	keys := time.Since(start)
+	start = time.Now()
+	for i := 0; i < blockRounds; i++ {
+		block[0] = byte(i)
+		mixed ^= maphash.Bytes(seed, ref block)
+	}
+
+	blocks := time.Since(start)
+	if mixed == 1 {
+		fmt.Println("all hashes folded to one")
+	}
+
+	fmt.Println("hashed", keyRounds+blockRounds)
+	fmt.Println("key", keys.Nanoseconds()*tenthsPerNanosecond/i64(keyRounds), "block", blocks.Nanoseconds()*tenthsPerNanosecond/i64(blockRounds))
+}

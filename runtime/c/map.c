@@ -66,9 +66,11 @@ void sn_hash_init(void) {
     }
 }
 
-uint64_t sn_hash_bytes(const void *key, size_t len) {
+// hash_keyed is wyhash of the len bytes at key under the key given:
+// the maps' hash under the program's seed, and hash/maphash's under a
+// Seed the program drew.
+static inline uint64_t hash_keyed(const void *key, size_t len, uint64_t seed) {
     const uint8_t *p = key;
-    uint64_t seed = hash_seed[0];
     seed ^= wymix(seed ^ wyp[0], wyp[1]);
     uint64_t a, b;
     if (len <= 16) {
@@ -112,6 +114,25 @@ uint64_t sn_hash_bytes(const void *key, size_t len) {
     b = (uint64_t)(r >> 64);
     return wymix(a ^ wyp[0] ^ len, b ^ wyp[1]);
 }
+
+uint64_t sn_hash_bytes(const void *key, size_t len) { return hash_keyed(key, len, hash_seed[0]); }
+
+// sn_hash__maphash_bytesKeyed and sn_hash__maphash_stringKeyed are
+// hash/maphash's Bytes and String: the maps' hash of the bytes, under
+// the Seed's first word in place of the program's seed.
+uint64_t sn_hash__maphash_bytesKeyed(sn_slice_u8 b, uint64_t key) { return hash_keyed(b.ptr, (size_t)b.len, key); }
+
+uint64_t sn_hash__maphash_stringKeyed(sn_string s, uint64_t key) { return hash_keyed(s.ptr, (size_t)s.len, key); }
+
+// mix_keyed keys a type's hash h by two words: the maps' key_hash by
+// the program's seed and no second word, and hash/maphash's Of by both
+// words of a Seed.
+static inline uint64_t mix_keyed(uint64_t h, uint64_t first, uint64_t second) {
+    return wymix(h ^ first, wyp[1] ^ second);
+}
+
+// sn_hash__maphash_mixKeyed is hash/maphash's Of.
+uint64_t sn_hash__maphash_mixKeyed(uint64_t h, uint64_t first, uint64_t second) { return mix_keyed(h, first, second); }
 
 // sn_hash_mix folds the hash v of a part of a key into h, the hash of
 // the parts before it, keyed by the seed: a struct, a tuple or an
@@ -160,7 +181,7 @@ static inline uint64_t match_free(uint64_t w) { return w & hi_bits; } // empty o
 // once more, since a Hash method of the program's may return the key
 // itself; never zero, which marks an emptied entry.
 static inline uint64_t key_hash(const sn_map_type *t, const void *key) {
-    uint64_t h = wymix(t->hash(key) ^ hash_seed[0], wyp[1]);
+    uint64_t h = mix_keyed(t->hash(key), hash_seed[0], 0);
     return h != 0 ? h : 1;
 }
 

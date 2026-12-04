@@ -41,7 +41,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Eight packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
+**Nine packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, and `encoding/hex`, `encoding/base64` and `encoding/binary`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
@@ -1031,7 +1031,7 @@ Handles on tasks, groups, deadlines and cancellation.
 
 TCP, UDP, Unix sockets and addresses as values.
 
-**API.** `Listen`, `Listener` with `Port`, `Addr`, `Accept` and `SetDeadline`, `Dial`, `DialTimeout`, `LookupHost`, `Conn` with `Read`, `Write`, `WriteString`, `Close`, `LocalAddr`, `RemoteAddr`, `SetDeadline`, `SetReadDeadline`, `SetWriteDeadline`, `CloseRead`, `CloseWrite`, `SetNoDelay` and `SetKeepAlive`, with the scheduler's poller, over IPv4 and IPv6 and by name; `UDPConn` from `ListenUDP` and `DialUDP`; `UnixListener` from `ListenUnix` and a `Conn` from `DialUnix`; `Addr`, `AddrPort`, `AddrError`, `ParseAddr`, `ParseAddrPort`, `AddrFrom4`, `AddrFrom16`, `AddrPortFrom`, `IPv4Unspecified`, `IPv6Unspecified`, `SplitHostPort`, `JoinHostPort` and `LookupPort`.
+**API.** `Listen`, `Listener` with `Port`, `Addr`, `Accept` and `SetDeadline`, `Dial`, `DialTimeout`, `LookupHost`, `Conn` with `Read`, `Write`, `WriteString`, `Close`, `LocalAddr`, `RemoteAddr`, `SetDeadline`, `SetReadDeadline`, `SetWriteDeadline`, `CloseRead`, `CloseWrite`, `SetNoDelay`, `SetKeepAlive` and `Split`, giving a `ConnReader` and a `ConnWriter`, with the scheduler's poller, over IPv4 and IPv6 and by name; `UDPConn` from `ListenUDP` and `DialUDP`; `UnixListener` from `ListenUnix` and a `Conn` from `DialUnix`; `Addr`, `AddrPort`, `AddrError`, `ParseAddr`, `ParseAddrPort`, `AddrFrom4`, `AddrFrom16`, `AddrPortFrom`, `IPv4Unspecified`, `IPv6Unspecified`, `SplitHostPort`, `JoinHostPort` and `LookupPort`.
 
 **Design: addresses.**
 - **An address is a host and a port** from 0 to 65535: the host an IPv4 address, an IPv6 one, with the interface after a `%` where it needs one, or a name, which is looked up; an empty host is every address for `Listen` and this machine for `Dial`, as in Go.
@@ -1050,6 +1050,13 @@ TCP, UDP, Unix sockets and addresses as values.
 - **No Happy Eyeballs.** Go goes one step further for a name with addresses of both families, racing them with a head start of 300 ms for the first, RFC 8305's Happy Eyeballs; Rust's standard library tries them in turn, as this does, and a host whose IPv6 address does not answer holds a dial without a timeout until the system gives up on it.
 - **Lookup errors.** A name with no address is an `io.Error` of `Kind` `NotExist`, worded as Go words it, `dial tcp: lookup nosuch.invalid: no such host`, and a lookup the timeout cut short is `TimedOut`, `dial tcp: lookup example.com: i/o timeout`.
 - **TLS stays out**, as a library over a system library, bound as chapter 15 of the book binds C. UDP and Unix sockets, first left out, UDP until a program needs it and Unix sockets for good, are reopened by the subject's completion below.
+
+**Design: a connection's two halves.** A server that pushes to a client while the client keeps sending, publish and subscribe the case at hand, needs one task reading a connection while others write it; a `Conn` has one owner, and none of the ways around that works: the connection under a lock has the reader hold the lock while it waits, a task cannot wait on a socket and a channel at once, and reads with a short deadline cost a wake per connection every few milliseconds.
+- **`Split` hands the two directions to two owners.** `func (c Conn) Split() (ConnReader, ConnWriter)` takes the connection whole: a `ConnReader`, an `io.Reader` with `Read`, `SetReadDeadline`, `CloseRead`, `LocalAddr` and `RemoteAddr`, and a `ConnWriter`, an `io.Writer` with `Write`, `WriteString`, `SetWriteDeadline`, `CloseWrite`, `SetNoDelay`, `LocalAddr` and `RemoteAddr`, each `Send`. A Unix socket's `Conn` splits the same way, being the same type.
+- **The socket closes when the last half goes.** The halves share it through a `sync.Arc` of a value whose `Drop` closes it, so it is closed once, after its last user, in either order. A half has no `Close`: closing the socket under the other half would end that half's work without its owner's word, and `CloseRead` and `CloseWrite` end one direction, as on a `Conn`.
+- **No new C.** The runtime already waits for a socket's two directions apart, a word, a handoff and a deadline for each, on every system: a task parked in a read holds up no write of the other half. The halves and a `Conn` share their reads, writes, shutdowns and options as functions over the socket and its names, `readSocket`, `writeSocket`, `shutSocket` and `setSocketOption`, so that none is written twice.
+- **Memory safety.** Each half has one owner, so a read and a write never race on a half; the two touch the socket's two directions, which the runtime keeps apart; the count that closes the socket is the `Arc`'s. Go lets two goroutines call `Read` and `Write` on one `net.Conn`, locking each direction inside, and the type says nothing of which may do what; owned halves say it in the type.
+- **Measured.** A round trip over the loopback, a write and a read of four bytes, took 17.6 µs with `Split`'s change against 17.5 µs before, the median of seven runs each within the runs' spread, on an Apple M1, macOS 27.2.1, the program built by the compiler before and after the change: a `Conn`'s reads and writes cost what they did.
 
 **Design: deadlines are Go's**, after the review of `os` and `net` found a server could not drop a client that stopped sending.
 - A deadline is a point in time after which an operation that has not finished fails with Kind `io.TimedOut` and Go's message, `read tcp 127.0.0.1:50338->127.0.0.1:8080: i/o timeout`, holding for every operation until moved, so one deadline bounds a request of many reads, which Rust's timeout per call, `set_read_timeout`, cannot.
@@ -1326,6 +1333,20 @@ FNV-1a, the hash of Fowler, Noll and Vo: a quick hash of a key, a name or a bloc
 **Design.** FNV-1a over 32 and 64 bits: each byte exclusive-ored into the hash, which is multiplied by the prime of its width. A hash is a plain value: a copy goes on from where it was made. The `Hash` trait stays `Hash() u64` and a map keeps wyhash; no hasher trait is needed or fits, and FNV is no defence against chosen keys, which the package says.
 
 **Measured.** A block of 64 KB in 82.5 µs, Go's in 82.5 µs, on an Apple M1, macOS 27.2.1, Go 1.27.4: each byte waits on the multiply of the one before, four cycles a byte, so neither can be faster on this processor.
+
+#### `hash/maphash`
+
+The hash a map files its keys under, keyed by a seed the program draws, for a table a program keeps itself: a server's keys held in one block with their values, a cache, an interner. A table indexed by an unkeyed hash, `hash/fnv`'s, can be filled by someone who chooses the keys with keys that all fall in one slot (HashDoS); the maps are keyed for that reason, and a table of the program's own needs the same key.
+
+**API.** `Seed`, made only by `MakeSeed()`, which draws it from the runtime's random source; `Bytes(seed, b)`, `String(seed, s)`, equal to `Bytes` of the string's bytes, and `Of<T: Hash>(seed, v)`, a type's `Hash()` keyed by the seed. A hash is the same for equal input under one seed, unrelated under two, and new on every run. Nothing panics or allocates.
+
+**Design.**
+
+- **A `Seed`, as Go's `maphash` has it.** A program may give each table a key of its own, so that a table's hashes learned, by timing or by a bug that prints them, tell nothing of another's; Swift's `Hasher`, .NET's `HashCode` and Python's `hash()` keep one key per process, which a single `Seed` for every table gives too. The `Seed`'s two words are fields no other package can name, and a `Seed` is a `fmt.Formatter` that prints `maphash.Seed{…}` by every verb, so its value never reaches a log.
+- **The maps' own hash, bound and not written again.** The runtime's wyhash takes its key as an argument; `sn_hash_bytes`, the maps', passes the program's seed, so a map hashes as it did, and the package binds the same function under the `Seed`'s first word, `sn_hash__maphash_bytesKeyed` and `sn_hash__maphash_stringKeyed`, one call each. `Of` keys a type's hash with both words through `sn_hash__maphash_mixKeyed`, the mix the maps key a type's hash with, one function the maps call with the program's seed and no second word. These three are the runtime proper, the maps' hashing, and no package logic: a second wyhash in Snello would duplicate the runtime's, untested by every map, which the rule against logic in C exists to prevent from the other side.
+- **`MakeSeed` is Snello**, two words of `math/rand`'s `Uint64`, the runtime's ChaCha8 generator keyed from the system's secure source at start-up.
+
+**Measured** against Go's `hash/maphash` on an Apple M1, macOS 27.2.1, Go 1.27.4: an eight-byte key in 2.4 ns against 4.1, a kilobyte in 36 ns against 84. The maps are unchanged: the `words` benchmark ran in 0.088 s before and after.
 
 #### `hash/crc32`
 
