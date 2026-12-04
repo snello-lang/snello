@@ -474,6 +474,7 @@ CASE(accept, accepted = accept(server, NULL, NULL))
 CASE(send, send(client, "x", 1, 0))
 CASE(recv, recv(accepted, text, 1, 0))
 CASE(getsockopt, { int e; int n = sizeof e; getsockopt(client, SOL_SOCKET, SO_ERROR, (char *)&e, &n); })
+CASE(shutdown, shutdown(accepted, SD_SEND))
 CASE(getpeername, { struct sockaddr_storage p; int n = sizeof p; getpeername(client, (struct sockaddr *)&p, &n); })
 CASE(WSAGetLastError, sink = WSAGetLastError())
 CASE(WSASetLastError, WSASetLastError(0))
@@ -582,7 +583,7 @@ int main(int argc, char **argv) {
         MEASURE_AFTER(GetConsoleMode), MEASURE_AFTER(WriteConsoleW), MEASURE_AFTER(ReadConsoleW),
         MEASURE(WSAStartup), MEASURE(WSASocketW), MEASURE(setsockopt), MEASURE(WSAIoctl), MEASURE(ioctlsocket), MEASURE_AFTER(bind),
         MEASURE(listen), MEASURE(getsockname), MEASURE(connect), MEASURE(accept), MEASURE(send), MEASURE(recv), MEASURE(getsockopt),
-        MEASURE(getpeername), MEASURE(WSAGetLastError), MEASURE(WSASetLastError), MEASURE(closesocket), MEASURE(htons), MEASURE(ntohs),
+        MEASURE(getpeername), MEASURE(shutdown), MEASURE(WSAGetLastError), MEASURE(WSASetLastError), MEASURE(closesocket), MEASURE(htons), MEASURE(ntohs),
         MEASURE(inet_pton), MEASURE(inet_ntop), MEASURE(if_nametoindex), MEASURE(if_indextoname), MEASURE_AFTER(FreeAddrInfoW),
         MEASURE(__acrt_iob_func), MEASURE_AFTER(fputs), MEASURE(fputc), MEASURE(fwrite), MEASURE(__stdio_common_vfprintf),
         MEASURE(_lock_file), MEASURE(_unlock_file), MEASURE(fflush),

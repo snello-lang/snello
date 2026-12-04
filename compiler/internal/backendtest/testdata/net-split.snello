@@ -1,0 +1,54 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A connection split into its two halves across tasks: a server task
+// splits the connection it accepts, a writer task of its own sends a
+// line and ends the connection's sending with CloseWrite, and the
+// server reads the client's line on the read half meanwhile. The
+// client reads the line, then the end CloseWrite sent. Both tasks call
+// into the C library's socket functions, shutdown among them, so the
+// test that every spawn's stack is bounded holds each.
+
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"net"
+)
+
+// write sends a line on the write half and ends the sending.
+func write(writer net.ConnWriter, done chan bool) {
+	writer.WriteString("from the server\n").Expect("write")
+	writer.CloseWrite().Expect("close write")
+	done <- true
+}
+
+// serve splits the connection it accepts, writes through a task of its
+// own, and reads the client's line on the read half.
+func serve(l net.Listener, read chan string) {
+	conn := l.Accept().Expect("accept")
+	reader, writer := conn.Split()
+	written := make(chan bool)
+	spawn write(writer, written.Clone())
+
+	r := bufio.NewReader(mut reader)
+	line := r.ReadString('\n').Expect("read") ?? "".Clone()
+	_ = <-written
+	read <- line.Trim().Clone()
+}
+
+func main() {
+	l := net.Listen("127.0.0.1", 0).Expect("listen")
+	port := l.Port()
+	read := make(chan string)
+	spawn serve(l, read.Clone())
+
+	c := net.Dial("127.0.0.1", port).Expect("dial")
+	c.WriteString("from the client\n").Expect("write")
+	r := bufio.NewReader(mut c)
+	fmt.Println(r.ReadString('\n').Expect("read").Expect("a line").Trim())
+	fmt.Println(r.ReadString('\n').Expect("read").IsNone())
+	fmt.Println(<-read ?? "".Clone())
+}
