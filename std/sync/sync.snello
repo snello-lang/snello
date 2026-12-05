@@ -433,12 +433,7 @@ func NewAtomic<T: Send + Clone + Eq>(v T) Atomic<T> {
 func (a ref Atomic<T>) Load() T {
 	match T {
 		Word | f32 | f64 => return wordLoad(a),
-		_ => {
-			slotLock(a)
-			v := inPlace(a).Clone()
-			slotUnlock(a)
-			return v
-		},
+		_ => return a.loadHeld(),
 	}
 }
 
@@ -448,12 +443,7 @@ func (a ref Atomic<T>) Load() T {
 func (a ref Atomic<T>) Store(v T) {
 	match T {
 		Word | f32 | f64 => wordStore(a, v),
-		_ => {
-			slotLock(a)
-			old := replace(mut *inPlace(a), v)
-			slotUnlock(a)
-			_ = old // dropped here, outside the lock
-		},
+		_ => _ = a.exchangeHeld(v), // the old value, dropped here, once the lock is given back
 	}
 }
 
@@ -466,12 +456,7 @@ func (a ref Atomic<T>) Store(v T) {
 func (a ref Atomic<T>) Swap(v T) T {
 	match T {
 		Word | f32 | f64 => return wordExchange(a, v),
-		_ => {
-			slotLock(a)
-			old := replace(mut *inPlace(a), v)
-			slotUnlock(a)
-			return old
-		},
+		_ => return a.exchangeHeld(v),
 	}
 }
 
@@ -500,18 +485,60 @@ func (a ref Atomic<T>) CompareAndSwap(old ref T, new T) bool {
 			}
 		},
 		_ => {
-			slotLock(a)
-			swapped := inPlace(a).Eq(old)
-			var replaced T? = None
-			if swapped {
-				replaced = Some(replace(mut *inPlace(a), new))
-			}
-
-			slotUnlock(a)
-			_ = replaced // dropped here, outside the lock
+			swapped, replaced := a.swapHeld(old, new)
+			_ = replaced // the value replaced, or new when nothing was, dropped once the lock is given back
 			return swapped
 		},
 	}
+}
+
+// loadHeld copies the value under the slot's lock, which is given back
+// as the copy returns.
+func (a ref Atomic<T>) loadHeld() T {
+	h := hold(a)
+	return inPlace(a).Clone()
+}
+
+// exchangeHeld replaces the value with v under the slot's lock and
+// returns the old one, so that the caller drops it once the lock is
+// given back.
+func (a ref Atomic<T>) exchangeHeld(v T) T {
+	h := hold(a)
+	return replace(mut *inPlace(a), v)
+}
+
+// swapHeld replaces the value with new when it equals old, under the
+// slot's lock, and returns whether it did with the value for the caller
+// to drop once the lock is given back: the one replaced, or new when the
+// value was not old.
+func (a ref Atomic<T>) swapHeld(old ref T, new T) (bool, T) {
+	h := hold(a)
+	if !inPlace(a).Eq(old) {
+		return (false, new)
+	}
+
+	return (true, replace(mut *inPlace(a), new))
+}
+
+// A held is the lock of the slot an Atomic's address selects, taken by
+// hold and given back by Drop: a lock form's helper holds one for its
+// body and gives it back as it returns, after the value it returns has
+// left, as a Mutex gives its lock back with its Guard.
+struct held<T: Send + Clone + Eq> impl Drop {
+	a ref Atomic<T>
+}
+
+// hold takes the lock of the slot the address of a selects and returns
+// it held.
+func hold<T: Send + Clone + Eq>(a ref Atomic<T>) held<T> {
+	slotLock(a)
+	return held<T>{a: a}
+}
+
+// Drop gives the slot's lock back. The compiler calls it when the held
+// goes out of scope.
+func (h mut held<T>) Drop() {
+	slotUnlock(h.a)
 }
 
 // NewMutex puts v behind a new lock. It takes v, owned: the Mutex holds

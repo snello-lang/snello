@@ -66,8 +66,8 @@ func TestAtomicWord(t *testing.T) {
 	}
 
 	locked := irFunction(t, out, "sn_sn_g14sn_sync_Atomic_string_Load")
-	if !strings.Contains(locked, "sn_sync_lockAt") || !strings.Contains(locked, "sn_sync_unlockAt") || strings.Contains(locked, "load atomic") {
-		t.Errorf("the string's Load does not take and give back the slot's lock around a plain read:\n%s", locked)
+	if !strings.Contains(locked, "loadHeld") || strings.Contains(locked, "load atomic") {
+		t.Errorf("the string's Load does not read under the slot's lock, held by a value:\n%s", locked)
 	}
 
 	if strings.Contains(out, "sn_alloc") && strings.Contains(irFunction(t, out, "sn_sync_NewAtomic_string"), "sn_alloc") {
