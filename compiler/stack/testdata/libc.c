@@ -8,7 +8,10 @@
 // pattern, called from a frame that paints the stack below it again
 // first, since the thread's start writes there, and reads after the
 // call returns, before the thread's exit writes deeper, how far below
-// its stack pointer the call wrote. A function that ends the process
+// its stack pointer the call wrote. The thread has its block of the
+// program's thread-locals before the frame paints, as every thread of
+// the runtime has before its first task, so that the accessor of one is
+// measured as a task calls it, once the block is made. A function that ends the process
 // runs in a child, on a stack the parent reads once the child has
 // ended. A function is driven down its heavier paths: a large
 // allocation as well as a small one, a format of every kind of value.
@@ -116,6 +119,7 @@ static void *signaller(void *a) {
 // reads how far below its stack pointer f wrote. The painting is a loop of
 // its own, not memset, whose frame would write where it paints.
 static __attribute__((noinline)) void *trampoline(void *f) {
+    local[1] = 1; // the thread's block of thread-locals, which the runtime's thread has before its first task
     uintptr_t entry = stack_pointer();
     for (volatile uint8_t *p = region; (uintptr_t)p < entry; p++) {
         *p = paint;
@@ -325,8 +329,9 @@ static void setup_fscanf(void) { file = fopen("/dev/zero", "r"); }
 CASE(fscanf, { int v; sink = fscanf(file, "%d", &v); fclose(file); })
 CASE(sigsetjmp, sink = sigsetjmp(jump, 1))
 CASE(siglongjmp, { if (sigsetjmp(jump, 1) == 0) siglongjmp(jump, 1); })
-// A thread's first use of a thread-local variable, which macOS reaches
-// through a call that makes the thread's storage for them.
+// A use of a thread-local variable on a thread that has its storage for
+// them, which macOS reaches through a call: the thread's first use, which
+// makes the storage, is the trampoline's, before the stack is painted.
 CASE(thread_local, { local[0] = 1; sink = local[0]; })
 CASE(exit, exit(0))
 CASE(abort, abort())

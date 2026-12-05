@@ -30,15 +30,9 @@ static void wall(int64_t *sec, int64_t *nsec) {
     *nsec = (int64_t)(t % filetime_ticks_per_s) * filetime_tick_ns;
 }
 
-int64_t sn_time_now(void) {
-    int64_t sec, nsec;
-    wall(&sec, &nsec);
-    return sec * sn_ns_per_s + nsec;
-}
-
-// sn_time_mono reads the processor's performance counter, which the
+// mono_read reads the processor's performance counter, which the
 // system never sets back, as nanoseconds plus one.
-int64_t sn_time_mono(void) {
+static int64_t mono_read(void) {
     int64_t f = atomic_load_explicit(&mono_frequency, memory_order_relaxed);
     if (f == 0) {
         LARGE_INTEGER q;
@@ -52,25 +46,21 @@ int64_t sn_time_mono(void) {
     return c.QuadPart / f * sn_ns_per_s + c.QuadPart % f * sn_ns_per_s / f + 1;
 }
 
-void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono) {
-    wall(sec, nsec);
-    *mono = sn_time_mono();
-}
-
 #else
 
-// sn_time_now reads the system's clock: nanoseconds since the start of
-// 1970 in UTC.
-int64_t sn_time_now(void) {
+// wall reads the wall clock into seconds and nanoseconds since 1970 in
+// UTC.
+static void wall(int64_t *sec, int64_t *nsec) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+    *sec = (int64_t)ts.tv_sec;
+    *nsec = ts.tv_nsec;
 }
 
-// sn_time_mono reads the monotonic clock, which the system never sets
+// mono_read reads the monotonic clock, which the system never sets
 // back: nanoseconds since a moment of its own, plus one, so that a
 // reading is never 0, which a Time without one holds.
-int64_t sn_time_mono(void) {
+static int64_t mono_read(void) {
 #if defined(__APPLE__)
     // Darwin's CLOCK_MONOTONIC is built from the boot time and the time
     // of day, at several times the cost; this one is the processor's
@@ -84,17 +74,69 @@ int64_t sn_time_mono(void) {
 #endif
 }
 
+#endif
+
+// The clocks are read on the scheduler's stack when a task's small stack
+// asks: the C library's clock takes more of a stack than a task's own
+// code does (internal.h, sn_on_scheduler_stack). A clock_reading is what
+// a read gives back there.
+typedef struct {
+    int64_t sec, nsec, mono;
+} clock_reading;
+
+SN_HELD_STATIC static void *read_wall(void *arg) {
+    clock_reading *r = arg;
+    wall(&r->sec, &r->nsec);
+    return NULL;
+}
+
+SN_HELD_STATIC static void *read_mono(void *arg) {
+    clock_reading *r = arg;
+    r->mono = mono_read();
+    return NULL;
+}
+
+SN_HELD_STATIC static void *read_both(void *arg) {
+    clock_reading *r = arg;
+    wall(&r->sec, &r->nsec);
+    r->mono = mono_read();
+    return NULL;
+}
+
+// sn_time_now reads the system's clock: nanoseconds since the start of
+// 1970 in UTC.
+int64_t sn_time_now(void) {
+    clock_reading r;
+    sn_on_scheduler_stack(SN_ROOM_CLOCK, read_wall, &r);
+    return r.sec * sn_ns_per_s + r.nsec;
+}
+
+int64_t sn_time_mono_here(void) { return mono_read(); }
+
+// sn_with_room_mono and sn_moved_mono read the monotonic clock in place
+// and on the scheduler's stack, as the C library's calls are made
+// (internal.h), with no call through a pointer: a contended lock reads
+// the clock as it spins, on every switch of tasks that hand values over.
+SN_HELD int64_t sn_with_room_mono(void) { return mono_read(); }
+
+SN_HELD int64_t sn_moved_mono(void) {
+    clock_reading r;
+    sn_moved_call(read_mono, &r);
+    return r.mono;
+}
+
+// sn_time_mono reads the monotonic clock: nanoseconds plus one.
+int64_t sn_time_mono(void) { return sn_stack_room() >= SN_ROOM_CLOCK ? sn_with_room_mono() : sn_moved_mono(); }
+
 // sn_time_clock is package time's clock: the wall clock's seconds and
 // nanoseconds, and the monotonic clock's reading.
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    *sec = (int64_t)ts.tv_sec;
-    *nsec = ts.tv_nsec;
-    *mono = sn_time_mono();
+    clock_reading r;
+    sn_on_scheduler_stack(SN_ROOM_CLOCK, read_both, &r);
+    *sec = r.sec;
+    *nsec = r.nsec;
+    *mono = r.mono;
 }
-
-#endif
 
 // sn_time_read is a Time of now, for the timer to put in a channel.
 sn_time sn_time_read(void) {

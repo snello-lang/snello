@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -38,6 +39,14 @@ const (
 
 	// unmeasuredSystem is a system none of the tables was measured on.
 	unmeasuredSystem = system("freebsd")
+
+	// roomFrames is what the runtime's own frames take between its look
+	// at a stack's room and a function of the C library called in place,
+	// and clockFrames the same for a clock's reading, which is made
+	// through one function more: an allowance of a frame or two on every
+	// processor and system, where arm64's macOS takes none and 48.
+	roomFrames  = 64
+	clockFrames = 128
 )
 
 var (
@@ -189,6 +198,111 @@ func TestBoundOptions(t *testing.T) {
 	opts.Targets["drop"] = []string{"gone"}
 	if b := img.Bound("run", "base", 0, opts); b.Known() {
 		t.Fatalf("a pointer's target not in the binary: got %+v", b)
+	}
+}
+
+// TestBoundSharedName leaves unbounded a task that reaches a name the
+// analysis trusts to be the runtime's, a switch, a call made only where
+// the stack has room, or a function with pointer targets it is told,
+// when two functions of the binary carry that name: one of them may be
+// a function of the program's, which a recursion in it shows, and
+// trusting the name would count it at a frame. An untrusted shared name
+// is the worst of both, as before.
+func TestBoundSharedName(t *testing.T) {
+	for _, name := range []string{"switch", "roomy", "drop"} {
+		img := image(arm64,
+			base(0),
+			fn("run", 8, to(name)),
+			&function{name: name, frame: 16, calls: []call{to(name)}, shared: true},
+		)
+		opts := Options{Targets: map[string][]string{"drop": nil}, Switches: []string{"switch"}, Roomed: "roomy"}
+		if b := img.Bound("run", "base", 0, opts); b.Known() || !strings.Contains(b.Reason, "two functions are named "+name) {
+			t.Errorf("%s shared: got %+v", name, b)
+		}
+	}
+
+	img := image(arm64,
+		base(0),
+		fn("run", 8, to("helper")),
+		&function{name: "helper", frame: 16, shared: true},
+	)
+	if b := img.Bound("run", "base", 0, Options{}); !b.Known() || b.Bytes != 8+16+redZone {
+		t.Errorf("an untrusted shared name: got %+v", b)
+	}
+}
+
+// TestBoundCold walks a task through the compiler's functions for cold
+// regions: one with a bound is given its path, the red zone and, on
+// x86-64, the return address as its need and counted at its own frame
+// and the deepest of the dispatch, a path that parks included, since
+// the guarded stack is the task's own; one that has no bound or
+// recurses is given none and counted whole; a nested one is decided by
+// its own path; and a function of the prefix shared by two is left as
+// the shared names are.
+func TestBoundCold(t *testing.T) {
+	cold := "sn_cold$"
+	run, nested, parking, lost, looping := cold+"a_run", cold+"b_run", cold+"c_run", cold+"d_run", cold+"e_run"
+	for _, a := range []arch{arm64, amd64} {
+		img := image(a,
+			base(0),
+			fn("task", 8, to(run), to(parking)),
+			fn("calling", 8, to(run)),
+			fn("losing", 8, to(run), to(lost)),
+			fn("recursing", 8, to(looping)),
+			fn(run, 16, to("deep"), to(nested)),
+			fn(nested, 16, to("deeper")),
+			fn("deep", 100),
+			fn("deeper", 300),
+			fn(parking, 16, to("deep"), to("wait")), // parks on its shallower path
+			fn("wait", 40, to("switch")),
+			fn("switch", 24),
+			fn(lost, 16, call{kind: pointer}),
+			fn(looping, 16, to("again")),
+			fn("again", 8, to(looping)),
+			fn("roomread", 8),
+			fn("mover", 16, to("onstack")),
+			fn("onstack", 16),
+		)
+		needs := map[string]int64{}
+		opts := Options{Switches: []string{"switch", "onstack"}, Cold: cold, Dispatch: []string{"roomread", "mover"}, Needs: needs}
+		ret := int64(0)
+		if a == amd64 {
+			ret = returnAddress
+		}
+
+		if b := img.Bound("task", "base", 0, opts); !b.Known() || b.Bytes != 8+16+16+16+redZone+4*ret { // both cold functions at their frame and the dispatch, the parking one too
+			t.Errorf("%s: the cold functions counted at their frame and the dispatch: got %+v", a, b)
+		}
+
+		if b := img.Bound("calling", "base", 0, opts); !b.Known() || b.Bytes != 8+16+16+16+redZone+4*ret { // the task's frame, run's and the deeper of the dispatch, the mover and the switch it calls, with a return address at each of the four calls from the base
+			t.Errorf("%s: a cold function with a need counted at its frame and the dispatch: got %+v", a, b)
+		}
+
+		if b := img.Bound("losing", "base", 0, opts); b.Known() || !strings.Contains(b.Reason, "a call through a pointer in "+lost) {
+			t.Errorf("%s: a cold function with no bound counted whole: got %+v", a, b)
+		}
+
+		if b := img.Bound("recursing", "base", 0, opts); b.Known() || !strings.Contains(b.Reason, "a recursion through "+looping) {
+			t.Errorf("%s: a cold function that recurses counted whole: got %+v", a, b)
+		}
+
+		want := map[string]int64{
+			run:     16 + 100 + redZone + 2*ret, // its frame and deep's: nested, with a need of its own, is counted at its frame, 16, less than deep's
+			nested:  16 + 300 + redZone + 2*ret,
+			parking: 16 + 100 + redZone + 2*ret, // deep's path, the deeper; the park on the other costs nothing, since the guarded stack is the task's own
+			lost:    0,
+			looping: 0,
+		}
+		for name, n := range want {
+			if got, ok := needs[name]; !ok || got != n {
+				t.Errorf("%s: the need of %s is %d, %v, want %d", a, name, got, ok, n)
+			}
+		}
+	}
+
+	img := image(arm64, base(0), fn("task", 8, to(run)), &function{name: run, frame: 16, calls: []call{to(run)}, shared: true})
+	if b := img.Bound("task", "base", 0, Options{Cold: cold, Needs: map[string]int64{}}); b.Known() || !strings.Contains(b.Reason, "two functions are named") {
+		t.Errorf("a cold function's name shared: got %+v", b)
 	}
 }
 
@@ -344,5 +458,74 @@ func TestCLibraryStack(t *testing.T) {
 
 	if lines == 0 {
 		t.Fatal("the program measured nothing")
+	}
+}
+
+// TestRoomFigures holds the room the runtime asks of a stack before it
+// calls one of the C library's functions with a large frame in place,
+// internal.h's SN_ROOM_ figures, to what the analysis counts the
+// function at on every system of the kind, and the frames between: a
+// figure below it would let the call write past a task's stack.
+func TestRoomFigures(t *testing.T) {
+	header, err := os.ReadFile(filepath.Join("..", "..", "runtime", "c", "internal.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enums := regexp.MustCompile(`enum\s*\{\s*(SN_ROOM_MALLOC[^}]*)\}`).FindAllStringSubmatch(string(header), -1)
+	if len(enums) != 2 {
+		t.Fatalf("%d lists of the rooms in internal.h, want Windows' and the other systems'", len(enums))
+	}
+
+	calls := map[string][]string{
+		"SN_ROOM_MALLOC":   {"malloc"},
+		"SN_ROOM_CALLOC":   {"calloc"},
+		"SN_ROOM_REALLOC":  {"realloc"},
+		"SN_ROOM_FREE":     {"free"},
+		"SN_ROOM_STRERROR": {"strerror"},
+	}
+	clocks := map[system][]string{
+		windows: {"GetSystemTimePreciseAsFileTime", "QueryPerformanceCounter", "QueryPerformanceFrequency"},
+		linux:   {"clock_gettime", "clock_gettime_nsec_np"},
+	}
+
+	for i, sys := range []system{windows, linux} { // Windows' list is the first in the header; the other is every other system's
+		rooms := map[string]int64{}
+		for _, pair := range strings.Split(enums[i][1], ",") {
+			name, value, found := strings.Cut(strings.TrimSpace(pair), " = ")
+			if !found {
+				continue // what follows the last comma
+			}
+
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				t.Fatalf("%s: %v", pair, err)
+			}
+
+			rooms[name] = n
+		}
+
+		check := func(room string, frames int64, functions []string) {
+			got, ok := rooms[room]
+			if !ok {
+				t.Errorf("no %s for %s", room, sys)
+				return
+			}
+
+			for _, f := range functions {
+				n, known := libraryStack(sys, f)
+				if !known {
+					t.Errorf("%s has no measured stack on %s", f, sys)
+				} else if got < n+frames {
+					t.Errorf("%s is %d on %s, below %s's %d and %d of frames", room, got, sys, f, n, frames)
+				}
+			}
+		}
+
+		for room, functions := range calls {
+			check(room, roomFrames, functions)
+		}
+
+		check("SN_ROOM_CLOCK", clockFrames, clocks[sys])
 	}
 }

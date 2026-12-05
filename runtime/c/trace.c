@@ -169,7 +169,7 @@ SN_HELD int sn_trace_unwind(const uint64_t *regs) {
     c.R14 = regs[saved_r14];
     c.R15 = regs[saved_r15];
     c.Rsp = regs[saved_rsp];
-    c.Rip = regs[saved_rip]; // in sn_panic, whose own frame the first step leaves
+    c.Rip = regs[saved_rip]; // in one of sn_panic's forms, whose own frame the first step leaves
     nframes = 0;
     while (nframes < SN_TRACE_FRAMES) {
         DWORD64 base = 0;

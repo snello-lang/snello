@@ -1082,17 +1082,17 @@ SN_HELD int sn_select(sn_case *cases, int n, bool has_default) {
         return select_in(cases, n, has_default, chans, order, waiters);
     }
 
-    sn_chan **chans = malloc((size_t)n * sizeof *chans); // the system's: working space no program value holds
-    int *order = malloc((size_t)n * sizeof *order);
-    sn_waiter *waiters = malloc((size_t)n * sizeof *waiters);
+    sn_chan **chans = sn_c_malloc((size_t)n * sizeof *chans); // the system's: working space no program value holds
+    int *order = sn_c_malloc((size_t)n * sizeof *order);
+    sn_waiter *waiters = sn_c_malloc((size_t)n * sizeof *waiters);
     if (chans == NULL || order == NULL || waiters == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
 
     int i = select_in(cases, n, has_default, chans, order, waiters);
-    free(chans);
-    free(order);
-    free(waiters);
+    sn_c_free(chans);
+    sn_c_free(order);
+    sn_c_free(waiters);
     return i;
 }
 

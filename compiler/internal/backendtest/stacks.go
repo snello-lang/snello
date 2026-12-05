@@ -25,6 +25,11 @@ const (
 
 	// windows names Windows, as runtime.GOOS does.
 	windows = "windows"
+
+	// smallestStack is the runtime's smallest class of a task's stack,
+	// sched.c's small_least: what a task that holds what its own code
+	// uses, and none of the C library's large frames, fits in.
+	smallestStack = 2 << 10
 )
 
 // FunctionValues are the programs a spawn of which calls a function
@@ -43,6 +48,98 @@ var FunctionValues = map[string]string{
 // bound would be too small for a deep one.
 var Recursions = map[string]string{
 	"drop-recursion": "a Tree holds its children's Trees in a map",
+}
+
+// Recursing are the programs no spawn of which may be bounded, by name,
+// with what they hold: each task runs a recursion, which a bound would
+// count as a frame, under a name the analysis takes for the runtime's.
+var Recursing = map[string]string{
+	"method-names":        "methods of the program's types named as the runtime's functions would be, each a recursion",
+	"method-names-shared": "a method of the program's type named as the runtime's own function is, a recursion",
+}
+
+// Smallest are the programs every spawn of which must fit the smallest
+// stack, by name, with what the task does: a task the analysis bounds
+// above it costs every idle one of its kind a larger stack.
+var Smallest = map[string]string{
+	"net-idle": "a connection's task waits on a read and answers it, as a server's does",
+}
+
+// ColdNeeds are the programs whose cold regions' needs the analysis is
+// held to, by name: for each, by the function that runs the region
+// (lower.ColdRun's stem), whether the region is given a need, since its
+// path has a bound, or none, zero.
+var ColdNeeds = map[string]map[string]bool{
+	"cold-calls": {
+		"sn__open$cold1":    true, // Reason.Text, whose making allocates
+		"sn__failing$cold1": true, // blow, which panics
+		"sn__checked$cold1": true, // worst, in a panic's argument
+		"sn__awaited$cold1": true, // receive, which parks until another task sends: on the guarded stack, the task's own
+	},
+}
+
+// Cold fails t for each cold region of the program name built at bin,
+// one of the ColdNeeds, whose need is not as the table says: a region
+// given none that the table gives one, or the reverse; a need given is
+// held under the smallest stack in an optimized build, release, as the
+// frames of a failure's making are, an unoptimized build's frames being
+// larger. A platform whose C library's stacks are not measured is not
+// checked, as Bounded does not check it: every region runs in place
+// there.
+func Cold(t *testing.T, name, bin string, release bool) {
+	t.Helper()
+	calls, ok := ColdNeeds[name]
+	if !ok || !stack.Measured(runtime.GOOS, runtime.GOARCH) {
+		return
+	}
+
+	needs, err := stack.Needs(bin)
+	if err != nil {
+		t.Errorf("the needs of %s: %v", bin, err)
+		return
+	}
+
+	for stem, given := range calls {
+		need, ok := needs[lower.ColdRun(stem)]
+		switch {
+		case !ok:
+			t.Errorf("%s has no cold region %s", name, stem)
+		case given && (need == 0 || need == lower.Unbounded || release && need > smallestStack):
+			t.Errorf("%s's cold region %s needs %d, want a need under the smallest stack of %d", name, stem, need, smallestStack)
+		case !given && need != 0:
+			t.Errorf("%s's cold region %s needs %d, want none", name, stem, need)
+		}
+	}
+}
+
+// Small fails t for each spawn of the program name built at bin, one of
+// the Smallest, whose task's bound is past the smallest stack, naming
+// the bound. It is for an optimized build, whose frames a program's
+// stack is sized to; a platform whose C library's stacks are not
+// measured is not checked, as Bounded does not check it, nor is
+// Windows, whose own calls on a socket, a read and a close, take the
+// smallest stack whole by themselves.
+func Small(t *testing.T, name, bin string) {
+	t.Helper()
+	if _, ok := Smallest[name]; !ok || !stack.Measured(runtime.GOOS, runtime.GOARCH) || runtime.GOOS == windows {
+		return
+	}
+
+	table, err := stack.Table(bin)
+	if err != nil {
+		t.Errorf("the bounds of %s: %v", bin, err)
+		return
+	}
+
+	if len(table) == 0 {
+		t.Errorf("%s has no spawn to hold to the smallest stack", name)
+	}
+
+	for task, b := range table {
+		if b != lower.Unbounded && b > smallestStack { // a task with no bound is Bounded's to report
+			t.Errorf("%s's task %s is bounded at %d bytes, past the smallest stack of %d", name, task, b, smallestStack)
+		}
+	}
 }
 
 // Bounded fails t for each spawn of the program name built at bin whose
@@ -67,14 +164,24 @@ func Bounded(t *testing.T, name, bin string) {
 		return
 	}
 
-	var lost []string
+	var lost, bounded []string
 	for task, b := range table {
 		if b == lower.Unbounded {
 			lost = append(lost, task)
+		} else {
+			bounded = append(bounded, task)
 		}
 	}
 
 	slices.Sort(lost)
+	if _, ok := Recursing[name]; ok {
+		slices.Sort(bounded)
+		if len(bounded) > 0 {
+			t.Errorf("%s's spawns %v are bounded, though each runs a recursion", name, bounded)
+		}
+
+		return
+	}
 
 	if len(lost) == 0 {
 		if why, ok := Recursions[name]; ok {

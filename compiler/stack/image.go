@@ -490,7 +490,8 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 		d := decoder{img: img, f: f, insts: b.insts, starts: starts, tlv: tlv}
 		d.decode()
 		if old := img.functions[f.name]; old != nil {
-			merge(old, f) // two local functions of one name: the worst of both
+			merge(old, f) // two local functions of one name: the worst of both, and noted, since the name may be one the analysis trusts
+			old.shared = true
 			continue
 		}
 

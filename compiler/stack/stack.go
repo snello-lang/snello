@@ -44,7 +44,10 @@ const (
 
 	// threadLocalKey is the entry of cLibraryStacks for the system's
 	// accessor of thread-local variables, which macOS calls through a
-	// pointer rather than by a name.
+	// pointer rather than by a name: once the thread has its block of
+	// them, which every thread of the runtime makes before its first
+	// task, as it writes the running task, so that no task's access
+	// takes the accessor's first, which makes the block.
 	threadLocalKey = "thread_local"
 
 	// redZone is the space below the stack pointer a function may use
@@ -265,7 +268,7 @@ var cLibraryStacks = map[string]int64{
 	"sysctlbyname":                           176,
 	"tan":                                    72,
 	"tanh":                                   48,
-	"thread_local":                           768,
+	"thread_local":                           16,
 	"unlink":                                 32,
 	"unlinkat":                               24,
 	"waitid":                                 208,
@@ -507,7 +510,28 @@ type Options struct {
 	// the frame they push on this one: the switch to another task, and
 	// the call of a function on a stack of its own, as a panic runs.
 	// What they run after they set the stack pointer is not counted.
+	// A function of Roomed's names is counted the same way.
 	Switches []string
+
+	// Roomed begins the names of the functions called only where the
+	// stack has the room they need, counted at their own frame as a
+	// switch is; empty for none.
+	Roomed string
+
+	// Cold begins the names of the functions the compiler wrote for the
+	// regions made in building a failure (lower.ColdPrefix), each run in
+	// place where the stack has the room its need says, which the
+	// analysis writes, and on the task's guarded stack otherwise; empty
+	// for none. A cold function whose path has no bound is given no
+	// need and is counted whole, as any function is; one given a need is
+	// counted at its own frame and the deepest of Dispatch, the
+	// runtime's functions a cold function runs on the task's stack
+	// beside the region: its read of the room and the move to the
+	// guarded stack. Needs receives the need of each cold function a
+	// walk reaches, in bytes, zero for one given none.
+	Cold     string
+	Dispatch []string
+	Needs    map[string]int64
 }
 
 // A call is one call a function makes.
@@ -523,6 +547,7 @@ type function struct {
 	calls   []call // the calls it makes, a tail call among them
 	unknown string // what it does to the stack that the analysis does not understand, empty for nothing
 	setsSP  bool   // it sets the stack pointer to a value of a register, as a switch to another stack does
+	shared  bool   // two functions of the binary have its name, merged into one
 }
 
 // An Image is the functions of one linked binary, by name, and the
@@ -568,6 +593,9 @@ func (img *Image) Bound(entry, base string, top int64, opts Options) Bound {
 	}
 
 	targets[img.plain(b.name)] = []string{entry}
+	if opts.Cold != "" && opts.Needs == nil {
+		opts.Needs = map[string]int64{} // the needs decided, which no one asked for
+	}
 	opts.Targets = targets
 	w := walker{img: img, opts: opts, memo: map[string]result{}, active: map[string]bool{}}
 	r := w.depth(base)
@@ -614,8 +642,18 @@ func (w *walker) depth(name string) result {
 		return r
 	}
 
+	if w.isCold(f.name) { // the copies the optimizer makes of one cold function share its need, and so its count
+		if r, ok := w.memo[w.img.origin(f.name)]; ok {
+			return r
+		}
+	}
+
 	if w.active[f.name] {
 		return result{reason: "a recursion through " + w.img.plain(f.name)}
+	}
+
+	if f.shared && w.trusted(f.name) {
+		return result{reason: "two functions are named " + w.img.plain(f.name) + ", which the analysis takes to be the runtime's own"}
 	}
 
 	if w.isSwitch(f.name) {
@@ -638,8 +676,56 @@ func (w *walker) depth(name string) result {
 		r.path = append([]string{w.img.plain(f.name)}, r.path...)
 	}
 
+	if w.isCold(f.name) {
+		r = w.decided(f, r)
+		w.memo[w.img.origin(f.name)] = r
+	}
+
 	w.memo[f.name] = r
 	return r
+}
+
+// decided gives the cold function f, whose own walk gave r, its need
+// and returns what a call of it is counted at: with a bound, the need
+// is what the path uses, the red zone and, on x86-64, the return
+// address of the call with it, and the call is counted at f's frame and
+// the deepest of Dispatch, since what f runs, it runs where the stack
+// has that room or on the task's guarded stack; with none the need is
+// zero, so that the region is run in place, and the call is counted
+// whole. A second copy of f the optimizer made, under its own name,
+// decides the need with the first: none when either has none, else the
+// deeper.
+func (w *walker) decided(f *function, r result) result {
+	name := w.img.origin(f.name)
+	earlier, seen := w.opts.Needs[name]
+	if r.reason != "" || (seen && earlier == 0) {
+		w.opts.Needs[name] = 0
+		return r
+	}
+
+	need := r.bytes + redZone
+	if w.img.arch == amd64 {
+		need += returnAddress
+	}
+
+	w.opts.Needs[name] = max(need, earlier)
+	cut := result{bytes: f.frame, path: []string{w.img.plain(f.name)}}
+	for _, d := range w.opts.Dispatch {
+		dr := w.depth(d)
+		if dr.reason != "" {
+			return r // the runtime's own, which a walk bounds; counted whole when it does not
+		}
+
+		if w.img.arch == amd64 {
+			dr.bytes += returnAddress
+		}
+
+		if dr.bytes > cut.bytes-f.frame {
+			cut = result{bytes: f.frame + dr.bytes, path: append([]string{w.img.plain(f.name)}, dr.path...)}
+		}
+	}
+
+	return cut
 }
 
 // calls returns the deepest of f's calls, without f's own frame.
@@ -766,7 +852,28 @@ func libraryStack(os system, name string) (int64, bool) {
 	return (n + stackAlign - 1) &^ (stackAlign - 1), true
 }
 
+// trusted reports whether the analysis takes the function of name for
+// the runtime's own, which it counts by what the runtime's does rather
+// than by what it reads of it: a switch, a call made only where the
+// stack has room, or a function whose calls through a pointer reach
+// targets it is told. A function of the program's that shares such a
+// name would be counted as the runtime's.
+func (w *walker) trusted(name string) bool {
+	_, targets := w.opts.Targets[w.img.origin(name)]
+	return targets || w.isSwitch(name) || w.isCold(name)
+}
+
+// isCold reports whether name is a function the compiler wrote for a
+// cold region, by Cold, the prefix of their names.
+func (w *walker) isCold(name string) bool {
+	return w.opts.Cold != "" && strings.HasPrefix(w.img.origin(name), w.opts.Cold)
+}
+
 func (w *walker) isSwitch(name string) bool {
+	if w.opts.Roomed != "" && strings.HasPrefix(w.img.origin(name), w.opts.Roomed) {
+		return true
+	}
+
 	for _, s := range w.opts.Switches {
 		if w.img.origin(name) == s {
 			return true

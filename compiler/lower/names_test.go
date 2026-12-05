@@ -127,6 +127,70 @@ func main() {}`))
 	}
 }
 
+// TestMethodName writes the symbols of methods. One of a type the
+// program's own package declares is in the program's space, its type
+// after its length, so that no name the program chooses for a type and
+// a method makes one of the runtime's, sn_on_stack from on.stack, nor
+// one of the program's functions, with_room_deep from with.room_deep;
+// two types and methods that join into one string stay two. A
+// predeclared type's method keeps the runtime's name, which the runtime
+// defines, and an instance's its own space.
+func TestMethodName(t *testing.T) {
+	f, file, err := parser.ParseFile("t.snello", []byte(`package main
+struct on { n int }
+struct with { n int }
+struct with_room { n int }
+struct Pair<T> { a T; b T }
+func with_room_deep() {}
+func main() {}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkg, err := (&types.Config{}).Check("", file, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	named := func(name string) types.Type { return pkg.Scope().Lookup(name).(*types.TypeName).Type() }
+	pair := named("Pair").(*types.Named)
+	function := FuncName(pkg.Scope().Lookup("with_room_deep").(*types.Func))
+	tests := []struct {
+		recv types.Type
+		name string
+		want string
+	}{
+		{named("on"), "stack", "sn__2on_stack"},
+		{types.NewRef(named("on"), false), "stack", "sn__2on_stack"}, // the receiver's value type
+		{named("with"), "room_deep", "sn__4with_room_deep"},
+		{named("with_room"), "deep", "sn__9with_room_deep"},
+		{named("on"), "stack_bounded", "sn__2on_stack_bounded"}, // a trait's default method, its trait's name before its own
+		{types.Typ[types.String], "Contains", "sn_string_Contains"},
+		{types.Instantiate(pair, []types.Type{types.Typ[types.Int]}), "swap", "sn_sn_g4Pair_int_swap"},
+	}
+	seen := map[string]bool{function: true}
+	for _, tt := range tests {
+		got := MethodName(tt.recv, tt.name)
+		if got != tt.want {
+			t.Errorf("MethodName(%s, %s) = %q, want %q", tt.recv, tt.name, got, tt.want)
+		}
+
+		if tt.recv != types.Typ[types.String] && strings.HasPrefix(got, "sn_") && !strings.HasPrefix(got, programSpace) && !strings.HasPrefix(got, "sn_sn_") {
+			t.Errorf("MethodName(%s, %s) = %q, in the runtime's space", tt.recv, tt.name, got)
+		}
+
+		if _, ref := tt.recv.(*types.Ref); !ref && seen[got] {
+			t.Errorf("MethodName(%s, %s) = %q, a symbol already written", tt.recv, tt.name, got)
+		}
+
+		seen[got] = true
+	}
+
+	if got := TypeSymbol(named("with_room")) + "_as_Shape"; got != "sn__9with_room_as_Shape" {
+		t.Errorf("a trait table's symbol is %q, want sn__9with_room_as_Shape, out of the runtime's sn_with_room_", got)
+	}
+}
+
 // TestPathPrefix writes the symbol prefix of import paths, a package of
 // the program's own and a standard one, and refuses two paths that
 // would share one.

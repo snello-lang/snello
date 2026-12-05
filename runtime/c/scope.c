@@ -588,14 +588,14 @@ SN_HELD_STATIC static bool reaches(sn_scope *up, sn_scope *s) {
             sn_scope *g = up->above[under_group];
             if (g != NULL) {
                 if (n == room) {
-                    sn_scope **more = malloc((size_t)room * 2 * sizeof *more);
+                    sn_scope **more = sn_c_malloc((size_t)room * 2 * sizeof *more);
                     if (more == NULL) {
                         sn_panic(SN_STR("out of memory", 13));
                     }
 
                     memcpy(more, groups, (size_t)n * sizeof *more);
                     if (groups != few) {
-                        free(groups);
+                        sn_c_free(groups);
                     }
 
                     groups = more;
@@ -621,7 +621,7 @@ SN_HELD_STATIC static bool reaches(sn_scope *up, sn_scope *s) {
     }
 
     if (groups != few) {
-        free(groups);
+        sn_c_free(groups);
     }
 
     return found;

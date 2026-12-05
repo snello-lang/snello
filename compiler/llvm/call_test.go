@@ -27,10 +27,10 @@ func main() { var r rune = 'é'; rs := "añ".Runes(); print(string(r), string(rs
 func TestDerivedErrorMethods(t *testing.T) {
 	out := emitError(t)
 	tests := []struct{ name, want string }{
-		{"sn_AppError_as_Error_Error", "call %sn_string @sn_str_AppError(ptr %p)"},
-		{"sn_AppError_as_Error_Source", "call { i1, %sn_trait } @sn_src_AppError(ptr %p)"},
-		{"sn_Wrapped_as_Error_Error", "call %sn_string @sn_Wrapped_Error(ptr %p)"}, // a written method, as before
-		{"sn_Wrapped_as_Error_Source", "call { i1, %sn_trait } @sn_Wrapped_Source(ptr %p)"},
+		{"sn__8AppError_as_Error_Error", "call %sn_string @sn_str_AppError(ptr %p)"},
+		{"sn__8AppError_as_Error_Source", "call { i1, %sn_trait } @sn_src_AppError(ptr %p)"},
+		{"sn__7Wrapped_as_Error_Error", "call %sn_string @sn__7Wrapped_Error(ptr %p)"}, // a written method, as before
+		{"sn__7Wrapped_as_Error_Source", "call { i1, %sn_trait } @sn__7Wrapped_Source(ptr %p)"},
 	}
 	for _, tt := range tests {
 		if body := irFunction(t, out, tt.name); !strings.Contains(body, tt.want) {
@@ -38,7 +38,7 @@ func TestDerivedErrorMethods(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(out, "@sn_Wrapped_as_Error_tab = internal constant [3 x ptr] [ptr @sn_Wrapped_as_Error_drop, ptr @sn_Wrapped_as_Error_Error, ptr @sn_Wrapped_as_Error_Source]") {
+	if !strings.Contains(out, "@sn__7Wrapped_as_Error_tab = internal constant [3 x ptr] [ptr @sn__7Wrapped_as_Error_drop, ptr @sn__7Wrapped_as_Error_Error, ptr @sn__7Wrapped_as_Error_Source]") {
 		t.Error("the Error table is not the drop, then Error, then Source")
 	}
 }

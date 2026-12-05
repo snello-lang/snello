@@ -1182,6 +1182,10 @@ func execute(t *testing.T, name string, prog Program, debug bool, fixtures []str
 	}
 
 	backendtest.Bounded(t, name, bin)
+	backendtest.Cold(t, name, bin, !debug)
+	if !debug { // an unoptimized build's frames are larger, and its tasks' stacks with them
+		backendtest.Small(t, name, bin)
+	}
 	backendtest.Open(t, name, bin)
 	stdout, stderr, code, err := backendtest.Run(bin, dir, interrupts)
 	if err != nil {

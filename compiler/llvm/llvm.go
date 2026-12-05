@@ -78,7 +78,10 @@ const (
 
 	// coldCallAttrs mark a call on a path a program seldom takes: never
 	// inlined there, and the path laid out apart from the usual one.
-	coldCallAttrs = " noinline cold"
+	// coldFunctionAttrs mark the functions of a cold region (cold.go)
+	// the same way: never written into their callers, and seldom run.
+	coldCallAttrs     = " noinline cold"
+	coldFunctionAttrs = " noinline cold"
 
 	// smallNumbers are the integers a printed value's text is a view of a
 	// constant for, 0 to 99, in the module's table smallNumbersName, as
@@ -177,6 +180,8 @@ type Emitter struct {
 	nclosure    int                             // closures of the function being written, counted for their names
 	nthunk      int                             // defers of the function being written, counted for their thunks' names
 	nspawn      int                             // spawns of the function being written, counted for their stems (spawnStem)
+	ncold       int                             // cold regions of the function being written, counted for their stems (coldStem)
+	bodyAttrs   string                          // the attributes the next body written carries, a cold region's; taken as it is written
 	keptByName  []string                        // the variables the analysis of the linked program finds by name, which no optimization may merge or remove (keptNames)
 	constants   map[string]value                // the constant written for each constant value lent, by its text: its type and its global
 	seq         int                             // values and deferred calls registered so far, ordering what a return releases
@@ -1881,8 +1886,10 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 	if name == lower.MainName {
 		e.mainAt, e.mainFile, e.mainName = e.file.Position(pos), e.file, display // of this file, which the entry is written after
 	}
-	outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns := e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn
-	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn = display, name, 0, 0, 0
+	outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns, outerColds := e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold
+	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold = display, name, 0, 0, 0, 0
+	attrs := e.bodyAttrs
+	e.bodyAttrs = ""
 	outer := e.begin(sig)
 	typ := ""
 	if e.cfg.Debug {
@@ -1906,10 +1913,10 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 		e.exports[name] = "declare hidden " + result + " @" + name + "(" + strings.Join(paramTypes(list), ", ") + ")"
 	}
 
-	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", e.ownAttrs(), funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", attrs, e.ownAttrs(), funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.funcs, outer)
 	e.funcs.WriteString("}\n\n")
-	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn = outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns
+	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold = outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns, outerColds
 }
 
 // function writes the body of a function or closure into the function

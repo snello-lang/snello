@@ -384,7 +384,8 @@ SN_HELD_STATIC static poll_desc *pd_of(int fd) {
     _Atomic(poll_desc *) *slot = &pds[fd / pd_chunk];
     poll_desc *c = atomic_load_explicit(slot, memory_order_acquire);
     if (c == NULL) {
-        poll_desc *made = calloc(pd_chunk, sizeof *made);
+        poll_desc *made =
+            sn_c_calloc(pd_chunk, sizeof *made); // on the scheduler's stack: a task's first socket of a chunk
         if (made == NULL) {
             sn_panic(SN_STR("out of memory", 13));
         }
@@ -392,7 +393,7 @@ SN_HELD_STATIC static poll_desc *pd_of(int fd) {
         if (atomic_compare_exchange_strong_explicit(slot, &c, made, memory_order_acq_rel, memory_order_acquire)) {
             c = made;
         } else {
-            free(made); // another thread made the chunk first
+            sn_c_free(made); // another thread made the chunk first
         }
     }
 
@@ -505,7 +506,7 @@ SN_HELD_STATIC static int arm_poll(int fd, bool write) {
         return 0;
     }
 
-    afd_poll *p = calloc(1, sizeof *p);
+    afd_poll *p = sn_c_calloc(1, sizeof *p);
     if (p == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
@@ -518,7 +519,7 @@ SN_HELD_STATIC static int arm_poll(int fd, bool write) {
     p->info.handles[0].events = write ? afd_write : afd_read;
     void *none = NULL;
     if (!atomic_compare_exchange_strong(slot, &none, p)) { // another wait armed one meanwhile
-        free(p);
+        sn_c_free(p);
         return 0;
     }
 
@@ -527,7 +528,7 @@ SN_HELD_STATIC static int arm_poll(int fd, bool write) {
     if (st != STATUS_PENDING && !NT_SUCCESS(st)) { // a poll that completed at once completes through the port too
         void *mine = p;
         atomic_compare_exchange_strong(slot, &mine, NULL);
-        free(p);
+        sn_c_free(p);
         return sn_errno_of(RtlNtStatusToDosError(st));
     }
 
@@ -548,7 +549,7 @@ SN_HELD_STATIC static sn_task *polled(afd_poll *p, bool *claimed) {
         t = p->write ? ready(&pd->w, &pd->wh, claimed) : ready(&pd->r, &pd->rh, claimed);
     }
 
-    free(p);
+    sn_c_free(p);
     return t;
 }
 
@@ -837,7 +838,7 @@ SN_HELD_STATIC static proc_desc *proc_desc_take(void) {
 
     sn_mutex_unlock(&procs_mu);
     if (d == NULL) {
-        d = calloc(1, sizeof *d);
+        d = sn_c_calloc(1, sizeof *d);
         if (d == NULL) {
             sn_panic(SN_STR("out of memory", 13));
         }
@@ -906,7 +907,7 @@ SN_HELD int sn_net_watch_handle(void *h) {
 }
 
 SN_HELD void *sn_net_pipe_op(void) {
-    pipe_op *op = calloc(1, sizeof *op);
+    pipe_op *op = sn_c_calloc(1, sizeof *op);
     if (op == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
@@ -946,7 +947,7 @@ SN_HELD void sn_net_wait_op_done(void *op) {
     }
 }
 
-SN_HELD void sn_net_pipe_op_free(void *op) { free(op); }
+SN_HELD void sn_net_pipe_op_free(void *op) { sn_c_free(op); }
 #endif
 
 // wait_fd waits until fd may be ready to read, or to write: at once

@@ -61,8 +61,8 @@ func TestSourcer(t *testing.T) {
 func TestChainer(t *testing.T) {
 	out := emitError(t)
 	tests := []struct{ name, want, what string }{
-		{"sn_chain_Wrapped", "call %sn_string @sn_Wrapped_Error(ptr %v)", "the chain starts with the type's own message"},
-		{"sn_chain_Wrapped", "call { i1, %sn_trait } @sn_Wrapped_Source(ptr %v)", "and asks the type for its source"},
+		{"sn_chain_Wrapped", "call %sn_string @sn__7Wrapped_Error(ptr %v)", "the chain starts with the type's own message"},
+		{"sn_chain_Wrapped", "call { i1, %sn_trait } @sn__7Wrapped_Source(ptr %v)", "and asks the type for its source"},
 		{"sn_chain_Wrapped", "chain.cond", "walking down the sources"},
 		{"sn_chain_Wrapped", "call void @sn_drop_Error(ptr", "each source dropped once asked"},
 		{"sn_chain_Code", "call %sn_string @sn_str_Code(ptr %v)", "%+v on a derived message starts with the printed form"},

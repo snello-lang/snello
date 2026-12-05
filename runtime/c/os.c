@@ -87,10 +87,10 @@ SN_HELD sn_string sn_io_reason(int64_t code) {
 #if defined(_WIN32)
     const char *reason = sn_errno_text((int)code); // the C library's own wording differs from the other systems'
     if (reason == NULL) {
-        reason = strerror((int)code);
+        reason = sn_c_strerror((int)code);
     }
 #else
-    const char *reason = strerror((int)code);
+    const char *reason = sn_c_strerror((int)code);
 #endif
     sn_string r = SN_STR(reason, (int64_t)strlen(reason));
     uint8_t *p = sn_alloc((size_t)r.len);

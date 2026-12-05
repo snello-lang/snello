@@ -1,0 +1,93 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Methods of the program's own types named so that, written as the
+// type's name and the method's after the runtime's prefix, each would be
+// a name the analysis of a program's stacks trusts to be the runtime's:
+// with.room_deep a call made only where a stack has room, and on's
+// default bounded of a trait stack the move to a panic's stack of
+// Windows, a name no other function of the binary has elsewhere; and an
+// instance's method, whose name was never the runtime's. Each task runs
+// a recursion, so none may be bounded: the test of every spawn's stack
+// holds each to none. method-names-shared holds the name the runtime's
+// own function has too.
+
+package main
+
+import "fmt"
+
+// How deep each recursion goes.
+const depth = 12
+
+struct on impl stack {
+	start int
+}
+
+func (o ref on) base() int {
+	return o.start
+}
+
+struct with {
+	start int
+}
+
+// room_deep runs a recursion of two calls, which no optimizer makes a loop.
+func (w with) room_deep(n int) int {
+	if n == 0 {
+		return w.start
+	}
+
+	return w.room_deep(n-1) + w.room_deep(n/2)
+}
+
+trait stack {
+	func (s ref Self) base() int
+
+	// bounded runs a recursion of two calls, which no optimizer makes a
+	// loop.
+	func (s ref Self) bounded(n int) int {
+		if n == 0 {
+			return s.base()
+		}
+
+		return s.bounded(n-1) + s.bounded(n/2)
+	}
+}
+
+struct many<T> {
+	start T
+}
+
+// room_deep runs a recursion of two calls, which no optimizer makes a loop.
+func (m ref many<T>) room_deep(n int) int {
+	if n == 0 {
+		return 1
+	}
+
+	return m.room_deep(n-1) + m.room_deep(n/2)
+}
+
+func withRoom(done chan int) {
+	done <- with{start: 0}.room_deep(depth)
+}
+
+func traitDefault(done chan int) {
+	o := on{start: 0}
+	done <- o.bounded(depth)
+}
+
+func generic(done chan int) {
+	m := many<int>{start: 0}
+	done <- m.room_deep(depth)
+}
+
+func main() {
+	done := make(chan int)
+	spawn withRoom(done.Clone())
+	fmt.Println(<-done ?? 0)
+	spawn traitDefault(done.Clone())
+	fmt.Println(<-done ?? 0)
+	spawn generic(done.Clone())
+	fmt.Println(<-done ?? 0)
+}

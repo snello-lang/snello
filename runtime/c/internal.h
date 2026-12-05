@@ -919,6 +919,192 @@ void sn_console_reset(int fd);
 #define SN_MODE_TYPE                                                                                                   \
     (SN_MODE_DIR | SN_MODE_SYMLINK | SN_MODE_DEVICE | SN_MODE_PIPE | SN_MODE_SOCKET | SN_MODE_CHAR | SN_MODE_IRREGULAR)
 
+// A task's small stack holds what the task's own code uses, the bound
+// the analysis of the linked program proves, so that an idle task keeps
+// a page or less. The runtime's slow paths that reach into the C library
+// for a large frame, a block of the system's, an error's text, a clock's
+// reading, never count against that bound: each is made where it is
+// called when the stack has the room it needs below the stack pointer,
+// or is no small stack, and on the stack of the scheduler that runs the
+// task otherwise, below the frames the scheduler keeps there. The
+// scheduler is stopped while its task runs, so its stack is free, and
+// the C library neither parks nor runs Snello code, so the task leaves
+// it only once the call returns. A call there never panics: a panic
+// jumps to a mark on the task's own stack, from that stack, so a slow
+// path that fails returns its failure for its caller to panic with.
+//
+// The small stacks are cut from one reservation of address space, in
+// blocks of one size of stack each, every stack at a multiple of its
+// size, so that the room below the stack pointer is read from the
+// stack pointer alone, with no look at the thread's state: the
+// reservation's start and size, and the size of each block's stacks as
+// a shift. Without a reservation a block is a mapping of its own, and
+// the room is asked of the running task.
+enum { SN_SMALL_BLOCK_SHIFT = 20 }; // a block of small stacks is a megabyte
+
+typedef struct {
+    uint8_t *low;      // at a multiple of a block
+    size_t size;       // of the reservation
+    uint8_t *shift_of; // the size of each block's stacks, as a shift, by the block's number
+} sn_small_stacks;
+
+extern _Atomic(const sn_small_stacks *)
+    sn_small;                           // NULL until the first small stack is cut, and when none could be made
+extern _Atomic bool sn_small_scattered; // a block was mapped on its own
+size_t sn_stack_room_scattered(uintptr_t sp);
+
+// SN_ROOM_NONE is the room of a call that is made in place only off a
+// small stack, and what sn_stack_room gives off one.
+#define SN_ROOM_NONE SIZE_MAX
+
+// sn_stack_pointer returns the stack pointer of the function it is
+// written in.
+static inline uintptr_t sn_stack_pointer(void) {
+    uintptr_t sp;
+#if defined(__aarch64__)
+    __asm__ volatile("mov %0, sp" : "=r"(sp));
+#else
+    __asm__ volatile("movq %%rsp, %0" : "=r"(sp));
+#endif
+    return sp;
+}
+
+// sn_stack_room returns how much of the small stack the caller is on
+// lies below its stack pointer, or SN_ROOM_NONE on no small stack. A
+// debug build gives none on a small stack, so that every such call
+// moves and the stack holds what the analysis bounded it at, which the
+// build checks each task to; it checks the room it read against the
+// running task's record first, so that every debug run holds the
+// reservation's arithmetic.
+#ifdef SN_DEBUG
+void sn_stack_room_check(uintptr_t sp, size_t room);
+#endif
+
+static inline size_t sn_stack_room(void) {
+    uintptr_t sp = sn_stack_pointer();
+    const sn_small_stacks *r = atomic_load_explicit(&sn_small, memory_order_acquire);
+    if (r != NULL) {
+        size_t off = sp - (uintptr_t)r->low;
+        if (off < r->size) {
+            size_t room = sp & (((uintptr_t)1 << r->shift_of[off >> SN_SMALL_BLOCK_SHIFT]) - 1);
+#ifdef SN_DEBUG
+            sn_stack_room_check(sp, room);
+            return 0;
+#else
+            return room;
+#endif
+        }
+    }
+
+    if (SN_UNLIKELY(atomic_load_explicit(&sn_small_scattered, memory_order_relaxed))) {
+        return sn_stack_room_scattered(sp);
+    }
+
+    return SN_ROOM_NONE;
+}
+
+// What each call below needs of a stack at most: the C library's
+// function as the analysis of a program's stacks counts it, on every
+// system of the kind, and the frames between. The analysis's own test
+// holds each to its table.
+#if defined(_WIN32)
+enum {
+    SN_ROOM_MALLOC = 2192,
+    SN_ROOM_CALLOC = 2192,
+    SN_ROOM_REALLOC = 3488,
+    SN_ROOM_FREE = 1408,
+    SN_ROOM_STRERROR = 2176,
+    SN_ROOM_CLOCK = 384
+};
+#else
+enum {
+    SN_ROOM_MALLOC = 944,
+    SN_ROOM_CALLOC = 1056,
+    SN_ROOM_REALLOC = 1536,
+    SN_ROOM_FREE = 672,
+    SN_ROOM_STRERROR = 1056,
+    SN_ROOM_CLOCK = 704
+};
+#endif
+
+// The functions named sn_with_room_ are called only where the stack has
+// the room they need, or is no small stack: the analysis counts each at
+// its own frame, as it does a move to another stack. The functions named
+// sn_moved_ make the same call on the scheduler's stack.
+void *sn_with_room_call(void *(*fn)(void *), void *arg);
+void *sn_with_room_malloc(size_t n);
+void *sn_with_room_calloc(size_t count, size_t size);
+void *sn_with_room_realloc(void *p, size_t n);
+void sn_with_room_free(void *p);
+const char *sn_with_room_strerror(int code);
+void *sn_moved_call(void *(*fn)(void *), void *arg);
+void *sn_moved_malloc(size_t n);
+void *sn_moved_calloc(size_t count, size_t size);
+void *sn_moved_realloc(void *p, size_t n);
+void sn_moved_free(void *p);
+const char *sn_moved_strerror(int code);
+
+// sn_stack_room_read is sn_stack_room for the program's code, which
+// reads the room before a call it makes in building a failure, the
+// argument of an Err or a panic, and makes the call in place or through
+// sn_cold_call, on the task's guarded stack, by what the analysis of the
+// linked program wrote the call needs.
+size_t sn_stack_room_read(void);
+void *sn_cold_call(void *(*fn)(void *), void *arg);
+
+// sn_on_scheduler_stack calls fn(arg), which needs need bytes of stack,
+// in place or on the scheduler's stack, and returns what fn returns.
+static inline void *sn_on_scheduler_stack(size_t need, void *(*fn)(void *), void *arg) {
+    return sn_stack_room() >= need ? sn_with_room_call(fn, arg) : sn_moved_call(fn, arg);
+}
+
+// The C library's calls with large frames that a task's code reaches.
+static inline void *sn_c_malloc(size_t n) {
+    return sn_stack_room() >= SN_ROOM_MALLOC ? sn_with_room_malloc(n) : sn_moved_malloc(n);
+}
+
+static inline void *sn_c_calloc(size_t count, size_t size) {
+    return sn_stack_room() >= SN_ROOM_CALLOC ? sn_with_room_calloc(count, size) : sn_moved_calloc(count, size);
+}
+
+static inline void *sn_c_realloc(void *p, size_t n) {
+    return sn_stack_room() >= SN_ROOM_REALLOC ? sn_with_room_realloc(p, n) : sn_moved_realloc(p, n);
+}
+
+static inline void sn_c_free(void *p) {
+    if (sn_stack_room() >= SN_ROOM_FREE) {
+        sn_with_room_free(p);
+    } else {
+        sn_moved_free(p);
+    }
+}
+
+static inline const char *sn_c_strerror(int code) {
+    return sn_stack_room() >= SN_ROOM_STRERROR ? sn_with_room_strerror(code) : sn_moved_strerror(code);
+}
+
+// sn_time_mono_here reads the monotonic clock as sn_time_mono does,
+// where it is called, for the scheduler's own code, which runs on the
+// scheduler's stack or a thread's own and never on a task's small one,
+// so that a look for work reads it with no look at the stack's room.
+int64_t sn_time_mono_here(void);
+int64_t sn_with_room_mono(void);
+int64_t sn_moved_mono(void);
+
+// sn_time_mono_on reads the monotonic clock in place when roomy, the
+// stack having had SN_ROOM_CLOCK of room when the caller looked, and on
+// the scheduler's stack otherwise: for a loop that reads the clock many
+// times on one stack, which looks at its room once.
+static inline int64_t sn_time_mono_on(bool roomy) { return roomy ? sn_with_room_mono() : sn_moved_mono(); }
+
+// sn_panic_text and sn_panic_numbers panic as sn_panic does, with the
+// message format makes of text, where it holds %s, or of the numbers,
+// where it holds %lld, first then second, one of them or both: the
+// message is written on the stack the panic moves to, so that no task's
+// stack holds the C library's formatting.
+_Noreturn void sn_panic_text(const char *format, const char *text) __attribute__((format(printf, 1, 0)));
+_Noreturn void sn_panic_numbers(const char *format, int64_t first, int64_t second);
+
 // The flags of os.OpenFile, which are Snello's own numbers, the same on
 // every system, where the system's own differ from one system to the
 // next.

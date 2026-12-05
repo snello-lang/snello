@@ -25,18 +25,36 @@ const (
 	// function through a pointer.
 	taskBase = "task_entry"
 
-	// switchTask, onStack, onBoundedStack and longJump are the runtime's
-	// functions that move to another stack, or back up this one: the
-	// switch to another task; the call of a function on a stack of its
-	// own, which a panic runs through, and on Windows its form that sets
-	// the stack's bounds in the thread's information block; and the
-	// runtime's own long jump of Windows, which a contained panic takes
-	// to the mark of the innermost catch still running, an ancestor's
-	// frame on the same stack, so no deeper than a path already counted.
+	// switchTask, onStack, onBoundedStack and longJump are the
+	// runtime's functions that move to another stack, or back up this
+	// one: the switch to another task; the call of a function on a stack
+	// of its own, which a panic runs through, and on Windows its form
+	// that sets the stack's bounds in the thread's information block; and
+	// the runtime's own long jump of Windows, which a contained panic
+	// takes to the mark of the innermost catch still running, an
+	// ancestor's frame on the same stack, so no deeper than a path
+	// already counted.
 	switchTask     = "sn_switch"
 	onStack        = "sn_on_stack"
 	onBoundedStack = "sn_on_stack_bounded"
 	longJump       = "sn_longjmp_regs"
+
+	// withRoom begins the name of each function the runtime calls only
+	// where the stack has the room the function needs, which it reads
+	// before the call, or is no small stack, as the calls of the C
+	// library's functions with large frames are made; from a small
+	// stack without the room the same call is made on the scheduler's
+	// stack. So what such a function runs is counted against no task's
+	// bound, as what runs after a move to another stack is not.
+	withRoom = "sn_with_room_"
+
+	// roomRead and mover are the runtime's functions a cold region's
+	// function (lower.ColdRun) runs on the task's stack beside the
+	// region, counted with its frame once its need is written: its read
+	// of the stack's room and the move of the region to the task's
+	// guarded stack.
+	roomRead = "sn_stack_room_read"
+	mover    = "sn_cold_call"
 
 	// lazyMaker is the runtime's function that calls a package
 	// variable's initializer, one of those named with
@@ -91,9 +109,12 @@ const (
 // through.
 var contextTop = map[arch]int64{arm64: 0, amd64: returnAddress}
 
-// A places is where the bound of each spawn's task is in the program's
-// file, by the name of the function the task runs (lower.SpawnEntry):
-// the offset of its variable (lower.SpawnBound).
+// A places is where variables the analysis writes are in the program's
+// file, by the name of the function each belongs to: the offset of the
+// variable's bytes. The bound of a spawn's task is by the function the
+// task runs (lower.SpawnEntry, lower.SpawnBound), and the need of a
+// cold region by the function that runs it (lower.ColdRun,
+// lower.ColdNeed).
 type places map[string]uint64
 
 // Patch bounds the stack of each task of the Snello program linked at
@@ -129,7 +150,7 @@ func Patch(path string, data []byte, linkMap string) (map[string]Bound, error) {
 // bytes are as given.
 func bound(path string, data []byte, linkMap string) (map[string]Bound, []byte, bool, error) {
 	at, read, err := read(path, data)
-	if err != nil || len(at) == 0 {
+	if err != nil || len(at.bounds) == 0 {
 		return nil, data, false, err
 	}
 
@@ -146,13 +167,20 @@ func bound(path string, data []byte, linkMap string) (map[string]Bound, []byte, 
 	}
 
 	opts := img.runtimeOptions()
-	bounds := make(map[string]Bound, len(at))
+	bounds := make(map[string]Bound, len(at.bounds))
 	wrote := false
-	for entry, offset := range at {
+	for entry, offset := range at.bounds {
 		b := img.Bound(entry, taskBase, contextTop[img.arch], opts)
 		bounds[entry] = b
 		if b.Known() && b.Bytes < lower.Unbounded {
 			binary.LittleEndian.PutUint32(data[offset:], uint32(b.Bytes))
+			wrote = true
+		}
+	}
+
+	for run, offset := range at.needs { // a cold function no task's walk reached keeps lower.Unbounded: its calls are made in place off a small stack, on a guarded one or the main thread's
+		if need, ok := opts.Needs[run]; ok && need < lower.Unbounded {
+			binary.LittleEndian.PutUint32(data[offset:], uint32(need))
 			wrote = true
 		}
 	}
@@ -171,32 +199,53 @@ func Table(path string) (map[string]uint32, error) {
 		return nil, err
 	}
 
-	out := make(map[string]uint32, len(at))
-	for entry, offset := range at {
+	out := make(map[string]uint32, len(at.bounds))
+	for entry, offset := range at.bounds {
 		out[entry] = binary.LittleEndian.Uint32(data[offset:])
 	}
 
 	return out, nil
 }
 
-// read locates the variable of each spawn's bound and reads the
-// binary, whose bytes hold each, unless they are given.
-func read(path string, data []byte) (places, []byte, error) {
+// Needs returns the need of each cold region of the program linked at
+// path, by the name of the function that makes the call, from the
+// variables of the needs as Patch left them: lower.Unbounded for a call
+// no task's walk reached. It is for a test.
+func Needs(path string) (map[string]uint32, error) {
+	at, data, err := read(path, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[string]uint32, len(at.needs))
+	for run, offset := range at.needs {
+		out[run] = binary.LittleEndian.Uint32(data[offset:])
+	}
+
+	return out, nil
+}
+
+// read locates the variable of each spawn's bound and of each cold
+// call's need and reads the binary, whose bytes hold each, unless they
+// are given.
+func read(path string, data []byte) (found, []byte, error) {
 	at, err := locate(path)
 	if err != nil {
-		return nil, nil, err
+		return found{}, nil, err
 	}
 
 	if data == nil {
 		data, err = os.ReadFile(path)
 		if err != nil {
-			return nil, nil, err
+			return found{}, nil, err
 		}
 	}
 
-	for entry, offset := range at {
-		if offset+boundBytes > uint64(len(data)) {
-			return nil, nil, fmt.Errorf("%s: the bound of %s is past the end of the file", path, entry)
+	for _, p := range []places{at.bounds, at.needs} {
+		for name, offset := range p {
+			if offset+boundBytes > uint64(len(data)) {
+				return found{}, nil, fmt.Errorf("%s: the variable of %s is past the end of the file", path, name)
+			}
 		}
 	}
 
@@ -231,12 +280,21 @@ func (img *Image) runtimeOptions() Options {
 		targets[img.origin(name)] = keys
 	}
 
-	return Options{Targets: targets, Switches: []string{switchTask, onStack, onBoundedStack, longJump}}
+	return Options{Targets: targets, Switches: []string{switchTask, onStack, onBoundedStack, longJump}, Roomed: withRoom, Cold: lower.ColdPrefix, Dispatch: []string{roomRead, mover}, Needs: map[string]int64{}}
 }
 
-// locate finds where the variable of each spawn's bound is in the
-// program's file, by the name of the function the spawn's task runs.
-func locate(path string) (places, error) {
+// A found is where the variables the analysis writes are in the
+// program's file: the bounds of the spawns' tasks, by the functions
+// their tasks run, and the needs of the cold regions, by the functions
+// that make them (lower.ColdRun).
+type found struct {
+	bounds, needs places
+}
+
+// locate finds where the variable of each spawn's bound and of each
+// cold region's need is in the program's file, by the name of the
+// function each belongs to.
+func locate(path string) (found, error) {
 	if m, err := macho.Open(path); err == nil {
 		defer m.Close()
 		return machoPlaces(m)
@@ -249,49 +307,64 @@ func locate(path string) (places, error) {
 
 	e, err := elf.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s: neither Mach-O, ELF nor PE", path)
+		return found{}, fmt.Errorf("%s: neither Mach-O, ELF nor PE", path)
 	}
 
 	defer e.Close()
 	return elfPlaces(e)
 }
 
-// placesOf pairs each task's function with the variable of its bound,
-// both found among a binary's symbols: entries are the functions of
-// spawns' tasks the symbols name, and offset gives the offset in the
-// file of a variable's bytes by its name, or reports that it has none.
-func placesOf(entries []string, offset func(name string) (uint64, bool)) (places, error) {
-	at := make(places, len(entries))
-	for _, entry := range entries {
-		bound, _ := lower.BoundOf(entry)
-		off, ok := offset(bound)
+// written reports whether the function name has a variable the analysis
+// writes, a spawn's task its bound or a cold region's function its need.
+func written(name string) bool {
+	_, bound := lower.BoundOf(name)
+	_, need := lower.NeedOf(name)
+	return bound || need
+}
+
+// placesOf pairs each function with the variable the analysis writes
+// for it, both found among a binary's symbols: functions are those of
+// spawns' tasks and of cold regions the symbols name, and offset gives
+// the offset in the file of a variable's bytes by its name, or reports
+// that it has none.
+func placesOf(functions []string, offset func(name string) (uint64, bool)) (found, error) {
+	at := found{bounds: places{}, needs: places{}}
+	for _, f := range functions {
+		variable, ok := lower.BoundOf(f)
+		into, what := at.bounds, "bound"
 		if !ok {
-			return nil, fmt.Errorf("the bound of %s has no bytes in the file", entry)
+			variable, _ = lower.NeedOf(f)
+			into, what = at.needs, "need"
 		}
 
-		at[entry] = off
+		off, ok := offset(variable)
+		if !ok {
+			return found{}, fmt.Errorf("the %s of %s has no bytes in the file", what, f)
+		}
+
+		into[f] = off
 	}
 
 	return at, nil
 }
 
-func elfPlaces(e *elf.File) (places, error) {
+func elfPlaces(e *elf.File) (found, error) {
 	syms, err := e.Symbols()
 	if err != nil {
-		return nil, err
+		return found{}, err
 	}
 
-	var entries []string
+	var functions []string
 	data := map[string]elf.Symbol{}
 	for _, s := range syms {
-		if _, ok := lower.BoundOf(s.Name); ok && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
-			entries = append(entries, s.Name)
+		if written(s.Name) && elf.ST_TYPE(s.Info) == elf.STT_FUNC {
+			functions = append(functions, s.Name)
 		} else if elf.ST_TYPE(s.Info) == elf.STT_OBJECT {
 			data[s.Name] = s
 		}
 	}
 
-	return placesOf(entries, func(name string) (uint64, bool) {
+	return placesOf(functions, func(name string) (uint64, bool) {
 		s, ok := data[name]
 		if !ok || int(s.Section) >= len(e.Sections) {
 			return 0, false
@@ -308,12 +381,12 @@ func elfPlaces(e *elf.File) (places, error) {
 
 // machoPlaces finds the bounds in a Mach-O binary, whose symbols carry
 // the platform's prefix.
-func machoPlaces(m *macho.File) (places, error) {
+func machoPlaces(m *macho.File) (found, error) {
 	if m.Symtab == nil {
-		return nil, errors.New("no symbols")
+		return found{}, errors.New("no symbols")
 	}
 
-	var entries []string
+	var functions []string
 	data := map[string]macho.Symbol{}
 	for _, s := range m.Symtab.Syms {
 		name := strings.TrimPrefix(s.Name, symbolPrefix)
@@ -321,14 +394,14 @@ func machoPlaces(m *macho.File) (places, error) {
 			continue
 		}
 
-		if _, ok := lower.BoundOf(name); ok {
-			entries = append(entries, name)
+		if written(name) {
+			functions = append(functions, name)
 		} else {
 			data[name] = s
 		}
 	}
 
-	return placesOf(entries, func(name string) (uint64, bool) {
+	return placesOf(functions, func(name string) (uint64, bool) {
 		s, ok := data[name]
 		if !ok || int(s.Sect) > len(m.Sections) {
 			return 0, false

@@ -1,0 +1,154 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The argument of an Err or of a panic, a failure's making, is a cold
+// region: run by a function of its own, in place where the task's stack
+// has the room the region needs, which the analysis of the linked
+// program wrote, and on the task's guarded stack otherwise, which a
+// debug build takes for every one from a small stack; the main task's
+// stack is no small stack, and a region runs in place on it in either
+// build. What comes back is what the argument as written gives: a
+// value, through a method on a receiver built in the argument and a
+// borrow of a local; one whose making parks the task until another
+// sends; a panic inside one, which the task that joins reads, after the
+// drop of a value the failing task held; and a panic's text chosen by a
+// call. A contained panic's message is a constant: a debug build
+// reports the text a panic abandons as held.
+
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+// A Reason is a failure's code and what it was about.
+struct Reason {
+	code int
+	what string
+}
+
+// Text words the reason after prefix: a method called in a region, with
+// a borrow among its operands.
+func (r Reason) Text(prefix ref string) string {
+	return prefix + ": " + r.what + " " + describe(r.code)
+}
+
+// describe names a failure's code.
+func describe(code int) string {
+	return fmt.Sprintf("code %d", code)
+}
+
+// open fails for any code but zero, with a reason made in the Err from
+// the code and a local.
+func open(code int) Result<int, string> {
+	if code != 0 {
+		what := "cannot open"
+		return Err(Reason{code: code, what: what}.Text(ref "open"))
+	}
+
+	return Ok(code)
+}
+
+// awaited fails with a text another task sends after a moment: the
+// region parks, on the guarded stack when it was moved there, the
+// task's own, and resumes on it.
+func awaited(ch chan string) Result<int, string> {
+	return Err(receive(ch))
+}
+
+func receive(ch chan string) string {
+	return <-ch ?? "closed"
+}
+
+// sending sends the text after a moment, so that the receive waits.
+func sending(ch chan string) {
+	time.Sleep(time.Millisecond)
+	ch <- "sent"
+}
+
+// A Noisy waits a moment, parking its task, and says when it is
+// dropped: a panic's drops run on the task's own guarded stack, where a
+// task may park, wherever the panic was raised.
+struct Noisy impl Drop {
+	name string
+}
+
+func (n mut Noisy) Drop() {
+	time.Sleep(time.Millisecond)
+	fmt.Println("dropped", n.name)
+}
+
+// failing panics inside its Err's region, which lends the Noisy's name:
+// the panic drops the Noisy and ends the task with the message.
+func failing(code int) Result<int, string> {
+	n := Noisy{name: "guard"}
+	return Err(blow(code, ref n.name))
+}
+
+func blow(code int, name ref string) string {
+	if code > 0 {
+		panic(worst(code))
+	}
+
+	return name.Clone()
+}
+
+// worst words a code's failure, a text the program holds.
+func worst(code int) string {
+	if code < 0 {
+		return "far below"
+	}
+
+	return "far above"
+}
+
+// checked panics on a negative code, with a text chosen by a call in
+// the panic's argument.
+func checked(code int) int {
+	if code < 0 {
+		panic(worst(code))
+	}
+
+	return code
+}
+
+// opening makes the failures of open and awaited in a task of its own,
+// whose stack the analysis bounds, and prints them; main makes open's
+// too, on the main task's stack, where every region runs in place.
+func opening(ch chan string) {
+	fmt.Println(open(0) ?? -1)
+	match open(7) {
+		Ok(v) => fmt.Println(v),
+		Err(msg) => fmt.Println(msg),
+	}
+
+	match awaited(ch) {
+		Ok(v) => fmt.Println(v),
+		Err(msg) => fmt.Println(msg),
+	}
+}
+
+func main() {
+	ch := make(chan string)
+	spawn sending(ch.Clone())
+	(spawn opening(ch)).Join().Expect("opening")
+	match open(7) {
+		Ok(v) => fmt.Println(v),
+		Err(msg) => fmt.Println("main:", msg),
+	}
+
+	h := spawn failing(3)
+	match h.Join() {
+		Ok(r) => fmt.Println("returned", r ?? -1),
+		Err(p) => fmt.Println("panicked:", p.Message()),
+	}
+
+	fmt.Println(checked(1))
+	h2 := spawn checked(-2)
+	match h2.Join() {
+		Ok(v) => fmt.Println(v),
+		Err(p) => fmt.Println("panicked:", p.Message()),
+	}
+}

@@ -241,7 +241,14 @@ func (e *Emitter) callOf(x *ast.CallExpr) value {
 			e.locate(x, obj)
 			return e.funcCall(x, id, obj)
 		case *types.Variant:
-			return e.variantValue(e.typeOf(x), obj, e.operands(x.Args, e.variantFields(e.typeOf(x), obj)), x.Pos())
+			t, fields := e.typeOf(x), e.variantFields(e.typeOf(x), obj)
+			if obj == types.ErrVariant { // a failure's making: a cold region
+				if v, ok := e.coldRegion(x.Args[0], fields[0], x.Pos()); ok {
+					return e.variantValue(t, obj, []value{v}, x.Pos())
+				}
+			}
+
+			return e.variantValue(t, obj, e.operands(x.Args, fields), x.Pos())
 		}
 	}
 
