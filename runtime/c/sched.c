@@ -5003,18 +5003,28 @@ SN_HELD_STATIC static void *panic_unwind(void *arg) {
     exit(2);
 }
 
-// panic_with is the panic each of sn_panic's forms makes, written into
-// the form, so that the registers it saves on Windows' x64 are the
-// form's own: it moves to the stack the panic runs on, runs it there,
+// PANIC_REGS saves, in the form of sn_panic that panics, the registers
+// the trace unwinds from on Windows' x64, a few words on the task's
+// stack: in the form itself, since the unwinding's first step leaves
+// the frame the registers were saved in and the next is to be the
+// program's, and a function that saves registers this way, as setjmp
+// does, is one the optimizer writes into no other. Elsewhere the trace
+// walks the frame pointers from the one the form records.
+#if defined(_WIN32) && defined(__x86_64__)
+#define PANIC_REGS(a)                                                                                                  \
+    sn_jmp_buf regs;                                                                                                   \
+    sn_setjmp_regs(regs);                                                                                              \
+    (a).regs = regs
+#else
+#define PANIC_REGS(a) (void)(a)
+#endif
+
+// panic_with is the panic each of sn_panic's forms makes, after
+// PANIC_REGS: it moves to the stack the panic runs on, runs it there,
 // and jumps to the mark it unwound to, from the task's own stack. A
 // thread of the runtime's own, the timers' or the poller's, has no task
 // and never jumps into the main task's mark.
 static inline __attribute__((always_inline)) _Noreturn void panic_with(panic_args *a) {
-#if defined(_WIN32) && defined(__x86_64__)
-    sn_jmp_buf regs; // the registers the trace unwinds from, a few words on the task's stack
-    sn_setjmp_regs(regs);
-    a->regs = regs;
-#endif
     uintptr_t sp = sn_stack_pointer();
     void *top = (void *)((sp - below_frame) & ~(uintptr_t)(stack_align - 1));
     task *t = a->t;
@@ -5058,11 +5068,13 @@ static inline __attribute__((always_inline)) _Noreturn void panic_with(panic_arg
 // checking build of the C library requires of a jump.
 SN_HELD _Noreturn void sn_panic(sn_string msg) {
     panic_args a = { .t = my_task(), .msg = msg, .fp = __builtin_frame_address(0) };
+    PANIC_REGS(a);
     panic_with(&a);
 }
 
 SN_HELD _Noreturn void sn_panic_text(const char *format, const char *text) {
     panic_args a = { .t = my_task(), .format = format, .text = text, .fp = __builtin_frame_address(0) };
+    PANIC_REGS(a);
     panic_with(&a);
 }
 
@@ -5073,5 +5085,6 @@ SN_HELD _Noreturn void sn_panic_numbers(const char *format, int64_t first, int64
                      .second = second,
                      .numbers = true,
                      .fp = __builtin_frame_address(0) };
+    PANIC_REGS(a);
     panic_with(&a);
 }

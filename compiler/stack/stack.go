@@ -192,6 +192,7 @@ var cLibraryStacks = map[string]int64{
 	"memmove":                                24,
 	"memset":                                 24,
 	"mkdir":                                  24,
+	"madvise":                                32,
 	"mmap":                                   64,
 	"mprotect":                               24,
 	"munmap":                                 32,

@@ -260,6 +260,10 @@ static void setup_mprotect(void) { block = mmap(NULL, 1 << 20, PROT_NONE, MAP_PR
 CASE(mprotect, mprotect(block, 1 << 16, PROT_READ | PROT_WRITE))
 static void setup_munmap(void) { block = mmap(NULL, 1 << 20, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
 CASE(munmap, munmap(block, 1 << 20))
+#if defined(__linux__)
+static void setup_madvise(void) { block = mmap(NULL, 1 << 20, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
+CASE(madvise, madvise(block, 1 << 20, MADV_NOHUGEPAGE))
+#endif
 CASE(clock_gettime, { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); })
 CASE(nanosleep, { struct timespec d = {0, 1}; nanosleep(&d, NULL); })
 CASE(sched_yield, sched_yield())
@@ -442,6 +446,9 @@ int main(void) {
         MEASURE(pthread_cond_signal), MEASURE(pthread_cond_broadcast), MEASURE(pthread_cond_timedwait), MEASURE_AFTER(pthread_cond_wait),
         MEASURE(pthread_attr_init), MEASURE_AFTER(pthread_attr_setdetachstate), MEASURE_AFTER(pthread_attr_destroy), MEASURE_AFTER(pthread_create),
         MEASURE(mmap), MEASURE_AFTER(mprotect), MEASURE_AFTER(munmap),
+#if defined(__linux__)
+        MEASURE_AFTER(madvise),
+#endif
         MEASURE(clock_gettime), MEASURE(nanosleep), MEASURE(sched_yield), MEASURE(sysconf), MEASURE(getpid), MEASURE(getrlimit),
         MEASURE(setrlimit), MEASURE(getentropy), MEASURE(gethostname),
         MEASURE(socket), MEASURE_AFTER(setsockopt), MEASURE_AFTER(bind), MEASURE(listen), MEASURE(getsockname), MEASURE_AFTER(connect), MEASURE(accept),
