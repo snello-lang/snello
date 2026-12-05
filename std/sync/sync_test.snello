@@ -79,7 +79,7 @@ var flakyCalls = sync.NewCounter(0)
 // flaky is a Lazy whose function panics the first time it runs.
 var flaky = sync.NewLazy(func() int {
 	if flakyCalls.Add(1) == 1 {
-		panic("first")
+		testing.Fail("first")
 	}
 
 	return 7

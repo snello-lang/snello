@@ -2,8 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// The argument of an Err or of a panic, a failure's making, is a cold
-// region: run by a function of its own, in place where the task's stack
+// The argument of an Err, a failure's making, is a cold region: run by a function of its own, in place where the task's stack
 // has the room the region needs, which the analysis of the linked
 // program wrote, and on the task's guarded stack otherwise, which a
 // debug build takes for every one from a small stack; the main task's
@@ -11,10 +10,10 @@
 // build. What comes back is what the argument as written gives: a
 // value, through a method on a receiver built in the argument and a
 // borrow of a local; one whose making parks the task until another
-// sends; a panic inside one, which the task that joins reads, after the
-// drop of a value the failing task held; and a panic's text chosen by a
-// call. A contained panic's message is a constant: a debug build
-// reports the text a panic abandons as held.
+// sends; and a panic inside one, an Expect on a value that is missing,
+// which the task that joins reads, after the drop of a value the
+// failing task held. A contained panic's message is a constant: a debug
+// build reports the text a panic abandons as held.
 
 package main
 
@@ -89,7 +88,8 @@ func failing(code int) Result<int, string> {
 
 func blow(code int, name ref string) string {
 	if code > 0 {
-		panic(worst(code))
+		var missing string? = None
+		return missing.Expect(ref worst(code))
 	}
 
 	return name.Clone()
@@ -102,16 +102,6 @@ func worst(code int) string {
 	}
 
 	return "far above"
-}
-
-// checked panics on a negative code, with a text chosen by a call in
-// the panic's argument.
-func checked(code int) int {
-	if code < 0 {
-		panic(worst(code))
-	}
-
-	return code
 }
 
 // opening makes the failures of open and awaited in a task of its own,
@@ -142,13 +132,6 @@ func main() {
 	h := spawn failing(3)
 	match h.Join() {
 		Ok(r) => fmt.Println("returned", r ?? -1),
-		Err(p) => fmt.Println("panicked:", p.Message()),
-	}
-
-	fmt.Println(checked(1))
-	h2 := spawn checked(-2)
-	match h2.Join() {
-		Ok(v) => fmt.Println(v),
 		Err(p) => fmt.Println("panicked:", p.Message()),
 	}
 }

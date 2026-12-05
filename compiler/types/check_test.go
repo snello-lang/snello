@@ -312,7 +312,7 @@ var handledErrors = map[string]bool{
 	// A match guard runs whether or not its arm is taken: it may not move a value declared before it, and the value is moved after the match.
 	"move-in-guard.snello": true,
 	// panic takes one message, a string.
-	"panic-not-string.snello": true,
+	"panic-gone.snello": true,
 	// Nothing runs before main, so a function named init is refused.
 	"init-func.snello": true,
 	// A borrow of a local leaves in no literal, and a tuple holds no

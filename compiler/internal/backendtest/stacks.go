@@ -73,7 +73,6 @@ var ColdNeeds = map[string]map[string]bool{
 	"cold-calls": {
 		"sn__open$cold1":    true, // Reason.Text, whose making allocates
 		"sn__failing$cold1": true, // blow, which panics
-		"sn__checked$cold1": true, // worst, in a panic's argument
 		"sn__awaited$cold1": true, // receive, which parks until another task sends: on the guarded stack, the task's own
 	},
 }

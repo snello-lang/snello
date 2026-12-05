@@ -133,11 +133,12 @@ These identifiers are declared in the universe block, and every file sees them w
 
 Two more names are the standard library's alone: `any`, the type of a variadic parameter `...ref any`, and `local`, a field of a type that stays in its task; a package of the program's own that writes either is refused ([the standard library's privileges](12-packages-and-modules.md#the-standard-librarys-privileges)).
 
-A program may declare a predeclared identifier again, in its package or in a block, and its declaration hides the predeclared one where its scope reaches.
+A program may declare a predeclared identifier again, in its package or in a block, and its declaration hides the predeclared one where its scope reaches. Two of the functions are predeclared to be refused, each with what to write instead: `close`, since a channel ends when its last sending handle is dropped ([Channels](11-tasks-and-memory-model.md#channels)), and `panic`, since a failure is a value ([Errors and panics](10-errors-and-panics.md#there-is-no-panic-function)).
 
 <!-- spec: statements -->
 ```go
 close(1) // ERROR "close is gone"
+panic("x") // ERROR "panic is gone"
 ```
 
 ## Uniqueness of identifiers

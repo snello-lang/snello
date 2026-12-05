@@ -119,7 +119,7 @@ A library function the runtime must provide is declared without a body, as a Go 
 
 - **`fmt` is the compiler's by design.** `std/fmt/fmt.snello` declares `Println`, `Printf`, `Sprint`, `Sprintf`, `Fprint`, `Fprintln` and `Fprintf` without bodies, with `...ref any` for the arguments the compiler takes by their types, and the backend writes each call from a table of those seven names and `os.Exit`, and the functions of `math/bits` from their names, each as an instruction; the checker holds no table of library names at all. Its functions take arguments of any type and the compiler lowers each by its type, so there is no formatter in the runtime.
 - `Fprint`, `Fprintln` and `Fprintf` are generic over `W: io.Writer`, since a borrowed trait value is not a type yet, and the backend writes the formatted text with one call of the type's `Write`.
-- `os.Exit` is declared `func Exit(code int)` and the checker knows the call never returns, as it knows of `panic`, until a signature can say so.
+- `os.Exit` is declared `func Exit(code int)` and `testing.Fail` `func Fail(msg ref string)`, and the checker knows that neither call returns, until a signature can say so.
 - **`rc` and `sync` have lowered functions of their own**, `rawNew`, `rawMut`, `rawTake` and `rc`'s `rawFree`, `moveOut` and `leak`, written by the compiler by package and name for those two packages alone (the `sync` section says why). The deque's and the btree's blocks of untagged slots are the compiler's to read and write for those packages alone too.
 - **The core library table is gone but for the predeclared.** Before the library was written in Snello, a table in the compiler mapped each library name onto a function of the C runtime with the same meaning. What remains of it is the predeclared methods on slices, maps, strings, options and results, each a runtime function, and the lowering of the seven functions the compiler provides.
 
@@ -178,7 +178,7 @@ The short names used by Rust, Zig, Odin, Hare, Carbon and by LLVM itself, plus G
 
 - **Other basic types:** `bool`, `string`. There is no predeclared error type: an error is a value of a type that implements the `Error` trait, `io.Error` or a program's own, so one word, `Error`, says what an error is.
 - **Option and result:** `T?` with `Some` and `None`; `Result<T, E>` with `Ok` and `Err`. Both are enums the compiler knows, because `?` and `??` and `match` exhaustiveness are language features over them. Their methods: `Expect`, `Unwrap`, `UnwrapOr`, `UnwrapOrElse`, `IsSome`, `IsNone`, `IsOk`, `IsErr`, `Map`, `MapErr`, `AndThen`, `OrElse`, `Ok`, `Err`. The ones that give the inside away take their receiver; the tests lend it.
-- **Functions:** `len`, `cap`, `make`, `take`, `replace`, `panic`, `print`, `min`, `max` (`min` and `max` as Go has them since 1.21; `replace` moves a value out of a place and leaves another, for a type with no zero value as for any). The predeclared `min` and `max` answer `NaN` when an argument is `NaN` and take `-0` as below `+0`, as Go's specification has them, where `math.Min` and `math.Max` keep Go's own order of special cases.
+- **Functions:** `len`, `cap`, `make`, `take`, `replace`, `print`, `min`, `max` (`min` and `max` as Go has them since 1.21; `replace` moves a value out of a place and leaves another, for a type with no zero value as for any). The predeclared `min` and `max` answer `NaN` when an argument is `NaN` and take `-0` as below `+0`, as Go's specification has them, where `math.Min` and `math.Max` keep Go's own order of special cases.
 - **The standard traits:** `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, and the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`. Every number type is `Copy`, `Eq`, `Ord` and `Hash`, and implements the operator traits.
 
 ### The methods on the built-in types
@@ -1460,7 +1460,7 @@ Options:
 - **`Main`** runs each test in a task of its own and reads the flags `-v`, `-run`, `-bench`, `-count`, `-failfast`, `-timeout`, `-shuffle`, `-short` and `-update`.
 - **`TempDir`** returns a `Dir` whose `Drop` removes it; **`Parallel`** gates the test until the sequential ones are done and holds its lines.
 - **Benchmarks** are reported as Go reports one, the allocations and bytes per op from the runtime's counts.
-- **`Catch`** is what the runner catches a failed test with, over the runtime's mark, `sn_catch` (`09-testing.md`).
+- **`Catch`** is what the runner catches a failed test with, over the runtime's mark, `sn_catch` (`09-testing.md`); **`Fail`** is how a test ends as failed, a native of one call into the runtime's own panic, `sn_testing_Fail`, which the mark catches: `expect`'s assertions and `Skip` end a test through it, since a program has no `panic` to call, and the checker knows the call never returns.
 - **Imported by test files alone**, so nothing of a test reaches a program's binary.
 
 **Setting the process for a test.**

@@ -364,7 +364,7 @@ func Skip(why ref string) {
 		st.reason = where() + ": " + why
 	})
 
-	panic(skipMessage)
+	Fail(skipMessage)
 }
 
 // Parallel says the test runs beside the other parallel tests of the
@@ -581,8 +581,18 @@ func Main(pkg ref string, tests []Test, examples []Example) {
 // for it, since a panic is a bug and not an error. The compiler
 // provides it.
 //
-//	msg := testing.Catch(func() { panic("boom") }) // Some("boom")
+//	msg := testing.Catch(func() { testing.Fail("boom") }) // Some("boom")
 func Catch(f func()) string?
+
+// Fail ends the test as failed with the message, lent, which the runner
+// reports with the place of the call, as a failed expectation of the
+// expect package does; nothing after the call runs, and the values the
+// test owned are dropped. It never returns, and the compiler knows
+// that. The runtime provides it: the message is what the test's task
+// ends with, which Main catches at the test's boundary.
+//
+//	testing.Fail("the cache was not warm")
+func Fail(msg ref string)
 
 // report prints a line of the runner's own, or several, each framed
 // under -json.

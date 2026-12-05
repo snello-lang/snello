@@ -302,11 +302,16 @@ func (s *Signature) variadicArg() (VariadicKind, Type) {
 
 // diverges reports whether a call of obj never returns: os.Exit, which
 // the library declares without a body and the compiler provides, ends
-// the program as panic does, and the checker knows it as it knows
-// panic, since a function cannot say so in its signature yet.
+// the program, and testing.Fail, which the runtime provides, ends the
+// test; the checker knows both, since a function cannot say so in its
+// signature yet.
 func diverges(obj Object) bool {
 	fn, ok := obj.(*Func)
-	return ok && fn.name == "Exit" && fn.pkg != nil && fn.pkg.path == "os"
+	if !ok || fn.pkg == nil {
+		return false
+	}
+
+	return fn.name == "Exit" && fn.pkg.path == "os" || fn.name == "Fail" && fn.pkg.path == "testing"
 }
 
 // genericVariant checks a variant of a generic enum: its type
@@ -586,25 +591,9 @@ func (c *Checker) convertedType(e *ast.CallExpr, t Type) Type {
 // type declared over string among them, so that a panic prints the
 // text the program wrote and never a method's.
 func (c *Checker) panicCall(e *ast.CallExpr) operand {
-	never := operand{value, Typ[Never], nil, nil}
-	if len(e.Args) != 1 {
-		c.errorf(e.Lparen, "panic takes one message, the text the program ends with: panic(\"unreachable: the state machine has no other state\")")
-		c.exprs(e.Args)
-		return never
-	}
-
-	x := c.expr(e.Args[0], Typ[String])
-	if x.mode == invalid {
-		return never
-	}
-
-	msg := NewRef(Typ[String], false)
-	if !assignable(x, msg) {
-		c.errorf(e.Args[0].Pos(), "panic takes a string, the message, and "+describe(x)+" is not one: make the text, with fmt.Sprintf for a value fmt prints")
-		return never
-	}
-
-	return never
+	c.errorf(e.Pos(), "panic is gone: a failure is a value, an Err or a None, for the caller to handle")
+	c.exprs(e.Args)
+	return invalidOperand
 }
 
 // minCall checks min(a, b, ...) and max(a, b, ...): two or more numbers

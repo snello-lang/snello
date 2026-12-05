@@ -163,7 +163,8 @@ func work() {
     a := Res{name: "a"}
     defer fmt.Println("deferred")
     b := Res{name: "b"}
-    panic("stop")
+    var missing int? = None
+    _ = missing.Expect("stop")
 }
 
 func main() { work() }

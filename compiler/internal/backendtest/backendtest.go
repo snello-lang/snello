@@ -231,7 +231,7 @@ func name(g ref Guard) string { return g.name.Clone() }
 const tasks = "package main\nimport (\n\t\"fmt\"\n\t\"rc\"\n\t\"sync\"\n\t\"time\"\n)\n" +
 	"func ender(ch chan<- int) { time.Sleep(10 * time.Millisecond) }\n" + // the handle it took drops when it returns: the channel ends when it was the last sender
 
-	"func boom() { panic(\"in a task\") }\n"
+	"func boom() { var missing int? = None; _ = missing.Expect(\"in a task\") }\n"
 
 // Programs returns the programs the LLVM backend's tests run. short asks for the
 // smaller version of the one that costs the most, the parked tasks.
@@ -1344,13 +1344,13 @@ func main() {
 		{
 			Name: "panicking-drop", // a Drop that panics during the unwinding ends the program with its own message
 			Src: guard + `struct Bad impl Drop { name string }
-func (b mut Bad) Drop() { panic("in drop") }
+func (b mut Bad) Drop() { var missing int? = None; _ = missing.Expect("in drop") }
 func main() {
 	a := Guard{name: "a"}
 	b := Bad{name: "b"}
 	c := Guard{name: "c"}
 	if b.name == "b" {
-		panic("first")
+		var missing int? = None; _ = missing.Expect("first")
 	}
 	fmt.Println(a.name, c.name)
 }
@@ -1400,7 +1400,7 @@ func main() {
 func main() {
 	outer := func() {
 		inner := func() {
-			panic("deep")
+			var missing int? = None; _ = missing.Expect("deep")
 		}
 		inner()
 		inner()
@@ -1413,11 +1413,11 @@ func main() {
 		{
 			Name: "trace-task-drop", // a task on a small stack whose Drop panics while its panic unwinds: the drop's trace reaches the frames the first panic was unwinding, on the task's own stack
 			Src: tasks + `struct Bad impl Drop { name string }
-func (b mut Bad) Drop() { panic("in drop") }
+func (b mut Bad) Drop() { var missing int? = None; _ = missing.Expect("in drop") }
 func work(done chan<- int) {
 	b := Bad{name: "b"}
 	if b.name == "b" {
-		panic("first")
+		var missing int? = None; _ = missing.Expect("first")
 	}
 	done <- 1
 }
@@ -1532,7 +1532,7 @@ func boom() {
 	t := Tally{name: "old".Clone()}
 	defer t.Show()
 	t.name = "later".Clone()
-	panic("stop")
+	var missing int? = None; _ = missing.Expect("stop")
 }
 func main() {
 	work()
@@ -1542,7 +1542,7 @@ func main() {
 		},
 		{
 			Name: "defer-panics", // a deferred call that panics on a return runs once, and its panic runs the deferred calls and drops still registered
-			Src: guard + `func boom() { fmt.Println("boom"); panic("in defer") }
+			Src: guard + `func boom() { fmt.Println("boom"); var missing int? = None; _ = missing.Expect("in defer") }
 func work() {
 	a := Guard{name: "a"}
 	defer fmt.Println("deferred 1")
@@ -1555,12 +1555,12 @@ func main() { work() }
 		},
 		{
 			Name: "defer-panics-unwinding", // a deferred call that panics while a panic unwinds ends the program with both messages, as a Drop that panics does
-			Src: guard + `func boom() { panic("in defer") }
+			Src: guard + `func boom() { var missing int? = None; _ = missing.Expect("in defer") }
 func work() {
 	a := Guard{name: "a"}
 	defer boom()
 	if a.name == "a" {
-		panic("first")
+		var missing int? = None; _ = missing.Expect("first")
 	}
 }
 func main() { work() }
@@ -1934,7 +1934,7 @@ import "fmt"
 func pick<T>(r Result<T, string>) T {
 	match r {
 		Ok(v) => return v,
-		Err(e) => panic(ref e),
+		Err(e) => { var missing T? = None; return missing.Expect(ref e) },
 	}
 }
 func say() Result<(), string> { fmt.Println("said"); return Ok(()) }
@@ -1998,7 +1998,7 @@ struct P impl fmt.Stringer { n int }
 func (p ref P) String() string { return fmt.Sprintf("P%d", p.n) }
 func main() {
 	text := "x"
-	cause := match strconv.Atoi(ref text) { Ok(_) => panic("parsed"), Err(c) => c }
+	cause := match strconv.Atoi(ref text) { Ok(_) => return, Err(c) => c }
 	e := LoadError{path: "app.conf", cause: cause}
 	fmt.Printf("%v\n%+v\n", e, e)
 	o := Outer{inner: e}
@@ -2542,7 +2542,7 @@ import (
 	"expect"
 	"fmt"
 )
-func boom() int { panic("boom") }
+func boom() int { var missing int? = None; return missing.Expect("boom") }
 var bad = boom()
 func main() {
 	expect.PanicsWith(func() { fmt.Println(bad) }, "boom")
@@ -2566,16 +2566,16 @@ func main() {
 	expect.Panics(func() {
 		inner := Res{name: "inner"}
 		fmt.Println("holding", inner.name)
-		panic("boom")
+		var missing int? = None; _ = missing.Expect("boom")
 	})
 	fmt.Println("after", kept.name)
 	expect.PanicsWith(func() { a, b := 1, 0; fmt.Println(a / b) }, "integer divide by zero")
 	expect.PanicsWith(func() {
-		expect.Panics(func() { panic("inner") })
+		expect.Panics(func() { var missing int? = None; _ = missing.Expect("inner") })
 		fmt.Println("between")
-		panic("outer")
+		var missing int? = None; _ = missing.Expect("outer")
 	}, "outer")
-	fmt.Println(testing.Catch(func() {}), testing.Catch(func() { panic("told") }))
+	fmt.Println(testing.Catch(func() {}), testing.Catch(func() { testing.Fail("told") }))
 	expect.True(len(kept.name) == 4) // an assertion on the main task: the parts it holds are freed at the end, as a task's are with the task
 	fmt.Println("done")
 }`,
@@ -2590,7 +2590,7 @@ import (
 )
 func main() {
 	expect.PanicsWith(func() { xs := []int{1}; fmt.Println(xs[5]) }, "index out of range [5] with length 1")
-	expect.PanicsWith(func() { expect.PanicsWith(func() { panic("a") }, "b") }, "catch-abandoned.snello:8: expect.PanicsWith(func() { ... }, \"b\")\n        panicked with: \"a\"\n        want:          \"b\"")
+	expect.PanicsWith(func() { expect.PanicsWith(func() { var missing int? = None; _ = missing.Expect("a") }, "b") }, "catch-abandoned.snello:8: expect.PanicsWith(func() { ... }, \"b\")\n        panicked with: \"a\"\n        want:          \"b\"")
 	expect.PanicsWith(func() { expect.Panics(func() {}) }, "catch-abandoned.snello:9: expect.Panics(func() { ... }): the function did not panic") // the place Panics holds and the message it builds are abandoned too
 	fmt.Println("done")
 }`,
@@ -2605,12 +2605,12 @@ import (
 	"fmt"
 )
 struct Bad impl Drop { name string }
-func (b mut Bad) Drop() { panic(ref ("drop of " + b.name + " failed")) }
+func (b mut Bad) Drop() { var missing int? = None; _ = missing.Expect(ref ("drop of " + b.name + " failed")) }
 func main() {
 	expect.Panics(func() {
 		b := Bad{name: "b"}
 		fmt.Println("holding", b.name)
-		panic("original")
+		var missing int? = None; _ = missing.Expect("original")
 	})
 	fmt.Println("not reached")
 }`,
@@ -2630,7 +2630,7 @@ func main() {
 	defer fmt.Println("main deferred")
 	expect.Panics(func() {
 		defer fmt.Println("inner deferred")
-		panic("boom")
+		var missing int? = None; _ = missing.Expect("boom")
 	})
 	fmt.Println("after")
 }`,
@@ -2658,9 +2658,9 @@ func main() {
 				inner := Res{name: "inner"}
 				n := <-r ?? -1
 				time.Sleep(time.Millisecond)
-				panic(fmt.Sprintf("boom %d %s", n, inner.name))
+				var missing int? = None; _ = missing.Expect(ref fmt.Sprintf("boom %d %s", n, inner.name))
 			}, fmt.Sprintf("boom %d inner", i))
-			msg := testing.Catch(func() { <-r; panic("second") })
+			msg := testing.Catch(func() { <-r; testing.Fail("second") })
 			fmt.Println("round", i, kept.name, msg)
 		}
 		d <- "ok"
@@ -3949,12 +3949,12 @@ func main() {
 		},
 		{
 			Name: "handle-releases-channel", // a channel handle a failed task held is released as its Drop values are, so the channel ends with the last handle, which a debug build's leak report holds it to
-			Src:  tasks + "func holds(ch chan int, u chan ()) { panic(\"holding\") }\nfunc main() {\n\tch := make(chan int, 1)\n\tu := make(chan ())\n\t_ = (spawn holds(ch.Clone(), u.Clone())).Join()\n\tch <- 1\n\tfmt.Println(len(ch))\n}\n",
+			Src:  tasks + "func holds(ch chan int, u chan ()) { var missing int? = None; _ = missing.Expect(\"holding\") }\nfunc main() {\n\tch := make(chan int, 1)\n\tu := make(chan ())\n\t_ = (spawn holds(ch.Clone(), u.Clone())).Join()\n\tch <- 1\n\tfmt.Println(len(ch))\n}\n",
 			Out:  "1\n", Stderr: "panic: holding\n",
 		},
 		{
 			Name: "argument-released-on-panic", // an owned argument evaluated before an argument that panics is released with the task's guarded values: the clone of a channel and of an Arc, which a debug build's leak report and the Arc's count hold it to
-			Src:  tasks + "func explode() int { panic(\"boom\") }\nfunc two(ch chan int, n int) {}\nfunc twoArc(x sync.Arc<int>, n int) {}\nfunc f(ch chan int, x sync.Arc<int>) { two(ch.Clone(), explode()); twoArc(x.Clone(), explode()) }\nfunc g(ch chan int, x sync.Arc<int>) { twoArc(x.Clone(), explode()) }\nfunc main() {\n\tch := make(chan int, 1)\n\tx := sync.NewArc(1)\n\t_ = (spawn f(ch.Clone(), x.Clone())).Join()\n\t_ = (spawn g(ch.Clone(), x.Clone())).Join()\n\tch <- 1\n\tfmt.Println(len(ch), x.Count())\n}\n",
+			Src:  tasks + "func explode() int { var missing int? = None; return missing.Expect(\"boom\") }\nfunc two(ch chan int, n int) {}\nfunc twoArc(x sync.Arc<int>, n int) {}\nfunc f(ch chan int, x sync.Arc<int>) { two(ch.Clone(), explode()); twoArc(x.Clone(), explode()) }\nfunc g(ch chan int, x sync.Arc<int>) { twoArc(x.Clone(), explode()) }\nfunc main() {\n\tch := make(chan int, 1)\n\tx := sync.NewArc(1)\n\t_ = (spawn f(ch.Clone(), x.Clone())).Join()\n\t_ = (spawn g(ch.Clone(), x.Clone())).Join()\n\tch <- 1\n\tfmt.Println(len(ch), x.Count())\n}\n",
 			Out:  "1 1\n", Stderr: "panic: boom\n",
 		},
 		{

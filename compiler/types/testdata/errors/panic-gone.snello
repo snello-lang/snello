@@ -1,0 +1,15 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: panic is gone. A failure is a value, an Err or a None, which
+// the caller handles; a mistake of the program's own, an index past
+// the end, stops the program with the runtime's message, and a test
+// fails through testing.Fail. The name is kept so that a Go developer
+// is told what to write instead.
+
+package main
+
+func main() {
+	panic("unreachable") // ERROR "panic is gone: a failure is a value, an Err or a None, for the caller to handle"
+}

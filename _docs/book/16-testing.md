@@ -136,7 +136,7 @@ Two limits follow from how the place is handed over. An assertion written inside
 
 ## Logging and skipping
 
-`testing.Log(line)` and `testing.Logf(format, args...)` record a line with the file and line it was logged from, printed under the test's result when the test fails or when `-v` is given, and otherwise not at all. `testing.Skip(reason)` ends the test as skipped, reported as `--- SKIP: TestName` with the reason under it when `-v` is given; `testing.Short()` reports whether `-short` was given, for a test to skip its long part:
+`testing.Log(line)` and `testing.Logf(format, args...)` record a line with the file and line it was logged from, printed under the test's result when the test fails or when `-v` is given, and otherwise not at all. `testing.Fail(message)` ends the test as failed with the message, reported with the place of the call as a failed expectation is, for a failure a test finds by its own means; nothing after the call runs. `testing.Skip(reason)` ends the test as skipped, reported as `--- SKIP: TestName` with the reason under it when `-v` is given; `testing.Short()` reports whether `-short` was given, for a test to skip its long part:
 
 ```go
 func TestLarge() {

@@ -119,7 +119,7 @@ func main() {
 	// A written Source: the chain under %+v, on the type and on a trait
 	// value of Error.
 	e := match wrap("/nonexistent/x") {
-		Ok(_) => panic("read"),
+		Ok(_) => return,
 		Err(e) => e,
 	}
 

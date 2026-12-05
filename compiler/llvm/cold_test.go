@@ -10,9 +10,9 @@ import (
 )
 
 // coldSrc makes failures: an Err whose argument calls a method on a
-// receiver built from a local and a parameter, a panic whose argument
-// calls a function, an Err of a variable alone, an Err whose argument
-// may leave the statement, and the same calls on the usual path.
+// receiver built from a local and a parameter, an Err of a variable
+// alone, an Err whose argument may leave the statement, and the same
+// call on the usual path.
 const coldSrc = `package main
 
 struct Reason {
@@ -30,12 +30,6 @@ func open(code int) Result<int, string> {
 	}
 
 	return Ok(code)
-}
-
-func check(code int) {
-	if code < 0 {
-		panic(describe(code))
-	}
 }
 
 func plain(code int) Result<int, int> {
@@ -56,12 +50,11 @@ func leaving(code int) Result<int, string> {
 
 func main() {
 	_ = describe(1)
-	print(open(0), check(1), plain(2), leaving(3))
+	print(open(0), plain(2), leaving(3))
 }
 `
 
-// The argument of an Err or a panic that calls a function is a cold
-// region: the caller fills a block with the addresses of the variables
+// The argument of an Err that calls a function is a cold region: the caller fills a block with the addresses of the variables
 // the argument uses and calls the region's function, as plainly as it
 // called before; that function reads the room and the need and runs the
 // region's body in place, or on the guarded stack through the runtime
@@ -70,8 +63,8 @@ func main() {
 // they are.
 func TestColdRegion(t *testing.T) {
 	out := emitSource(t, coldSrc)
-	open, check, main := irFunction(t, out, "sn__open"), irFunction(t, out, "sn__check"), irFunction(t, out, "sn_main")
-	for name, body := range map[string]string{"open": open, "check": check} {
+	open, main := irFunction(t, out, "sn__open"), irFunction(t, out, "sn_main")
+	for name, body := range map[string]string{"open": open} {
 		if !strings.Contains(body, "call %sn_string @sn_cold$sn__"+name+"$cold1_run(ptr %") || !strings.Contains(body, ") noinline cold") {
 			t.Errorf("%s does not call its region's function:\n%s", name, body)
 		}
@@ -118,7 +111,7 @@ func TestColdRegion(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(out, "@sn_cold$sn__open$cold1_need = internal externally_initialized global i32 -1") || !strings.Contains(out, "@llvm.compiler.used = appending global [2 x ptr] [ptr @sn_cold$sn__open$cold1_need, ptr @sn_cold$sn__check$cold1_need]") {
+	if !strings.Contains(out, "@sn_cold$sn__open$cold1_need = internal externally_initialized global i32 -1") || !strings.Contains(out, "@llvm.compiler.used = appending global [1 x ptr] [ptr @sn_cold$sn__open$cold1_need]") {
 		t.Error("a region's need is not a variable the analysis finds by name")
 	}
 }

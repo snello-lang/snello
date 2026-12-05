@@ -154,7 +154,8 @@ func ExampleArea_wrong() {
 }
 
 func ExampleArea_panics() {
-	panic("boom")
+	var missing int? = None
+	fmt.Println(missing.Expect("boom"))
 	// Output: 4
 }
 

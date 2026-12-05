@@ -2,11 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package expect asserts, in a test: a failed expectation panics with
-// a message that says what was expected and what was found, and the
-// test runner reports the test failed with it: the file and line of
-// the assertion and the expression as the test wrote it, then what was
-// got, then what was wanted. It is imported by test files alone.
+// Package expect asserts, in a test: a failed expectation ends the test
+// through testing.Fail, with a message that says what was expected and
+// what was found, and the test runner reports the test failed with it:
+// the file and line of the assertion and the expression as the test
+// wrote it, then what was got, then what was wanted. It is imported by
+// test files alone.
 //
 //	expect.Equal(ref sum(xs), ref 6)
 //	n := expect.IsSome(m.Get("k"))
@@ -16,11 +17,11 @@
 // place of the call and the parts of its arguments before it, which
 // the function reads back for its message, since no function can know
 // where it was called from or how its arguments were spelled. A
-// failure is a panic by design, the one place the standard library
-// panics on what its caller gives it: failing the test that called it
-// is what an assertion is for. The test runner catches the panic at
-// the test's boundary, drops what the test owned, and goes on with the
-// next test. Every value compared is lent, and nothing of it is kept.
+// failure ends the test's task through testing.Fail: failing the test
+// that called it is what an assertion is for. The test runner catches
+// the end at the test's boundary, drops what the test owned, and goes
+// on with the next test. Every value compared is lent, and nothing of
+// it is kept.
 package expect
 
 import (
@@ -42,7 +43,7 @@ const goldenSuffix = ".golden"
 //	expect.Equal(ref name, "ada") // a string literal is already a borrow
 func Equal<T: Eq>(got ref T, want ref T) {
 	if !got.Eq(want) {
-		panic(ref fmt.Sprintf("%s\n        got:  %v\n        want: %v%s", where(), got, want, typeNote()))
+		testing.Fail(ref fmt.Sprintf("%s\n        got:  %v\n        want: %v%s", where(), got, want, typeNote()))
 	}
 }
 
@@ -52,7 +53,7 @@ func Equal<T: Eq>(got ref T, want ref T) {
 //	expect.NotEqual(ref a.Int(), ref b.Int())
 func NotEqual<T: Eq>(got ref T, want ref T) {
 	if got.Eq(want) {
-		panic(ref fmt.Sprintf("%s\n        both are %v%s", where(), got, typeNote()))
+		testing.Fail(ref fmt.Sprintf("%s\n        both are %v%s", where(), got, typeNote()))
 	}
 }
 
@@ -77,12 +78,12 @@ func EqualSlice<T: Eq>(got ref []T, want ref []T) {
 	n := min(len(got), len(want))
 	for i := 0; i < n; i++ {
 		if !got[i].Eq(ref want[i]) {
-			panic(ref fmt.Sprintf("%s\n        got:  %v   (%s, %s)\n        want: %v   (%s)\n        element %d: got %v where %v was wanted%s", where(), got, parts(), elementCount(len(got)), want, elementCount(len(want)), i, got[i], want[i], lengthDifference(len(got), len(want))))
+			testing.Fail(ref fmt.Sprintf("%s\n        got:  %v   (%s, %s)\n        want: %v   (%s)\n        element %d: got %v where %v was wanted%s", where(), got, parts(), elementCount(len(got)), want, elementCount(len(want)), i, got[i], want[i], lengthDifference(len(got), len(want))))
 		}
 	}
 
 	if len(got) != len(want) {
-		panic(ref fmt.Sprintf("%s\n        got:  %v   (%s, %s)\n        want: %v   (%s)\n        the first %d agree%s", where(), got, parts(), elementCount(len(got)), want, elementCount(len(want)), n, lengthDifference(len(got), len(want))))
+		testing.Fail(ref fmt.Sprintf("%s\n        got:  %v   (%s, %s)\n        want: %v   (%s)\n        the first %d agree%s", where(), got, parts(), elementCount(len(got)), want, elementCount(len(want)), n, lengthDifference(len(got), len(want))))
 	}
 }
 
@@ -93,7 +94,7 @@ func EqualSlice<T: Eq>(got ref []T, want ref []T) {
 //	expect.True(n > 0 && n < 10)
 func True(cond bool) {
 	if !cond {
-		panic(ref (where() + " is false" + operandsLine()))
+		testing.Fail(ref (where() + " is false" + operandsLine()))
 	}
 }
 
@@ -103,7 +104,7 @@ func True(cond bool) {
 //	expect.False(set.Contains(ref 3))
 func False(cond bool) {
 	if cond {
-		panic(ref (where() + " is true" + operandsLine()))
+		testing.Fail(ref (where() + " is true" + operandsLine()))
 	}
 }
 
@@ -112,7 +113,7 @@ func False(cond bool) {
 //
 //	expect.Fail("the handler was never called")
 func Fail(msg ref string) {
-	panic(ref (where() + ": " + msg))
+	testing.Fail(ref (where() + ": " + msg))
 }
 
 // IsSome fails unless o holds a value, and returns that value, so that
@@ -125,7 +126,7 @@ func Fail(msg ref string) {
 func IsSome<T>(o T?) T {
 	match o {
 		Some(v) => return v,
-		None => panic(ref (where() + ": is None, a value was wanted")),
+		None => testing.Fail(ref (where() + ": is None, a value was wanted")),
 	}
 }
 
@@ -135,7 +136,7 @@ func IsSome<T>(o T?) T {
 //	expect.IsNone(xs.Pop())
 func IsNone<T>(o T?) {
 	if v := o {
-		panic(ref fmt.Sprintf("%s: holds %v, None was wanted", where(), v))
+		testing.Fail(ref fmt.Sprintf("%s: holds %v, None was wanted", where(), v))
 	}
 }
 
@@ -147,7 +148,7 @@ func IsNone<T>(o T?) {
 func IsOk<T, E: Error>(r Result<T, E>) T {
 	match r {
 		Ok(v) => return v,
-		Err(e) => panic(ref (where() + ": is Err, Ok was wanted\n        error: " + e.Error())),
+		Err(e) => testing.Fail(ref (where() + ": is Err, Ok was wanted\n        error: " + e.Error())),
 	}
 }
 
@@ -157,7 +158,7 @@ func IsOk<T, E: Error>(r Result<T, E>) T {
 //	e := expect.IsErr(strconv.Atoi("x"))
 func IsErr<T, E>(r Result<T, E>) E {
 	match r {
-		Ok(v) => panic(ref fmt.Sprintf("%s: is Ok, Err was wanted\n        value: %v", where(), v)),
+		Ok(v) => testing.Fail(ref fmt.Sprintf("%s: is Ok, Err was wanted\n        value: %v", where(), v)),
 		Err(e) => return e,
 	}
 }
@@ -168,7 +169,7 @@ func IsErr<T, E>(r Result<T, E>) E {
 //	expect.Contains(ref e.Error(), "offset 12")
 func Contains(s ref string, sub ref string) {
 	if !s.Contains(sub) {
-		panic(ref fmt.Sprintf("%s\n        %q does not contain %q", where(), s, sub))
+		testing.Fail(ref fmt.Sprintf("%s\n        %q does not contain %q", where(), s, sub))
 	}
 }
 
@@ -179,7 +180,7 @@ func Contains(s ref string, sub ref string) {
 //	expect.ContainsElem(ref names, "ada")
 func ContainsElem<T: Eq>(xs ref []T, v ref T) {
 	if !xs.Contains(v) {
-		panic(ref fmt.Sprintf("%s\n        %v does not contain %v", where(), xs, v))
+		testing.Fail(ref fmt.Sprintf("%s\n        %v does not contain %v", where(), xs, v))
 	}
 }
 
@@ -189,7 +190,7 @@ func ContainsElem<T: Eq>(xs ref []T, v ref T) {
 //	expect.HasPrefix(ref line, "--- FAIL")
 func HasPrefix(s ref string, prefix ref string) {
 	if !s.HasPrefix(prefix) {
-		panic(ref fmt.Sprintf("%s\n        %q does not start with %q", where(), s, prefix))
+		testing.Fail(ref fmt.Sprintf("%s\n        %q does not start with %q", where(), s, prefix))
 	}
 }
 
@@ -199,7 +200,7 @@ func HasPrefix(s ref string, prefix ref string) {
 //	expect.HasSuffix(ref path, ".snello")
 func HasSuffix(s ref string, suffix ref string) {
 	if !s.HasSuffix(suffix) {
-		panic(ref fmt.Sprintf("%s\n        %q does not end with %q", where(), s, suffix))
+		testing.Fail(ref fmt.Sprintf("%s\n        %q does not end with %q", where(), s, suffix))
 	}
 }
 
@@ -209,7 +210,7 @@ func HasSuffix(s ref string, suffix ref string) {
 //	expect.Len(ref ys, 3)
 func Len<T>(xs ref []T, n int) {
 	if len(xs) != n {
-		panic(ref fmt.Sprintf("%s\n        got %s, want %s: %v", where(), elementCount(len(xs)), elementCount(n), xs))
+		testing.Fail(ref fmt.Sprintf("%s\n        got %s, want %s: %v", where(), elementCount(len(xs)), elementCount(n), xs))
 	}
 }
 
@@ -219,7 +220,7 @@ func Len<T>(xs ref []T, n int) {
 //	expect.Empty(ref xs)
 func Empty<T>(xs ref []T) {
 	if len(xs) != 0 {
-		panic(ref fmt.Sprintf("%s\n        got %s, want none: %v", where(), elementCount(len(xs)), xs))
+		testing.Fail(ref fmt.Sprintf("%s\n        got %s, want none: %v", where(), elementCount(len(xs)), xs))
 	}
 }
 
@@ -235,7 +236,7 @@ func EqualText(got ref string, want ref string) {
 		return
 	}
 
-	panic(ref (where() + "\n" + textDifference(got, want)))
+	testing.Fail(ref (where() + "\n" + textDifference(got, want)))
 }
 
 // Golden compares got, lent, with the file testdata/NAME.golden beside
@@ -251,7 +252,7 @@ func Golden(name ref string, got ref string) {
 	path := goldenDir + name + goldenSuffix
 	if testing.Update() {
 		if os.WriteString(ref path, got).IsErr() {
-			panic(ref (where() + ": -update could not write " + path + "; the testdata directory is made by hand until the library makes directories"))
+			testing.Fail(ref (where() + ": -update could not write " + path + "; the testdata directory is made by hand until the library makes directories"))
 		}
 
 		return
@@ -260,10 +261,10 @@ func Golden(name ref string, got ref string) {
 	match os.ReadToString(ref path) {
 		Ok(want) => {
 			if got != want {
-				panic(ref (where() + "\n        differs from " + path + "\n" + textDifference(got, ref want)))
+				testing.Fail(ref (where() + "\n        differs from " + path + "\n" + textDifference(got, ref want)))
 			}
 		},
-		Err(e) => panic(ref (where() + ": " + e.Error() + "; snello test -update writes the file")),
+		Err(e) => testing.Fail(ref (where() + ": " + e.Error() + "; snello test -update writes the file")),
 	}
 }
 
@@ -275,7 +276,7 @@ func Golden(name ref string, got ref string) {
 func Panics(f func()) {
 	at := where()
 	if testing.Catch(f).IsNone() {
-		panic(ref (at + ": the function did not panic"))
+		testing.Fail(ref (at + ": the function did not panic"))
 	}
 }
 
@@ -287,10 +288,10 @@ func Panics(f func()) {
 func PanicsWith(f func(), msg ref string) {
 	at := where()
 	match testing.Catch(f) {
-		None => panic(ref (at + ": the function did not panic")),
+		None => testing.Fail(ref (at + ": the function did not panic")),
 		Some(got) => {
 			if got != msg {
-				panic(ref fmt.Sprintf("%s\n        panicked with: %q\n        want:          %q", at, got, msg))
+				testing.Fail(ref fmt.Sprintf("%s\n        panicked with: %q\n        want:          %q", at, got, msg))
 			}
 		},
 	}

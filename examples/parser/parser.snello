@@ -32,10 +32,20 @@ enum Token impl Copy, Eq {
 	EOF
 }
 
+// An Op is one of the four operators a Bin applies: a type of its own,
+// so that Eval covers every one and no arm is left for a token that is
+// no operator.
+enum Op impl Copy, Eq {
+	Add
+	Sub
+	Mul
+	Div
+}
+
 enum Expr {
 	Lit(f64)
-	Neg(*Expr)                          // *T: an owned heap pointer
-	Bin(op Token, lhs *Expr, rhs *Expr)
+	Neg(*Expr)                       // *T: an owned heap pointer
+	Bin(op Op, lhs *Expr, rhs *Expr)
 }
 
 enum ParseError {
@@ -94,7 +104,7 @@ func (p mut Parser) advance() Result<(), ParseError> {
 func (p mut Parser) expr() Result<Expr, ParseError> {
 	lhs := p.term()?
 	for p.cur == Plus || p.cur == Minus {
-		op := p.cur
+		op := if p.cur == Plus { Add } else { Sub }
 		p.advance()?
 		rhs := p.term()?
 		lhs = Bin(op, &lhs, &rhs) // &x moves x to the heap
@@ -107,7 +117,7 @@ func (p mut Parser) expr() Result<Expr, ParseError> {
 func (p mut Parser) term() Result<Expr, ParseError> {
 	lhs := p.factor()?
 	for p.cur == Star || p.cur == Slash {
-		op := p.cur
+		op := if p.cur == Star { Mul } else { Div }
 		p.advance()?
 		rhs := p.factor()?
 		lhs = Bin(op, &lhs, &rhs)
@@ -151,11 +161,10 @@ func Eval(e ref Expr) f64 {
 	return match e {
 		Lit(v) => v,
 		Neg(inner) => -Eval(inner),
-		Bin(Plus, l, r) => Eval(l) + Eval(r),
-		Bin(Minus, l, r) => Eval(l) - Eval(r),
-		Bin(Star, l, r) => Eval(l) * Eval(r),
-		Bin(Slash, l, r) => Eval(l) / Eval(r),
-		Bin(_, _, _) => panic("unreachable"),
+		Bin(Add, l, r) => Eval(l) + Eval(r),
+		Bin(Sub, l, r) => Eval(l) - Eval(r),
+		Bin(Mul, l, r) => Eval(l) * Eval(r),
+		Bin(Div, l, r) => Eval(l) / Eval(r),
 	}
 }
 

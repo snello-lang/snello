@@ -169,7 +169,8 @@ func main() {
 			},
 			Err(e) => {
 				if e.Kind() != io.TimedOut {
-					panic(ref e.Error())
+					fmt.Fprintln(mut os.Stderr(), "accept:", e)
+					return
 				}
 			},
 		}

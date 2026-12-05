@@ -237,14 +237,8 @@ func (e *Emitter) builtinCall(x *ast.CallExpr, b *types.Builtin) value {
 		old := e.load(e.irType(t, x.Pos()), p)
 		e.store(v, p)
 		return old
-	case types.BuiltinPanic, types.BuiltinRefuse: // a refuse the compiler let pass is on a path no instance takes, and panics as one would. The text as it is, lent or owned: the runtime clones what it keeps, and a clone here was never freed, which a panic caught under a mark turned into a leak
-		v, cold := e.coldRegion(x.Args[0], e.typeOf(x.Args[0]), x.Pos()) // a failure's making: a cold region
-		if cold {
-			e.hold(e.spill(v), e.typeOf(x.Args[0])) // built here and only lent to the panic, as an operand is: a contained panic's unwinding drops it
-		} else {
-			v = e.operands(x.Args, nil)[0]
-		}
-
+	case types.BuiltinRefuse: // a refuse the compiler let pass is on a path no instance takes, and panics as one would. The text as it is, lent or owned: the runtime clones what it keeps, and a clone here was never freed, which a panic caught under a mark turned into a leak
+		v := e.operands(x.Args, nil)[0]
 		msg := e.textOf(v, e.typeOf(x.Args[0]), x.Pos()).v
 		if msg.typ == "" {
 			msg = e.constString("")

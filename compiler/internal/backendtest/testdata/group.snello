@@ -31,9 +31,13 @@ func (n mut Note) Drop() { n.out <- () }
 // tick sends n once and returns.
 func tick(out chan int, n int) { out <- n }
 
-// crash fails with the bug, dropping its note on the way out; the bug
-// is a literal, since a panic abandons the plain memory of its frame.
-func crash(note Note) { panic(bug) }
+// crash fails with the bug, an Expect on a value that is missing,
+// dropping its note on the way out; the bug is a literal, since a panic
+// abandons the plain memory of its frame.
+func crash(note Note) {
+	var missing int? = None
+	_ = missing.Expect(bug)
+}
 
 // stopWhenCancelled waits to receive on a channel of its own, which
 // nothing sends on and which never ends, so that only a cancel wakes
@@ -50,7 +54,10 @@ func report(out chan bool) { out <- task.Cancelled() }
 
 // fails panics with the message: one of several members failing at
 // once.
-func fails(message string) { panic(message) }
+func fails(message string) {
+	var missing int? = None
+	_ = missing.Expect(ref message)
+}
 
 func main() {
 	// Every member returns.

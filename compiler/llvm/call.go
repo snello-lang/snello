@@ -242,7 +242,7 @@ func (e *Emitter) callOf(x *ast.CallExpr) value {
 			return e.funcCall(x, id, obj)
 		case *types.Variant:
 			t, fields := e.typeOf(x), e.variantFields(e.typeOf(x), obj)
-			if obj == types.ErrVariant { // a failure's making: a cold region
+			if obj == types.ErrVariant { // a failure's making: a cold region (cold.go)
 				if v, ok := e.coldRegion(x.Args[0], fields[0], x.Pos()); ok {
 					return e.variantValue(t, obj, []value{v}, x.Pos())
 				}

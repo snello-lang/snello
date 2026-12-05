@@ -132,7 +132,7 @@ func TextPackage(name string) string {
 func PrintSite(info *Info, x *ast.CallExpr, need func(name string)) {
 	switch fun := unparen(x.Fun).(type) {
 	case *ast.Ident:
-		if b, ok := info.Uses[fun].(*Builtin); ok && (b.id == BuiltinPrint || b.id == BuiltinPanic || b.id == BuiltinRefuse) {
+		if b, ok := info.Uses[fun].(*Builtin); ok && (b.id == BuiltinPrint || b.id == BuiltinRefuse) {
 			for _, a := range x.Args {
 				ValueText(info.Types[a], need)
 			}

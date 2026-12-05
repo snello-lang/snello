@@ -605,18 +605,11 @@ func replace<T>(place mut T, v T) T
 // close is no function: a channel ends when its last sending handle is
 // dropped, so the name is refused with that message.
 
-// panic prints its message, msg, lent, and ends the program with status
-// 2, after the values still owned are dropped. msg is what a ref string
-// parameter takes, a string owned or lent; a value of another type, one
-// declared over string among them, is refused, so that a panic prints
-// the text the program wrote. It never returns, and
-// the compiler knows that: a match arm or an if branch may end in a
-// panic where a value is wanted. A panic is for a mistake in the
-// program itself, never for its input, which an Option or a Result
-// reports.
-//
-//	_ => panic("unreachable: the state machine has no other state"),
-func panic(msg ref string)
+// panic is no function: a failure is a value, an Err or a None, for
+// the caller to handle, and a mistake of the program's own, an index
+// past the end, stops the program with the runtime's message, so the
+// name is refused with that message. A test fails through
+// testing.Fail.
 
 // print writes its arguments to the standard error, each lent and
 // printed as fmt prints it with %v, one after the other with nothing

@@ -460,7 +460,7 @@ func assign(out chan<- int, n Names) {
 	var through ref int = boxed
 	ids := Ints([]int{1, 2})
 	sized := total(ref ids)
-	var number int = if k > 0 { k } else { panic("negative") }
+	var number int = if k > 0 { k } else { return }
 	var c Count = 3
 	var i int = c // ERROR "cannot use c (Count) as int in declaration"
 	grow(mut ids) // ERROR "cannot use a value of type mut Ints as mut []int in argument"

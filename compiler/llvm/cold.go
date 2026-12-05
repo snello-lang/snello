@@ -14,8 +14,8 @@ import (
 	"github.com/snello-lang/snello/compiler/types"
 )
 
-// A cold region is the argument of an Err or of a panic, a failure's
-// making, which a program seldom runs: the error's text, its formatting
+// A cold region is the argument of an Err, a failure's making, which a
+// program seldom runs: the error's text, its formatting
 // and the allocations of both are the deepest path of many a function
 // whose usual path is a few frames, and a task's stack is sized for its
 // deepest path. So the argument is written into a function of its own,
@@ -49,9 +49,9 @@ func (e *Emitter) coldStem() string {
 	return e.symbol + symbolPart + "cold" + strconv.Itoa(e.ncold)
 }
 
-// coldRegion writes the argument x of an Err or a panic, wanted as a
-// value of type want, as a cold region, and returns its value; or
-// reports that x is to be written in place.
+// coldRegion writes the argument x of an Err, wanted as a value of type
+// want, as a cold region, and returns its value; or reports that x is
+// to be written in place.
 func (e *Emitter) coldRegion(x ast.Expr, want types.Type, pos token.Pos) (value, bool) {
 	if want == types.Unit || isRef(want) || lower.MayLeave(x) || !e.callsFunction(x) {
 		return unit, false

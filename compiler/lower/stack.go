@@ -51,8 +51,8 @@ const (
 	CaughtPrefix = "sn_caught_"
 
 	// ColdPrefix starts the names a backend gives what it writes for a
-	// cold region, the argument of an Err or of a panic, a failure's
-	// making, which a program seldom runs: the function that runs the
+	// cold region, the argument of an Err, a failure's making, which a
+	// program seldom runs: the function that runs the
 	// region, ColdRun, in place where the task's stack has the room it
 	// needs and on the task's guarded stack otherwise, so that the depth
 	// of a failure's making sizes no task's stack, and the variable of
