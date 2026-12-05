@@ -27,6 +27,8 @@ typedef struct block {
     size_t size;
     uint64_t magic;
     struct block *prev, *next;
+    size_t pad; // from the block the allocator gave to the program's, this header's bytes rounded to the alignment the
+                // program's is given
 } block;
 
 static int64_t live_blocks, live_bytes;
@@ -45,16 +47,27 @@ static size_t held_bytes;
 // task shares.
 static sn_mutex lock = SN_MUTEX_INIT;
 
-// The header adds 32 bytes, so a block of 993 to 1024 bytes, the
-// heap's largest class in a release build, is the system's in this one.
+// The header, rounded to the block's alignment, adds 48 bytes at the
+// least, so a block of 977 bytes and more, within the heap's largest class
+// in a release build, is the system's in this one.
 SN_HELD void *sn_alloc(size_t n) {
-    block *b = sn_heap_alloc(sizeof *b + (n == 0 ? 1 : n));
-    if (b == NULL) {
+    size_t align =
+        sn_alloc_alignment(n); // what the program's block is aligned to: the header before it is rounded to it, so the
+                               // allocator's block, which the rule aligns as a whole, hands the alignment on
+    size_t pad = (sizeof(block) + align - 1) / align * align;
+    char *start = sn_heap_alloc(pad + (n == 0 ? 1 : n));
+    if (start == NULL) {
         sn_panic(SN_STR("out of memory", 13));
+    }
+
+    block *b = (block *)(start + pad) - 1;
+    if (((uintptr_t)(b + 1) & (align - 1)) != 0) {
+        sn_panic(SN_STR("the allocator gave a block at an address not aligned to its size's alignment", 76));
     }
 
     sn_alloc_note(n);
     sn_mutex_lock(&lock);
+    b->pad = pad;
     b->size = n;
     b->magic = LIVE;
     b->prev = NULL;
@@ -75,7 +88,7 @@ SN_HELD_STATIC static void evict(int i) {
     block *old = held[i];
     if (old != NULL) {
         held_bytes -= old->size;
-        sn_heap_free(old);
+        sn_heap_free((char *)(old + 1) - old->pad);
         held[i] = NULL;
     }
 }

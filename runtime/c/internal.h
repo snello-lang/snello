@@ -1040,12 +1040,16 @@ void *sn_with_room_malloc(size_t n);
 void *sn_with_room_calloc(size_t count, size_t size);
 void *sn_with_room_realloc(void *p, size_t n);
 void sn_with_room_free(void *p);
+void *sn_with_room_aligned_malloc(size_t align, size_t n);
+void sn_with_room_aligned_free(void *p);
 const char *sn_with_room_strerror(int code);
 void *sn_moved_call(void *(*fn)(void *), void *arg);
 void *sn_moved_malloc(size_t n);
 void *sn_moved_calloc(size_t count, size_t size);
 void *sn_moved_realloc(void *p, size_t n);
 void sn_moved_free(void *p);
+void *sn_moved_aligned_malloc(size_t align, size_t n);
+void sn_moved_aligned_free(void *p);
 const char *sn_moved_strerror(int code);
 
 // sn_stack_room_read is sn_stack_room for the program's code, which
@@ -1080,6 +1084,22 @@ static inline void sn_c_free(void *p) {
         sn_with_room_free(p);
     } else {
         sn_moved_free(p);
+    }
+}
+
+// sn_c_aligned_malloc and sn_c_aligned_free are the system's aligned
+// allocation and its free, for a block the allocator's reservation does
+// not serve at an alignment above the system's own.
+static inline void *sn_c_aligned_malloc(size_t align, size_t n) {
+    return sn_stack_room() >= SN_ROOM_MALLOC ? sn_with_room_aligned_malloc(align, n)
+                                             : sn_moved_aligned_malloc(align, n);
+}
+
+static inline void sn_c_aligned_free(void *p) {
+    if (sn_stack_room() >= SN_ROOM_FREE) {
+        sn_with_room_aligned_free(p);
+    } else {
+        sn_moved_aligned_free(p);
     }
 }
 

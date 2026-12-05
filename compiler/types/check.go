@@ -132,6 +132,11 @@ type Checker struct {
 	// kinds holds the kind an arm matched a type parameter as, struct,
 	// enum or tuple, which lets the arm reach its parts.
 	kinds map[*TypeParam]string
+
+	// results are the Result types the files write, with where, checked
+	// once the attributes are known for an aligned struct among their
+	// values, whose alignment a payload of words cannot honour.
+	resultUses []resultUse
 	// shaping says the type being read is an arm's shape, where an
 	// array's length may be the shape's own name, [N]E.
 	shaping bool
@@ -467,6 +472,8 @@ func (c *Checker) checkFiles(fs []*ast.File) {
 		c.checkImpls(f)
 		c.checkAttrs(f) // an attribute's type lists Attribute, known once the impl lists are
 	}
+
+	c.checkAlignedPlaces()
 
 	c.collectUninferred(fs)
 	for i, f := range fs {

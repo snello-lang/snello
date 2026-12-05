@@ -576,6 +576,27 @@ trait VariantAttribute: Attribute {}
 // field or a variant unless it lists their attribute traits too.
 trait TypeAttribute: Attribute {}
 
+// Align is the one attribute the compiler reads for itself. Written on
+// a struct, struct Shard @Align(64) { hits sync.Counter }, it gives the
+// struct an alignment of its own, a power of two from 1 to 128, which
+// every placement of a value of it honours: a local, a package variable,
+// a field, an array's or a slice's element, and every block the runtime
+// allocates for one, a channel's, an Arc's, a Mutex's, a spawned task's
+// arguments. Its size is rounded to the alignment, so elements in a row
+// each begin at it. It is written on a struct alone, not an enum, and an
+// aligned struct is not a variant's field nor a Result's value, whose
+// payload is words at a fixed offset; hold it in a struct, an option or
+// a tuple there. A value below the struct's own alignment changes
+// nothing. Alignment alone: no packing, no reordering of fields.
+type Align int impl TypeAttribute
+
+// CacheLine is the Align that puts a struct on a cache line of its own,
+// struct Shard @CacheLine { hits sync.Counter }, so that two cores
+// changing two shards never hand one line back and forth. It is 128 on
+// every target, the line of the largest the targets have, and what the
+// runtime keeps its own records apart by.
+const CacheLine Align = 128
+
 // local is a field that holds nothing and makes the type holding it
 // stay in its task: a value of that type is not Send. Only the
 // standard library writes it, on a type whose sharing is not safe

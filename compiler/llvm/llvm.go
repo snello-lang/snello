@@ -143,78 +143,83 @@ type Config struct {
 // written out before the program's functions: the IR reads a module
 // in any order, a reader does not.
 type Emitter struct {
-	reach       lower.Reach // the functions and package variables the program can reach, which alone are written
-	cfg         Config
-	abi         abi
-	section     string // after a function's attributes: the code section of the target's system, quoted
-	info        *types.Info
-	file        *token.File
-	types       bytes.Buffer                    // the named types of the module
-	consts      bytes.Buffer                    // string literals and tables, as private constants
-	decls       map[string]string               // the runtime functions and globals used, by name, each declared once
-	helpers     bytes.Buffer                    // generated functions: droppers, printers, comparers, adapters
-	funcs       bytes.Buffer                    // the program's function definitions
-	globalDefs  bytes.Buffer                    // the program's top-level variables
-	globals     map[*types.Var]bool             // the top-level variables, reached as globals
-	localConst  map[*types.Const]string         // the constants declared in a function, each a global of its own
-	libConsts   map[*types.Const]bool           // the constants of the standard packages compiled apart the module has written, each module's own (constName)
-	namedOthers []string                        // the functions and variables of other modules the module names, which declareNamed declares
-	constArrays map[string]int64                // the array literals of constants alone, by their text, with their size in bytes: a store of one copies it from a constant of the module
-	fn          *function                       // the function being written
-	strs        int                             // string constants written so far
-	meta        bytes.Buffer                    // the metadata nodes of the line tables: the unit, the files, each function and each location
-	nmeta       int                             // metadata nodes written so far
-	unit        int                             // the compile unit's node
-	dfiles      map[*token.File]int             // each source file's node, the generated file's under nil
-	mainAt      token.Position                  // where the program declares main, which the entry is written at
-	mainFile    *token.File                     // and the file it is in
-	mainName    string                          // and the name the program gives it, which the entry's code is named by
-	dlocs       map[dloc]int                    // each location's node
-	ownFiles    map[*token.File]bool            // the program's own files, whose functions a debug build leaves unoptimized
-	stdFiles    map[*token.File]string          // the standard library's files, named under lower.SourceName's directory
-	dir         string                          // the directory a debug build runs in, which the line tables' relative names are from
-	dtypes      map[string]int                  // each type's node in a debug build, by the type (debug.go)
-	cnodes      map[string]int                  // each C type's node, by its C name (debug.go)
-	within      string                          // the name the program gives the function being written, for its closures' names
-	symbol      string                          // the symbol of the function being written, which names its closures, defers and spawns, so that no module's names meet another's
-	nclosure    int                             // closures of the function being written, counted for their names
-	nthunk      int                             // defers of the function being written, counted for their thunks' names
-	nspawn      int                             // spawns of the function being written, counted for their stems (spawnStem)
-	ncold       int                             // cold regions of the function being written, counted for their stems (coldStem)
-	bodyAttrs   string                          // the attributes the next body written carries, a cold region's; taken as it is written
-	keptByName  []string                        // the variables the analysis of the linked program finds by name, which no optimization may merge or remove (keptNames)
-	constants   map[string]value                // the constant written for each constant value lent, by its text: its type and its global
-	seq         int                             // values and deferred calls registered so far, ordering what a return releases
-	boxWords    int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
-	boxNeed     int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
-	state       map[string]bool                 // the named types and helpers written so far
-	features    map[string]bool                 // the attribute groups of the loops written for a processor's feature (crc.go)
-	namedAligns map[string]int64                // each named type's alignment, its body's, recorded where the body is written
-	seen        map[string]bool                 // the unsupported constructs reported so far
-	guards      map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
-	subst       map[*types.TypeParam]types.Type // the type arguments of the instance being written (mono.go)
-	partCopy    map[*types.Part]lower.PartCopy  // the copy of each loop over a type's parts being written, its field (stmt.go)
-	generics    map[*types.Func]*ast.FuncDecl   // the generic functions and methods, written per instance
-	libraries   []lower.Library                 // the libraries, whose files hold the declarations of those of packages compiled apart
-	files       map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
-	external    map[*types.Var]bool             // the library variables the runtime defines
-	runtime     map[string]bool                 // the library functions the runtime defines, by name, called under its convention
-	statics     []owned                         // the top-level variables the module defines owning something, dropped when main returns or by the package's exit function
-	lazy        map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
-	lazies      []owned                         // the lazy variables the module defines owning something, dropped as statics are if they were made
-	making      []*types.Var                    // the lazy variables whose initializer is being written, which names their cells itself
-	part        modulePart                      // which of the program's code the module holds
-	pkg         string                          // the path of the standard package a package's module holds
-	deps        map[string]bool                 // that package and those it imports, directly or not, the only ones its module reads
-	linkage     string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
-	exports     map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
-	groups      []string                        // the definitions given a COMDAT group of their own name, which the module declares
-	done        map[string]bool                 // the instances asked for, by name
-	work        []instance                      // the instances still to write
-	registers   []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
-	slots       []string                        // the slot names, %s1 at 1, the same way
-	spare       []*function                     // the records of functions written, kept for the next ones with their buffers and tables
-	errors      []string
+	reach         lower.Reach // the functions and package variables the program can reach, which alone are written
+	cfg           Config
+	abi           abi
+	section       string // after a function's attributes: the code section of the target's system, quoted
+	info          *types.Info
+	file          *token.File
+	types         bytes.Buffer                    // the named types of the module
+	consts        bytes.Buffer                    // string literals and tables, as private constants
+	decls         map[string]string               // the runtime functions and globals used, by name, each declared once
+	helpers       bytes.Buffer                    // generated functions: droppers, printers, comparers, adapters
+	funcs         bytes.Buffer                    // the program's function definitions
+	globalDefs    bytes.Buffer                    // the program's top-level variables
+	globals       map[*types.Var]bool             // the top-level variables, reached as globals
+	localConst    map[*types.Const]string         // the constants declared in a function, each a global of its own
+	libConsts     map[*types.Const]bool           // the constants of the standard packages compiled apart the module has written, each module's own (constName)
+	namedOthers   []string                        // the functions and variables of other modules the module names, which declareNamed declares
+	constArrays   map[string]int64                // the array literals of constants alone, by their text, with their size in bytes: a store of one copies it from a constant of the module
+	fn            *function                       // the function being written
+	strs          int                             // string constants written so far
+	meta          bytes.Buffer                    // the metadata nodes of the line tables: the unit, the files, each function and each location
+	nmeta         int                             // metadata nodes written so far
+	unit          int                             // the compile unit's node
+	dfiles        map[*token.File]int             // each source file's node, the generated file's under nil
+	mainAt        token.Position                  // where the program declares main, which the entry is written at
+	mainFile      *token.File                     // and the file it is in
+	mainName      string                          // and the name the program gives it, which the entry's code is named by
+	dlocs         map[dloc]int                    // each location's node
+	ownFiles      map[*token.File]bool            // the program's own files, whose functions a debug build leaves unoptimized
+	stdFiles      map[*token.File]string          // the standard library's files, named under lower.SourceName's directory
+	dir           string                          // the directory a debug build runs in, which the line tables' relative names are from
+	dtypes        map[string]int                  // each type's node in a debug build, by the type (debug.go)
+	cnodes        map[string]int                  // each C type's node, by its C name (debug.go)
+	within        string                          // the name the program gives the function being written, for its closures' names
+	symbol        string                          // the symbol of the function being written, which names its closures, defers and spawns, so that no module's names meet another's
+	nclosure      int                             // closures of the function being written, counted for their names
+	nthunk        int                             // defers of the function being written, counted for their thunks' names
+	nspawn        int                             // spawns of the function being written, counted for their stems (spawnStem)
+	ncold         int                             // cold regions of the function being written, counted for their stems (coldStem)
+	bodyAttrs     string                          // the attributes the next body written carries, a cold region's; taken as it is written
+	keptByName    []string                        // the variables the analysis of the linked program finds by name, which no optimization may merge or remove (keptNames)
+	constants     map[string]value                // the constant written for each constant value lent, by its text: its type and its global
+	seq           int                             // values and deferred calls registered so far, ordering what a return releases
+	boxWords      int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
+	boxNeed       int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
+	state         map[string]bool                 // the named types and helpers written so far
+	features      map[string]bool                 // the attribute groups of the loops written for a processor's feature (crc.go)
+	members       map[string][]int                // for an aggregate type laid out with padding members, where each of its parts is among them (aggregate)
+	bodies        map[string]string               // each named struct type\'s body, for a constant of it written member by member (staticValue)
+	aggregates    map[string]string               // the body of an aggregate by its parts\' IR types joined, laid out once (aggregate)
+	alignedTypes  map[types.Type]bool             // whether a type carries an Align attribute\'s alignment, per type (anyAligned)
+	naturalAligns map[string]int64                // each named type's alignment as the IR gives it, its members' largest, without an Align attribute's
+	namedAligns   map[string]int64                // each named type's alignment, its body's, recorded where the body is written
+	seen          map[string]bool                 // the unsupported constructs reported so far
+	guards        map[*types.Named]bool           // whether dropping a value of a declared type runs a Drop method (drop.go)
+	subst         map[*types.TypeParam]types.Type // the type arguments of the instance being written (mono.go)
+	partCopy      map[*types.Part]lower.PartCopy  // the copy of each loop over a type's parts being written, its field (stmt.go)
+	generics      map[*types.Func]*ast.FuncDecl   // the generic functions and methods, written per instance
+	libraries     []lower.Library                 // the libraries, whose files hold the declarations of those of packages compiled apart
+	files         map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
+	external      map[*types.Var]bool             // the library variables the runtime defines
+	runtime       map[string]bool                 // the library functions the runtime defines, by name, called under its convention
+	statics       []owned                         // the top-level variables the module defines owning something, dropped when main returns or by the package's exit function
+	lazy          map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
+	lazies        []owned                         // the lazy variables the module defines owning something, dropped as statics are if they were made
+	making        []*types.Var                    // the lazy variables whose initializer is being written, which names their cells itself
+	part          modulePart                      // which of the program's code the module holds
+	pkg           string                          // the path of the standard package a package's module holds
+	deps          map[string]bool                 // that package and those it imports, directly or not, the only ones its module reads
+	linkage       string                          // the linkage of the next function writeBody writes, which it then resets to localLinkage
+	exports       map[string]string               // a library module's: the declaration of each function and variable it defines for the program's module to name, by name
+	groups        []string                        // the definitions given a COMDAT group of their own name, which the module declares
+	done          map[string]bool                 // the instances asked for, by name
+	work          []instance                      // the instances still to write
+	registers     []string                        // the register names written so far, %t1 at 1, each made once for every function that numbers that far
+	slots         []string                        // the slot names, %s1 at 1, the same way
+	spare         []*function                     // the records of functions written, kept for the next ones with their buffers and tables
+	errors        []string
 }
 
 // A modulePart is which of the program's code a module holds: all of
@@ -634,36 +639,41 @@ func packagesOf(names []string, owners map[string]string) []string {
 // module's named gives it.
 func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.File, info *types.Info, libraries []lower.Library, reach lower.Reach, part modulePart, pkg string, named Exports) ([]byte, int, map[string]string, []string, error) {
 	e := &Emitter{
-		reach:       reach,
-		cfg:         cfg,
-		abi:         target,
-		section:     sectionOf(cfg.OS),
-		info:        info,
-		file:        files[0],
-		dfiles:      make(map[*token.File]int),
-		dlocs:       make(map[dloc]int),
-		decls:       make(map[string]string),
-		state:       make(map[string]bool),
-		features:    make(map[string]bool),
-		namedAligns: make(map[string]int64),
-		seen:        make(map[string]bool),
-		guards:      make(map[*types.Named]bool),
-		generics:    make(map[*types.Func]*ast.FuncDecl),
-		libraries:   libraries,
-		files:       make(map[*ast.FuncDecl]*token.File),
-		external:    make(map[*types.Var]bool),
-		runtime:     make(map[string]bool),
-		done:        make(map[string]bool),
-		globals:     make(map[*types.Var]bool),
-		lazy:        make(map[*types.Var]bool),
-		localConst:  make(map[*types.Const]string),
-		libConsts:   make(map[*types.Const]bool),
-		boxWords:    words,
-		part:        part,
-		pkg:         pkg,
-		deps:        dependencies(libraries, pkg),
-		linkage:     localLinkage,
-		exports:     make(map[string]string),
+		reach:         reach,
+		cfg:           cfg,
+		abi:           target,
+		section:       sectionOf(cfg.OS),
+		info:          info,
+		file:          files[0],
+		dfiles:        make(map[*token.File]int),
+		dlocs:         make(map[dloc]int),
+		decls:         make(map[string]string),
+		state:         make(map[string]bool),
+		features:      make(map[string]bool),
+		namedAligns:   make(map[string]int64),
+		members:       make(map[string][]int),
+		bodies:        make(map[string]string),
+		aggregates:    make(map[string]string),
+		alignedTypes:  make(map[types.Type]bool),
+		naturalAligns: make(map[string]int64),
+		seen:          make(map[string]bool),
+		guards:        make(map[*types.Named]bool),
+		generics:      make(map[*types.Func]*ast.FuncDecl),
+		libraries:     libraries,
+		files:         make(map[*ast.FuncDecl]*token.File),
+		external:      make(map[*types.Var]bool),
+		runtime:       make(map[string]bool),
+		done:          make(map[string]bool),
+		globals:       make(map[*types.Var]bool),
+		lazy:          make(map[*types.Var]bool),
+		localConst:    make(map[*types.Const]string),
+		libConsts:     make(map[*types.Const]bool),
+		boxWords:      words,
+		part:          part,
+		pkg:           pkg,
+		deps:          dependencies(libraries, pkg),
+		linkage:       localLinkage,
+		exports:       make(map[string]string),
 	}
 	if cfg.Debug { // what a debug build alone describes and marks (debug.go)
 		if !e.exported() { // a package's module names its files under StdSources alone, which need no directory, so that its text is the same wherever a program is built
@@ -803,7 +813,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	put(&out, "; Emitted by the Snello compiler from ", strings.Join(sources, ", "), ". Do not edit.\n")
 	put(&out, "source_filename = ", strconv.Quote(source), "\n")
 	put(&out, "target triple = ", strconv.Quote(triple(cfg.Arch, cfg.OS)), "\n\n")
-	put(&out, "%sn_string = type { ptr, i64, i64 }\n%sn_slice = type { ptr, i64, i64 }\n%sn_map = type { ptr, ptr, ptr, ptr, i64, i64, i64, i64 }\n%sn_trait = type { ptr, ptr }\n%sn_map_type = type { i64, i64, ptr, ptr, ptr, ptr }\n%sn_case = type { ptr, ptr, i8, i8 }\n")
+	put(&out, "%sn_string = type { ptr, i64, i64 }\n%sn_slice = type { ptr, i64, i64 }\n%sn_map = type { ptr, ptr, ptr, ptr, i64, i64, i64, i64 }\n%sn_trait = type { ptr, ptr }\n%sn_map_type = type { i64, i64, ptr, ptr, ptr, ptr, i64, i64 }\n%sn_case = type { ptr, ptr, i8, i8 }\n")
 	out.Write(e.types.Bytes())
 	out.WriteString("\n")
 	sort.Strings(e.groups)
@@ -1487,7 +1497,7 @@ func (e *Emitter) lazyVarOf(v *types.Var, name *ast.Ident, value ast.Expr, t str
 	e.writeFunction(lower.LazyInit(lower.ObjName(v)), name.Name+".init", types.NewSignature(nil, nil, nil), body, name.Pos())
 	e.making = nil
 	e.declare("sn_lazy_make", "declare void @sn_lazy_make(ptr, ptr, ptr)")
-	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer\n", g, "_lazy = ", e.dataLinkage(g[1:]+"_lazy", "global { i32, ptr }"), "global { i32, ptr } zeroinitializer\n")
+	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer, align ", e.alignOf(t), "\n", g, "_lazy = ", e.dataLinkage(g[1:]+"_lazy", "global { i32, ptr }"), "global { i32, ptr } zeroinitializer\n")
 	sp := e.subprogramNode(g+"_get", "", nil, token.Position{Filename: generated}, "")
 	loc := e.metaNode("!DILocation(line: 0, column: 0, scope: !" + strconv.Itoa(sp) + ")")
 	at := ", !dbg !" + strconv.Itoa(loc)
@@ -1549,11 +1559,39 @@ func (e *Emitter) tupleVarDecl(d *ast.VarDecl, define bool) {
 	}
 }
 
+// placed writes the constant of the aggregate type t whose parts are the
+// constants parts, each typed, in order: as they are when the type has
+// no padding member, and else each at its place among the members, the
+// padding members zero.
+func (e *Emitter) placed(t string, parts []string) string {
+	where, ok := e.members[t]
+	if !ok {
+		return "{ " + strings.Join(parts, ", ") + " }"
+	}
+
+	body := e.bodies[t]
+	if body == "" {
+		body = t // a literal aggregate is its own body
+	}
+
+	members := irMembers(body)
+	out := make([]string, len(members))
+	for i, m := range members {
+		out[i] = m + " zeroinitializer"
+	}
+
+	for i, part := range parts {
+		out[where[i]] = part
+	}
+
+	return "{ " + strings.Join(out, ", ") + " }"
+}
+
 // followerVar writes the global of v and its getter, which makes first,
 // whose initializer gives v its value too, before it gives v's global.
 func (e *Emitter) followerVar(v, first *types.Var, t string) {
 	g := "@" + lower.ObjName(v)
-	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer\n")
+	put(&e.globalDefs, g, " = ", e.dataLinkage(g[1:], "global "+t), "global ", t, " zeroinitializer, align ", e.alignOf(t), "\n")
 	getter := localLinkage
 	if e.exported() {
 		getter = exportLinkage
@@ -1695,7 +1733,7 @@ func (e *Emitter) staticValue(x ast.Expr, t types.Type) string {
 			parts = append(parts, "i1 true")
 		}
 
-		return "{ " + strings.Join(parts, ", ") + " }"
+		return e.placed(e.irType(t, x.Pos()), parts)
 	}
 
 	return ""
@@ -2134,7 +2172,7 @@ func (e *Emitter) compute(t string, pieces ...string) value {
 func (e *Emitter) slot(t string) string {
 	e.fn.tmp++
 	name := numbered(&e.slots, "%s", e.fn.tmp)
-	put(&e.fn.allocas, "  ", name, " = alloca ", t, ", align 8\n")
+	put(&e.fn.allocas, "  ", name, " = alloca ", t, ", align ", e.alignOf(t), "\n")
 	return name
 }
 
@@ -2167,7 +2205,18 @@ func (e *Emitter) store(v value, p string) {
 // gep returns the address of member i of the aggregate of IR type t
 // at the address p.
 func (e *Emitter) gep(t, p string, i int) string {
-	return e.compute("ptr", "getelementptr inbounds ", t, ", ptr ", p, ", i32 0, i32 ", strconv.Itoa(i)).s
+	return e.compute("ptr", "getelementptr inbounds ", t, ", ptr ", p, ", i32 0, i32 ", strconv.Itoa(e.member(t, i))).s
+}
+
+// member is where part i of the aggregate type t is among the type's
+// members: i itself, unless the type was laid out with padding members
+// before an aligned part.
+func (e *Emitter) member(t string, i int) int {
+	if where, ok := e.members[t]; ok && i < len(where) {
+		return where[i]
+	}
+
+	return i
 }
 
 // elem returns the address of element i, an i64, of the array of
@@ -2178,12 +2227,12 @@ func (e *Emitter) elem(t, p, i string) string {
 
 // extract reads member i of the aggregate value v, of IR type t.
 func (e *Emitter) extract(v value, i int, t string) value {
-	return e.op("extractvalue "+v.typed()+", "+strconv.Itoa(i), t)
+	return e.op("extractvalue "+v.typed()+", "+strconv.Itoa(e.member(v.typ, i)), t)
 }
 
 // insert returns the aggregate value agg with member i set to v.
 func (e *Emitter) insert(agg, v value, i int) value {
-	return e.op("insertvalue "+agg.typed()+", "+v.typed()+", "+strconv.Itoa(i), agg.typ)
+	return e.op("insertvalue "+agg.typed()+", "+v.typed()+", "+strconv.Itoa(e.member(agg.typ, i)), agg.typ)
 }
 
 // put writes its pieces to b.

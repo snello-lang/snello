@@ -373,19 +373,24 @@ func (e *Emitter) spawnCall(stem string, results types.Type, wants []types.Type,
 	}
 
 	if h != nil {
-		h.done = e.rt("sn_chan_handle", "ptr", e.sizeOf(h.elem), value{"ptr", e.constBytes(e.madeAt(pos))}) // one slot, with the task's handle counted
-		e.store(h.done, e.gep(st, block.s, len(values)))                                                    // the task's handle, which sn_chan_handle counted
+		h.done = e.rt("sn_chan_handle", "ptr", e.sizeOf(h.elem), value{"i64", strconv.FormatInt(e.align(h.elem), 10)}, value{"ptr", e.constBytes(e.madeAt(pos))}) // one slot, with the task's handle counted
+		e.store(h.done, e.gep(st, block.s, len(values)))                                                                                                          // the task's handle, which sn_chan_handle counted
 	}
 
 	bound := e.op("load volatile i32, ptr @"+e.spawnBound(stem), "i32") // the bound the analysis of the linked program writes, read as it stands
-	args := "ptr @" + lower.SpawnEntry(stem) + ", " + block.typed() + ", i64 " + strconv.FormatInt(e.structSize(fields), 10) + ", " + bound.typed()
+	var align int64 = 1                                                 // the arguments' alignment, an aligned struct's among them: the runtime copies them to a place aligned so
+	for _, f := range fields {
+		align = max(align, e.align(f))
+	}
+
+	args := "ptr @" + lower.SpawnEntry(stem) + ", " + block.typed() + ", i64 " + strconv.FormatInt(e.structSize(fields), 10) + ", i64 " + strconv.FormatInt(align, 10) + ", " + bound.typed()
 	if h == nil {
-		e.declare("sn_spawn", "declare void @sn_spawn(ptr, ptr, i64, i32)")
+		e.declare("sn_spawn", "declare void @sn_spawn(ptr, ptr, i64, i64, i32)")
 		e.inst("call void @sn_spawn(" + args + ")")
 		return
 	}
 
-	e.declare("sn_spawn_handle", "declare void @sn_spawn_handle(ptr, ptr, i64, i32, ptr)") // the channel says where the task's own scope is
+	e.declare("sn_spawn_handle", "declare void @sn_spawn_handle(ptr, ptr, i64, i64, i32, ptr)") // the channel says where the task's own scope is
 	e.inst("call void @sn_spawn_handle(" + args + ", " + h.done.typed() + ")")
 }
 

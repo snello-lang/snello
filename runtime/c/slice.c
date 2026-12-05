@@ -72,14 +72,27 @@ void *sn_alloc_elems(int64_t n, size_t size) {
 // the first slot's, and the words lie before it, sn_slot_word(p, i) the
 // i-th; sn_free_slots frees the block by that address. The header keeps
 // the slots aligned as the allocator aligns a block.
-void *sn_alloc_slots(int64_t n, size_t size) {
-    if (n < 0 || (size != 0 && (uint64_t)n > ((uint64_t)PTRDIFF_MAX - SN_SLOT_HEADER) / size)) {
+void *sn_alloc_slots(int64_t n, size_t size, size_t align) {
+    if (n < 0 || (size != 0 && (uint64_t)n > ((uint64_t)PTRDIFF_MAX - SN_CACHE_LINE) / size)) {
         sn_panic(SN_STR("out of memory: no buffer holds that many elements", 49));
     }
 
-    char *block = sn_alloc(SN_SLOT_HEADER + (size_t)n * size);
-    memset(block, 0, SN_SLOT_HEADER);
-    return block + SN_SLOT_HEADER;
+    // The header, the holder's words and the word before them, rounded to
+    // the elements' alignment, so that the first slot is aligned: the
+    // block's size is then a multiple of the alignment too, which aligns
+    // the block itself.
+    size_t alignment = align > SN_MAX_ALIGN ? align : SN_MAX_ALIGN;
+    size_t head = (SN_SLOT_HEADER + alignment - 1) / alignment * alignment;
+    char *block = sn_alloc(head + (size_t)n * size);
+    memset(block, 0, head);
+    char *slots = block + head;
+    memcpy(slots - SN_SLOT_HEADER, &head, sizeof head);
+#ifdef SN_DEBUG
+    if (((uintptr_t)slots & (align - 1)) != 0) {
+        sn_panic(SN_STR("a block of slots was not aligned for its elements", 49));
+    }
+#endif
+    return slots;
 }
 
 void sn_free_slots(void *p) {
@@ -87,7 +100,9 @@ void sn_free_slots(void *p) {
         return; // no block, as sn_free takes none
     }
 
-    sn_free((char *)p - SN_SLOT_HEADER);
+    size_t head;
+    memcpy(&head, (char *)p - SN_SLOT_HEADER, sizeof head);
+    sn_free((char *)p - head);
 }
 
 void sn_slice_make(sn_slice *out, int64_t len, int64_t cap, size_t size) {

@@ -27,6 +27,7 @@ const (
 	arm64OpPage      = "adrp" // a page's address into a register
 	arm64OpAdd       = "add"
 	arm64OpSub       = "sub"
+	arm64OpAnd       = "and" // masks a register into the stack pointer: a frame realigned past the stack's own alignment
 	arm64OpMove      = "mov"
 	arm64OpLoad      = "ldr"
 	arm64OpStore     = "st" // the start of every store's mnemonic, which writes no register of its first operand
@@ -66,6 +67,8 @@ var arm64PairLoads = []string{"ldp", "ldnp", "ldxp", "ldaxp"}
 // note gives an adrp, "0x10000c000".
 var (
 	arm64PreIndex = regexp.MustCompile(`\[sp, #-(0x[0-9a-f]+|\d+)\]!`)
+	arm64SPCopy   = regexp.MustCompile(`^(x\d+), sp, (#.+)$`)          // a register set to the stack pointer less an immediate, "x9, sp, #0x40", or one shifted, "#0x1, lsl #12"
+	arm64Realign  = regexp.MustCompile(`^(x\d+), #(0x[0-9a-f]+|\d+)$`) // the stack pointer set to such a register masked down, "x9, #0xffffffffffffffc0"
 	arm64Imm      = regexp.MustCompile(`^#(0x[0-9a-f]+|\d+)(?:, lsl #(\d+))?$`)
 	arm64LoadBare = regexp.MustCompile(`^([xw]\d+), \[([xw]\d+)\]$`)
 	arm64LoadAt   = regexp.MustCompile(`^(x\d+), \[(x\d+), #(0x[0-9a-f]+|\d+)\]$`)
@@ -343,12 +346,45 @@ func (d *decoder) arm64Stack(in inst) {
 		return
 	}
 
+	if d.f.spCopies != nil && !strings.HasPrefix(in.op, arm64OpStore) && in.op != arm64OpCompare && in.op != arm64OpCompareN {
+		if dest, _, ok := strings.Cut(in.args, arm64Operands); ok { // the instruction writes its first operand: a copy of the stack pointer kept there is gone
+			delete(d.f.spCopies, dest)
+		}
+	}
+
+	if in.op == arm64OpSub { // "sub x9, sp, #0x40": a copy of the stack pointer less a frame, which a realignment masks into sp
+		if m := arm64SPCopy.FindStringSubmatch(in.args); m != nil {
+			if n, ok := arm64Immediate(m[2]); ok {
+				if d.f.spCopies == nil {
+					d.f.spCopies = map[string]int64{}
+				}
+
+				d.f.spCopies[m[1]] = n
+			}
+		}
+	}
+
 	rest, ok := strings.CutPrefix(in.args, arm64SP+arm64Operands)
 	if !ok || strings.HasPrefix(in.op, arm64OpStore) || in.op == arm64OpCompare || in.op == arm64OpCompareN {
 		return // the stack pointer is not what the instruction writes
 	}
 
 	switch {
+	case in.op == arm64OpAnd: // "and sp, x9, #0xffffffffffffffc0": the frame the copy took, then down to the alignment, by less than it
+		m := arm64Realign.FindStringSubmatch(rest)
+		if m == nil {
+			d.f.setsSP = true
+			return
+		}
+
+		frame, known := d.f.spCopies[m[1]]
+		if !known { // a register the analysis did not see set from the stack pointer: a frame it cannot know
+			d.unknown("a frame realigned from a value in " + d.img.plain(d.f.name))
+			return
+		}
+
+		mask, _ := strconv.ParseUint(m[2], 0, 64)
+		d.grow(in, frame+int64(^mask))
 	case in.op == arm64OpSub && strings.HasPrefix(rest, arm64SP+arm64Operands):
 		if n, ok := arm64Immediate(strings.TrimPrefix(rest, arm64SP+arm64Operands)); ok {
 			d.grow(in, n)

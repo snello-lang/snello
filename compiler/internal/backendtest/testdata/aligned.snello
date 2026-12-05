@@ -1,0 +1,107 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A struct with an Align attribute is placed at its alignment wherever a
+// value of it goes: a local, a package variable, a field, an array, a
+// slice that grows, a deque's slots, an Arc's cell, a Mutex's box, an
+// owned pointer, an option, a tuple, a channel's ring, a spawned task's
+// arguments, a map's values and a closure's capture. The checking build
+// asserts the address of every block the allocator hands out and of the
+// slots, the ring and the arguments, so this program running is the
+// proof; what it prints is the counts it kept.
+
+package main
+
+import (
+	"deque"
+	"fmt"
+	"sync"
+)
+
+// A Shard is a counter on a cache line of its own.
+struct Shard @CacheLine {
+	hits sync.Counter
+}
+
+// A Pair holds a byte before a shard, which the layout puts at its
+// alignment.
+struct Pair {
+	tag   byte
+	shard Shard
+}
+
+var global = Shard{hits: sync.NewCounter(10)}
+
+func shard(n int) Shard {
+	return Shard{hits: sync.NewCounter(n)}
+}
+
+func count(p ref Pair) int {
+	return p.shard.hits.Load()
+}
+
+func adding(s Shard, out chan<- int) {
+	s.hits.Add(1)
+	out <- s.hits.Load()
+}
+
+func main() {
+	local := shard(1)
+	pair := Pair{tag: 7, shard: shard(2)}
+	shards := []Shard{}
+	for i := 0; i < 9; i++ { // past the first capacity, so the slice grows
+		shards.Push(shard(i))
+	}
+
+	var fixed [3]Shard = [3]Shard{shard(3), shard(4), shard(5)}
+	d := deque.New<Shard>()
+	for i := 0; i < 5; i++ {
+		d.PushBack(shard(i * 10))
+	}
+
+	shared := sync.NewArc(shard(6))
+	locked := sync.NewMutex(shard(7))
+	owned := &shard(8)
+	maybe := Some(shard(9))
+	both := (shard(11), "pair".Clone())
+	ch := make(chan Shard, 4)
+	ch <- shard(12)
+	ch <- shard(13)
+	done := make(chan int, 1)
+	spawn adding(shard(14), done.Clone())
+	byName := map[string]Shard{}
+	byName.Insert("a".Clone(), shard(15))
+	byName.Insert("b".Clone(), shard(16))
+	read := func() int { return local.hits.Load() }
+
+	total := local.hits.Load() + count(ref pair) + global.hits.Load()
+	for _, s := range shards {
+		total += s.hits.Load()
+	}
+
+	for _, s := range fixed {
+		total += s.hits.Load()
+	}
+
+	for s := range d.Iter() {
+		total += s.hits.Load()
+	}
+
+	total += shared.Get().hits.Load()
+	g := locked.Lock()
+	total += g.Get().hits.Load()
+	total += owned.hits.Load()
+	match maybe {
+		Some(s) => total += s.hits.Load(),
+		None => {},
+	}
+
+	first, name := both
+	total += first.hits.Load() + name.Len()
+	total += (<-ch ?? shard(0)).hits.Load() + (<-ch ?? shard(0)).hits.Load()
+	total += <-done ?? 0
+	total += (byName.Get(ref "a") ?? ref global).hits.Load() + (byName.Get(ref "b") ?? ref global).hits.Load()
+	total += read()
+	fmt.Println(total)
+}

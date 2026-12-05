@@ -20,6 +20,11 @@ import (
 // runtime's SN_SLOT_WORDS, which a test holds it equal to.
 const slotWords = 4
 
+// slotHeaderMost is the most a block of slots carries before them: its
+// header, the holder's words and the word before them, rounded to the
+// elements' alignment, at most a cache line.
+const slotHeaderMost = 128
+
 // The functions the library declares without a body and the compiler
 // writes are listed in compiler/lower, with the reason for each; this file
 // writes them in IR: fmt's printing as the runtime's printers over the
@@ -87,7 +92,7 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		"sync.slotLock", "sync.slotUnlock", "sync.inPlace":
 		return e.atomicCall(x, rawName(key))
 	case "deque.rawFits":
-		return e.fitsCall(x, slotWords*8) // a block of slots carries its holder's words before them
+		return e.fitsCall(x, slotHeaderMost) // a block of slots carries its header before them, up to a cache line
 	case "slices.rawFits":
 		return e.fitsCall(x, 0)
 	case "deque.rawAlloc", "deque.rawFree", "deque.rawPut", "deque.rawTake", "deque.rawRef", "deque.rawMut", "deque.rawMove",
@@ -624,7 +629,7 @@ func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 	switch key {
 	case "rawAlloc":
 		n := e.operands(x.Args, ints(1))[0]
-		p := e.rt("sn_alloc_slots", "ptr", n, size) // the count checked against the address space before the product; the header's words before the slots
+		p := e.rt("sn_alloc_slots", "ptr", n, size, value{"i64", strconv.FormatInt(e.align(t), 10)}) // the count checked against the address space before the product; the header's words before the slots, at the elements' alignment
 		return e.op("ptrtoint ptr "+p.s+" to i64", "i64")
 	case "rawPut":
 		args := e.operands(x.Args, []types.Type{types.Typ[types.Int], types.Typ[types.Int], t})

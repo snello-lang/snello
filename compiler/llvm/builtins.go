@@ -364,7 +364,7 @@ func (e *Emitter) makeCall(x *ast.CallExpr) value {
 			n = e.valueTo(x.Args[1], types.Typ[types.Int])
 		}
 
-		return e.rt("sn_chan_make", "ptr", e.sizeOf(u.Elem()), n, value{"ptr", e.constBytes(e.madeAt(x.Pos()))})
+		return e.rt("sn_chan_make", "ptr", e.sizeOf(u.Elem()), value{"i64", strconv.FormatInt(e.align(u.Elem()), 10)}, n, value{"ptr", e.constBytes(e.madeAt(x.Pos()))})
 	case *types.Slice:
 		wants := []types.Type{types.Typ[types.Int], types.Typ[types.Int]}[:len(x.Args)-1]
 		sizes := e.operands(x.Args[1:], wants)

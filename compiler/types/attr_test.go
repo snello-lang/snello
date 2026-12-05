@@ -220,3 +220,44 @@ func TestAttrUnexported(t *testing.T) {
 		}
 	}
 }
+
+// TestAlign covers the attribute the compiler reads: Align on a struct
+// with a power of two up to MaxAlign, CacheLine as a constant of it,
+// and what is refused: a value that is no power of two or past the
+// largest, Align on an enum, and an aligned struct where a payload of
+// words cannot honour it, a variant's field and a Result's value.
+func TestAlign(t *testing.T) {
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{"struct S @Align(64) { n int }", nil},
+		{"struct S @CacheLine { n int }", nil},
+		{"struct S @Align(1) { n int }", nil},
+		{"struct S @Align(128) { n int }", nil},
+		{"struct S @Align(64) { n int }\nstruct T { s S; m int }", nil},
+		{"struct S @Align(64) { n int }\nfunc f(s S?) S? { return s }\nfunc g(xs [4]S) (S, int) { return (xs[0], 1) }", nil},
+		{"struct S @Align(48) { n int }", []string{"Align takes a power of two up to 128"}},
+		{"struct S @Align(256) { n int }", []string{"Align takes a power of two up to 128"}},
+		{"struct S @Align(0) { n int }", []string{"Align takes a power of two up to 128"}},
+		{"enum E @Align(64) { A; B }", []string{"Align is written on a struct: an enum's payload is words"}},
+		{"struct S { n int @Align(64) }", []string{"Align is not written on a field: it lists TypeAttribute"}},
+		{"struct S @Align(64) { n int }\nenum E { A(s S); B }", []string{"an aligned struct is not a variant's field: hold it in a struct, an option or a tuple"}},
+		{"struct S @Align(64) { n int }\nstruct H { r Result<S, int> }", []string{"an aligned struct is not a Result's value: hold it in a struct, an option or a tuple"}},
+		{"struct S @Align(64) { n int }\nstruct T { s S }\nenum E { A(t T) }", []string{"an aligned struct is not a variant's field: hold it in a struct, an option or a tuple"}},
+		{"struct S @Align(64) { n int }\ntype Shards [4]S\nenum E { A(s Shards) }", []string{"an aligned struct is not a variant's field: hold it in a struct, an option or a tuple"}},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, "package p\n"+tt.src)
+		if len(got) != len(tt.want) {
+			t.Errorf("%q: got %d errors %q, want %q", tt.src, len(got), got, tt.want)
+			continue
+		}
+
+		for i := range got {
+			if !strings.Contains(got[i], tt.want[i]) {
+				t.Errorf("%q: error %q does not contain %q", tt.src, got[i], tt.want[i])
+			}
+		}
+	}
+}

@@ -115,6 +115,11 @@ typedef struct central {
 
 static central centrals[nclass];
 
+// The alignment a block of a size is given, and the system's allocator
+// for a block the reservation does not serve, below with heap_alloc.
+static size_t alignment_of(size_t n);
+static void *system_alloc(size_t n, size_t align);
+
 // reserve runs before main, while the program has one thread. It asks
 // for 64 GB of address space and settles for less, down to 1 GB; the
 // pages are the system's to commit as they are touched. A limit on the
@@ -267,7 +272,9 @@ SN_HELD_STATIC static void *refill(cache *k, int c) {
 
     sn_mutex_unlock(&z->mu);
     if (first == NULL) {
-        return malloc(class_size[c]); // on the scheduler's stack when a task's small stack asked for the block
+        return system_alloc(
+            class_size[c],
+            alignment_of(class_size[c])); // on the scheduler's stack when a task's small stack asked for the block
     }
 
     if (cut) {
@@ -340,12 +347,59 @@ SN_HELD_STATIC static void give_back(cache *k, int c) {
 // slower on an Apple M1, with the same instructions.
 #define HOT __attribute__((aligned(64)))
 
-HELPER void *heap_alloc(size_t n) {
-    if (n > largest) {
-        return sn_c_malloc(n);
+// alignment_of is the alignment a block of n bytes is given: the largest
+// power of two that divides n, from sixteen, the least any class gives,
+// up to a cache line. A struct with an Align attribute has a size that
+// is a multiple of its alignment, so every block holding values of one,
+// a slice's elements, a box, a pointer's, is aligned without being told,
+// through no change to what the sites ask for; a block of any other
+// size is aligned as it always was. Within the classes the promise costs
+// nothing: every class from 128 up is a multiple of 32, every multiple
+// of 128 up to 1024 is a class, and the sizes below 128 are classes to
+// the sixteen, so the class a size is given is a multiple of the size's
+// alignment already, which TestAlignedClasses holds; the reservation is
+// page-aligned with its blocks carved at the class's stride, so every
+// block of such a class is aligned. Only a block of the system's reads
+// the alignment, to ask the system's aligned allocation for it.
+static size_t alignment_of(size_t n) {
+    size_t low = n & (~n + 1); // the lowest bit set: the largest power of two dividing n
+    if (n == 0 || low < 16) {
+        return 16;
     }
 
-    int c = class_of[(n + 15) >> 4];
+    return low > SN_CACHE_LINE ? SN_CACHE_LINE : low;
+}
+
+ENTRY size_t sn_alloc_alignment(size_t n) { return alignment_of(n); }
+
+// system_alloc and system_free are the system's allocator for a block
+// the reservation does not serve, larger than the classes or asked for
+// when the reservation is absent or used up, at the alignment the block
+// is given. Windows frees a block of its aligned allocation with a free
+// of its own, so there every block of the system's is taken aligned and
+// given back the same way.
+static void *system_alloc(size_t n, size_t align) {
+#if defined(_WIN32)
+    return sn_c_aligned_malloc(align, n);
+#else
+    return align > 16 ? sn_c_aligned_malloc(align, n) : sn_c_malloc(n);
+#endif
+}
+
+static void system_free(void *p) {
+#if defined(_WIN32)
+    sn_c_aligned_free(p);
+#else
+    sn_c_free(p);
+#endif
+}
+
+HELPER void *heap_alloc(size_t n) {
+    if (n > largest) {
+        return system_alloc(n, alignment_of(n));
+    }
+
+    int c = class_of[(n + 15) >> 4]; // a multiple of the size's alignment already, as alignment_of says
     cache *k = &local;
     void *p = k->head[c];
     if (p == NULL) {
@@ -360,7 +414,7 @@ HELPER void *heap_alloc(size_t n) {
 HELPER void heap_free(void *p) {
     uintptr_t off = (uintptr_t)p - (uintptr_t)base;
     if (off >= reserved) { // the system's block, or NULL
-        sn_c_free(p);
+        system_free(p);
         return;
     }
 

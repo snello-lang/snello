@@ -54,8 +54,12 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 			return "ptr"
 		}
 
-		return "{ i1, " + e.irType(t.Elem(), pos) + " }"
+		return e.aggregate([]types.Type{types.Typ[types.Bool], t.Elem()}, 0, pos)
 	case *types.Result:
+		if e.info.Aligned(t.Val()) || e.info.Aligned(t.Err()) { // an instance the checker could not see: a generic function's Result given an aligned struct
+			e.unsupported(pos, "an aligned struct as a Result's value or error, "+t.String()+": hold it in a struct, an option or a tuple")
+		}
+
 		return "{ i1, [" + strconv.FormatInt(e.payloadWords(t.Val(), t.Err()), 10) + " x i64] }"
 	case *types.Slice:
 		return "%sn_slice"
@@ -72,12 +76,12 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 			return "{}"
 		}
 
-		parts := make([]string, t.Len())
+		parts := make([]types.Type, t.Len())
 		for i := range parts {
-			parts[i] = e.irType(t.At(i), pos)
+			parts[i] = t.At(i)
 		}
 
-		return "{ " + strings.Join(parts, ", ") + " }"
+		return e.aggregate(parts, 0, pos)
 	case *types.Signature:
 		return "{ ptr, [" + strconv.Itoa(e.boxWords) + " x i64] }"
 	case *types.Trait:
@@ -180,17 +184,29 @@ func (e *Emitter) defineNamed(t *types.Named, pos token.Pos) string {
 	var body string
 	switch u := t.Underlying().(type) {
 	case *types.Struct:
-		parts := make([]string, 0, u.NumFields()+1)
+		parts := make([]types.Type, 0, u.NumFields()+1)
 		for i := 0; i < u.NumFields(); i++ {
-			parts = append(parts, e.irType(u.Field(i).Type(), pos))
+			parts = append(parts, u.Field(i).Type())
 		}
 
 		if hasDrop(t) {
-			parts = append(parts, "i1")
+			parts = append(parts, types.Typ[types.Bool])
 		}
 
-		body = "{ " + strings.Join(parts, ", ") + " }"
+		body = e.aggregate(parts, e.info.AlignOf(t), pos)
+		e.bodies[name] = body
+		if where, ok := e.members[body]; ok {
+			e.members[name] = where // reached by the type's name from here on
+		}
 	case *types.Enum:
+		for i := 0; i < u.NumVariants(); i++ {
+			for _, f := range u.Variant(i).Fields() {
+				if e.info.Aligned(f.Type()) { // an instance the checker could not see: a generic enum's variant given an aligned struct
+					e.unsupported(pos, "an aligned struct as a variant's field, "+f.Type().String()+": hold it in a struct, an option or a tuple")
+				}
+			}
+		}
+
 		var fields [][]types.Type
 		for i := 0; i < u.NumVariants(); i++ {
 			var ts []types.Type
@@ -208,7 +224,8 @@ func (e *Emitter) defineNamed(t *types.Named, pos token.Pos) string {
 	}
 
 	put(&e.types, name, " = type ", body, "\n")
-	e.namedAligns[name] = e.irAlign(body)
+	e.naturalAligns[name] = e.naturalAlign(body)
+	e.namedAligns[name] = max(e.naturalAligns[name], e.align(t)) // an Align attribute's, the type's own or a field's
 	return name
 }
 
@@ -274,7 +291,7 @@ func (e *Emitter) size(t types.Type) int64 {
 				fields = append(fields, types.Typ[types.Bool])
 			}
 
-			return e.structSize(fields)
+			return e.structSizeAligned(fields, e.info.AlignOf(t))
 		case *types.Enum:
 			var variants [][]types.Type
 			for i := 0; i < u.NumVariants(); i++ {
@@ -345,7 +362,7 @@ func (e *Emitter) align(t types.Type) int64 {
 	case *types.Named:
 		switch u := t.Underlying().(type) {
 		case *types.Struct:
-			var a int64 = 1
+			a := max(int64(1), e.info.AlignOf(t)) // the attribute's, when the struct has one
 			for i := 0; i < u.NumFields(); i++ {
 				a = max(a, e.align(u.Field(i).Type()))
 			}
@@ -387,7 +404,15 @@ func (e *Emitter) align(t types.Type) int64 {
 // structSize lays out fields as the IR does, each at its alignment,
 // and rounds the whole to the largest alignment.
 func (e *Emitter) structSize(fields []types.Type) int64 {
-	var n, a int64 = 0, 1
+	return e.structSizeAligned(fields, 0)
+}
+
+// structSizeAligned is structSize for a struct whose Align attribute
+// gives it the alignment align, zero for none: the whole is rounded to
+// the greater of it and the fields' largest.
+func (e *Emitter) structSizeAligned(fields []types.Type, align int64) int64 {
+	var n int64
+	a := max(int64(1), align)
 	for _, f := range fields {
 		fa := e.align(f)
 		a = max(a, fa)
@@ -396,6 +421,68 @@ func (e *Emitter) structSize(fields []types.Type) int64 {
 	}
 
 	return (n + a - 1) / a * a
+}
+
+// aggregate writes the IR type of an aggregate of parts laid out at
+// their alignments, with the alignment align of its own when it is a
+// struct with an Align attribute. The IR gives a struct type no
+// alignment of its own and places each member at its type's natural
+// alignment, which is the layout here too, unless a part's alignment
+// exceeds its type's natural one, an aligned struct's: then a member of
+// bytes before the part puts it where its alignment says, and one after
+// the last part rounds the size to the aggregate's alignment, so that
+// elements in a row each begin at it. For an aggregate laid out with
+// such members, members records where each part is among them, which
+// gep, extract and insert read; one laid out as the IR would lay it out
+// has no entry and no padding member.
+func (e *Emitter) aggregate(parts []types.Type, align int64, pos token.Pos) string {
+	irs := make([]string, len(parts))
+	for i, p := range parts {
+		irs[i] = e.irType(p, pos)
+	}
+
+	if align == 0 && !e.anyAligned(parts) { // the common aggregate: laid out as the IR lays it out, with nothing to record
+		return "{ " + strings.Join(irs, ", ") + " }"
+	}
+
+	key := strconv.FormatInt(align, 10) + ":" + strings.Join(irs, ",") // the layout is a function of the parts' types and the alignment asked
+	if body, ok := e.aggregates[key]; ok {
+		return body
+	}
+
+	var members []string
+	var where []int
+	var end int64
+	natural, a := int64(1), max(int64(1), align)
+	padded := false
+	for i, p := range parts {
+		want, own := e.align(p), e.naturalAlign(irs[i]) // what the part needs, and where the IR would put it on its own
+		a = max(a, want)
+		natural = max(natural, own)
+		at := (end + max(want, own) - 1) / max(want, own) * max(want, own)
+		if at > (end+own-1)/own*own { // the IR would place it before its alignment: padding fills the gap
+			members = append(members, e.padding(end, at)...)
+			padded = true
+		}
+
+		where = append(where, len(members))
+		members = append(members, irs[i])
+		end = at + e.size(p)
+	}
+
+	total := (end + a - 1) / a * a
+	if total > (end+natural-1)/natural*natural { // the IR would round the size short of the alignment
+		members = append(members, e.padding(end, total)...)
+		padded = true
+	}
+
+	body := "{ " + strings.Join(members, ", ") + " }"
+	if padded {
+		e.members[body] = where
+	}
+
+	e.aggregates[key] = body
+	return body
 }
 
 // basicType writes the IR type of a basic kind, or nothing for a kind
@@ -513,6 +600,91 @@ func (e *Emitter) irAlign(t string) int64 {
 	}
 
 	return wordAlign // a type of the runtime's header, each of words
+}
+
+// anyAligned reports whether a part carries an Align attribute's
+// alignment, which is when an aggregate needs a layout of its own; the
+// answer is kept per type, since the same types come up at every use.
+func (e *Emitter) anyAligned(parts []types.Type) bool {
+	for _, p := range parts {
+		aligned, known := e.alignedTypes[p]
+		if !known {
+			aligned = e.info.Aligned(p)
+			e.alignedTypes[p] = aligned
+		}
+
+		if aligned {
+			return true
+		}
+	}
+
+	return false
+}
+
+// padding is the members that fill an aggregate from offset from to
+// offset to: bytes up to the next word and words from there, so that an
+// aggregate passed or returned as a value is as few scalars to the code
+// generator as the gap allows, since it takes an array member apart
+// element by element. Each is a named type the module defines once,
+// %sn_pad_b7 for seven bytes, %sn_pad_w15 for fifteen words, so that no
+// aggregate a program writes spells the same body as a padded one, and
+// the table of members by body is never read for the wrong type.
+func (e *Emitter) padding(from, to int64) []string {
+	var members []string
+	if r := (8 - from%8) % 8; r > 0 && from+r <= to {
+		members = append(members, e.padType("b", r, "i8", 1))
+		from += r
+	}
+
+	if words := (to - from) / 8; words > 0 {
+		members = append(members, e.padType("w", words, "i64", wordAlign))
+		from += 8 * words
+	}
+
+	if from < to {
+		members = append(members, e.padType("b", to-from, "i8", 1))
+	}
+
+	return members
+}
+
+// padType defines the padding type of n elements of elem once, named by
+// kind and n, with the alignment align, and returns its name.
+func (e *Emitter) padType(kind string, n int64, elem string, align int64) string {
+	name := "%sn_pad_" + kind + strconv.FormatInt(n, 10)
+	if !e.state[name] {
+		e.state[name] = true
+		put(&e.types, name, " = type [", strconv.FormatInt(n, 10), " x ", elem, "]\n")
+		e.naturalAligns[name] = align
+		e.namedAligns[name] = align
+	}
+
+	return name
+}
+
+// naturalAlign is the alignment the IR's data layout gives the type t
+// on its own, with no Align attribute's: irAlign with a named type's
+// natural alignment in place of its recorded one. The layout of an
+// aggregate reads it to see where the IR would place a part, and pads
+// before the part when the part's own alignment asks for more.
+func (e *Emitter) naturalAlign(t string) int64 {
+	switch {
+	case strings.HasPrefix(t, "%"):
+		if a, ok := e.naturalAligns[t]; ok {
+			return a
+		}
+	case strings.HasPrefix(t, "["): // [N x T]: the element's
+		return e.naturalAlign(t[strings.Index(t, " x ")+3 : len(t)-1])
+	case strings.HasPrefix(t, "{"): // { A, B }: the largest member's
+		var a int64 = 1
+		for _, member := range irMembers(t) {
+			a = max(a, e.naturalAlign(member))
+		}
+
+		return a
+	}
+
+	return e.irAlign(t)
 }
 
 // alignOf is irAlign as the text a load or a store writes after align.

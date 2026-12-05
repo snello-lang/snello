@@ -193,7 +193,7 @@ func TestRawFits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, limit := range []int64{math.MaxInt64 / 8, (math.MaxInt64 - slotWords*8) / 8} {
+	for _, limit := range []int64{math.MaxInt64 / 8, (math.MaxInt64 - slotHeaderMost) / 8} {
 		if !bytes.Contains(module, []byte(", "+strconv.FormatInt(limit, 10))) {
 			t.Errorf("no comparison with %d, the count of eight-byte elements the address space holds", limit)
 		}

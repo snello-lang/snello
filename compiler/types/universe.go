@@ -4,7 +4,21 @@
 
 package types
 
-import "github.com/snello-lang/snello/compiler/token"
+import (
+	"math/big"
+
+	"github.com/snello-lang/snello/compiler/token"
+)
+
+// MaxAlign is the largest alignment Align gives a struct, a cache line
+// of the largest the targets have, which is what the allocator promises
+// a block whose size is a multiple of it; CacheLineBytes is the
+// alignment CacheLine gives, the same line, which the runtime keeps its
+// own records apart by.
+const (
+	MaxAlign       = 128
+	CacheLineBytes = 128
+)
 
 // Universe is the outermost scope: the names every Snello file sees
 // without an import: the predeclared types, traits, built-in functions
@@ -24,7 +38,13 @@ var (
 // with them: the Ord trait's method and the Cmp of every number and
 // string return it.
 var (
-	Ordering       *Named
+	Ordering *Named
+	// Align is the attribute the compiler reads: written on a struct, a
+	// power of two up to MaxAlign, it gives the struct an alignment of its
+	// own, which the backend lays the struct out by and the runtime
+	// allocates it by. CacheLine is the Align that puts a struct on a cache
+	// line of its own.
+	Align          *Named
 	LessVariant    *Variant
 	EqualVariant   *Variant
 	GreaterVariant *Variant
@@ -131,6 +151,10 @@ func init() {
 	Ordering.SetUnderlying(NewEnum([]*Variant{LessVariant, EqualVariant, GreaterVariant}))
 	Ordering.copyState, Ordering.borrowState, Ordering.sendState = copyYes, copyNo, copyYes // settled here: the type is shared by every check in the process, so no check writes to it
 	def(Ordering.obj)
+	Align = NewNamed(NewTypeName(token.NoPos, "Align", nil), Typ[Int], []*Trait{TypeAttributeTrait})
+	Align.copyState, Align.borrowState, Align.sendState = copyYes, copyNo, copyYes
+	def(Align.obj)
+	def(NewConst(token.NoPos, "CacheLine", Align, intConst(big.NewInt(CacheLineBytes))))
 	def(LessVariant)
 	def(EqualVariant)
 	def(GreaterVariant)
