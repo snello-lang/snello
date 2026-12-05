@@ -89,6 +89,12 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 			fields = append(fields, e.sub(cap.Var.Type()))
 		}
 
+		at := token.NoPos
+		if len(captured) > 0 {
+			at = captured[0].Var.Pos()
+		}
+
+		env = e.aggregate(fields, 0, at)                            // laid out at the captures' alignments, an aligned struct's among them
 		e.boxNeed = max(e.boxNeed, int((e.structSize(fields)+7)/8)) // the copies as this instance has them, which the next pass makes room for
 	}
 

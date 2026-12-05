@@ -814,7 +814,9 @@ struct sn_task {
     uint32_t preemptions; // how many times it was taken off its worker, for the check's report
 #endif
     void (*run)(void *);
-    void *arg; // the arguments run is given: a copy of the spawn's, in args or on the heap
+    void *arg;        // the arguments run is given: a copy of the spawn's, in args or on the heap
+    bool arg_aligned; // arg is a block of the allocator's, taken for arguments aligned past the record's room, freed as
+                      // one
     _Atomic int state;
     bool unwinding;       // beside state, in the room its alignment leaves, as each small field below is
     struct sn_task *next; // on a queue
@@ -2320,7 +2322,11 @@ SN_HELD_STATIC static void settle(worker *w) {
         }
 
         if (t->arg != t->args) {
-            free(t->arg); // the arguments the record had no room for
+            if (t->arg_aligned) {
+                sn_free(t->arg); // the arguments taken aligned
+            } else {
+                free(t->arg); // the arguments the record had no room for
+            }
         }
 
         sn_string_drop(&t->places[SN_PLACE_PARTS]);
@@ -4185,7 +4191,8 @@ SN_HELD_STATIC static void task_entry(void) {
 // the task can use, or on a guarded stack for SN_UNBOUNDED; the task is
 // in its spawner's scope, or, for a handle whose channel is done, in a
 // scope of its own under it, made when it is needed.
-SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t size, uint32_t bound, sn_chan *done) {
+SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t size, size_t align, uint32_t bound,
+                                 sn_chan *done) {
     sched_ready();
 
     task *self = sn_self();
@@ -4198,8 +4205,11 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     // Linux two fifths dearer. A debug build allocates each anew, and
     // frees a record once it is older than its worker's last ended_kept.
     int c = stack_class(bound);
-    void *heap = NULL;     // the arguments' room when the record's is too small: taken first, so that a panic for
-    if (size > few_args) { // want of it leaves no record taken
+    void *heap = NULL; // the arguments' room when the record's is too small or not aligned enough: taken first, so that
+    bool aligned = align > SN_MAX_ALIGN; // a panic for want of it leaves no record taken
+    if (aligned) {
+        heap = sn_alloc(size); // a multiple of the alignment, which the allocator aligns a block of
+    } else if (size > few_args) {
         heap = sn_c_malloc(size);
         if (heap == NULL) {
             sn_panic(SN_STR("out of memory", 13));
@@ -4224,6 +4234,12 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
 
     t->run = run;
     t->arg = heap != NULL ? heap : t->args;
+    t->arg_aligned = aligned;
+#ifdef SN_DEBUG
+    if (((uintptr_t)t->arg & (align - 1)) != 0) {
+        sn_panic(SN_STR("a task's arguments were not aligned", 35));
+    }
+#endif
     if (size > 0) {
         memcpy(t->arg, args, size);
     }
@@ -4281,15 +4297,16 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     }
 }
 
-SN_HELD void sn_spawn(void (*run)(void *), const void *args, size_t size, uint32_t bound) {
-    spawn(run, args, size, bound, NULL);
+SN_HELD void sn_spawn(void (*run)(void *), const void *args, size_t size, size_t align, uint32_t bound) {
+    spawn(run, args, size, align, bound, NULL);
 }
 
 // sn_spawn_handle starts a task for a handle, whose channel is done: the
 // task has a scope of its own, made when it is needed, which a group
 // that takes the handle takes in.
-SN_HELD void sn_spawn_handle(void (*run)(void *), const void *args, size_t size, uint32_t bound, sn_chan *done) {
-    spawn(run, args, size, bound, done);
+SN_HELD void sn_spawn_handle(void (*run)(void *), const void *args, size_t size, size_t align, uint32_t bound,
+                             sn_chan *done) {
+    spawn(run, args, size, align, bound, done);
 }
 
 // sn_tasks_running is the tasks spawned and not ended. The ends are read
@@ -4838,7 +4855,7 @@ SN_HELD size_t sn_stack_room_scattered(uintptr_t sp) {
 // scheduler's stack: its operands.
 typedef struct {
     void *block;
-    size_t count, size;
+    size_t count, size, align;
     int code;
 } c_call;
 
@@ -4863,6 +4880,17 @@ SN_HELD_STATIC static void *c_free(void *arg) {
     return NULL;
 }
 
+SN_HELD_STATIC static void *c_aligned_malloc(void *arg) {
+    c_call *c = arg;
+    return sn_aligned_alloc(c->align, c->size);
+}
+
+SN_HELD_STATIC static void *c_aligned_free(void *arg) {
+    c_call *c = arg;
+    sn_aligned_free(c->block);
+    return NULL;
+}
+
 SN_HELD_STATIC static void *c_strerror(void *arg) {
     c_call *c = arg;
     return (void *)strerror(c->code);
@@ -4877,6 +4905,10 @@ SN_HELD void *sn_with_room_calloc(size_t count, size_t size) { return calloc(cou
 SN_HELD void *sn_with_room_realloc(void *p, size_t n) { return realloc(p, n); }
 
 SN_HELD void sn_with_room_free(void *p) { free(p); }
+
+SN_HELD void *sn_with_room_aligned_malloc(size_t align, size_t n) { return sn_aligned_alloc(align, n); }
+
+SN_HELD void sn_with_room_aligned_free(void *p) { sn_aligned_free(p); }
 
 SN_HELD const char *sn_with_room_strerror(int code) { return strerror(code); }
 
@@ -4899,6 +4931,12 @@ SN_HELD void *sn_moved_realloc(void *p, size_t n) {
 }
 
 SN_HELD void sn_moved_free(void *p) { (void)sn_moved_call(c_free, &(c_call){ .block = p }); }
+
+SN_HELD void *sn_moved_aligned_malloc(size_t align, size_t n) {
+    return sn_moved_call(c_aligned_malloc, &(c_call){ .align = align, .size = n });
+}
+
+SN_HELD void sn_moved_aligned_free(void *p) { (void)sn_moved_call(c_aligned_free, &(c_call){ .block = p }); }
 
 SN_HELD const char *sn_moved_strerror(int code) { return sn_moved_call(c_strerror, &(c_call){ .code = code }); }
 

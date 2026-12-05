@@ -5,9 +5,11 @@
 package types
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // The places an attribute is written, and the trait that limits an
@@ -120,6 +122,7 @@ func (c *Checker) checkAttrs(f *ast.File) {
 		}
 
 		c.attrsOn(tn, onType, f.Attrs[d])
+		c.checkAlign(tn)
 		switch def := d.Def.(type) {
 		case *ast.StructType:
 			st, _ := tn.typ.Underlying().(*Struct)
@@ -150,6 +153,140 @@ func (c *Checker) checkAttrs(f *ast.File) {
 			}
 		}
 	}
+}
+
+// A resultUse is a Result type a file wrote and where, kept for
+// checkAlignedPlaces.
+type resultUse struct {
+	pos token.Pos
+	typ *Result
+}
+
+// checkAlign checks the Align attribute written on the type tn, when
+// one is: the type is a struct, since an enum's payload is words at a
+// fixed offset, and the alignment is a power of two from one to
+// MaxAlign. The attribute's value was checked as a constant where it
+// was written; a value that was not is reported there and skipped here.
+func (c *Checker) checkAlign(tn *TypeName) {
+	n, ok := tn.typ.(*Named)
+	if !ok {
+		return
+	}
+
+	a, ok := c.info.TypeAttr(n, Align)
+	if !ok {
+		return
+	}
+
+	if _, isStruct := n.Underlying().(*Struct); !isStruct {
+		c.errorf(a.Value.Pos(), "Align is written on a struct: an enum's payload is words")
+		return
+	}
+
+	v, ok := c.info.Values[a.Value]
+	if !ok || v.kind != ConstInt {
+		return
+	}
+
+	if !v.i.IsInt64() || v.i.Int64() < 1 || v.i.Int64() > MaxAlign || v.i.Int64()&(v.i.Int64()-1) != 0 {
+		c.errorf(a.Value.Pos(), "Align takes a power of two up to "+strconv.Itoa(MaxAlign))
+	}
+}
+
+// checkAlignedPlaces refuses an aligned struct where the layout cannot
+// honour its alignment: a variant's field and a Result's value or error,
+// whose payload is words at a fixed offset after the tag. It runs once
+// the attributes of every file are known.
+func (c *Checker) checkAlignedPlaces() {
+	for _, name := range c.pkg.scope.Names() {
+		tn, ok := c.pkg.scope.Lookup(name).(*TypeName)
+		if !ok {
+			continue
+		}
+
+		n, ok := tn.typ.(*Named)
+		if !ok {
+			continue
+		}
+
+		en, ok := n.Underlying().(*Enum)
+		if !ok {
+			continue
+		}
+
+		for _, v := range en.variants {
+			for _, f := range v.fields {
+				if c.info.Aligned(f.typ) {
+					c.errorf(f.pos, "an aligned struct is not a variant's field: hold it in a struct, an option or a tuple")
+				}
+			}
+		}
+	}
+
+	for _, r := range c.resultUses {
+		if c.info.Aligned(r.typ.val) || c.info.Aligned(r.typ.err) {
+			c.errorf(r.pos, "an aligned struct is not a Result's value: hold it in a struct, an option or a tuple")
+		}
+	}
+}
+
+// AlignOf returns the alignment the Align attribute gives the struct t,
+// or zero when t is not a struct with one. An instance of a generic
+// struct has its declaration's.
+func (info *Info) AlignOf(t Type) int64 {
+	n, ok := t.(*Named)
+	if !ok {
+		return 0
+	}
+
+	a, ok := info.TypeAttr(n, Align)
+	if !ok {
+		return 0
+	}
+
+	if v, ok := info.Values[a.Value]; ok && v.kind == ConstInt && v.i.IsInt64() {
+		return v.i.Int64()
+	}
+
+	return 0
+}
+
+// Aligned reports whether a value of t carries an alignment of an Align
+// attribute: a struct with one, a struct or a tuple with a field that
+// does, an array or an option of one.
+func (info *Info) Aligned(t Type) bool {
+	switch t := t.(type) {
+	case *Named:
+		if info.AlignOf(t) > 0 {
+			return true
+		}
+
+		if st, ok := t.Underlying().(*Struct); ok {
+			for _, f := range st.fields {
+				if info.Aligned(f.typ) {
+					return true
+				}
+			}
+
+			return false
+		}
+
+		if t.Underlying() != nil {
+			return info.Aligned(t.Underlying()) // a type declared over an array, an option or a tuple of one
+		}
+	case *Array:
+		return info.Aligned(t.elem)
+	case *Option:
+		return info.Aligned(t.elem)
+	case *Tuple:
+		for _, e := range t.elems {
+			if info.Aligned(e) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // attrsOn checks the attributes attrs written on the declaration obj, a
@@ -222,7 +359,8 @@ func (c *Checker) attribute(x ast.Expr) (Attribute, bool) {
 			return Attribute{}, false // its value had an error, reported where it is declared
 		}
 
-		c.expr(x, nil) // records the name's type, which a backend writes the constant by
+		c.expr(x, nil)            // records the name's type, which a backend writes the constant by
+		c.recordValue(x, obj.val) // and its value, for the attribute the compiler reads
 		return c.attributeOf(x, obj.typ)
 	case nil:
 		if isName {

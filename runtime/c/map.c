@@ -246,8 +246,14 @@ static void rebuild(sn_map *m, const sn_map_type *t, int64_t need) {
         sn_panic(SN_STR("map: too many entries", 21));
     }
 
-    size_t koff = 0, voff = round16((size_t)cap * t->ksize), hoff = voff + round16((size_t)cap * t->vsize);
-    char *block = sn_alloc(hoff + (size_t)cap * sizeof(uint64_t));
+    // The keys' region first, the values' at their alignment, the hashes
+    // after, and the block a multiple of the larger alignment long, so that
+    // the allocator aligns it and both regions begin at theirs.
+    size_t alignment = t->kalign > t->valign ? t->kalign : t->valign;
+    alignment = alignment > 16 ? alignment : 16;
+    size_t koff = 0, voff = ((size_t)cap * t->ksize + alignment - 1) / alignment * alignment,
+           hoff = voff + round16((size_t)cap * t->vsize);
+    char *block = sn_alloc((hoff + (size_t)cap * sizeof(uint64_t) + alignment - 1) / alignment * alignment);
     sn_map n = { 0 };
     n.keys = block + koff;
     n.vals = block + voff;

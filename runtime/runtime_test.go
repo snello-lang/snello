@@ -117,7 +117,7 @@ enum { wakes = 5 };
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 0; i < sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     int64_t late = 0;
@@ -130,7 +130,7 @@ int main(int argc, char **argv) {
         seen[i][0] = sn_sched_preempted();
         seen[i][1] = sn_sched_workers();
         for (; spun < seen[i][1]; spun++) {
-            sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+            sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
         }
     }
 
@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 0; i < 2 * sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     while (sn_sched_preempted() < 2 * sn_cores()) {
@@ -736,6 +736,66 @@ int main(void) {
 // hundred, so this depth guards the shape of the walk, not its limits.
 // The tree is made a level at a time through os.Root, which works
 // relative to an open directory the same way.
+// TestAlignedBlocks holds the allocator to its promise: a block is
+// aligned to the largest power of two dividing its size, up to a cache
+// line, for every size of the classes, for the sizes above them that
+// the system serves, and for a block of slots, whose first slot is
+// aligned for its elements.
+func TestAlignedBlocks(t *testing.T) {
+	dir := t.TempDir()
+	probe := `#include <stdint.h>
+#include <stdio.h>
+#include "snello.h"
+
+static int check(size_t n) {
+    void *p = sn_alloc(n);
+    size_t align = sn_alloc_alignment(n);
+    int bad = ((uintptr_t)p & (align - 1)) != 0;
+    if (bad) {
+        printf("%zu bytes at %p, not aligned to %zu\n", n, p, align);
+    }
+
+    sn_free(p);
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    int bad = 0;
+    for (size_t n = 16; n <= 1024; n += 16) {
+        bad |= check(n);
+    }
+
+    size_t large[] = { 1152, 2048, 4096, 8192, 65536, 100000, 131072 };
+    for (int i = 0; i < 7; i++) {
+        bad |= check(large[i]);
+    }
+
+    for (size_t align = 8; align <= 128; align *= 2) { // slots of elements aligned to align: the first slot is
+        void *slots = sn_alloc_slots(5, align, align);
+        if (((uintptr_t)slots & (align - 1)) != 0) {
+            printf("slots of %zu-byte elements at %p, not aligned\n", align, slots);
+            bad = 1;
+        }
+
+        sn_free_slots(slots);
+    }
+
+    printf("%s\n", bad ? "bad" : "ok");
+    return sn_finish();
+}
+`
+	bin := buildProbe(t, filepath.Join(dir, "build"), probe)
+	out, err := testproc.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if string(out) != "ok\n" {
+		t.Fatalf("the allocator broke its promise:\n%s", out)
+	}
+}
+
 func TestRemoveAllDeep(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "tree")
@@ -785,8 +845,8 @@ static void run(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     path = SN_STR(argv[1], (int64_t)strlen(argv[1]));
-    done = sn_chan_make(sizeof(int64_t), 1, "probe"); // buffered: the sender is done with it once its value is in
-    sn_spawn(run, NULL, 0, SN_UNBOUNDED);
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe"); // buffered: the sender is done with it once its value is in
+    sn_spawn(run, NULL, 0, 8, SN_UNBOUNDED);
     int64_t code;
     sn_chan_recv(done, &code);
     while (sn_tasks_running() > 0) { // a task that has sent its last word may still be ending: the probe's
@@ -922,9 +982,9 @@ static void too_deep(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     int n = (int)(sizeof bounds / sizeof bounds[0]);
-    done = sn_chan_make(sizeof(int64_t), rounds * tasks + 1, "probe"); // buffered: no task parks to send
+    done = sn_chan_make(sizeof(int64_t), 8, rounds * tasks + 1, "probe"); // buffered: no task parks to send
     if (argc > 1) {
-        sn_spawn(too_deep, NULL, 0, 100);
+        sn_spawn(too_deep, NULL, 0, 8, 100);
         int64_t v;
         sn_chan_recv(done, &v);
         while (sn_tasks_running() > 0) { // a task that has sent its last word may still be ending: the probe's
@@ -935,12 +995,12 @@ int main(int argc, char **argv) {
 
         return sn_finish();
     }
-    sn_spawn(catcher, NULL, 0, 4000);
+    sn_spawn(catcher, NULL, 0, 8, 4000);
     int64_t v, sum = 0;
     sn_chan_recv(done, &v);
     for (int r = 0; r < rounds; r++) {
         for (int i = 0; i < tasks; i++) {
-            sn_spawn(work, &bounds[i % n], sizeof bounds[i % n], bounds[i % n]);
+            sn_spawn(work, &bounds[i % n], sizeof bounds[i % n], 8, bounds[i % n]);
         }
         for (int i = 0; i < tasks; i++) {
             sn_chan_recv(done, &v);
@@ -1052,8 +1112,8 @@ static void catcher(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
-    sn_spawn(catcher, NULL, 0, SN_UNBOUNDED);
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    sn_spawn(catcher, NULL, 0, 8, SN_UNBOUNDED);
     int64_t v;
     sn_chan_recv(done, &v);
     while (sn_tasks_running() > 0) { // a task that has sent its last word may still be ending: the probe's
@@ -1110,9 +1170,9 @@ static void run(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
     probe_thread id = probe_thread_start(waker, NULL);
-    sn_spawn(run, NULL, 0, SN_UNBOUNDED);
+    sn_spawn(run, NULL, 0, 8, SN_UNBOUNDED);
     int64_t got;
     sn_chan_recv(done, &got);
     probe_thread_join(id);
@@ -1285,7 +1345,7 @@ int main(int argc, char **argv) {
     rounds = atoi(argv[2]);
     lock = sn_sync_newLock();
     for (int i = 0; i < tasks; i++) {
-        sn_spawn(contend, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(contend, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     while (atomic_load(&done) < tasks) {
@@ -1387,15 +1447,15 @@ static void unended(void) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    ch = sn_chan_make(sizeof(int64_t), 0, "probe");
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
+    ch = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
     for (int r = 0; r < rounds; r++) {
         if (r % 2 == 0) { // the receiver first, so that the sender wakes it, and the other way round
-            sn_spawn(receiver, NULL, 0, SN_UNBOUNDED);
-            sn_spawn(sender, NULL, 0, SN_UNBOUNDED);
+            sn_spawn(receiver, NULL, 0, 8, SN_UNBOUNDED);
+            sn_spawn(sender, NULL, 0, 8, SN_UNBOUNDED);
         } else {
-            sn_spawn(sender, NULL, 0, SN_UNBOUNDED);
-            sn_spawn(receiver, NULL, 0, SN_UNBOUNDED);
+            sn_spawn(sender, NULL, 0, 8, SN_UNBOUNDED);
+            sn_spawn(receiver, NULL, 0, 8, SN_UNBOUNDED);
         }
 
         int64_t got;
@@ -1470,14 +1530,14 @@ static int64_t join(sn_chan *h) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    quiet = sn_chan_make(sizeof(int64_t), 0, "probe");
+    quiet = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
     for (int r = 0; r < rounds; r++) {
         int64_t g = sn_task_newScope();
-        sn_chan *m = sn_chan_handle(sizeof(int64_t), "probe");
-        sn_chan *s = sn_chan_handle(sizeof(int64_t), "probe");
-        sn_spawn_handle(member, &m, sizeof m, SN_UNBOUNDED, m);
+        sn_chan *m = sn_chan_handle(sizeof(int64_t), 8, "probe");
+        sn_chan *s = sn_chan_handle(sizeof(int64_t), 8, "probe");
+        sn_spawn_handle(member, &m, sizeof m, 8, SN_UNBOUNDED, m);
         sn_task_adopt(g, m);
-        sn_spawn_handle(sender, &s, sizeof s, SN_UNBOUNDED, s);
+        sn_spawn_handle(sender, &s, sizeof s, 8, SN_UNBOUNDED, s);
         sn_task_adopt(g, s);
         sn_task_cancelScope(g);
         if (join(m) == 2) {
@@ -1492,8 +1552,8 @@ int main(int argc, char **argv) {
 
     for (int r = 0; r < rounds; r++) {
         int64_t g = sn_task_newScope();
-        sn_chan *q = sn_chan_handle(sizeof(int64_t), "probe");
-        sn_spawn_handle(quick, &q, sizeof q, SN_UNBOUNDED, q);
+        sn_chan *q = sn_chan_handle(sizeof(int64_t), 8, "probe");
+        sn_spawn_handle(quick, &q, sizeof q, 8, SN_UNBOUNDED, q);
         sn_task_adopt(g, q);
         sn_task_cancelScope(g);
         if (join(q) != 3) {
@@ -1565,17 +1625,17 @@ static void member(void *p) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
     for (int r = 0; r < rounds; r++) {
-        sn_spawn(withins, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(withins, NULL, 0, 8, SN_UNBOUNDED);
         int64_t got;
         sn_chan_recv(done, &got);
     }
 
     for (int r = 0; r < rounds; r++) {
         int64_t g = sn_task_newScope();
-        sn_chan *m = sn_chan_handle(sizeof(int64_t), "probe");
-        sn_spawn_handle(member, &m, sizeof m, SN_UNBOUNDED, m);
+        sn_chan *m = sn_chan_handle(sizeof(int64_t), 8, "probe");
+        sn_spawn_handle(member, &m, sizeof m, 8, SN_UNBOUNDED, m);
         sn_task_adopt(g, m);
         sn_sleep(1000 * (r % 40));
         sn_task_cancelScope(g);
@@ -1628,8 +1688,8 @@ static __attribute__((noinline)) void receiver(void *arg) {
 static uintptr_t word(uintptr_t at) { uintptr_t w; memcpy(&w, (const void *)at, sizeof w); return w; }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    ch = sn_chan_make(sizeof(int64_t), 0, "probe");
-    sn_spawn(receiver, NULL, 0, SN_UNBOUNDED);
+    ch = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
+    sn_spawn(receiver, NULL, 0, 8, SN_UNBOUNDED);
     const sn_debugger_table *d = &sn_debugger;
     uintptr_t found = 0;
     for (int tries = 0; found == 0 && tries < 1000; tries++) {
@@ -1708,7 +1768,7 @@ int main(int argc, char **argv) {
     sn_init(argc, argv);
     int64_t spawned = 0;
     do { // the first spawn starts the workers, whose count is read as they may grow
-        sn_spawn(ends, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(ends, NULL, 0, 8, SN_UNBOUNDED);
         spawned++;
     } while (spawned < spawned_per_kept * kept_most * sn_sched_workers());
 
@@ -1791,15 +1851,15 @@ static void waker(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    go = sn_chan_make(sizeof(int64_t), 0, "probe");
+    go = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
     go_in = sn_chan_clone(go, SN_CHAN_RECV);
     go = sn_chan_narrow(go, SN_CHAN_SEND);
-    back = sn_chan_make(sizeof(int64_t), 0, "probe");
+    back = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
     back_out = sn_chan_clone(back, SN_CHAN_SEND);
     back = sn_chan_narrow(back, SN_CHAN_RECV);
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
-    sn_spawn(partner, NULL, 0, SN_UNBOUNDED);
-    sn_spawn(waker, NULL, 0, SN_UNBOUNDED);
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    sn_spawn(partner, NULL, 0, 8, SN_UNBOUNDED);
+    sn_spawn(waker, NULL, 0, 8, SN_UNBOUNDED);
     int64_t got;
     sn_chan_recv(done, &got); // both tasks have said their last word, and end
     sn_chan_recv(done, &got);
@@ -1838,7 +1898,7 @@ static void spin(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 0; i < sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     int64_t start = sn_time_mono();
@@ -1888,12 +1948,12 @@ int main(int argc, char **argv) {
 
     int64_t n = sn_cores();
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(reader, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(reader, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     sn_sleep(30000000); // every reader is in its read by now
     int64_t start = sn_time_mono();
-    sn_spawn(flag, NULL, 0, SN_UNBOUNDED);
+    sn_spawn(flag, NULL, 0, 8, SN_UNBOUNDED);
     while (atomic_load(&ran_at) == 0 && sn_time_mono() - start < 5000000000) {
         sn_sleep(1000000);
     }
@@ -2180,13 +2240,13 @@ static void count(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 1; i < sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     int64_t spawns = 4 * (2 * workers_per_core * sn_cores() * ring + ring + 2 * workers_per_core * sn_cores() + 1);
     int64_t most = 0;
     for (int64_t i = 0; i < spawns; i++) {
-        sn_spawn(count, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(count, NULL, 0, 8, SN_UNBOUNDED);
         int64_t queued = sn_sched_queued();
         most = queued > most ? queued : most;
     }
@@ -2244,13 +2304,13 @@ static void count(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     for (int64_t i = 1; i < sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     sn_sleep(20000000); // the spinners each on a worker
     int64_t before = sn_sched_stacks();
     for (int i = 0; i < queued; i++) {
-        sn_spawn(count, NULL, 0, bounded);
+        sn_spawn(count, NULL, 0, 8, bounded);
     }
 
     int64_t spawned = sn_sched_stacks() - before;
@@ -2356,7 +2416,7 @@ int main(int argc, char **argv) {
     sn_init(argc, argv);
     int64_t n = sn_cores() < most ? sn_cores() : most;
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(compute, &i, sizeof i, SN_UNBOUNDED);
+        sn_spawn(compute, &i, sizeof i, 8, SN_UNBOUNDED);
     }
 
     while (atomic_load(&done) < n) {
@@ -2536,7 +2596,7 @@ int main(int argc, char **argv) {
     choose();
     int64_t n = sn_cores() < most ? sn_cores() : most;
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(keep, &i, sizeof i, SN_UNBOUNDED);
+        sn_spawn(keep, &i, sizeof i, 8, SN_UNBOUNDED);
     }
 
     while (atomic_load(&done) < n) {
@@ -2606,13 +2666,13 @@ int main(int argc, char **argv) {
     sn_init(argc, argv);
     int64_t n = sn_cores();
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(spin, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
     }
 
-    sn_chan *c = sn_chan_make(sizeof(int64_t), 4, "probe");
+    sn_chan *c = sn_chan_make(sizeof(int64_t), 8, 4, "probe");
     for (int64_t i = 0; i < n; i++) {
         sn_chan *mine = sn_chan_clone(c, SN_CHAN_SEND);
-        sn_spawn(sender, &mine, sizeof mine, SN_UNBOUNDED);
+        sn_spawn(sender, &mine, sizeof mine, 8, SN_UNBOUNDED);
     }
 
     c = sn_chan_narrow(c, SN_CHAN_RECV); // the senders' handles end the channel
@@ -2667,10 +2727,10 @@ static void spin_then_wait(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    never = sn_chan_make(sizeof(int64_t), 0, "probe");
+    never = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
     for (int64_t i = 0; i < sn_cores(); i++) {
         sn_chan *h = sn_chan_clone(never, SN_CHAN_RECV);
-        sn_spawn(spin_then_wait, &h, sizeof h, SN_UNBOUNDED);
+        sn_spawn(spin_then_wait, &h, sizeof h, 8, SN_UNBOUNDED);
     }
 
     sn_sleep(20000000); // wakes on a worker the monitor adds: every other is held
@@ -2720,7 +2780,7 @@ static void chain(void *arg) {
     }
 
     if (!atomic_load(&stop)) {
-        sn_spawn(chain, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(chain, NULL, 0, 8, SN_UNBOUNDED);
     }
 }
 static void waiter(void *arg) {
@@ -2731,12 +2791,12 @@ static void waiter(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    go = sn_chan_make(sizeof(int64_t), 0, "probe");
-    sn_spawn(waiter, NULL, 0, SN_UNBOUNDED);
+    go = sn_chan_make(sizeof(int64_t), 8, 0, "probe");
+    sn_spawn(waiter, NULL, 0, 8, SN_UNBOUNDED);
     sn_sleep(1000000); // the waiter parks on its receive
     int64_t n = 2 * sn_cores();
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(chain, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(chain, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     sn_sleep(1000000); // every worker is in a chain by now
@@ -2826,20 +2886,20 @@ static void recv_units(void *arg) {
 static void run(sn_chan *c, void (*send)(void *), void (*recv)(void *)) {
     for (int i = 0; i < senders; i++) {
         sn_chan *h = sn_chan_clone(c, SN_CHAN_SEND);
-        sn_spawn(send, &h, sizeof h, SN_UNBOUNDED);
+        sn_spawn(send, &h, sizeof h, 8, SN_UNBOUNDED);
     }
 
     for (int i = 0; i < receivers; i++) {
         sn_chan *h = sn_chan_clone(c, SN_CHAN_RECV);
-        sn_spawn(recv, &h, sizeof h, SN_UNBOUNDED);
+        sn_spawn(recv, &h, sizeof h, 8, SN_UNBOUNDED);
     }
 
     sn_chan_drop(&c, SN_CHAN_BOTH); // the tasks' handles alone remain: the last sender ends it
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    run(sn_chan_make(sizeof(int64_t), places, "probe"), send_ints, recv_ints);
-    run(sn_chan_make(0, places, "probe"), send_units, recv_units);
+    run(sn_chan_make(sizeof(int64_t), 8, places, "probe"), send_ints, recv_ints);
+    run(sn_chan_make(0, 8, places, "probe"), send_units, recv_units);
     while (sn_tasks_running() > 0) {
         sn_sleep(1000000);
     }
@@ -2893,7 +2953,7 @@ static void send_one(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    sn_chan *c = sn_chan_make(sizeof(int64_t), places, "probe");
+    sn_chan *c = sn_chan_make(sizeof(int64_t), 8, places, "probe");
     sn_chan *r = sn_chan_narrow(sn_chan_clone(c, SN_CHAN_BOTH), SN_CHAN_RECV);
     for (int64_t i = 1; i <= 3; i++) {
         sn_chan_send(c, &i);
@@ -2907,14 +2967,14 @@ int main(int argc, char **argv) {
 
     bool again = sn_chan_recv(r, &v);
     sn_chan_drop(&r, SN_CHAN_RECV);
-    sn_chan *d = sn_chan_make(sizeof(int64_t), places, "probe");
+    sn_chan *d = sn_chan_make(sizeof(int64_t), 8, places, "probe");
     for (int64_t i = 0; i < places; i++) {
         sn_chan_send(d, &i); // full
     }
 
     for (int i = 0; i < parked; i++) {
         sn_chan *h = sn_chan_clone(d, SN_CHAN_SEND);
-        sn_spawn(send_one, &h, sizeof h, SN_UNBOUNDED);
+        sn_spawn(send_one, &h, sizeof h, 8, SN_UNBOUNDED);
     }
 
     sn_sleep(20000000); // the senders park
@@ -2956,11 +3016,11 @@ static void feed(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    a = sn_chan_make(sizeof(int64_t), 1, "probe");
-    b = sn_chan_make(sizeof(int64_t), 2, "probe");
+    a = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    b = sn_chan_make(sizeof(int64_t), 8, 2, "probe");
     sn_chan *fa = sn_chan_clone(a, SN_CHAN_SEND), *fb = sn_chan_clone(b, SN_CHAN_SEND);
-    sn_spawn(feed, &fa, sizeof fa, SN_UNBOUNDED);
-    sn_spawn(feed, &fb, sizeof fb, SN_UNBOUNDED);
+    sn_spawn(feed, &fa, sizeof fa, 8, SN_UNBOUNDED);
+    sn_spawn(feed, &fb, sizeof fb, 8, SN_UNBOUNDED);
     for (int r = 0; r < rounds; r++) {
         int64_t va, vb;
         sn_case cases[2] = { { a, &va, false, false }, { b, &vb, false, false } };
@@ -3017,15 +3077,15 @@ static void dropper(void *arg) {
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    done = sn_chan_make(sizeof(int64_t), 2, "probe");
+    done = sn_chan_make(sizeof(int64_t), 8, 2, "probe");
     for (int r = 1; r <= rounds; r++) {
-        sn_chan *c = sn_chan_make(sizeof(int64_t), 1, "probe");
+        sn_chan *c = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
         int64_t v = r;
         sn_chan_send(c, &v); // a value left in the ring goes with the channel
         handle sender = { sn_chan_clone(c, SN_CHAN_SEND), SN_CHAN_SEND, r };
         handle receiver = { sn_chan_narrow(c, SN_CHAN_RECV), SN_CHAN_RECV, r };
-        sn_spawn(dropper, &sender, sizeof sender, SN_UNBOUNDED);
-        sn_spawn(dropper, &receiver, sizeof receiver, SN_UNBOUNDED);
+        sn_spawn(dropper, &sender, sizeof sender, 8, SN_UNBOUNDED);
+        sn_spawn(dropper, &receiver, sizeof receiver, 8, SN_UNBOUNDED);
         atomic_store(&round_on, r);
         int64_t got;
         sn_chan_recv(done, &got);
@@ -3051,7 +3111,7 @@ int main(int argc, char **argv) {
 	twice := `#include "internal.h"
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    sn_chan *c = sn_chan_narrow(sn_chan_make(sizeof(int64_t), 1, "probe"), SN_CHAN_SEND);
+    sn_chan *c = sn_chan_narrow(sn_chan_make(sizeof(int64_t), 8, 1, "probe"), SN_CHAN_SEND);
     sn_chan *s = sn_chan_clone(c, SN_CHAN_SEND);
     sn_chan_drop(&s, SN_CHAN_RECV); // a sending handle given up as a receiving one, of which none is left
     sn_chan_drop(&c, SN_CHAN_SEND);
@@ -3088,7 +3148,7 @@ static void chain(void *arg) {
     }
 
     if (!atomic_load(&accepted)) {
-        sn_spawn(chain, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(chain, NULL, 0, 8, SN_UNBOUNDED);
     }
 }
 static void serve(void *arg) {
@@ -3116,11 +3176,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
-    sn_spawn(serve, NULL, 0, SN_UNBOUNDED);
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    sn_spawn(serve, NULL, 0, 8, SN_UNBOUNDED);
     int64_t n = 4 * sn_cores();
     for (int64_t i = 0; i < n; i++) {
-        sn_spawn(chain, NULL, 0, SN_UNBOUNDED);
+        sn_spawn(chain, NULL, 0, 8, SN_UNBOUNDED);
     }
 
     probe_thread id = probe_thread_start(client, NULL);
@@ -3176,8 +3236,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    done = sn_chan_make(sizeof(int64_t), 1, "probe");
-    sn_spawn(serve, NULL, 0, SN_UNBOUNDED);
+    done = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    sn_spawn(serve, NULL, 0, 8, SN_UNBOUNDED);
     probe_socket s = probe_connect_loopback(port);
     if (s == PROBE_NO_SOCKET) {
         puts("connect failed");
@@ -3292,16 +3352,16 @@ int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(30);
     int64_t n = 2 * sn_cores();
-    results = sn_chan_make(sizeof(int64_t), n + 1, "probe");
-    computed = sn_chan_make(sizeof(int64_t), 1, "probe");
+    results = sn_chan_make(sizeof(int64_t), 8, n + 1, "probe");
+    computed = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
     for (int64_t i = 0; i < n; i++) {
         int64_t none = 0;
-        sn_spawn(look, &none, sizeof none, SN_UNBOUNDED);
+        sn_spawn(look, &none, sizeof none, 8, SN_UNBOUNDED);
     }
 
     int64_t late = 50000000;
-    sn_spawn(look, &late, sizeof late, SN_UNBOUNDED);
-    sn_spawn(compute, NULL, 0, SN_UNBOUNDED);
+    sn_spawn(look, &late, sizeof late, 8, SN_UNBOUNDED);
+    sn_spawn(compute, NULL, 0, 8, SN_UNBOUNDED);
     int64_t sum;
     sn_chan_recv(computed, &sum);
     printf("computed %lld\n", (long long)sum);

@@ -128,6 +128,7 @@ These identifiers are declared in the universe block, and every file sees them w
 | Variants | `Some`, `None`, `Ok`, `Err`, `Less`, `Equal`, `Greater` |
 | Functions | `len`, `cap`, `make`, `take`, `replace`, `panic`, `print`, `min`, `max`, `fields`, `variants`, `attr`, `refuse`, `close` |
 | Traits | `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Send`, `Word`, `Reflect`, `Attribute`, `FieldAttribute`, `VariantAttribute`, `TypeAttribute` |
+| Attributes | `Align`, the type, and `CacheLine`, a constant of it |
 
 `byte` is `u8` and `rune` is `i32`, one type under two names each. `Ordering` is the enum of `Less`, `Equal` and `Greater`; `Some` and `None` are the variants of an option, `T?`, and `Ok` and `Err` those of a result. `Result` is the name of the result type, written with its two type arguments, `Result<T, E>`, in a package that declares no `Result` of its own, which then hides it; the option type is written `T?` alone and has no name. What each predeclared type, function and trait does is in [types](04-types.md), [expressions](06-expressions.md), [errors and panics](10-errors-and-panics.md) and [traits and generics](09-traits-and-generics.md). `close` is declared so that a call of it is refused with what to do instead, `close is gone: a channel ends when its last sending handle is dropped`.
 
@@ -562,4 +563,17 @@ struct Port @Skip { // ERROR "Skip is not written on a type: it lists FieldAttri
 	n int @Doc("a") @Doc("b") // ERROR "Doc is given twice"
 	host string @5 // ERROR "a value of type int is not an attribute"
 }
+```
+
+### The attribute the compiler reads
+
+`Align` is a predeclared attribute, `type Align int impl TypeAttribute`, and the one attribute the compiler reads for itself: written on a struct, it gives the struct the alignment its value says ([Struct types](04-types.md#struct-types)). Its value is a constant power of two from 1 to 128, a cache line, `Align takes a power of two up to 128`; on an enum it is refused, `Align is written on a struct: an enum's payload is words`. `CacheLine` is a predeclared constant of type `Align`, 128, the alignment that puts a struct on a cache line of its own on every platform Snello builds for, so a struct that must not share a line with another writes `@CacheLine` and no number. A program reads `Align` as any attribute, `attr(T, Align)`, in a generic function.
+
+<!-- spec: declarations -->
+```go
+struct Shard @CacheLine { hits int }
+struct Lane @Align(16) { x f32; y f32 }
+struct Odd @Align(48) { n int } // ERROR "Align takes a power of two up to 128"
+enum State @Align(64) { Idle; Busy } // ERROR "Align is written on a struct: an enum's payload is words"
+enum Holder { One(s Shard); None } // ERROR "an aligned struct is not a variant's field: hold it in a struct, an option or a tuple"
 ```

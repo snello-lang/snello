@@ -112,7 +112,9 @@ func (c *Checker) namedType(e *ast.NamedType) Type {
 			return Typ[Invalid]
 		}
 
-		return NewResult(c.typ(e.Args[0]), c.typ(e.Args[1]))
+		r := NewResult(c.typ(e.Args[0]), c.typ(e.Args[1]))
+		c.resultUses = append(c.resultUses, resultUse{e.Pos(), r})
+		return r
 	}
 
 	var obj Object

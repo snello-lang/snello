@@ -107,7 +107,8 @@ typedef struct {
     char apart_tail[SN_CACHE_LINE];
     _Atomic uint64_t head; // the position the next receiver takes
     char apart_head[SN_CACHE_LINE];
-    uint8_t places[]; // the capacity's places, each its stamp and then its element
+    uint8_t
+        places[]; // where the capacity's places begin, each its element and then its stamp, from the first aligned one
 } sn_ring;
 
 struct sn_chan {
@@ -120,13 +121,13 @@ struct sn_chan {
     _Atomic uintptr_t word;                                          // for a task's handle, scope.c's
     char apart[SN_CACHE_LINE - sizeof(uintptr_t) - sizeof(int32_t)]; // the line's spacer, less the word and its
                                                                      // alignment: the fields after it keep their places
-    sn_qlock mu;                 // over the queues, and over an unbuffered channel's meetings
-    size_t size;                 // of one element
-    size_t stride;               // of one place of the ring: its stamp and the element, in whole stamps
-    int64_t cap;                 // zero for an unbuffered channel, which has no ring
-    uint64_t lap;                // what a position gains in a lap of the ring, a power of two above its index
-    sn_ring *ring;               // a buffered channel's ring, NULL for an unbuffered one
-    _Atomic bool ended;          // the last sending handle is gone
+    sn_qlock mu;        // over the queues, and over an unbuffered channel's meetings
+    size_t size;        // of one element
+    size_t stride;      // of one place of the ring: the element and its stamp, a multiple of the element's alignment
+    int64_t cap;        // zero for an unbuffered channel, which has no ring
+    uint64_t lap;       // what a position gains in a lap of the ring, a power of two above its index
+    sn_ring *ring;      // a buffered channel's ring, NULL for an unbuffered one
+    _Atomic bool ended; // the last sending handle is gone
     _Atomic bool receiverless;   // the last receiving handle is gone: what a send reads, so that it never reads the
                                  // counts, which every clone and drop write
     _Atomic bool senders_wait;   // sendq has a waiter, written under the lock, read before taking it
@@ -134,6 +135,8 @@ struct sn_chan {
     const char *made;            // where the program made it, for the deadlock report
     sn_waitq sendq;              // senders waiting: the ring is full, or there is none
     sn_waitq recvq;              // receivers waiting: the ring is empty
+    uint8_t *places;             // the ring's places, at the elements' alignment: each its element and then its stamp
+    size_t stamp_off;            // where a place's stamp is, after its element
 };
 
 // weight is what a handle of direction dir adds to the count word.
@@ -158,12 +161,10 @@ SN_HELD_STATIC static uint64_t next_position(const sn_chan *c, uint64_t pos) {
 }
 
 SN_HELD_STATIC static _Atomic uint32_t *stamp_of(sn_chan *c, uint64_t index) {
-    return (_Atomic uint32_t *)(c->ring->places + index * c->stride);
+    return (_Atomic uint32_t *)(c->places + index * c->stride + c->stamp_off);
 }
 
-SN_HELD_STATIC static uint8_t *value_of(sn_chan *c, uint64_t index) {
-    return c->ring->places + index * c->stride + stamp_bytes;
-}
+SN_HELD_STATIC static uint8_t *value_of(sn_chan *c, uint64_t index) { return c->places + index * c->stride; }
 
 // ring_spin pauses a thread that found another between its two steps in the
 // ring, longer each time, and yields its processor once it has waited
@@ -248,34 +249,42 @@ SN_HELD_STATIC static bool ring_pop(sn_chan *c, void *out) {
     }
 }
 
-static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, const char *made);
+static sn_chan *chan_init(sn_chan *c, size_t size, size_t align, int64_t cap, const char *made);
 static bool last_to_free(sn_chan *c, int dir, int64_t before);
 
 // sn_chan_make makes a channel with its first handle. Its memory is
 // sn_alloc's, so a debug build reports a channel no handle freed.
-SN_HELD sn_chan *sn_chan_make(size_t size, int64_t cap, const char *made) {
-    size_t stride = stamp_bytes + ((size + stamp_bytes - 1) & ~(stamp_bytes - 1));
-    if (cap < 0 || (uint64_t)cap > (SIZE_MAX - sizeof(sn_ring)) / stride) {
+SN_HELD sn_chan *sn_chan_make(size_t size, size_t align, int64_t cap, const char *made) {
+    size_t alignment = align > sizeof(uint64_t) ? align : sizeof(uint64_t);
+    size_t stride =
+        (((size + stamp_bytes - 1) & ~(stamp_bytes - 1)) + stamp_bytes + alignment - 1) / alignment * alignment;
+    if (cap < 0 || (uint64_t)cap > (SIZE_MAX - sizeof(sn_ring) - alignment) / stride) {
         sn_panic(SN_STR("makechan: size out of range", 27));
     }
 
-    return chan_init(sn_alloc(sizeof(sn_chan)), size, cap, made);
+    return chan_init(sn_alloc(sizeof(sn_chan)), size, align, cap, made);
 }
 
 // sn_chan_handle makes the channel of one slot a spawn for a handle
 // gives the task and the handle: with two handles, the handle's and the
 // task's, counted at once, since no one else has it yet, so that the
 // spawn makes no clone.
-SN_HELD sn_chan *sn_chan_handle(size_t size, const char *made) {
-    sn_chan *c = chan_init(sn_alloc(sizeof(sn_chan)), size, 1, made);
+SN_HELD sn_chan *sn_chan_handle(size_t size, size_t align, const char *made) {
+    sn_chan *c = chan_init(sn_alloc(sizeof(sn_chan)), size, align, 1, made);
     atomic_store_explicit(&c->handles, 2 * weight(SN_CHAN_BOTH), memory_order_relaxed);
     c->handle = true;
     return c;
 }
 
-// chan_init makes the block c a channel of cap places of size bytes.
-SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, const char *made) {
-    size_t stride = stamp_bytes + ((size + stamp_bytes - 1) & ~(stamp_bytes - 1));
+// chan_init makes the block c a channel of cap places of size bytes,
+// each element aligned to align: a place is the element and then its
+// stamp, the places begin at the alignment and are a multiple of it
+// apart, and the ring's block is a multiple of it long, which aligns
+// the block itself.
+SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, size_t align, int64_t cap, const char *made) {
+    size_t alignment = align > sizeof(uint64_t) ? align : sizeof(uint64_t);
+    size_t stamp_off = (size + stamp_bytes - 1) & ~(stamp_bytes - 1);
+    size_t stride = (stamp_off + stamp_bytes + alignment - 1) / alignment * alignment;
     memset(c, 0, sizeof *c);
     c->cap = cap;
     if (cap > 0) {
@@ -284,8 +293,16 @@ SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, int64_t cap, c
             c->lap <<= 1;
         }
 
+        size_t places_off = (offsetof(sn_ring, places) + alignment - 1) / alignment * alignment;
         c->stride = stride;
-        c->ring = sn_alloc(sizeof *c->ring + stride * (size_t)cap);
+        c->stamp_off = stamp_off;
+        c->ring = sn_alloc(places_off + stride * (size_t)cap);
+        c->places = (uint8_t *)c->ring + places_off;
+#ifdef SN_DEBUG
+        if (((uintptr_t)c->places & (align - 1)) != 0) {
+            sn_panic(SN_STR("a channel's ring was not aligned for its elements", 49));
+        }
+#endif
         atomic_init(&c->ring->tail, 0);
         atomic_init(&c->ring->head, 0);
         for (uint64_t i = 0; i < (uint64_t)cap; i++) {

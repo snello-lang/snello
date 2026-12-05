@@ -55,6 +55,67 @@ func TestArm64Frame(t *testing.T) {
 	}
 }
 
+// TestArm64Realign reads the frame of a function that realigns its stack
+// pointer for an aligned local, as the compiler writes one: a copy of
+// the pointer less the frame, masked down to the alignment and set back,
+// which uses the frame and less than the alignment more.
+func TestArm64Realign(t *testing.T) {
+	img := decodeArm64(t, `_run:
+0000000100000010	stp	x29, x30, [sp, #-0x10]!
+0000000100000014	mov	x29, sp
+0000000100000018	sub	x9, sp, #0x90
+000000010000001c	and	sp, x9, #0xffffffffffffff80
+0000000100000020	str	x19, [sp, #0x20]
+0000000100000024	mov	sp, x29
+0000000100000028	ldp	x29, x30, [sp], #0x10
+000000010000002c	ret
+`)
+	if f := img.functions["_run"]; f.frame != 0x10+0x90+0x7f || f.unknown != "" || f.setsSP {
+		t.Fatalf("got %+v", f)
+	}
+}
+
+// TestArm64RealignShifted reads a realigned frame above 4095 bytes,
+// whose copy of the stack pointer takes a shifted immediate.
+func TestArm64RealignShifted(t *testing.T) {
+	img := decodeArm64(t, `_run:
+0000000100000010	stp	x29, x30, [sp, #-0x10]!
+0000000100000014	mov	x29, sp
+0000000100000018	sub	x9, sp, #0x1, lsl #12
+000000010000001c	and	sp, x9, #0xffffffffffffffc0
+0000000100000020	mov	sp, x29
+0000000100000024	ldp	x29, x30, [sp], #0x10
+0000000100000028	ret
+`)
+	if f := img.functions["_run"]; f.frame != 0x10+0x1000+0x3f || f.unknown != "" || f.setsSP {
+		t.Fatalf("got %+v", f)
+	}
+}
+
+// TestArm64RealignUnknown reads a realignment from a register the
+// analysis did not see set from the stack pointer, and one whose copy
+// was written over before the mask: each a frame it cannot know.
+func TestArm64RealignUnknown(t *testing.T) {
+	for _, src := range []string{`_run:
+0000000100000010	stp	x29, x30, [sp, #-0x10]!
+0000000100000014	and	sp, x9, #0xffffffffffffffc0
+0000000100000018	ldp	x29, x30, [sp], #0x10
+000000010000001c	ret
+`, `_run:
+0000000100000010	stp	x29, x30, [sp, #-0x10]!
+0000000100000014	sub	x9, sp, #0x90
+0000000100000018	mov	x9, x19
+000000010000001c	and	sp, x9, #0xffffffffffffffc0
+0000000100000020	ldp	x29, x30, [sp], #0x10
+0000000100000024	ret
+`} {
+		img := decodeArm64(t, src)
+		if f := img.functions["_run"]; f.unknown == "" {
+			t.Errorf("a realignment from a value counted as known: %+v", f)
+		}
+	}
+}
+
 func TestArm64Calls(t *testing.T) {
 	img := decodeArm64(t, `_run:
 0000000100000010	bl	_leaf

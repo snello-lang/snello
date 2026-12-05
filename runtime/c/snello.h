@@ -114,6 +114,8 @@ static inline SN_NODEBUG sn_string sn_owned(void *p, int64_t n) {
 // sn_free in both builds; sn_heap_alloc gives nothing when the system
 // is out of memory, and sn_heap_free takes nothing quietly.
 void *sn_heap_alloc(size_t n);
+size_t sn_alloc_alignment(
+    size_t n); // the alignment a block of n bytes is given: the largest power of two dividing n, 16 to a cache line
 void sn_heap_free(void *p);
 _Noreturn void sn_panic(sn_string msg);
 bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg,
@@ -520,9 +522,11 @@ void *sn_alloc_elems(int64_t n, size_t size);
 // A block of slots may carry SN_SLOT_WORDS words of its holder's before
 // its first slot, which sn_alloc_slots makes and sn_free_slots frees by
 // the first slot's address; sn_slot_word is the i-th word's place.
-#define SN_SLOT_WORDS  4
-#define SN_SLOT_HEADER ((size_t)SN_SLOT_WORDS * sizeof(int64_t))
-void *sn_alloc_slots(int64_t n, size_t size);
+#define SN_SLOT_WORDS 4
+#define SN_SLOT_HEADER                                                                                                 \
+    ((size_t)(SN_SLOT_WORDS + 1) * sizeof(int64_t)) // the holder's words and, before them, the word that says how far
+                                                    // the block starts before the first slot
+void *sn_alloc_slots(int64_t n, size_t size, size_t align);
 void sn_free_slots(void *p);
 static inline SN_NODEBUG int64_t *sn_slot_word(void *p, int64_t i) { return (int64_t *)p - SN_SLOT_WORDS + i; }
 void sn_slice_push(sn_slice *s, const void *v, size_t size);
@@ -544,6 +548,8 @@ typedef struct {
     bool (*eq)(const void *a, const void *b);
     void (*kdrop)(void *key); // NULL when keys own nothing
     void (*vdrop)(void *val); // NULL when values own nothing
+    size_t kalign;            // the alignment of a key, and of a value: what the regions of each are placed at
+    size_t valign;
 } sn_map_type;
 
 void *sn_map_find(const sn_map *m, const sn_map_type *t, const void *key);
@@ -947,11 +953,11 @@ extern uint8_t sn_trace_parts[];
 // tasks have outrun the workers has its caller step aside until they
 // catch up, so the caller may resume on another thread, as after a
 // wait.
-void sn_spawn(void (*run)(void *), const void *args, size_t size, uint32_t bound);
+void sn_spawn(void (*run)(void *), const void *args, size_t size, size_t align, uint32_t bound);
 // sn_spawn_handle is sn_spawn for a spawn written as an expression,
 // whose handle's channel is done: the task has a scope of its own, made
 // when it is needed, which a group the handle is added to takes in.
-void sn_spawn_handle(void (*run)(void *), const void *args, size_t size, uint32_t bound, sn_chan *done);
+void sn_spawn_handle(void (*run)(void *), const void *args, size_t size, size_t align, uint32_t bound, sn_chan *done);
 
 // Package task's runtime calls, scope.c's: a scope with a deadline d
 // from now entered and left by the running task, whether its work is
@@ -988,11 +994,12 @@ sn_task *sn_self(void);
 void sn_park(void);
 void sn_wake(sn_task *t);
 void sn_sleep(int64_t d);
-sn_chan *sn_chan_make(size_t size, int64_t cap, const char *made);
+sn_chan *sn_chan_make(size_t size, size_t align, int64_t cap, const char *made);
 // sn_chan_handle is sn_chan_make for the channel of one slot a spawn
 // for a handle gives the task and the handle, with both handles
 // counted.
-sn_chan *sn_chan_handle(size_t size, const char *made); // made is where the program made it, for the deadlock report
+sn_chan *sn_chan_handle(size_t size, size_t align,
+                        const char *made); // made is where the program made it, for the deadlock report
 sn_chan *sn_chan_clone(sn_chan *c, int dir);
 void sn_chan_drop(sn_chan **c, int dir);
 sn_chan *sn_chan_drop_held(sn_chan **c, int dir);

@@ -24,6 +24,10 @@ const cutAfter time.Duration = 20 * time.Millisecond
 // How many tasks the tests of a Cond, a Barrier and a Semaphore run.
 const taskCount = 4
 
+// sharedAdds is what each of four tasks adds to its counter in the
+// benchmarks of a shared and an aligned array of counters.
+const sharedAdds = 100000
+
 // The queues the test of a long queue wakes from, a short one and one
 // sixteen times as long; how many tasks it wakes from the front of each,
 // timed, fewer than half the short one's, so that neither queue
@@ -450,6 +454,52 @@ func BenchmarkAtomicLoadLocked() {
 	}
 
 	seen.Store(n)
+}
+
+// A line is a counter on a cache line of its own; a plain counter shares
+// its line with its neighbours in an array.
+struct line @CacheLine {
+	hits sync.Counter
+}
+
+// BenchmarkCountersShared measures four tasks each adding to its own
+// counter in one array of four: the counters share one or two cache
+// lines, so each add moves a line between cores.
+func BenchmarkCountersShared() {
+	counters := sync.NewArc([4]sync.Counter{sync.NewCounter(0), sync.NewCounter(0), sync.NewCounter(0), sync.NewCounter(0)})
+	for testing.Loop() {
+		wg := sync.NewWaitGroup()
+		for i := 0; i < 4; i++ {
+			wg.Spawn(func(h (sync.Arc<[4]sync.Counter>, int)) {
+				c, at := h
+				for n := 0; n < sharedAdds; n++ {
+					c.Get()[at].Add(1)
+				}
+			}, (counters.Clone(), i))
+		}
+
+		wg.Wait()
+	}
+}
+
+// BenchmarkCountersAligned is BenchmarkCountersShared with each counter
+// on a cache line of its own, so no add moves a line another core
+// writes.
+func BenchmarkCountersAligned() {
+	lines := sync.NewArc([4]line{line{hits: sync.NewCounter(0)}, line{hits: sync.NewCounter(0)}, line{hits: sync.NewCounter(0)}, line{hits: sync.NewCounter(0)}})
+	for testing.Loop() {
+		wg := sync.NewWaitGroup()
+		for i := 0; i < 4; i++ {
+			wg.Spawn(func(h (sync.Arc<[4]line>, int)) {
+				c, at := h
+				for n := 0; n < sharedAdds; n++ {
+					c.Get()[at].hits.Add(1)
+				}
+			}, (lines.Clone(), i))
+		}
+
+		wg.Wait()
+	}
 }
 
 // BenchmarkMutexLock measures a Lock, a change and the unlock of a

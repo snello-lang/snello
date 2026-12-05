@@ -543,12 +543,13 @@ type call struct {
 
 // A function is what the analysis reads of one function of the binary.
 type function struct {
-	name    string
-	frame   int64  // the bytes its instructions move the stack pointer down by, summed
-	calls   []call // the calls it makes, a tail call among them
-	unknown string // what it does to the stack that the analysis does not understand, empty for nothing
-	setsSP  bool   // it sets the stack pointer to a value of a register, as a switch to another stack does
-	shared  bool   // two functions of the binary have its name, merged into one
+	name     string
+	frame    int64            // the bytes its instructions move the stack pointer down by, summed
+	calls    []call           // the calls it makes, a tail call among them
+	unknown  string           // what it does to the stack that the analysis does not understand, empty for nothing
+	spCopies map[string]int64 // arm64: registers holding the stack pointer less an immediate, which a realignment masks back into it
+	setsSP   bool             // it sets the stack pointer to a value of a register, as a switch to another stack does
+	shared   bool             // two functions of the binary have its name, merged into one
 }
 
 // An Image is the functions of one linked binary, by name, and the

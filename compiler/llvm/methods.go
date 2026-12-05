@@ -1028,7 +1028,7 @@ func (e *Emitter) mapType(t *types.Map, pos token.Pos) string {
 	}
 
 	link := e.helperLinkage()
-	put(&e.consts, "@", name, " = ", link, "constant %sn_map_type { i64 ", e.sizeOf(t.Key()).s, ", i64 ", e.sizeOf(t.Value()).s, ", ptr @", hash, ", ptr @", eq, ", ptr ", kdrop, ", ptr ", vdrop, " }", e.group(name, link, true), "\n")
+	put(&e.consts, "@", name, " = ", link, "constant %sn_map_type { i64 ", e.sizeOf(t.Key()).s, ", i64 ", e.sizeOf(t.Value()).s, ", ptr @", hash, ", ptr @", eq, ", ptr ", kdrop, ", ptr ", vdrop, ", i64 ", strconv.FormatInt(e.align(t.Key()), 10), ", i64 ", strconv.FormatInt(e.align(t.Value()), 10), " }", e.group(name, link, true), "\n")
 	return "@" + name
 }
 
