@@ -192,6 +192,8 @@ var lowered = map[string]bool{
 	"fmt.Fprint": true, "fmt.Fprintln": true, "fmt.Fprintf": true, "os.Exit": true,
 	"rc.rawNew": true, "rc.rawMut": true, "rc.rawFree": true, "rc.moveOut": true, "rc.leak": true,
 	"sync.rawNew": true, "sync.rawMut": true, "sync.rawTake": true,
+	"sync.wordLoad": true, "sync.wordStore": true, "sync.wordExchange": true, "sync.wordSwap": true, "sync.wordAdd": true,
+	"sync.slotLock": true, "sync.slotUnlock": true, "sync.inPlace": true,
 	"deque.rawFits": true, "slices.rawFits": true,
 	"deque.rawAlloc": true, "deque.rawFree": true, "deque.rawPut": true, "deque.rawTake": true,
 	"deque.rawRef": true, "deque.rawMut": true, "deque.rawMove": true,

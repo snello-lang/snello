@@ -67,11 +67,17 @@ var (
 	RemTrait              = standardTrait("Rem")
 	NegTrait              = standardTrait("Neg")
 	SendTrait             = standardTrait("Send")
+	// WordTrait marks a type one atomic instruction of the processor
+	// reads and writes whole: an integer type, bool, or an enum whose
+	// variants carry no fields, each Copy and at most eight bytes, and a
+	// type declared over one. A type is Word by its structure
+	// (predicates.go), as it is Send, and listing it is refused.
+	WordTrait = standardTrait("Word")
 )
 
 var standardTraits = [...]*Trait{
 	CopyTrait, CloneTrait, EqTrait, OrdTrait, HashTrait, DropTrait, ErrorTrait,
-	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, ReflectTrait, AttributeTrait,
+	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, WordTrait, ReflectTrait, AttributeTrait,
 	FieldAttributeTrait, VariantAttributeTrait, TypeAttributeTrait,
 }
 

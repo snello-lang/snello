@@ -73,6 +73,14 @@ static const uintptr_t lock_contended = 2;
 static const uintptr_t lock_handoff = 4;
 static const uintptr_t lock_marks = lock_contended | lock_handoff;
 
+// The slot locks a sync.Atomic of a lock form takes, by its address: how
+// many, as a power of two, the shift that keeps that many bits of the
+// hashed address, the golden ratio's word the address is spread by, and
+// the table, whose locks are made on first use.
+enum { slot_bits = 10, slot_locks = 1 << slot_bits, slot_shift = 64 - slot_bits };
+static const uint64_t slot_spread = 0x9E3779B97F4A7C15ull;
+static _Atomic(sn_lock *) slot_lock[slot_locks];
+
 // What park_while found: the word handed to the task, the task woken to
 // try again, or the word given back before it parked.
 enum { park_handed, park_woken, park_none };
@@ -601,47 +609,63 @@ SN_HELD void sn_sync_wait(int64_t h) {
     sn_await_wait(&ws);
 }
 
-// The atomic steps below are one instruction each on memory the
-// program's values own: they hold no lock, read nothing of the thread
-// and never switch, so they are not held, and an optimizing link writes
-// each into the program's code, where it was a call. The words are
-// made and freed by the allocator, which reads the thread's caches, so
-// cellNew and cellFree are held.
+// The atomic step below is one instruction on memory the program's
+// values own: it holds no lock, reads nothing of the thread and never
+// switches, so it is not held, and an optimizing link writes it into the
+// program's code, where it was a call. The words of sync.Atomic and
+// sync.Counter are written by the compiler into the program as such
+// instructions, and need nothing of the runtime but the slot locks below.
 
 // sn_sync_atomicAdd adds d to *n as one step no other task's add can
 // interleave with, and returns the new value; the Arc's count is kept
 // with it, and the handle that brings it to zero drops the value.
 int64_t sn_sync_atomicAdd(int64_t *n, int64_t d) { return __atomic_add_fetch(n, d, __ATOMIC_SEQ_CST); }
 
-// The words of sync.Counter: one each on the
-// heap, named by its address as a lock is, so that a handle is a plain
-// int the package's value holds and every operation is one atomic
-// instruction on the word. Sequentially consistent: the cost is a
-// fence on arm64, and a program that needs less is a program that
-// has measured.
-SN_HELD int64_t sn_sync_cellNew(int64_t v) {
-    int64_t *p = sn_alloc(sizeof *p);
-    __atomic_store_n(p, v, __ATOMIC_SEQ_CST);
-    return (int64_t)(intptr_t)p;
+// A sync.Atomic<T> of a type no instruction reads and writes whole, a
+// lock form, takes a lock of this table at the slot its address
+// selects, so that an atomic is exactly its value, allocates nothing and
+// holds no lock of its own, as a futex's word has no lock beside it. The
+// slot is Fibonacci hashing of the address (Knuth, volume 3, section
+// 6.4), the address's low bits above its alignment spread by the golden
+// ratio's word and the top bits taken; two atomics whose addresses share
+// a slot share its lock, which the table's size bounds. A slot's lock is
+// made on first use, by whichever task first comes to it.
+SN_HELD_STATIC static sn_lock *lock_at(const void *p) {
+    size_t i = (size_t)((((uint64_t)(uintptr_t)p >> 3) * slot_spread) >> slot_shift);
+    sn_lock *l = atomic_load_explicit(&slot_lock[i], memory_order_acquire);
+    if (l == NULL) {
+        sn_lock *made = new_lock(false);
+        sn_lock *expected = NULL;
+        if (atomic_compare_exchange_strong(&slot_lock[i], &expected, made)) {
+            l = made;
+        } else {
+            sn_qlock_free(&made->mu); // another task made the slot's lock first
+            sn_free(made);
+            l = expected;
+        }
+    }
+
+    return l;
 }
 
-int64_t sn_sync_cellLoad(int64_t h) { return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST); }
-
-void sn_sync_cellStore(int64_t h, int64_t v) { __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST); }
-
-int64_t sn_sync_cellAdd(int64_t h, int64_t d) {
-    return __atomic_add_fetch((int64_t *)(intptr_t)h, d, __ATOMIC_SEQ_CST);
+// sn_sync_slotsFree frees the slot locks made, at the checking build's
+// end of the program, once no task runs: they are the runtime's for the
+// program's life, and the blocks it then reports are the program's.
+void sn_sync_slotsFree(void) {
+    for (size_t i = 0; i < slot_locks; i++) {
+        sn_lock *l = atomic_exchange(&slot_lock[i], NULL);
+        if (l != NULL) {
+            sn_qlock_free(&l->mu);
+            sn_free(l);
+        }
+    }
 }
 
-bool sn_sync_cellSwap(int64_t h, int64_t old, int64_t v) {
-    return __atomic_compare_exchange_n((int64_t *)(intptr_t)h, &old, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-}
+// sn_sync_lockAt takes the lock of the slot the address p selects,
+// waiting while another task holds it; sn_sync_unlockAt gives it back.
+SN_HELD void sn_sync_lockAt(const void *p) { sn_sync_lock((int64_t)(intptr_t)lock_at(p)); }
 
-int64_t sn_sync_cellExchange(int64_t h, int64_t v) {
-    return __atomic_exchange_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
-}
-
-SN_HELD void sn_sync_cellFree(int64_t h) { sn_free((void *)(intptr_t)h); }
+SN_HELD void sn_sync_unlockAt(const void *p) { sn_sync_unlock((int64_t)(intptr_t)lock_at(p)); }
 
 // An event is the one park the sync package's waits are built on, one
 // in each task's record (internal.h): a task parks on its own until

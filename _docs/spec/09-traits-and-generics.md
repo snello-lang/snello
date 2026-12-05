@@ -198,6 +198,7 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 | `Error` | `Error() string` and `Source() Error?` | |
 | `Drop` | `Drop()`, on `mut Self` | |
 | `Send` | nothing, and is never listed | |
+| `Word` | nothing, and is never listed | |
 | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `Add(o Self) Self`, and so on, on `Self` | |
 | `Neg` | `Neg() Self`, on `Self` | |
 | `Reflect`, `Attribute` | nothing | |
@@ -205,12 +206,14 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 
 Some types implement a standard trait by their structure, with nothing listed:
 
-- `Copy` and `Send` are properties of a type's structure alone, as [Copy types](08-ownership.md#copy-types) and [tasks and the memory model](11-tasks-and-memory-model.md) give, a struct's and an enum's included.
+- `Copy`, `Send` and `Word` are properties of a type's structure alone, as [Copy types](08-ownership.md#copy-types) and [tasks and the memory model](11-tasks-and-memory-model.md) give, a struct's and an enum's included.
 - `Eq`: the number types, `bool`, `string`, a channel type, and an option, a tuple, an owned pointer and an enum whose parts are all `Eq`; these are the comparable types of [comparison operators](06-expressions.md#comparison-operators). An array, a slice, a map, a borrow, a function type and a trait value are not `Eq`.
 - `Hash`: the `Eq` types but `f32` and `f64`, since a NaN equals no value, itself included, and those whose parts are not `Hash`.
 - `Ord`: the number types and `string`.
 - `Clone`: every predeclared type, a channel and a function type, and a slice, an array, an option, a result, a map, a tuple and an owned pointer whose parts are `Clone`; a borrow is not.
 - A type declared with `type` over a predeclared type or a type literal, `type ID int`, implements what that type does, and what it lists.
+
+A type is `Word` when one atomic instruction of the processor reads and writes a value of it whole: an integer type, `bool`, an enum whose variants carry no fields, and a type declared over one of them that does not implement `Drop`. Each is `Copy` and at most eight bytes, and its `Eq` is the equality of its bits, which is why a floating-point type is not one. `Word` is the bound by which `sync.Atomic<T>` chooses one instruction over a lock, a program may bound a type parameter by it, and a type never lists it, `Word is not listed: a type is Word when one instruction reads and writes it whole`.
 
 A struct implements `Clone`, `Eq`, `Ord`, `Hash` and `Error` only by listing them, and an enum `Clone`, `Ord` and `Error`; a type implements `Drop`, the operator traits and every trait a program declares only by listing them, the numbers' and `string`'s operators aside ([operator traits](#operator-traits)). The numbers, `bool` and `string` have methods named `Eq`, `Cmp` and `Clone`, and `Hash`, with their own type for `Self`, taking the other operand by value, or lent for a string; `bool` has no `Cmp`, and `f32` and `f64` have a `Hash` method though they are not `Hash`.
 

@@ -9,11 +9,57 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/parser"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // TestHasZero checks which types have a zero value, one type at a
 // time, through the one place that asks for it alone: a declaration
 // with no value. A type without one is refused with its name.
+// TestIsWord covers the word forms, the types one atomic instruction
+// reads and writes whole: the integers and bool, an enum whose variants
+// carry no fields, a type declared over one without a Drop; and what is
+// not one: a float, a string, an enum with a field, a struct, an enum
+// with a Drop, and a type parameter unless bounded by Word.
+func TestIsWord(t *testing.T) {
+	state := NewNamed(NewTypeName(token.NoPos, "State", nil), nil, nil)
+	state.SetUnderlying(NewEnum([]*Variant{
+		NewVariant(token.NoPos, "Idle", state, 0, nil),
+		NewVariant(token.NoPos, "Busy", state, 1, nil),
+	}))
+	carrying := NewNamed(NewTypeName(token.NoPos, "Carrying", nil), nil, nil)
+	carrying.SetUnderlying(NewEnum([]*Variant{
+		NewVariant(token.NoPos, "None", carrying, 0, nil),
+		NewVariant(token.NoPos, "Some", carrying, 1, []*Var{NewField(token.NoPos, "", Typ[Int])}),
+	}))
+	level := NewNamed(NewTypeName(token.NoPos, "Level", nil), nil, nil)
+	level.SetUnderlying(Typ[Uint8])
+	degrees := NewNamed(NewTypeName(token.NoPos, "Degrees", nil), nil, nil)
+	degrees.SetUnderlying(Typ[Float64])
+	point := NewNamed(NewTypeName(token.NoPos, "Point", nil), nil, nil)
+	point.SetUnderlying(NewStruct([]*Var{NewField(token.NoPos, "x", Typ[Int32]), NewField(token.NoPos, "y", Typ[Int32])}))
+	closing := NewNamed(NewTypeName(token.NoPos, "Closing", nil), nil, nil)
+	closing.SetUnderlying(NewEnum([]*Variant{NewVariant(token.NoPos, "Open", closing, 0, nil)}))
+	closing.impls = []*Trait{DropTrait}
+	bounded := NewTypeParam(NewTypeName(token.NoPos, "W", nil), 0)
+	bounded.bounds = []*Trait{WordTrait}
+	free := NewTypeParam(NewTypeName(token.NoPos, "T", nil), 0)
+
+	tests := []struct {
+		typ  Type
+		word bool
+	}{
+		{Typ[Int], true}, {Typ[Uint], true}, {Typ[Int8], true}, {Typ[Uint64], true}, {Typ[Bool], true},
+		{state, true}, {level, true}, {bounded, true},
+		{Typ[Float64], false}, {Typ[String], false}, {carrying, false}, {degrees, false}, {point, false},
+		{closing, false}, {free, false}, {NewSlice(Typ[Int]), false}, {NewOption(Typ[Int]), false},
+	}
+	for _, tt := range tests {
+		if got := isWord(tt.typ); got != tt.word {
+			t.Errorf("isWord(%s) = %v, want %v", tt.typ, got, tt.word)
+		}
+	}
+}
+
 func TestHasZero(t *testing.T) {
 	const decls = `
 struct Plain { n int; s string }

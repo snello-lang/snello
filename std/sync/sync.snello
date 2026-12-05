@@ -58,33 +58,63 @@ struct Arc<T> impl Clone, Drop {
 // count of requests, a generation, a size: Add, Load, Store, Swap and
 // CompareAndSwap take a ref, since the counter itself is what makes a
 // change through a ref safe, as a lock is, and each is one instruction
-// on a word of the runtime's that the handle names, so a Counter is
-// Send and a package variable may hold one, which every task reaches
-// and none can race on. It has no zero value: one comes only from
-// NewCounter.
+// on the word the Counter holds, so a Counter is Send and a package
+// variable may hold one, which every task reaches and none can race
+// on. It has no zero value: one comes only from NewCounter.
 //
 //	var hits = sync.NewCounter(0)
 //	hits.Add(1)
-struct Counter impl Drop {
-	handle int
+struct Counter {
+	word Atomic<int>
 }
 
-// An Atomic<T> holds a value of any type that several tasks read and
-// replace as one step each: a flag, a name, a configuration, a
-// snapshot. Load gives a copy of the value, Store and Swap replace it,
-// and CompareAndSwap replaces it when it equals the value expected;
-// each is one indivisible step, under a lock of the runtime's that the
-// Atomic owns, which is what one word of hardware cannot give a value
-// of any size. T is Send, since the value is shared between tasks,
-// Clone, since Load hands out a copy, and Eq, for CompareAndSwap. The
-// methods take a ref, as a lock's do, so a package variable may hold
-// one, reached by every task and raced on by none; a value that is
-// only a count is a Counter, which adds in one instruction.
+// An Atomic<T> holds a value of any type that is Send, Clone and Eq,
+// which several tasks read and replace as one step each: a flag, a
+// state, a count, a name, a configuration, a snapshot. Load gives a
+// copy of the value, Store and Swap replace it, and CompareAndSwap
+// replaces it when it equals the value expected, by its Eq; each is one
+// indivisible step, and the type decides its cost.
 //
-//	var state = sync.NewAtomic("idle".Clone())
-//	state.Store("busy".Clone())
+// A Word type is one instruction of the processor a step, sequentially
+// consistent, and never blocks: int, uint, i8, i16, i32, i64, u8, u16,
+// u32, u64, byte, rune and bool; an enum whose variants carry no
+// fields, enum State { Idle; Busy }; and a type declared over one of
+// them, type Level u8, with no Drop and no Eq or Clone of its own.
+//
+// f32 and f64 are one instruction a step too, on their bits, and never
+// block; their CompareAndSwap compares the values by Eq, since 0.0
+// equals -0.0 and NaN equals nothing, and exchanges the bits when they
+// are unchanged, trying again when another task wrote in between.
+//
+// Every other type is read and written under a lock of the runtime's,
+// with the same methods and the same meaning: string; a struct or an
+// enum with fields; an option, a result or a tuple; and a type declared
+// with an Eq or a Clone of its own. The lock is one of a fixed table
+// that the atomic's address selects, so
+// two atomics may share a lock; the value's Clone, in Load, and Eq, in
+// CompareAndSwap, run under it, so a Clone or an Eq that uses another
+// Atomic of such a type may find the lock held and stop the program as
+// a deadlock, and neither does.
+//
+// A type that is not Send, Clone and Eq is refused: a type holding an
+// rc.Rc, a slice or a map, whose Eq the language does not give, a type
+// without Clone. A value several tasks change in more than one step is
+// a Mutex<T>; a value that is only a count is a Counter.
+//
+// An Atomic is exactly its value: Atomic<bool> is one byte, it
+// allocates nothing and holds no lock of its own. The methods take a
+// ref, as a lock's do, so a package variable may hold one, reached by
+// every task and raced on by none. An Atomic is never copied, since two
+// copies of one would diverge in silence: it is moved, or lent.
+//
+//	var state = sync.NewAtomic(Idle)          // an enum: one instruction a step
+//	var ready = sync.NewAtomic(false)         // a bool: one instruction a step
+//	var ratio = sync.NewAtomic(0.5)           // a float: one instruction a step, on its bits
+//	var name = sync.NewAtomic("idle".Clone()) // a string: the same methods, under a lock
+//	state.Store(Busy)
 struct Atomic<T: Send + Clone + Eq> {
-	mutex Mutex<T>
+	value T
+	kind  [0]*T // holds nothing: it keeps an Atomic from being Copy, and makes it Send as T is
 }
 
 // A Mutex owns a value and lends it for changing to one task at a
@@ -341,12 +371,11 @@ func (a mut Arc<T>) Drop() {
 	}
 }
 
-// NewCounter returns a Counter holding v. It allocates the counter's
-// word, which Drop frees.
+// NewCounter returns a Counter holding v. It allocates nothing.
 //
 //	requests := sync.NewCounter(0)
 func NewCounter(v int) Counter {
-	return Counter{handle: cellNew(i64(v))}
+	return Counter{word: NewAtomic(v)}
 }
 
 // Add adds d, which may be negative, to the count as one step and
@@ -355,18 +384,18 @@ func NewCounter(v int) Counter {
 //
 //	id := next.Add(1)
 func (c ref Counter) Add(d int) int {
-	return int(cellAdd(c.handle, i64(d)))
+	return wordAdd(ref c.word, d)
 }
 
 // Load returns the count as one step, which no Add or Store tears. It
 // never blocks.
 func (c ref Counter) Load() int {
-	return int(cellLoad(c.handle))
+	return c.word.Load()
 }
 
 // Store sets the count to v as one step. It never blocks.
 func (c ref Counter) Store(v int) {
-	cellStore(c.handle, i64(v))
+	c.word.Store(v)
 }
 
 // CompareAndSwap sets the count to new when it is old, as one step,
@@ -377,7 +406,7 @@ func (c ref Counter) Store(v int) {
 //		// this task won the turn
 //	}
 func (c ref Counter) CompareAndSwap(old int, new int) bool {
-	return cellSwap(c.handle, i64(old), i64(new))
+	return c.word.CompareAndSwap(ref old, new)
 }
 
 // Swap sets the count to v as one step and returns the count it
@@ -386,64 +415,103 @@ func (c ref Counter) CompareAndSwap(old int, new int) bool {
 //
 //	pending := counted.Swap(0)
 func (c ref Counter) Swap(v int) int {
-	return int(cellExchange(c.handle, i64(v)))
-}
-
-// Drop frees the counter's word. The compiler calls it when the Counter
-// goes out of scope.
-func (c mut Counter) Drop() {
-	cellFree(c.handle)
+	return c.word.Swap(v)
 }
 
 // NewAtomic returns an Atomic holding v, which it takes, owned. It
-// allocates the lock and the box that holds v.
+// allocates nothing.
 //
 //	flag := sync.NewAtomic(false)
 func NewAtomic<T: Send + Clone + Eq>(v T) Atomic<T> {
-	return Atomic<T>{mutex: NewMutex(v)}
+	return Atomic<T>{value: v, kind: [0]*T{}}
 }
 
-// Load returns a copy of the value, made by its Clone under the lock:
-// the caller owns the copy, and a later Store does not change it. It
-// blocks while another task holds the lock.
+// Load returns a copy of the value: the caller owns the copy, and a
+// later Store does not change it. For a Word type it is one instruction
+// and never blocks; for any other the copy is made by Clone under the
+// lock, and it blocks while another task holds the lock.
 func (a ref Atomic<T>) Load() T {
-	g := a.mutex.Lock()
-	return g.Get().Clone()
+	match T {
+		Word | f32 | f64 => return wordLoad(a),
+		_ => {
+			slotLock(a)
+			v := inPlace(a).Clone()
+			slotUnlock(a)
+			return v
+		},
+	}
 }
 
 // Store replaces the value with v, which it takes, owned, and drops the
-// old one, under the lock. It blocks while another task holds the lock.
+// old one. For a Word type it is one instruction and never blocks; for
+// any other it blocks while another task holds the lock.
 func (a ref Atomic<T>) Store(v T) {
-	g := a.mutex.Lock()
-	*g.Get() = v
+	match T {
+		Word | f32 | f64 => wordStore(a, v),
+		_ => {
+			slotLock(a)
+			old := replace(mut *inPlace(a), v)
+			slotUnlock(a)
+			_ = old // dropped here, outside the lock
+		},
+	}
 }
 
 // Swap replaces the value with v, which it takes, owned, and returns
-// the old one, moved out from under the lock with no copy. It blocks
-// while another task holds the lock.
+// the old one, moved out with no copy. For a Word type it is one
+// instruction and never blocks; for any other it blocks while another
+// task holds the lock.
 //
 //	last := state.Swap("idle".Clone())
 func (a ref Atomic<T>) Swap(v T) T {
-	g := a.mutex.Lock()
-	return replace(mut *g.Get(), v)
+	match T {
+		Word | f32 | f64 => return wordExchange(a, v),
+		_ => {
+			slotLock(a)
+			old := replace(mut *inPlace(a), v)
+			slotUnlock(a)
+			return old
+		},
+	}
 }
 
 // CompareAndSwap replaces the value with new when it equals old, by
 // its Eq, as one step, and reports whether it did. It reads old, lent,
 // and takes new, owned, either way, dropping it when the value was not
-// old. It blocks while another task holds the lock.
+// old. For a Word type it is one instruction and never blocks; for any
+// other it blocks while another task holds the lock.
 //
-//	if state.CompareAndSwap("idle", "busy".Clone()) {
+//	if state.CompareAndSwap(ref Idle, Busy) {
 //		// this task moved the state from idle to busy
 //	}
 func (a ref Atomic<T>) CompareAndSwap(old ref T, new T) bool {
-	g := a.mutex.Lock()
-	if !g.Get().Eq(old) {
-		return false
-	}
+	match T {
+		Word => return wordSwap(a, old, new),
+		f32 | f64 => { // the value compared by its Eq, the bits exchanged: 0.0 is -0.0 and NaN is nothing, as the type says
+			for {
+				cur := wordLoad(a)
+				if !cur.Eq(old) {
+					return false
+				}
 
-	*g.Get() = new
-	return true
+				if wordSwap(a, ref cur, new) {
+					return true
+				}
+			}
+		},
+		_ => {
+			slotLock(a)
+			swapped := inPlace(a).Eq(old)
+			var replaced T? = None
+			if swapped {
+				replaced = Some(replace(mut *inPlace(a), new))
+			}
+
+			slotUnlock(a)
+			_ = replaced // dropped here, outside the lock
+			return swapped
+		},
+	}
 }
 
 // NewMutex puts v behind a new lock. It takes v, owned: the Mutex holds
@@ -1182,28 +1250,43 @@ func wait(h int)
 // interleave with, and returns the new value.
 func atomicAdd(n mut i64, d i64) i64
 
-// cellNew makes a Counter's word holding v and returns its handle.
-func cellNew(v i64) int
+// The functions below are written by the compiler for this package, by
+// their type argument. The word ones read and write the value of an
+// Atomic<T> in place, through the ref the method holds, as one
+// instruction each, sequentially consistent, on the bits of a Word type
+// or of f32 or f64, the arms above alone call them with, and the
+// compiler refuses any other representation. The slot ones take and give
+// back the runtime's lock at the slot the atomic's address selects, and
+// inPlace lends the value for changing through the ref, which the slot's
+// lock alone makes sound.
 
-// cellLoad reads the word h as one step.
-func cellLoad(h int) i64
+// wordLoad reads the value of a as one step.
+func wordLoad<T: Send + Clone + Eq>(a ref Atomic<T>) T
 
-// cellStore writes v to the word h as one step.
-func cellStore(h int, v i64)
+// wordStore writes v to the value of a as one step.
+func wordStore<T: Send + Clone + Eq>(a ref Atomic<T>, v T)
 
-// cellAdd adds d to the word h as one step and returns the new value.
-func cellAdd(h int, d i64) i64
-
-// cellSwap writes new to the word h when it holds old, as one step,
-// and reports whether it did.
-func cellSwap(h int, old i64, new i64) bool
-
-// cellExchange writes v to the word h as one step and returns the
+// wordExchange writes v to the value of a as one step and returns the
 // value it replaced.
-func cellExchange(h int, v i64) i64
+func wordExchange<T: Send + Clone + Eq>(a ref Atomic<T>, v T) T
 
-// cellFree frees the word h.
-func cellFree(h int)
+// wordSwap writes new to the value of a when its bits are old's, as one
+// step, and reports whether it did.
+func wordSwap<T: Send + Clone + Eq>(a ref Atomic<T>, old ref T, new T) bool
+
+// wordAdd adds d to the value of a as one step and returns the sum.
+func wordAdd<T: Send + Clone + Eq>(a ref Atomic<T>, d T) T
+
+// slotLock takes the lock of the slot the address of a selects, waiting
+// while another task holds it.
+func slotLock<T: Send + Clone + Eq>(a ref Atomic<T>)
+
+// slotUnlock gives back the lock of the slot the address of a selects.
+func slotUnlock<T: Send + Clone + Eq>(a ref Atomic<T>)
+
+// inPlace lends the value of a for changing, through the ref: sound
+// under the slot's lock alone.
+func inPlace<T: Send + Clone + Eq>(a ref Atomic<T>) mut T
 
 // eventSelf returns the running task's event, which its waits park on.
 func eventSelf() int
