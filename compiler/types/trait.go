@@ -401,14 +401,18 @@ func (c *Checker) checkRefinementCycles(f *ast.File) {
 }
 
 // implList resolves the traits a type declaration lists after impl.
-// Send among them is refused, since a type is Send by its structure
-// and never by listing it (send.go); the entry is left nil, as a trait
-// that failed to resolve is.
+// Send and Word among them are refused, since a type is Send or Word by
+// its structure and never by listing it (send.go, predicates.go); the
+// entry is left nil, as a trait that failed to resolve is.
 func (c *Checker) implList(d *ast.TypeDecl) []*Trait {
 	impls := c.traitList(d.Impls, "after impl")
 	for i, tr := range impls {
-		if tr == SendTrait {
+		switch tr {
+		case SendTrait:
 			c.errorf(d.Impls[i].Pos(), "Send is not listed: a type is Send when every field is")
+			impls[i] = nil
+		case WordTrait:
+			c.errorf(d.Impls[i].Pos(), "Word is not listed: a type is Word when one instruction reads and writes it whole")
 			impls[i] = nil
 		}
 	}

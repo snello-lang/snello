@@ -638,6 +638,10 @@ void sn_signals_wait_handler(uint32_t seen);
 // gave the program, for the debug build's count of what was released.
 void sn_signals_stop(void);
 
+// sn_sync_slotsFree frees the locks of the slot table a sync.Atomic of a
+// lock form takes its lock from (sync.c), once no task runs.
+void sn_sync_slotsFree(void);
+
 // What the scheduler and the channels ask of the scopes. sn_scope_current
 // is the scope the task t, the running one, starts tasks and scopes in:
 // its own scope, made now for a task spawned for a handle that has none

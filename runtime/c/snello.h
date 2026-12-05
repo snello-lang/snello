@@ -801,13 +801,8 @@ int64_t sn_sync_eventSelf(void);
 void sn_sync_eventSet(int64_t h);
 bool sn_sync_eventWait(int64_t h);
 int64_t sn_sync_atomicAdd(int64_t *n, int64_t d);
-int64_t sn_sync_cellNew(int64_t v); // a Counter's word, named by its handle, as a lock is; see sync.c
-int64_t sn_sync_cellLoad(int64_t h);
-void sn_sync_cellStore(int64_t h, int64_t v);
-int64_t sn_sync_cellAdd(int64_t h, int64_t d);
-bool sn_sync_cellSwap(int64_t h, int64_t old, int64_t v);
-int64_t sn_sync_cellExchange(int64_t h, int64_t v);
-void sn_sync_cellFree(int64_t h);
+void sn_sync_lockAt(const void *p); // the lock of the slot an Atomic's address selects; see sync.c
+void sn_sync_unlockAt(const void *p);
 int64_t sn_net_listen(sn_string host, int64_t port, int64_t *fd, int64_t *got,
                       sn_string *call); // the net package's, in net.c
 int64_t sn_net_accept(int64_t fd, int64_t *out);

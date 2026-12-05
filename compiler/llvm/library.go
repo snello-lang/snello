@@ -83,6 +83,9 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 	case "rc.rawNew", "rc.rawMut", "rc.rawFree", "rc.moveOut", "rc.leak",
 		"sync.rawNew", "sync.rawMut", "sync.rawTake":
 		return e.cellCall(x, key)
+	case "sync.wordLoad", "sync.wordStore", "sync.wordExchange", "sync.wordSwap", "sync.wordAdd",
+		"sync.slotLock", "sync.slotUnlock", "sync.inPlace":
+		return e.atomicCall(x, rawName(key))
 	case "deque.rawFits":
 		return e.fitsCall(x, slotWords*8) // a block of slots carries its holder's words before them
 	case "slices.rawFits":
@@ -645,6 +648,93 @@ func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 		src := e.elem(ir, at(args[2]).s, args[3].s)
 		e.inst("call void @llvm.memmove.p0.p0.i64(ptr " + dst + ", ptr " + src + ", i64 " + e.op("mul i64 "+args[4].s+", "+size.s, "i64").s + ", i1 false)")
 		return unit
+	}
+}
+
+// atomicCall writes a primitive of sync.Atomic<T>, whose first argument
+// is the atomic, lent, its value the first field at the atomic's own
+// address, and whose type argument is T. The word primitives read and
+// write the value by one atomic instruction on its representation,
+// sequentially consistent: an integer as it is, a bool as a byte, an
+// enum as its tag, the i32 its aggregate begins with, a float as its
+// bits; any other representation is refused, since the library's arms
+// never ask for one. The lock form's primitives take and give back the
+// runtime's lock at the slot the address selects, and inPlace lends the
+// value where it is.
+func (e *Emitter) atomicCall(x *ast.CallExpr, name string) value {
+	t, ok := e.primitiveType(x)
+	if !ok {
+		return unit
+	}
+
+	a := e.operands(x.Args[:1], []types.Type{e.typeOf(x.Args[0])})[0]
+	switch name {
+	case "slotLock":
+		e.rt("sn_sync_lockAt", "void", a)
+		return unit
+	case "slotUnlock":
+		e.rt("sn_sync_unlockAt", "void", a)
+		return unit
+	case "inPlace":
+		return value{"ptr", a.s}
+	}
+
+	ir := e.irType(t, x.Pos())
+	word := ir
+	toWord := func(v value) value { return v }
+	fromWord := func(v value) value { return v }
+	switch {
+	case ir == "i1":
+		word = "i8"
+		toWord = func(v value) value { return e.op("zext i1 "+v.s+" to i8", "i8") }
+		fromWord = func(v value) value { return e.op("trunc i8 "+v.s+" to i1", "i1") }
+	case ir == "float", ir == "double": // a float, as its bits
+		word = "i32"
+		if ir == "double" {
+			word = "i64"
+		}
+
+		toWord = func(v value) value { return e.op("bitcast "+ir+" "+v.s+" to "+word, word) }
+		fromWord = func(v value) value { return e.op("bitcast "+word+" "+v.s+" to "+ir, ir) }
+	case strings.HasPrefix(ir, "%"): // an enum whose variants carry no fields: its tag
+		word = "i32"
+		toWord = func(v value) value { return e.op("extractvalue "+ir+" "+v.s+", 0", "i32") }
+		fromWord = func(v value) value { return e.op("insertvalue "+ir+" poison, i32 "+v.s+", 0", ir) }
+	case ir != "i8" && ir != "i16" && ir != "i32" && ir != "i64":
+		e.unsupported(x.Pos(), "an atomic instruction on a value of type "+t.String())
+		return unit
+	}
+
+	var wants []types.Type
+	for _, arg := range x.Args[1:] {
+		wants = append(wants, e.typeOf(arg))
+	}
+
+	vals := e.operands(x.Args[1:], wants)
+	for i, v := range vals {
+		if v.typ == "ptr" && ir != "ptr" { // old, a ref of the value, held as its address: the word compared is the value
+			vals[i] = e.load(ir, v.s)
+		}
+	}
+
+	at := "ptr " + a.s
+	align := ", align " + e.alignOf(word)
+	switch name {
+	case "wordLoad":
+		return fromWord(e.op("load atomic "+word+", "+at+" seq_cst"+align, word))
+	case "wordStore":
+		e.inst("store atomic " + word + " " + toWord(vals[0]).s + ", " + at + " seq_cst" + align)
+		return unit
+	case "wordExchange":
+		return fromWord(e.op("atomicrmw xchg "+at+", "+word+" "+toWord(vals[0]).s+" seq_cst"+align, word))
+	case "wordAdd":
+		d := toWord(vals[0])
+		before := e.op("atomicrmw add "+at+", "+word+" "+d.s+" seq_cst"+align, word)
+		return fromWord(e.op("add "+word+" "+before.s+", "+d.s, word))
+	default: // wordSwap
+		pair := "{ " + word + ", i1 }"
+		r := e.op("cmpxchg "+at+", "+word+" "+toWord(vals[0]).s+", "+word+" "+toWord(vals[1]).s+" seq_cst seq_cst"+align, pair)
+		return e.op("extractvalue "+pair+" "+r.s+", 1", "i1")
 	}
 }
 

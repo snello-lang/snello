@@ -162,6 +162,47 @@ func IsCopy(t Type) bool {
 	return false // pointers, slices, maps
 }
 
+// isWord reports whether one atomic instruction of the processor reads
+// and writes a value of t whole, which sync.Atomic<T> takes as its
+// word form: an integer type, bool, an enum whose variants carry no
+// fields, and a type declared over one of them that has no Drop and
+// writes no Eq or Clone of its own. Each is Copy and at most eight
+// bytes, and its Eq is its bits' equality, which a compare-and-swap of
+// the word is; a floating-point type is left out for that reason, since
+// NaN is not equal to itself, and so is a declared type with an Eq of
+// its own.
+func isWord(t Type) bool {
+	switch t := t.(type) {
+	case *Basic:
+		switch t.kind {
+		case Bool, Int8, Int16, Int32, Int64, Int, Uint8, Uint16, Uint32, Uint64, Uint:
+			return true
+		}
+	case *Enum:
+		for _, v := range t.variants {
+			if len(v.fields) > 0 {
+				return false
+			}
+		}
+
+		return true
+	case *Named:
+		return !t.Implements(DropTrait) && t.Underlying() != nil && isWord(t.Underlying()) && derivedOrAbsent(t, "Eq") && derivedOrAbsent(t, "Clone")
+	case *TypeParam:
+		return t.HasBound(WordTrait)
+	}
+
+	return false
+}
+
+// derivedOrAbsent reports whether the named type's method is the one the
+// compiler wrote from its structure, or is not declared: a type that
+// writes its own Eq or Clone is not read and compared as its bits.
+func derivedOrAbsent(n *Named, name string) bool {
+	m := n.Method(name)
+	return m == nil || m.derived
+}
+
 // isCopy caches the answer on the named type. A type with a Drop
 // method is never Copy: a copy would be dropped twice. A declaration
 // that reaches itself without a pointer in between has no finite size

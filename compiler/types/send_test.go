@@ -112,6 +112,12 @@ func TestSendInPrograms(t *testing.T) {
 		{"trait Job: Send { func (j ref Self) Run() }", nil},
 		{"func Go<T: Send>(v T) {}", nil},
 		{"struct Task impl Send { n int }", []string{"Send is not listed: a type is Send when every field is"}},
+		{"struct Task impl Word { n int }", []string{"Word is not listed: a type is Word when one instruction reads and writes it whole"}},
+		{"func Load<T: Word>(v T) T { return v }", nil},
+		{"func Kind<T>(v T) int { return match T { Word => 1, _ => 0 } }", nil},
+		{"func Load<T: Word>(v T) T { return v }\nfunc f() f64 { return Load(1.5) }", []string{"f64 does not implement Word"}},
+		{"type Odd int impl Eq\nfunc (o ref Odd) Eq(p ref Odd) bool { return true }\nfunc Load<T: Word>(v T) T { return v }\nfunc f() Odd { return Load(Odd(1)) }", []string{"Odd does not implement Word"}},
+		{"type Level u8\nfunc Load<T: Word>(v T) T { return v }\nfunc f() Level { return Load(Level(1)) }", nil},
 		{"struct Task { pin local }", []string{"local is a field of the standard library's types that stay in their task; a program does not write it"}},
 		{"func f(v local) {}", []string{"local is a field of the standard library's types that stay in their task; a program does not write it"}},
 	}

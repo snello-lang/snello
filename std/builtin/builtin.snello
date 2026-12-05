@@ -515,6 +515,33 @@ trait Neg { func (a Self) Neg() Self }
 // local field is not Send.
 trait Send {}
 
+// Word marks the types one instruction of the processor reads and
+// writes whole, so that a sync.Atomic of one is a single instruction a
+// step and never takes a lock. They are: the integers, int, uint, i8 to
+// i64, u8 to u64, byte and rune; bool; an enum whose variants carry no
+// fields, enum State { Idle; Busy }; and a type declared over one of
+// them, type Level u8, when it has no Drop and writes no Eq or Clone of
+// its own. Not a Word: f32 and f64, since 0.0 equals -0.0 and NaN
+// equals nothing, so their Eq is not the equality of their bits, though
+// a sync.Atomic of one is a single instruction a step all the same, on
+// its bits, comparing by Eq; string,
+// a slice, a map, a pointer, a struct, and an enum with a field, each
+// more than one instruction reads. It is never listed on a type; the
+// compiler reads it from the structure, as it reads Send and Copy. A
+// program meets Word in three places: an atomic, whose cost it decides;
+// a bound, where a type parameter must be read and written as one word;
+// and an arm of a match on a type.
+//
+//	var state = sync.NewAtomic(Idle)      // State is Word: one instruction a step
+//	var name = sync.NewAtomic("".Clone()) // string is not: the same methods, under a lock
+//
+//	func Publish<T: Word>(a ref sync.Atomic<T>, v T) { a.Store(v) } // for word types alone
+//
+//	func kind<T>(v T) string {
+//		return match T { Word => "a word", _ => "not a word" }
+//	}
+trait Word {}
+
 // Reflect opens a type to reflection from every package: a reflecting
 // function, one that loops over a type's fields with fields(T), reaches
 // every field and variant of a type that lists it, and builds it from

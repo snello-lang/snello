@@ -183,6 +183,8 @@ func standardImplements(t Type, trait *Trait) (ok, decided bool) {
 		return IsCopy(t), true
 	case SendTrait:
 		return IsSend(t), true
+	case WordTrait:
+		return isWord(t), true
 	case EqTrait:
 		return comparable(t), true
 	case HashTrait:

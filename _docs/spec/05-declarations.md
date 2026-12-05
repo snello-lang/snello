@@ -127,7 +127,7 @@ These identifiers are declared in the universe block, and every file sees them w
 | Constants | `true`, `false` |
 | Variants | `Some`, `None`, `Ok`, `Err`, `Less`, `Equal`, `Greater` |
 | Functions | `len`, `cap`, `make`, `take`, `replace`, `panic`, `print`, `min`, `max`, `fields`, `variants`, `attr`, `refuse`, `close` |
-| Traits | `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Send`, `Reflect`, `Attribute`, `FieldAttribute`, `VariantAttribute`, `TypeAttribute` |
+| Traits | `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Send`, `Word`, `Reflect`, `Attribute`, `FieldAttribute`, `VariantAttribute`, `TypeAttribute` |
 
 `byte` is `u8` and `rune` is `i32`, one type under two names each. `Ordering` is the enum of `Less`, `Equal` and `Greater`; `Some` and `None` are the variants of an option, `T?`, and `Ok` and `Err` those of a result. `Result` is the name of the result type, written with its two type arguments, `Result<T, E>`, in a package that declares no `Result` of its own, which then hides it; the option type is written `T?` alone and has no name. What each predeclared type, function and trait does is in [types](04-types.md), [expressions](06-expressions.md), [errors and panics](10-errors-and-panics.md) and [traits and generics](09-traits-and-generics.md). `close` is declared so that a call of it is refused with what to do instead, `close is gone: a channel ends when its last sending handle is dropped`.
 

@@ -136,6 +136,94 @@ func TestCounterFromTasks() {
 	expect.Equal(ref hits.Get().Load(), ref (2 * counterAdds))
 }
 
+// A State is an enum whose variants carry no fields: a Word, so an
+// Atomic<State> is one instruction a step.
+enum State impl Eq, Clone {
+	Idle
+	Busy
+	Done
+}
+
+// TestAtomicWord loads, stores, swaps and compares-and-swaps the word
+// forms, an enum, a bool, a small and a wide integer, each one
+// instruction a step, and a type declared over one.
+func TestAtomicWord() {
+	s := sync.NewAtomic(Idle)
+	expect.True(s.CompareAndSwap(ref Idle, Busy))
+	expect.False(s.CompareAndSwap(ref Idle, Done))
+	expect.Equal(ref s.Load(), ref Busy)
+	expect.Equal(ref s.Swap(Done), ref Busy)
+	s.Store(Idle)
+	expect.Equal(ref s.Load(), ref Idle)
+	flag := sync.NewAtomic(true)
+	expect.Equal(ref flag.Swap(false), ref true)
+	expect.False(flag.Load())
+	small := sync.NewAtomic(i8(-3))
+	expect.Equal(ref small.Load(), ref i8(-3))
+	expect.True(small.CompareAndSwap(ref i8(-3), 127))
+	expect.Equal(ref small.Load(), ref i8(127))
+	wide := sync.NewAtomic(u64(1) << 63)
+	expect.Equal(ref wide.Swap(7), ref u64(1)<<63)
+	expect.Equal(ref wide.Load(), ref u64(7))
+	level := sync.NewAtomic(Level(2))
+	level.Store(Level(5))
+	expect.Equal(ref u8(level.Load()), ref u8(5))
+	ratio := sync.NewAtomic(0.5) // a float: one instruction on its bits, compared by its Eq
+	expect.True(ratio.CompareAndSwap(ref 0.5, 1.5))
+	expect.False(ratio.CompareAndSwap(ref 0.5, 9.0))
+	expect.Equal(ref ratio.Swap(2.5), ref 1.5)
+	expect.Equal(ref ratio.Load(), ref 2.5)
+	ratio.Store(-0.0)
+	expect.True(ratio.CompareAndSwap(ref 0.0, 3.0)) // -0.0 equals 0.0 by Eq, whatever its bits
+	expect.Equal(ref ratio.Load(), ref 3.0)
+}
+
+// A Level is a type declared over a word, and a Word itself.
+type Level u8 impl Eq, Clone
+
+// TestAtomicFromTasks changes one word, one float and one value under
+// its slot's lock from four tasks at once, each task moving on only
+// when its compare-and-swap took, and loses no change: the
+// compare-and-swap of each form is one step.
+func TestAtomicFromTasks() {
+	turns := sync.NewArc(sync.NewAtomic(0))
+	sums := sync.NewArc(sync.NewAtomic(0.0))
+	names := sync.NewArc(sync.NewAtomic("".Clone()))
+	wg := sync.NewWaitGroup()
+	for i := 0; i < taskCount; i++ {
+		wg.Spawn(func(h (sync.Arc<sync.Atomic<int>>, sync.Arc<sync.Atomic<f64>>, sync.Arc<sync.Atomic<string>>)) {
+			turn, sum, name := h
+			for n := 0; n < counterAdds; n++ {
+				for {
+					was := turn.Get().Load()
+					if turn.Get().CompareAndSwap(ref was, was+1) {
+						break
+					}
+				}
+
+				for {
+					was := sum.Get().Load()
+					if sum.Get().CompareAndSwap(ref was, was+0.5) {
+						break
+					}
+				}
+			}
+
+			for {
+				was := name.Get().Load()
+				if name.Get().CompareAndSwap(ref was, was+"x") {
+					break
+				}
+			}
+		}, (turns.Clone(), sums.Clone(), names.Clone()))
+	}
+
+	wg.Wait()
+	expect.Equal(ref turns.Get().Load(), ref (taskCount * counterAdds))
+	expect.Equal(ref sums.Get().Load(), ref (0.5 * f64(taskCount*counterAdds)))
+	expect.Equal(ref names.Get().Load().Len(), ref taskCount)
+}
+
 // TestAtomic loads, stores, swaps and compares-and-swaps a string, a
 // struct and a bool.
 func TestAtomic() {
@@ -323,6 +411,45 @@ func BenchmarkCounterAdd() {
 	for testing.Loop() {
 		c.Add(1)
 	}
+}
+
+// BenchmarkAtomicLoad measures a load of a bool, a word. The loads are
+// counted and the count kept, since the compiler removes an atomic load
+// whose value is never read.
+func BenchmarkAtomicLoad() {
+	flag := sync.NewAtomic(true)
+	seen := sync.NewCounter(0)
+	n := 0
+	for testing.Loop() {
+		if flag.Load() {
+			n++
+		}
+	}
+
+	seen.Store(n)
+}
+
+// BenchmarkAtomicSwapState measures two compare-and-swaps of a state,
+// an enum: a word.
+func BenchmarkAtomicSwapState() {
+	s := sync.NewAtomic(Idle)
+	for testing.Loop() {
+		_ = s.CompareAndSwap(ref Idle, Busy)
+		_ = s.CompareAndSwap(ref Busy, Idle)
+	}
+}
+
+// BenchmarkAtomicLoadLocked measures a load of a string: under the
+// slot's lock, with a Clone.
+func BenchmarkAtomicLoadLocked() {
+	name := sync.NewAtomic("idle".Clone())
+	seen := sync.NewCounter(0)
+	n := 0
+	for testing.Loop() {
+		n += name.Load().Len()
+	}
+
+	seen.Store(n)
 }
 
 // BenchmarkMutexLock measures a Lock, a change and the unlock of a

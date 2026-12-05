@@ -60,6 +60,10 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 	case *types.Slice:
 		return "%sn_slice"
 	case *types.Array:
+		if t.Len() == 0 {
+			return "[0 x i8]" // holds no element, so its element's representation and alignment are nobody's: a marker field pads nothing
+		}
+
 		return "[" + strconv.FormatInt(t.Len(), 10) + " x " + e.irType(t.Elem(), pos) + "]"
 	case *types.Map:
 		return "%sn_map"
@@ -359,6 +363,10 @@ func (e *Emitter) align(t types.Type) int64 {
 
 		return e.align(t.Elem())
 	case *types.Array:
+		if t.Len() == 0 {
+			return 1 // lowered as [0 x i8]
+		}
+
 		return e.align(t.Elem())
 	case *types.Tuple:
 		var a int64 = 1
