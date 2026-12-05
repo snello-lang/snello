@@ -179,7 +179,7 @@ func TestExprErrors(t *testing.T) {
 		{"func f(x int?) int { return x ?? return 7 }", nil},
 		{"func f(x int?) int { return x ?? \"a\" }", []string{"cannot use a value of type string as int in else value"}},
 		{"func f(x int) int { return x ?? 0 }", []string{"?? needs an option or a Result on its left, not int"}},
-		{"func f(x mut (*Node?)) mut *Node { return x ?? return x ?? panic(\"empty\") }", nil},
+		{"func f(x mut (*Node?)) mut *Node { return x ?? return x ?? os.Exit(1) }", nil},
 		{"func f(x Result<int, string>) Result<int, string> { return Ok(x?) }", nil},
 		{"func f(x Result<int, string>) Result<int, bool> { return Ok(x?) }", []string{"? cannot pass on an error of type string from a function returning Result<int, bool>"}},
 		// ? passes an error on where an assignment would, and into the one variant that holds its type.
@@ -234,7 +234,6 @@ func TestExprErrors(t *testing.T) {
 		{"func f(xs []int?) int { for { for _, x := range ref xs { print(*x ?? break) } } }", nil}, // the inner loop's own break
 		{"func f(c bool) int { for { g := func() { print(1) }; g() } }", nil},
 		{"func f(s State) int { match s { Closed => return 0, _ => return 1 } }", nil},
-		{"func f() int { panic(\"no\") }", nil},
 		{"func f() int { os.Exit(1) }", nil},
 		// Declarations and assignment.
 		{"func f() { var x int = \"a\" }", []string{"cannot use a value of type string as int in declaration"}},
@@ -251,11 +250,8 @@ func TestExprErrors(t *testing.T) {
 		{"func f() (int, string) { return (1, \"a\", 2) }", []string{"return has 3 values; the function returns (int, string)"}},
 		{"type Pair (int, string)\nfunc f() Pair { return (1, \"a\") }\nfunc g() { a, b := f(); _ = a; _ = b }", nil},
 		{"func f() (int, string) { return 1 }", []string{"cannot use a value of type int as (int, string) in return"}},
-		{"func f() { panic(\"a\", \"b\") }", []string{"panic takes one message"}},
+		{"func f() { panic(\"a\") }", []string{"panic is gone: a failure is a value, an Err or a None, for the caller to handle"}},
 		{"struct Conn { n int }\nfunc (c mut Conn) init() { c.n = 1 }\nfunc f() { c := Conn{n: 0}; c.init(); print(c.n) }", nil},
-		{"func f() { p := &\"boom\".Clone(); panic(p) }", nil},
-		{"func f(s ref string) { panic(s) }", nil},
-		{"type Failure string\nfunc f() { panic(Failure(\"x\")) }", []string{"panic takes a string, the message, and a value of type Failure is not one"}},
 		{"func g() (int, string) { return (1, \"a\") }\nfunc f() { a, b := g(); print(a, b) }", nil},
 		{"func g() (int, string) { return (1, \"a\") }\nfunc f() { a, b, c := g() }", []string{"assignment mismatch: 3 names but a value of type (int, string)"}},
 		{"func f(n Node) { v := n.value; print(v) }", nil},
@@ -350,7 +346,6 @@ func TestExprTypes(t *testing.T) {
 		{"func f(s ref State) { x := match s { Failed(r) => r, _ => return } }", "ref string"},
 		{"func f() { x := &Node{value: \"a\", next: None, n: 0} }", "*Node"},
 		{"func f() { x := (1, \"a\") }", "(int, string)"},
-		{"func f() { x := panic(\"no\") }", "never"},
 	}
 	for _, tt := range tests {
 		f, file, err := parser.ParseFile("t.snello", []byte(prelude+tt.src))

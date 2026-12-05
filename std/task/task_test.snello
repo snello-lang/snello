@@ -7,6 +7,7 @@ package task_test
 import (
 	"expect"
 	"task"
+	"testing"
 	"time"
 )
 
@@ -32,7 +33,7 @@ func (n mut Note) Drop() { n.out <- () }
 
 func add(a int, b int) int { return a + b }
 
-func fail(note Note) int { panic(bug) }
+func fail(note Note) int { testing.Fail(bug) }
 
 func nothing() {}
 
@@ -40,11 +41,11 @@ func nothing() {}
 func tick(out chan int, n int) { out <- n }
 
 // crash panics with the bug, dropping its note on the way out.
-func crash(note Note) { panic(bug) }
+func crash(note Note) { testing.Fail(bug) }
 
 // fails panics with the message: one of several members failing at
 // once.
-func fails(message string) { panic(message) }
+func fails(message string) { testing.Fail(message) }
 
 // stopWhenCancelled waits to receive on a channel of its own, which
 // no one sends on and which never ends, so that only a cancel wakes it,
@@ -105,7 +106,7 @@ func sends(cancelled bool, out chan int) {
 // panicsWithin panics inside a Within: the scope is left as the panic
 // unwinds, before the task hands its result over.
 func panicsWithin() int {
-	return task.Within(forever, func() int { panic(bug) }).UnwrapOr(0)
+	return task.Within(forever, func() int { testing.Fail(bug) }).UnwrapOr(0)
 }
 
 // leavesWithins enters and leaves a hundred scopes, each with a short

@@ -30,7 +30,7 @@ func TestRunProgram(t *testing.T) {
 	root := writePrograms(t, map[string]string{
 		"args/main.snello":   "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() { fmt.Println(os.Args[1:]) }\n",
 		"exits/main.snello":  "package main\n\nimport \"os\"\n\nfunc main() { os.Exit(3) }\n",
-		"panics/main.snello": "package main\n\nfunc main() {\n\tpanic(\"boom\")\n}\n",
+		"panics/main.snello": "package main\n\nfunc main() {\n\t_ = missing().Expect(\"boom\")\n}\n\nfunc missing() int? { return None }\n",
 		"lines/main.snello":  "package main\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tin := os.Stdin()\n\ts := bufio.NewScanner(mut in)\n\tn := 0\n\tfor s.Scan() { n += 1 }\n\tfmt.Println(n)\n}\n",
 		"broken/main.snello": "package main\n\nfunc main() { x }\n",
 	})

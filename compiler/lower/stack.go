@@ -44,18 +44,41 @@ const (
 	// variables calls.
 	LazyInitPrefix = "sn_lazyinit_"
 
-	// spawnPrefix and spawnSuffix bracket the stem of a spawn in the
-	// name of the function its task runs, sn_task_sn_main$spawn1_run,
-	// and boundSuffix ends the name of the variable of its bound.
-	spawnPrefix = "sn_task_"
-	spawnSuffix = "_run"
-	boundSuffix = "_bound"
-
 	// CaughtPrefix starts the name of every function the runtime runs
 	// under a mark, through the pointer sn_catch is given, and no
 	// other's: the call of a task started for a handle, and the adapter
 	// through which testing.Catch calls its function.
 	CaughtPrefix = "sn_caught_"
+
+	// ColdPrefix starts the names a backend gives what it writes for a
+	// cold region, the argument of an Err, a failure's making, which a
+	// program seldom runs: the function that runs the
+	// region, ColdRun, in place where the task's stack has the room it
+	// needs and on the task's guarded stack otherwise, so that the depth
+	// of a failure's making sizes no task's stack, and the variable of
+	// what it needs, ColdNeed, which the analysis of the linked program
+	// writes as it writes a spawn's bound: what the region's deepest
+	// path uses, or zero for one that has no bound, which is then run
+	// in place and counted whole. The prefix holds a byte no symbol of
+	// the program's does, so that no function of the program's is taken
+	// for one. ColdBodyPrefix and ColdMovedPrefix start the names of the
+	// region's own function, ColdBody, which reads the variables it
+	// uses through a block of their addresses, and of the one the
+	// runtime runs on the guarded stack, ColdMoved, which calls the body
+	// and puts its result in the block: prefixes of their own, so that
+	// the analysis takes neither for the region's function.
+	ColdPrefix      = "sn_cold$"
+	ColdBodyPrefix  = "sn_body$"
+	ColdMovedPrefix = "sn_moved$"
+
+	// spawnPrefix and spawnSuffix bracket the stem of a spawn in the
+	// name of the function its task runs, sn_task_sn_main$spawn1_run,
+	// and boundSuffix ends the name of the variable of its bound; a
+	// cold region's function and its need end the same way.
+	spawnPrefix = "sn_task_"
+	spawnSuffix = "_run"
+	boundSuffix = "_bound"
+	needSuffix  = "_need"
 )
 
 // ElemDrop returns the name of the function that drops a key or a
@@ -120,7 +143,56 @@ func CatchAdapter(sig types.Type) string {
 // whose entry is name, SpawnBound's, and reports whether name is a
 // spawn's entry, SpawnEntry's, at all.
 func BoundOf(name string) (string, bool) {
-	stem, ok := strings.CutPrefix(name, spawnPrefix)
+	stem, ok := stemOf(name, spawnPrefix)
+	if !ok {
+		return "", false
+	}
+
+	return SpawnBound(stem), true
+}
+
+// ColdRun returns the name of the function that runs the cold region
+// of stem, the symbol of the function the region is written in and its
+// count there, sn_main$cold1, and ColdNeed the name of the variable of
+// what the region needs of the stack, Unbounded until the analysis of
+// the linked program writes it.
+func ColdRun(stem string) string {
+	return ColdPrefix + stem + spawnSuffix
+}
+
+// ColdNeed returns the name of the variable of what the cold region of
+// stem needs of the stack.
+func ColdNeed(stem string) string {
+	return ColdPrefix + stem + needSuffix
+}
+
+// ColdBody returns the name of the cold region of stem's own function.
+func ColdBody(stem string) string {
+	return ColdBodyPrefix + stem
+}
+
+// ColdMoved returns the name of the function the runtime runs on the
+// guarded stack for the cold region of stem.
+func ColdMoved(stem string) string {
+	return ColdMovedPrefix + stem
+}
+
+// NeedOf returns the name of the variable of the need of the cold
+// region whose function is name, ColdNeed's, and reports whether name
+// is a cold region's function, ColdRun's, at all.
+func NeedOf(name string) (string, bool) {
+	stem, ok := stemOf(name, ColdPrefix)
+	if !ok {
+		return "", false
+	}
+
+	return ColdNeed(stem), true
+}
+
+// stemOf returns the stem of the function name, between prefix and
+// spawnSuffix, and whether name has that shape at all.
+func stemOf(name, prefix string) (string, bool) {
+	stem, ok := strings.CutPrefix(name, prefix)
 	if !ok {
 		return "", false
 	}
@@ -130,5 +202,5 @@ func BoundOf(name string) (string, bool) {
 		return "", false
 	}
 
-	return SpawnBound(stem), true
+	return stem, true
 }

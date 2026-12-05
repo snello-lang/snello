@@ -224,10 +224,10 @@ func TestFlowModel(t *testing.T) {
 		{"func f() { c := Count{n: 1, name: \"c\"}; defer func() { print(c.n) }(); c.n = 2 }", nil},
 		// Each arm of a match makes its own accesses.
 		{"func f(st mut State) { r := ref st; match st { Failed(x) => { *x = \"n\".Clone(); print(r) }, _ => {} } }", []string{"cannot borrow st as mut: st is borrowed as ref by r"}},
-		// A return, a panic or a call that never returns drops what every open block declares; replacing a value whose Drop reads a borrow runs that Drop.
+		// A return or a call that never returns drops what every open block declares; replacing a value whose Drop reads a borrow runs that Drop.
 		{"func f() { s := \"a\"; p := Peek{src: ref s}; t := \"b\".Clone(); p.src = ref t; return }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
-		{"func f() { s := \"a\"; p := Peek{src: ref s}; t := \"b\".Clone(); p.src = ref t; panic(\"x\") }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
-		{"func f() { s := \"a\"; p := Peek{src: ref s}; t := \"b\".Clone(); p.src = ref t; if cond() { panic(\"x\") }; p.src = ref s }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
+		{"func f() { s := \"a\"; p := Peek{src: ref s}; t := \"b\".Clone(); p.src = ref t; os.Exit(1) }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
+		{"func f() { s := \"a\"; p := Peek{src: ref s}; t := \"b\".Clone(); p.src = ref t; if cond() { os.Exit(1) }; p.src = ref s }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
 		{"func f() int? { s := \"a\"; p := Peek{src: ref s}; { t := \"b\".Clone(); p.src = ref t; n := get()?; p.src = ref s; print(n) }; return Some(0) }", []string{"cannot keep a borrow of t in p", "used when p is dropped"}},
 		// A guard that fails drops what its pattern bound by value, on its way to the next arm.
 		{"func f() { s := \"a\".Clone(); r := ref s; o := Some(\"p\".Clone()); match o { Some(v) if (if cond() { r = ref v; false } else { false }) => print(1), _ => print(r) } }", []string{"cannot keep a borrow of v in r: v is dropped at the end of its block"}},

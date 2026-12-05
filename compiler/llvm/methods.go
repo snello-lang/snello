@@ -1385,7 +1385,7 @@ func (e *Emitter) optionMethod(x *ast.CallExpr, sel *ast.SelectorExpr, absent st
 			msg = e.join(e.join(msg, e.lit(": ")), e.textAt(val, r.Err(), x.Pos(), false))
 		}
 
-		e.panic(e.built(msg))
+		e.panic(msg.v) // the text as it is, lent, a literal or built: the runtime clones what it keeps, and a clone made here was never freed, which a panic contained by a handle turned into a leak
 		e.label(ok)
 		return e.inside(val, elem, e.typeOf(x), held, e.typeOf(sel.X), x.Pos())
 	case "UnwrapOr":

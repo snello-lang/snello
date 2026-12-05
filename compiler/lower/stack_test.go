@@ -26,9 +26,34 @@ func TestSpawnEntry(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"sn_task__run", "sn_task_x", "task_x_run", "sn_task_x_run.cold", "sn_task_x_bound", "sn_main"} {
+	for _, name := range []string{"sn_task__run", "sn_task_x", "task_x_run", "sn_task_x_run.cold", "sn_task_x_bound", "sn_main", ColdRun(stem)} {
 		if got, ok := BoundOf(name); ok {
 			t.Errorf("BoundOf(%q) = %q, want no spawn", name, got)
+		}
+	}
+}
+
+// TestColdNames names a cold region's functions and its need from the
+// region's stem, reads the need's name back from the function's, and
+// from no other name: not a spawn's, nor the region's other functions,
+// nor a function of the program's, whose symbols hold no dollar sign.
+func TestColdNames(t *testing.T) {
+	const stem = "sn_net_writeSocket$cold2"
+	if ColdRun(stem) != "sn_cold$sn_net_writeSocket$cold2_run" || ColdNeed(stem) != "sn_cold$sn_net_writeSocket$cold2_need" {
+		t.Errorf("ColdRun and ColdNeed of %q: %q, %q", stem, ColdRun(stem), ColdNeed(stem))
+	}
+
+	if got, ok := NeedOf(ColdRun(stem)); !ok || got != ColdNeed(stem) {
+		t.Errorf("NeedOf(%q) = %q, %v, want %q", ColdRun(stem), got, ok, ColdNeed(stem))
+	}
+
+	if ColdBody(stem) != "sn_body$sn_net_writeSocket$cold2" || ColdMoved(stem) != "sn_moved$sn_net_writeSocket$cold2" || strings.HasPrefix(ColdBody(stem), ColdPrefix) || strings.HasPrefix(ColdMoved(stem), ColdPrefix) {
+		t.Errorf("ColdBody and ColdMoved of %q: %q, %q, want names of their own prefixes", stem, ColdBody(stem), ColdMoved(stem))
+	}
+
+	for _, name := range []string{"sn_cold$_run", "sn_cold_x_run", "sn_cold$x_need", SpawnEntry("sn_main$spawn1"), "sn_cold$x_run.isra.0", ColdBody(stem), ColdMoved(stem)} {
+		if got, ok := NeedOf(name); ok {
+			t.Errorf("NeedOf(%q) = %q, want no cold call", name, got)
 		}
 	}
 }

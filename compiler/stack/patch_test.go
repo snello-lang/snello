@@ -197,7 +197,11 @@ func TestRuntimeOptions(t *testing.T) {
 		t.Error("a function of no map has targets")
 	}
 
-	if strings.Join(opts.Switches, " ") != switchTask+" "+onStack+" "+onBoundedStack+" "+longJump {
-		t.Errorf("switches %v", opts.Switches)
+	if strings.Join(opts.Switches, " ") != switchTask+" "+onStack+" "+onBoundedStack+" "+longJump || opts.Roomed != withRoom {
+		t.Errorf("switches %v, roomed %q", opts.Switches, opts.Roomed)
+	}
+
+	if opts.Cold != lower.ColdPrefix || opts.Needs == nil || strings.Join(opts.Dispatch, " ") != roomRead+" "+mover {
+		t.Errorf("cold %q, dispatch %v, needs %v: want the compiler's prefix, the room's read and the move, and a map to fill", opts.Cold, opts.Dispatch, opts.Needs)
 	}
 }

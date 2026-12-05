@@ -29,6 +29,11 @@ const (
 	// MainName is the symbol of the program's main.
 	MainName = "sn_main"
 
+	// programSpace begins the symbols of the program's own package, its
+	// functions, variables and constants and its types' methods (ObjName,
+	// MethodName), which the runtime never defines.
+	programSpace = "sn__"
+
 	// exitSuffix ends the name of a standard package's exit function
 	// (ExitName), after a byte no symbol made of a Snello name holds.
 	exitSuffix = "$exit"
@@ -209,7 +214,7 @@ func objName(obj types.Object) string {
 	switch obj.(type) {
 	case *types.Func, *types.Var, *types.Const:
 		if obj.Pkg() != nil {
-			return "sn__" + obj.Name()
+			return programSpace + obj.Name()
 		}
 	}
 
@@ -273,11 +278,38 @@ func FuncName(fn *types.Func) string {
 	return ObjName(fn)
 }
 
-// MethodName writes the symbol of a method: the receiver's type and
-// the method's name, under the runtime prefix so it collides with
-// nothing the program declares.
+// MethodName writes the symbol of a method: its receiver's type, as
+// TypeSymbol writes it, and the method's name.
 func MethodName(recv types.Type, name string) string {
-	return "sn_" + Mangle(ValueType(recv)) + "_" + name
+	return TypeSymbol(ValueType(recv)) + "_" + name
+}
+
+// TypeSymbol writes the start of the symbols the backend writes for a
+// type's own functions, its methods and its tables as a trait's value.
+// A type the program's own package declares, whose symbol is its bare
+// name, is in the program's space, sn__, its name after its length, as
+// an instance's is written: no function of the program, whose name
+// never starts with a digit, and none of the runtime's, which the
+// analysis of a program's stacks treats by name, can begin so, where
+// the runtime's prefix made the method on.stack the runtime's
+// sn_on_stack. Any other type's symbol starts with a space of its own,
+// sn_ for a library's or an instance's, snm_ for a package of the
+// program's, or is a predeclared type's, whose methods the runtime
+// defines, sn_string_Contains, and is written after sn_.
+func TypeSymbol(t types.Type) string {
+	if n, ok := t.(*types.Named); ok && len(n.TypeArgs()) == 0 {
+		if p := n.Obj().Pkg(); p != nil && p.Path() == "" {
+			symbol := NamedName(n)
+			var b strings.Builder
+			b.Grow(len(programSpace) + 4 + len(symbol))
+			b.WriteString(programSpace)
+			b.WriteString(strconv.Itoa(len(symbol)))
+			b.WriteString(symbol)
+			return b.String()
+		}
+	}
+
+	return "sn_" + Mangle(t)
 }
 
 // BasicName is the C name of a value of the basic type t: the type a

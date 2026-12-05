@@ -137,7 +137,6 @@ func TestPrintSite(t *testing.T) {
 	}{
 		{`print(1)`, []string{TextInt}, true},
 		{`print("a", true)`, nil, false},
-		{`panic("a")`, nil, false},
 		{`fmt.Println(1.5)`, []string{TextFloat}, true},
 		{`fmt.Fprint(mut os.Stdout(), u8(1))`, []string{TextUint}, true}, // strconv loaded by os as well
 		{`fmt.Printf("%5d", 1)`, []string{TextInt, TextPad, TextPadded}, true},

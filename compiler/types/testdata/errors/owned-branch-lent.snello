@@ -5,7 +5,7 @@
 // Rule: an if or a match that gives a borrow gives one from every
 // branch: a branch that is an owned value would be moved into the
 // result, a borrow no one owns, and never dropped. A borrow, a literal,
-// a constant or a panic is a branch that gives a borrow, and a value
+// a constant or a return is a branch that gives a borrow, and a value
 // that only holds one, a struct with a ref field, is owned; a nested if
 // or match is a branch of the type it gives, and a match on a type is a
 // match. Fix: lend the value, ref x,

@@ -152,7 +152,7 @@ func TestVerbs(t *testing.T) {
 		}
 	}
 
-	if n := strings.Count(body, "_String("); n != 1 || !strings.Contains(body, "call %sn_string @sn_Tag_String(") {
+	if n := strings.Count(body, "_String("); n != 1 || !strings.Contains(body, "call %sn_string @sn__3Tag_String(") {
 		t.Errorf("main calls a String method %d times, want once, for the %%x of the tag and not for the %%g of the heat:\n%s", n, body)
 	}
 }

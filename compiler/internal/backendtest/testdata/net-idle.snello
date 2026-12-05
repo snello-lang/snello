@@ -1,0 +1,62 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A connection held by a task of its own, as a server holds each: the
+// task reads into a small buffer and answers each read until the
+// client ends the connection, through a function that calls the one
+// that reads, as a server's handler does. A task that waits on a read
+// is what an idle connection costs, so the test that every spawn's
+// stack is bounded holds this one to the smallest stack, whose task's
+// own code, and none of the C library's nor of the making of its
+// errors, it holds.
+
+package main
+
+import (
+	"fmt"
+	"net"
+)
+
+// The answer to every read.
+const pong = "+PONG\r\n"
+
+// direct holds the connection, through hold.
+func direct(conn net.Conn, done chan int) {
+	hold(conn, done)
+}
+
+// hold reads the connection into a small buffer until the client ends
+// it, answering each read, and says how many reads it answered.
+func hold(conn net.Conn, done chan int) {
+	socket := conn
+	buffer := make([]byte, 16)
+	answered := 0
+
+	for {
+		n := socket.Read(mut buffer) ?? break
+
+		if n == 0 {
+			break
+		}
+
+		_ = socket.WriteString(pong)
+		answered++
+	}
+
+	done <- answered
+}
+
+func main() {
+	l := net.Listen("127.0.0.1", 0).Expect("listen")
+	c := net.Dial("127.0.0.1", l.Port()).Expect("dial")
+	done := make(chan int)
+	spawn direct(l.Accept().Expect("accept"), done.Clone())
+
+	reply := make([]byte, 16)
+	c.WriteString("PING\r\n").Expect("write")
+	n := c.Read(mut reply).Expect("read")
+	fmt.Println(reply[0:n].Text().Trim())
+	c.Close().Expect("close")
+	fmt.Println(<-done ?? 0)
+}

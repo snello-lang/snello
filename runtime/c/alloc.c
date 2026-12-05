@@ -267,7 +267,7 @@ SN_HELD_STATIC static void *refill(cache *k, int c) {
 
     sn_mutex_unlock(&z->mu);
     if (first == NULL) {
-        return malloc(class_size[c]);
+        return malloc(class_size[c]); // on the scheduler's stack when a task's small stack asked for the block
     }
 
     if (cut) {
@@ -277,6 +277,22 @@ SN_HELD_STATIC static void *refill(cache *k, int c) {
     k->head[c] = *(void **)first;
     k->count[c] = n - 1;
     return first;
+}
+
+// refill_call is a refill for sn_on_scheduler_stack: the thread's cache
+// and the class.
+typedef struct {
+    cache *k;
+    int c;
+} refill_call;
+
+// refill_off_stack runs refill for sn_on_scheduler_stack, on the
+// scheduler's stack when a task's small stack asks for a block, so that
+// the allocator's slow path, its lock and its block of the system's,
+// never counts against a task's stack.
+SN_HELD_STATIC static void *refill_off_stack(void *arg) {
+    refill_call *r = arg;
+    return refill(r->k, r->c);
 }
 
 // give_back moves a batch from the thread's list for class c, grown past
@@ -326,14 +342,14 @@ SN_HELD_STATIC static void give_back(cache *k, int c) {
 
 HELPER void *heap_alloc(size_t n) {
     if (n > largest) {
-        return malloc(n);
+        return sn_c_malloc(n);
     }
 
     int c = class_of[(n + 15) >> 4];
     cache *k = &local;
     void *p = k->head[c];
     if (p == NULL) {
-        return refill(k, c);
+        return sn_on_scheduler_stack(SN_ROOM_NONE, refill_off_stack, &(refill_call){ k, c });
     }
 
     k->head[c] = *(void **)p;
@@ -344,7 +360,7 @@ HELPER void *heap_alloc(size_t n) {
 HELPER void heap_free(void *p) {
     uintptr_t off = (uintptr_t)p - (uintptr_t)base;
     if (off >= reserved) { // the system's block, or NULL
-        free(p);
+        sn_c_free(p);
         return;
     }
 
@@ -386,6 +402,11 @@ SN_HELD_STATIC static __attribute__((noinline, cold)) counts *enlist(cache *k) {
     return k->counts = c;
 }
 
+// enlist_off_stack is enlist for sn_on_scheduler_stack, which takes the
+// line from the C library on the scheduler's stack when a task's small
+// stack asks for it.
+SN_HELD_STATIC static void *enlist_off_stack(void *k) { return enlist(k); }
+
 // note counts a block of n bytes given out, in the thread's own counts:
 // a load and a store of each, with no lock on the line, since no other
 // thread writes it.
@@ -393,7 +414,7 @@ HELPER void note(size_t n) {
     cache *k = &local;
     counts *c = k->counts;
     if (c == NULL) {
-        c = enlist(k);
+        c = sn_on_scheduler_stack(SN_ROOM_NONE, enlist_off_stack, k);
     }
 
     if (c == &shared) {

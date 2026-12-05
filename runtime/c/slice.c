@@ -12,10 +12,7 @@
 
 void sn_slice_own(const sn_slice *s, const char *what) {
     if (s->cap == SN_VIEW) {
-        char buf[160];
-        int n = snprintf(buf, sizeof buf,
-                         "%s on a sub-slice: it lends the elements of its slice and cannot change its length", what);
-        sn_panic(SN_STR(buf, n));
+        sn_panic_text("%s on a sub-slice: it lends the elements of its slice and cannot change its length", what);
     }
 }
 
@@ -46,16 +43,15 @@ void sn_slice_free(sn_slice *s) {
 // sn_slice_bounds stops the program for the slice expression [lo:hi]
 // on n elements, the high bound first.
 _Noreturn void sn_slice_bounds(int64_t lo, int64_t hi, int64_t n) {
-    char buf[128];
     if (hi < 0 || hi > n) {
-        snprintf(buf, sizeof buf, "slice bounds out of range [:%lld] with length %lld", (long long)hi, (long long)n);
-    } else if (lo < 0) {
-        snprintf(buf, sizeof buf, "slice bounds out of range [%lld:]", (long long)lo);
-    } else {
-        snprintf(buf, sizeof buf, "slice bounds out of range [%lld:%lld]", (long long)lo, (long long)hi);
+        sn_panic_numbers("slice bounds out of range [:%lld] with length %lld", hi, n);
     }
 
-    sn_panic(SN_STR(buf, (int64_t)strlen(buf)));
+    if (lo < 0) {
+        sn_panic_numbers("slice bounds out of range [%lld:]", lo, 0);
+    }
+
+    sn_panic_numbers("slice bounds out of range [%lld:%lld]", lo, hi);
 }
 
 // sn_alloc_elems is a block of n elements of size bytes, uninitialized,

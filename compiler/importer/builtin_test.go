@@ -27,10 +27,10 @@ type method struct {
 
 // holderFormat declares the struct holding a method's receiver type,
 // and methodFormat the method on it: the receiver as documented, the
-// parameters and the result as written, with a body that does nothing.
+// parameters and the result as written, with a body that never returns.
 const (
 	holderFormat = "struct R%s { r %s }\n"
-	methodFormat = "func (%s %s R%s) m%s(%s) %s { panic(\"doc\") }\n"
+	methodFormat = "func (%s %s R%s) m%s(%s) %s { for {} }\n"
 )
 
 // methodLine matches a method declaration of the documentation:

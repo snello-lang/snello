@@ -479,7 +479,7 @@ The predeclared functions ([Predeclared identifiers](05-declarations.md#predecla
 - `min(a, b, ...)` and `max(a, b, ...)` are the least and the greatest of two or more numbers of one type, `min takes at least two arguments`, `min takes numbers, not string`; a literal among them takes the type of the others. On floating-point values a NaN among them makes the result a NaN, and `-0` is less than `+0`.
 - `print(args...)` writes each argument to the standard error as `fmt` prints it with `%v`, with nothing between them and no newline after.
 - `take(mut place)` and `replace(mut place, v)` move a value out of a place, as [Moving out of a borrow or an element](08-ownership.md#moving-out-of-a-borrow-or-an-element) gives.
-- `panic(msg)` ends the task with a message, and its call is an expression of every type ([Errors and panics](10-errors-and-panics.md)).
+- `panic(msg)` is refused, `panic is gone: a failure is a value, an Err or a None, for the caller to handle` ([Errors and panics](10-errors-and-panics.md#there-is-no-panic-function)).
 - `fields`, `variants`, `attr` and `refuse` belong to compile-time reflection ([Traits and generics](09-traits-and-generics.md)).
 
 <!-- spec: statements -->
@@ -764,7 +764,7 @@ The branches give values of one type: the value of one branch is assignable to t
 n := 7
 parity := if n % 2 == 0 { "even" } else { "odd" }
 digits := if n < 10 { 1 } else if n < 100 { 2 } else { 3 }
-var sign int = if n >= 0 { 1 } else { panic("negative") }
+var sign int = if n >= 0 { 1 } else { return }
 _ = parity
 _ = digits
 _ = sign

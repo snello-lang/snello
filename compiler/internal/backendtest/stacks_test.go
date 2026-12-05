@@ -5,6 +5,8 @@
 package backendtest
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,6 +39,42 @@ func TestFunctionValues(t *testing.T) {
 	for name, why := range FunctionValues {
 		if why == "" {
 			t.Errorf("%s: no call named", name)
+		}
+	}
+}
+
+func TestSmallest(t *testing.T) {
+	for name, why := range Smallest {
+		if why == "" {
+			t.Errorf("%s: no task named", name)
+		}
+
+		if _, err := os.Stat(filepath.Join("testdata", name+".snello")); err != nil {
+			t.Errorf("%s: no program of the name: %v", name, err)
+		}
+	}
+}
+
+func TestColdNeeds(t *testing.T) {
+	for name, calls := range ColdNeeds {
+		if len(calls) == 0 {
+			t.Errorf("%s: no cold call named", name)
+		}
+
+		if _, err := os.Stat(filepath.Join("testdata", name+".snello")); err != nil {
+			t.Errorf("%s: no program of the name: %v", name, err)
+		}
+	}
+}
+
+func TestRecursing(t *testing.T) {
+	for name, why := range Recursing {
+		if why == "" {
+			t.Errorf("%s: no recursion named", name)
+		}
+
+		if _, err := os.Stat(filepath.Join("testdata", name+".snello")); err != nil {
+			t.Errorf("%s: no program of the name: %v", name, err)
 		}
 	}
 }

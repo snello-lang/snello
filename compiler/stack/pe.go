@@ -14,8 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/snello-lang/snello/compiler/lower"
 )
 
 const (
@@ -237,22 +235,22 @@ func peString(f *pe.File, rva uint32) (string, error) {
 
 // pePlaces finds the bounds in a PE binary, whose symbols' values are
 // offsets in their sections.
-func pePlaces(f *pe.File) (places, error) {
-	var entries []string
+func pePlaces(f *pe.File) (found, error) {
+	var functions []string
 	data := map[string]*pe.Symbol{}
 	for _, s := range f.Symbols {
 		if s.SectionNumber <= 0 {
 			continue
 		}
 
-		if _, ok := lower.BoundOf(s.Name); ok {
-			entries = append(entries, s.Name)
+		if written(s.Name) {
+			functions = append(functions, s.Name)
 		} else {
 			data[s.Name] = s
 		}
 	}
 
-	return placesOf(entries, func(name string) (uint64, bool) {
+	return placesOf(functions, func(name string) (uint64, bool) {
 		s, ok := data[name]
 		if !ok || int(s.SectionNumber) > len(f.Sections) {
 			return 0, false

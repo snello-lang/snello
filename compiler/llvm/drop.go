@@ -810,6 +810,12 @@ func (e *Emitter) helper(name, result string, params []string, f func()) {
 
 // helperLinked is helper for a function of the linkage link.
 func (e *Emitter) helperLinked(link, name, result string, params []string, f func()) {
+	e.helperAttrs(link, name, result, params, "", f)
+}
+
+// helperAttrs is helperLinked for a function with attrs, the
+// function's attributes, before the module's.
+func (e *Emitter) helperAttrs(link, name, result string, params []string, attrs string, f func()) {
 	outer := e.begin(nil)
 	e.subprogram(name, "", token.NoPos, "")
 	e.fn.artificial = true // the backend's own code, all at line zero in a debug build
@@ -823,7 +829,7 @@ func (e *Emitter) helperLinked(link, name, result string, params []string, f fun
 		e.helpers.WriteString(p)
 	}
 
-	put(&e.helpers, ")", funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	put(&e.helpers, ")", attrs, funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.helpers, outer)
 	e.helpers.WriteString("}\n\n")
 }

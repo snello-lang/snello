@@ -69,7 +69,7 @@ func forever(ch ref <-chan int) int {
 func kind(n int) string {
 	match n {
 		0 => return "zero",
-		_ => panic("not zero"),
+		_ => return "other",
 	}
 }
 

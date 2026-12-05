@@ -211,8 +211,8 @@ SN_HELD_STATIC static void release(lookup *l) {
             free_address_info(l->found);
         }
 
-        free(l->name);
-        free(l);
+        sn_c_free(l->name);
+        sn_c_free(l);
     }
 }
 
@@ -239,7 +239,7 @@ SN_HELD_STATIC static void resolve(lookup *l) {
     address_info hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
 #if defined(_WIN32)
     int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, l->name, -1, NULL, 0);
-    wchar_t *name = wide > 0 ? malloc((size_t)wide * sizeof *name) : NULL;
+    wchar_t *name = wide > 0 ? sn_c_malloc((size_t)wide * sizeof *name) : NULL;
     if (!sn_winsock_start()) {
         l->code = WSANOTINITIALISED;
     } else if (wide <= 0) {
@@ -251,7 +251,7 @@ SN_HELD_STATIC static void resolve(lookup *l) {
         l->code = GetAddrInfoW(name, NULL, &hints, &l->found);
     }
 
-    free(name);
+    sn_c_free(name);
 #else
     l->code = getaddrinfo(l->name, NULL, &hints, &l->found);
 #endif
@@ -433,8 +433,8 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
         return EINVAL;
     }
 
-    lookup *l = calloc(1, sizeof *l);
-    char *name = malloc((size_t)host.len + 1);
+    lookup *l = sn_c_calloc(1, sizeof *l);
+    char *name = sn_c_malloc((size_t)host.len + 1);
     if (l == NULL || name == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
@@ -449,8 +449,8 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
     int code = submit(l);
     if (code != 0) {
         sn_outside(-1);
-        free(name);
-        free(l);
+        sn_c_free(name);
+        sn_c_free(l);
         return code;
     }
 

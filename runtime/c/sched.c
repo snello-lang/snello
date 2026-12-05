@@ -140,10 +140,11 @@ static const size_t stack_size = guarded_bytes; // in the type its sizes are wor
 // A task's stack is of one of stack_classes classes. A task whose stack
 // the analysis of the linked program bounds gets the smallest small
 // class its bound fits: small_least bytes, each class twice the one
-// before, packed with the others of its class in mappings of small_block
-// bytes made writable whole, whose pages the system backs as the tasks
-// first touch them, so that a spawn makes no system call and touches no
-// page its task does not use. A task with no bound gets the guarded
+// before, packed with the others of its class in blocks of small_block
+// bytes of one reservation of address space (small_reserve), each made
+// writable whole as it is taken, whose pages the system backs as the
+// tasks first touch them, so that a spawn makes no system call and
+// touches no page its task does not use. A task with no bound gets the guarded
 // class: a reservation of stack_size bytes with a guard page at its low
 // end, so that a recursion past it faults rather than writes over
 // another task's.
@@ -162,11 +163,14 @@ enum {
     small_classes = 6, // 2 KB to 64 KB
     guarded = small_classes,
     stack_classes,
-    small_block = 1 << 20,
+    small_block = 1 << SN_SMALL_BLOCK_SHIFT,
+    small_reserve_most = 36,  // the small stacks' reservation: 64 GB of address space,
+    small_reserve_least = 30, // or what the system gives of it down to 1 GB
     block_stacks = 64,
     guarded_pooled = 256, // measured against 1024: the deeper pool made a spawn a third slower
     stack_align = 16,     // what a stack pointer is a multiple of at a call, on both processors
     below_frame = 256, // the room sn_panic leaves below a frame it moves off: the red zone and what sn_on_stack pushes
+    panic_message_most = 256, // the room a panic's message made with a format is written in, on the panic's stack
 };
 
 // In a debug build a small stack is filled with stack_paint as its task
@@ -337,19 +341,6 @@ void sn_switch(void **save, void *to);
 // stack and runs its drops with it, where a task's small stack, bound
 // to what its own code uses, has no room for either. ON_STACK, below,
 // calls it with the bounds of the stack, which Windows keeps.
-
-// stack_pointer returns the stack pointer of the function it is written
-// in, inlined; a call made of it returns one below that frame, which
-// serves its callers as well.
-static inline uintptr_t stack_pointer(void) {
-    uintptr_t sp;
-#if defined(__aarch64__)
-    __asm__ volatile("mov %0, sp" : "=r"(sp));
-#else
-    __asm__ volatile("movq %%rsp, %0" : "=r"(sp));
-#endif
-    return sp;
-}
 
 // SN_SYM is a symbol's name as the assembler spells it, and SN_TYPE
 // marks one a function, which the ELF symbol table records and the
@@ -1213,6 +1204,18 @@ static int dead_pooled[stack_classes];
 static uint8_t *block_next[stack_classes]; // the next stack of the block each class takes from, under pool_mu
 static size_t block_left[stack_classes];   // and how many stacks it has left
 
+// The small stacks' reservation (internal.h): made with no access the
+// first time a small stack is cut, a quarter of a limit on the address
+// space at most, as the allocator's is, and a block of it given access
+// as it is taken.
+_Atomic(const sn_small_stacks *) sn_small;
+_Atomic bool sn_small_scattered;
+static sn_small_stacks small_range; // what sn_small points to, once made
+static size_t small_taken;          // what the blocks have taken of the reservation, under pool_mu
+static bool small_tried;            // the reservation was asked for, under pool_mu
+
+SN_HELD_STATIC static void *zeroed_pages(size_t size);
+
 SN_HELD_STATIC static void pool_take(void) { sn_qlock_take(&pool_mu); }
 
 SN_HELD_STATIC static void pool_give(void) { sn_qlock_give(&pool_mu); }
@@ -1245,6 +1248,107 @@ SN_HELD_STATIC static void *pool_pop(int c) {
     pool[c] = *pool_link(s, c);
     pooled[c]--;
     return s;
+}
+
+// reserve_space reserves n bytes of address space with no access, a
+// block of guarded stacks, each given access but for its guard page as
+// it is taken, or the small stacks' reservation, a block of it given
+// access as it is taken. NULL when the system has no address space for
+// it.
+SN_HELD_STATIC static void *reserve_space(size_t n) {
+#if defined(_WIN32)
+    return VirtualAlloc(NULL, n, MEM_RESERVE, PAGE_NOACCESS);
+#else
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    flags |= MAP_NORESERVE;
+#endif
+    void *b = mmap(NULL, n, PROT_NONE, flags, -1, 0);
+    return b == MAP_FAILED ? NULL : b;
+#endif
+}
+
+// small_reserve makes the small stacks' reservation, under the pool's
+// lock, once: a block more than its size, so that it starts at a
+// multiple of a block, and the table of its blocks' stack sizes.
+SN_HELD_STATIC static void small_reserve(void) {
+    small_tried = true;
+    size_t most = (size_t)1 << small_reserve_most;
+#if !defined(_WIN32)
+    struct rlimit lim;
+    if (getrlimit(RLIMIT_AS, &lim) == 0 && lim.rlim_cur != RLIM_INFINITY) {
+        while (most > (size_t)lim.rlim_cur / 4) {
+            most >>= 1;
+        }
+    }
+#endif
+
+    for (size_t size = most; size >= (size_t)1 << small_reserve_least; size >>= 1) {
+        uint8_t *p = reserve_space(size + small_block);
+        if (p == NULL) {
+            continue;
+        }
+
+#if defined(__linux__)
+        (void)madvise(p, size + small_block,
+                      MADV_NOHUGEPAGE); // the blocks given access one after another make one range, which a kernel
+                                        // that gives huge pages to every mapping would back two megabytes at a time
+#endif
+
+        uint8_t *shifts = zeroed_pages(size >> SN_SMALL_BLOCK_SHIFT);
+        if (shifts == NULL) {
+#if defined(_WIN32)
+            VirtualFree(p, 0, MEM_RELEASE);
+#else
+            munmap(p, size + small_block);
+#endif
+            return;
+        }
+
+        small_range = (sn_small_stacks){ (uint8_t *)(((uintptr_t)p + small_block - 1) & ~(uintptr_t)(small_block - 1)),
+                                         size, shifts };
+        atomic_store(&sn_small, &small_range);
+        return;
+    }
+}
+
+// small_block_take returns a block for the small stacks of class c,
+// under the pool's lock: the next of the reservation, given access and
+// its stacks' size noted before any is given out, or a mapping of its
+// own when there is no reservation or none of it is left. NULL when
+// the system has no memory for it.
+SN_HELD_STATIC static void *small_block_take(int c) {
+    if (!small_tried) {
+        small_reserve();
+    }
+
+    if (atomic_load(&sn_small) != NULL && small_taken + small_block <= small_range.size) {
+        uint8_t *b = small_range.low + small_taken;
+#if defined(_WIN32)
+        if (VirtualAlloc(b, small_block, MEM_COMMIT, PAGE_READWRITE) == NULL) {
+            return NULL;
+        }
+#else
+        if (mprotect(b, small_block, PROT_READ | PROT_WRITE) != 0) {
+            return NULL;
+        }
+#endif
+        small_range.shift_of[small_taken >> SN_SMALL_BLOCK_SHIFT] = (uint8_t)(__builtin_ctzl(small_least) + c);
+        small_taken += small_block;
+        return b;
+    }
+
+    atomic_store(&sn_small_scattered, true);
+#if defined(_WIN32)
+    return VirtualAlloc(NULL, small_block, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    flags |= MAP_NORESERVE; // made writable without the system setting memory aside for it
+#endif
+    void *b = mmap(NULL, small_block, PROT_READ | PROT_WRITE, flags, -1, 0);
+    return b == MAP_FAILED ? NULL : b;
+#endif
 }
 
 // pool_keeps reports whether the pool of class c has room for a stack.
@@ -1361,21 +1465,8 @@ SN_HELD_STATIC static void *stack_new(worker *w, int c, const char **failure) {
     size_t size = class_size(c);
     if (block_left[c] == 0) { // a new block: under the lock, so that no two threads make one at once
         size_t n = c == guarded ? block_stacks * stack_size : small_block;
-#if defined(_WIN32)
-        // A small class's block is committed whole, as the other systems
-        // make it writable; a guarded class's is reserved, each stack
-        // committed but for its guard page as it is taken.
-        void *b = VirtualAlloc(NULL, n, c == guarded ? MEM_RESERVE : MEM_RESERVE | MEM_COMMIT,
-                               c == guarded ? PAGE_NOACCESS : PAGE_READWRITE);
+        void *b = c == guarded ? reserve_space(n) : small_block_take(c);
         if (b == NULL) {
-#else
-        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#ifdef MAP_NORESERVE
-        flags |= MAP_NORESERVE; // made writable without the system setting memory aside for it
-#endif
-        void *b = mmap(NULL, n, c == guarded ? PROT_NONE : PROT_READ | PROT_WRITE, flags, -1, 0);
-        if (b == MAP_FAILED) {
-#endif
             pool_give();
             *failure = "cannot reserve a task's stack";
             return NULL;
@@ -2346,7 +2437,8 @@ SN_HELD_STATIC static void run_task(worker *w, task *t) {
         task_start(w, t);
     }
 
-    current = t;
+    current = t; // and the thread's block of thread-locals with it, before its first task: no task's access to one
+                 // makes the block, which macOS does on a thread's first access, on the accessing stack
     w->last = t;
     atomic_store_explicit(&w->switches, atomic_load_explicit(&w->switches, memory_order_relaxed) + 1,
                           memory_order_relaxed); // its own thread alone writes it
@@ -2369,11 +2461,12 @@ SN_HELD_STATIC static task *steal_next(worker *w) {
         }
 
         if (until == 0) {
-            until = sn_time_mono() + steal_wait;
+            until = sn_time_mono_here() + steal_wait;
         }
 
         for (int spins = 1; atomic_load(&other->runnext) != NULL; spins++) {
-            if (spins % steal_spins == 0 && sn_time_mono() >= until) { // the clock once in a while, as spin reads it
+            if (spins % steal_spins == 0 &&
+                sn_time_mono_here() >= until) { // the clock once in a while, as spin reads it
                 break;
             }
 
@@ -2424,7 +2517,7 @@ SN_HELD_STATIC static bool spin(worker *w, bool holding) {
         return false;
     }
 
-    int64_t until = sn_time_mono() + spin_for;
+    int64_t until = sn_time_mono_here() + spin_for;
     bool found = false;
     for (int i = 1;; i++) {
         if (queued_now() > 0) { // the rings and the inject queue
@@ -2433,7 +2526,7 @@ SN_HELD_STATIC static bool spin(worker *w, bool holding) {
         }
 
         if (i % 64 == 0) {
-            int64_t now = sn_time_mono();
+            int64_t now = sn_time_mono_here();
             if (sn_timers_next() <= now) { // a timer came due: firing it is the work
                 found = true;
                 break;
@@ -2708,7 +2801,7 @@ SN_HELD_STATIC static bool keeper_wait(int64_t when, int64_t now) {
     }
 
     sn_qlock_give(&idle_mu);
-    while (!atomic_load(&keeper_woken) && sn_time_mono() < when) {
+    while (!atomic_load(&keeper_woken) && sn_time_mono_here() < when) {
         sn_spin_hint();
     }
 
@@ -3616,7 +3709,7 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
 
         sn_mutex_unlock(&monitor_mu);
         sn_sleep_ns(pause);
-        int64_t now = sn_time_mono();
+        int64_t now = sn_time_mono_here();
         bool moved = sn_timers_fire(now); // what came due with every worker busy
         if (moved) {
             sn_sched_timer_set(sn_timers_next()); // a worker may wait by now, and for no deadline
@@ -3689,7 +3782,7 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                          // never 0 when read, as time.c keeps every clock above it
         bool look = --w->turns <= 0;
         if (look || sn_timers_next_of(index) != INT64_MAX) {
-            now = sn_time_mono();
+            now = sn_time_mono_here();
             bool fired = look ? sn_timers_fire(now) : sn_timers_fire_own(index, now);
             if (fired && atomic_load(&hot.idle) > 0) {
                 sn_sched_timer_set(
@@ -3735,7 +3828,7 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
 
         // Every wheel, at the reading above when there was one, and not
         // again after a look that fired them all.
-        if (!look && sn_timers_fire(now != 0 ? now : sn_time_mono())) {
+        if (!look && sn_timers_fire(now != 0 ? now : sn_time_mono_here())) {
             w->owes_at = sn_timers_next();
             continue; // next_task takes what a timer woke
         }
@@ -3774,7 +3867,7 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                 exit(2);
             }
 
-            int64_t asleep = sn_time_mono();
+            int64_t asleep = sn_time_mono_here();
             int64_t first = sn_timers_next();
             if (first <= asleep) {
                 break; // a timer is due: it leaves the wait to fire it
@@ -3809,7 +3902,7 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                 holding = true;
             }
 
-            if (queued_now() > 0 && sn_time_mono() - asleep < spin_for) {
+            if (queued_now() > 0 && sn_time_mono_here() - asleep < spin_for) {
                 spun(true); // a push or a wake from outside came soon enough that a spin would have caught it
             }
 
@@ -4003,7 +4096,7 @@ SN_HELD_STATIC static void *sched_prepare(void *arg) {
 static inline void sched_ready(void) {
     worker *w;
     if (!started || (w = my_worker()) == NULL || w->sched_sp == NULL) {
-        uintptr_t sp = stack_pointer();
+        uintptr_t sp = sn_stack_pointer();
         ON_STACK((void *)((sp - below_frame) & ~(uintptr_t)(stack_align - 1)), NULL, sched_prepare,
                  NULL); // the stack it is on
     }
@@ -4083,7 +4176,8 @@ SN_HELD_STATIC static void task_entry(void) {
     }
     atomic_store(&t->state, DONE);
     sn_switch(&t->sp, my_worker()->sched_sp);
-    abort(); // a done task is never resumed; and nothing more here, on every task's stack, whose bound is measured
+    __builtin_trap(); // a done task is never resumed: a trap, which takes no stack, on every task's stack, whose bound
+                      // is measured
 }
 
 // spawn starts a task that runs run on a copy of its arguments, on a
@@ -4106,14 +4200,14 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     int c = stack_class(bound);
     void *heap = NULL;     // the arguments' room when the record's is too small: taken first, so that a panic for
     if (size > few_args) { // want of it leaves no record taken
-        heap = malloc(size);
+        heap = sn_c_malloc(size);
         if (heap == NULL) {
             sn_panic(SN_STR("out of memory", 13));
         }
     }
 
 #ifdef SN_DEBUG
-    task *t = calloc(1, sizeof *t);
+    task *t = sn_c_calloc(1, sizeof *t);
 #else
     task *t = dead_take(w, c);
     if (t != NULL) { // an ended task's record: cleared, but for the stack a guarded one keeps
@@ -4235,9 +4329,9 @@ SN_HELD bool sn_tasks_settled(void) {
     }
 
     int64_t n = sn_tasks_running();
-    int64_t start = n > 0 ? sn_time_mono() : 0, fell = start;
+    int64_t start = n > 0 ? sn_time_mono_here() : 0, fell = start;
     while (n > 0) {
-        int64_t now = sn_time_mono();
+        int64_t now = sn_time_mono_here();
         if (now - fell >= settle_stall_ns || now - start >= settle_most_ns) {
             break;
         }
@@ -4245,7 +4339,7 @@ SN_HELD bool sn_tasks_settled(void) {
         sn_time_Sleep(settle_ns);
         int64_t m = sn_tasks_running();
         if (m < n) {
-            fell = sn_time_mono();
+            fell = sn_time_mono_here();
         }
 
         n = m;
@@ -4427,8 +4521,8 @@ SN_HELD __attribute__((cold)) task *sn_guard_room(void **self) {
     }
 
     int64_t cap = t->guardcap < guards_grow ? guards_grow : t->guardcap * 2;
-    guard *more =
-        t->guards == t->few ? malloc((size_t)cap * sizeof *more) : realloc(t->guards, (size_t)cap * sizeof *more);
+    guard *more = t->guards == t->few ? sn_c_malloc((size_t)cap * sizeof *more)
+                                      : sn_c_realloc(t->guards, (size_t)cap * sizeof *more);
     if (more == NULL) {
         sn_panic(SN_STR("out of memory", 13)); // the stack so far is intact for the unwinding
     }
@@ -4505,7 +4599,7 @@ void sn_unguard_at(void **self, void *p) {
 SN_HELD bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg, bool report) {
     task *t = sn_self();
     if (!report && t->trace == NULL) { // a catch that reports not is a test's runner's, which prints the trace itself
-        t->trace = malloc(SN_TRACE_FRAMES * sizeof *t->trace);
+        t->trace = sn_c_malloc(SN_TRACE_FRAMES * sizeof *t->trace);
     }
 
     t->ntrace = 0;
@@ -4566,9 +4660,7 @@ SN_HELD void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name) {
 
         if (o->maker == self) {
             sn_mutex_unlock(&lazy_mu);
-            char buf[192];
-            snprintf(buf, sizeof buf, "package variable %s is read by its own initializer", name);
-            sn_panic(SN_STR(buf, (int64_t)strlen(buf)));
+            sn_panic_text("package variable %s is read by its own initializer", name);
         }
 
         sn_cond_wait(&lazy_cond, &lazy_mu);
@@ -4620,18 +4712,47 @@ SN_HELD_STATIC static void print_panic(task *t, sn_string msg) {
 }
 
 // panic_args is what sn_panic hands the panic on the stack it runs on:
-// the task, the message, and the frame pointer of sn_panic's own frame,
+// the task, the message, or the format and the text or the numbers it
+// is written from there, and the frame pointer of the panicking frame,
 // on the task's stack, where the walk of the trace starts; on Windows'
 // x64, where frame pointers make no chain, the registers sn_panic
 // saved, which the system's unwinder starts from instead.
 typedef struct {
     task *t;
-    sn_string msg;
+    const char *format; // NULL when msg is the message
+    union {
+        sn_string msg;
+        const char *text; // what the format's %s writes
+        struct {
+            int64_t first, second; // what the format's %lld write
+        };
+    };
+    bool numbers; // the format writes the numbers, not the text
     void *fp;
 #if defined(_WIN32) && defined(__x86_64__)
     const uint64_t *regs;
 #endif
 } panic_args;
+
+// panic_written writes the message of a panic made with a format into
+// room, on the stack the panic moved to.
+SN_HELD_STATIC static sn_string panic_written(const panic_args *a, char *room, size_t size) {
+    int n = a->numbers ? snprintf(room, size, a->format, (long long)a->first, (long long)a->second)
+                       : snprintf(room, size, a->format, a->text);
+    if (n < 0) {
+        n = 0;
+    } else if ((size_t)n >= size) {
+        n = (int)size - 1;
+    }
+
+    return SN_STR(room, n);
+}
+
+// on_small_stack reports whether sp is on the small stack of the task
+// t, which holds what the task's own code uses and no more.
+SN_HELD_STATIC static bool on_small_stack(const task *t, uintptr_t sp) {
+    return t != NULL && t->stack_class != guarded && sp - (uintptr_t)t->stack < class_size(t->stack_class);
+}
 
 // trace_fill walks the panicking task's frames from the panic's frame
 // pointer into the thread's buffer, within the task's stack when it has
@@ -4668,6 +4789,119 @@ SN_HELD const uintptr_t *sn_task_trace(int *n) {
     return t->trace;
 }
 
+// scheduler_top returns where a call on the scheduler's stack begins:
+// below the frames of the scheduler that switched to the running task,
+// which is stopped until the task switches back, and the bounds of that
+// stack in on, which Windows keeps.
+SN_HELD_STATIC static void *scheduler_top(sn_stack_bounds *on) {
+    uintptr_t sched = (uintptr_t)my_worker()->sched_sp;
+#if defined(_WIN32)
+    *on = frame_bounds((void *)sched);
+#else
+    (void)on;
+#endif
+    return (void *)((sched - below_frame) & ~(uintptr_t)(stack_align - 1));
+}
+
+#ifdef SN_DEBUG
+// room_mismatch ends the program, on the scheduler's stack, when the
+// room read from a stack's address is not its task's.
+SN_HELD_STATIC static void *room_mismatch(void *arg) {
+    (void)arg;
+    fflush(stdout);
+    fputs("fatal error: the room of a small stack, read from its address, is not its task's\n", stderr);
+    abort();
+}
+
+SN_HELD void sn_stack_room_check(uintptr_t sp, size_t room) {
+    task *t = my_task();
+    if (!on_small_stack(t, sp) || room != sp - (uintptr_t)t->stack) {
+        (void)sn_moved_call(room_mismatch, NULL);
+    }
+}
+#endif
+
+SN_HELD size_t sn_stack_room_scattered(uintptr_t sp) {
+    task *t = my_task();
+    if (!on_small_stack(t, sp)) {
+        return SN_ROOM_NONE;
+    }
+
+#ifdef SN_DEBUG
+    return 0;
+#else
+    return sp - (uintptr_t)t->stack;
+#endif
+}
+
+// c_call is a call of the C library a sn_moved_ function makes on the
+// scheduler's stack: its operands.
+typedef struct {
+    void *block;
+    size_t count, size;
+    int code;
+} c_call;
+
+SN_HELD_STATIC static void *c_malloc(void *arg) {
+    c_call *c = arg;
+    return malloc(c->size);
+}
+
+SN_HELD_STATIC static void *c_calloc(void *arg) {
+    c_call *c = arg;
+    return calloc(c->count, c->size);
+}
+
+SN_HELD_STATIC static void *c_realloc(void *arg) {
+    c_call *c = arg;
+    return realloc(c->block, c->size);
+}
+
+SN_HELD_STATIC static void *c_free(void *arg) {
+    c_call *c = arg;
+    free(c->block);
+    return NULL;
+}
+
+SN_HELD_STATIC static void *c_strerror(void *arg) {
+    c_call *c = arg;
+    return (void *)strerror(c->code);
+}
+
+SN_HELD void *sn_with_room_call(void *(*fn)(void *), void *arg) { return fn(arg); }
+
+SN_HELD void *sn_with_room_malloc(size_t n) { return malloc(n); }
+
+SN_HELD void *sn_with_room_calloc(size_t count, size_t size) { return calloc(count, size); }
+
+SN_HELD void *sn_with_room_realloc(void *p, size_t n) { return realloc(p, n); }
+
+SN_HELD void sn_with_room_free(void *p) { free(p); }
+
+SN_HELD const char *sn_with_room_strerror(int code) { return strerror(code); }
+
+SN_HELD void *sn_moved_call(void *(*fn)(void *), void *arg) {
+    sn_stack_bounds on = { 0 };
+    void *top = scheduler_top(&on);
+    return ON_STACK(top, &on, fn, arg);
+}
+
+SN_HELD size_t sn_stack_room_read(void) { return sn_stack_room(); }
+
+SN_HELD void *sn_moved_malloc(size_t n) { return sn_moved_call(c_malloc, &(c_call){ .size = n }); }
+
+SN_HELD void *sn_moved_calloc(size_t count, size_t size) {
+    return sn_moved_call(c_calloc, &(c_call){ .count = count, .size = size });
+}
+
+SN_HELD void *sn_moved_realloc(void *p, size_t n) {
+    return sn_moved_call(c_realloc, &(c_call){ .block = p, .size = n });
+}
+
+SN_HELD void sn_moved_free(void *p) { (void)sn_moved_call(c_free, &(c_call){ .block = p }); }
+
+SN_HELD const char *sn_moved_strerror(int code) { return sn_moved_call(c_strerror, &(c_call){ .code = code }); }
+
 // panic_stack takes the guarded stack a panic on a task's small stack
 // runs on, called on the scheduler's stack, below the frames of the
 // scheduler that switched to the task, and returns before the panic
@@ -4690,13 +4924,46 @@ SN_HELD_STATIC static void *panic_stack(void *arg) {
     return s;
 }
 
+// large_stack takes the running task's guarded stack, the one a panic
+// on its small stack runs on and a cold call moves to, on the
+// scheduler's stack as panic_stack asks: called on the small stack.
+SN_HELD_STATIC static void *large_stack(void) {
+    sn_stack_bounds on = { 0 };
+    void *sched = scheduler_top(&on);
+    return ON_STACK(sched, &on, panic_stack, NULL);
+}
+
+// sn_cold_call runs fn(arg) on the running task's guarded stack, taken
+// the first time and kept until the task ends, as a panic on the small
+// stack runs: the stack is the task's own, so what runs there may park,
+// be preempted or panic as the task's code may anywhere, and nothing is
+// left on a stack another task could grow over. The program's code
+// calls it for a call made in building a failure where the small stack
+// has not the room the call needs; from any other stack the call is
+// made in place, the room being no small stack's.
+SN_HELD void *sn_cold_call(void *(*fn)(void *), void *arg) {
+    task *t = my_task();
+    if (t->large == NULL) {
+        t->large = large_stack();
+    }
+
+    void *top = (uint8_t *)t->large + stack_size;
+    const sn_stack_bounds *bounds = NULL; // the guarded stack's, which Windows keeps; no other system asks
+#if defined(_WIN32)
+    sn_stack_bounds large = { top, (uint8_t *)t->large + sn_page_size(), t->large };
+    bounds = &large;
+#endif
+    return ON_STACK(top, bounds, fn, arg);
+}
+
 // panic_unwind is the panic, on the stack sn_panic moved it to: to a
 // mark it unwinds and returns the mark, for sn_panic to jump to from
 // the task's own stack; with none it ends the process.
 SN_HELD_STATIC static void *panic_unwind(void *arg) {
     panic_args *a = arg;
     task *t = a->t;
-    sn_string msg = a->msg;
+    char written[panic_message_most];
+    sn_string msg = a->format != NULL ? panic_written(a, written, sizeof written) : a->msg;
     trace_fill(a); // before the drops, which the frames are whole until; kept for a test's runner
     if (t != NULL && t->marks != NULL && !t->unwinding) {
         sn_mark *m = t->marks;
@@ -4736,6 +5003,51 @@ SN_HELD_STATIC static void *panic_unwind(void *arg) {
     exit(2);
 }
 
+// PANIC_REGS saves, in the form of sn_panic that panics, the registers
+// the trace unwinds from on Windows' x64, a few words on the task's
+// stack: in the form itself, since the unwinding's first step leaves
+// the frame the registers were saved in and the next is to be the
+// program's, and a function that saves registers this way, as setjmp
+// does, is one the optimizer writes into no other. Elsewhere the trace
+// walks the frame pointers from the one the form records.
+#if defined(_WIN32) && defined(__x86_64__)
+#define PANIC_REGS(a)                                                                                                  \
+    sn_jmp_buf regs;                                                                                                   \
+    sn_setjmp_regs(regs);                                                                                              \
+    (a).regs = regs
+#else
+#define PANIC_REGS(a) (void)(a)
+#endif
+
+// panic_with is the panic each of sn_panic's forms makes, after
+// PANIC_REGS: it moves to the stack the panic runs on, runs it there,
+// and jumps to the mark it unwound to, from the task's own stack. A
+// thread of the runtime's own, the timers' or the poller's, has no task
+// and never jumps into the main task's mark.
+static inline __attribute__((always_inline)) _Noreturn void panic_with(panic_args *a) {
+    uintptr_t sp = sn_stack_pointer();
+    void *top = (void *)((sp - below_frame) & ~(uintptr_t)(stack_align - 1));
+    task *t = a->t;
+    if (on_small_stack(t, sp)) {
+        if (t->large == NULL) {
+            t->large = large_stack();
+        }
+
+        top = (uint8_t *)t->large + stack_size;
+    }
+
+    const sn_stack_bounds *bounds = NULL; // the guarded stack's the panic moves to, or none to stay on the one it is on
+#if defined(_WIN32)
+    sn_stack_bounds large;
+    if (t != NULL && t->large != NULL && top == (uint8_t *)t->large + stack_size) {
+        large = (sn_stack_bounds){ top, (uint8_t *)t->large + sn_page_size(), t->large };
+        bounds = &large;
+    }
+#endif
+    sn_mark *m = ON_STACK(top, bounds, panic_unwind, a);
+    sn_longjmp(m->jump);
+}
+
 // sn_panic ends the task's work with the message: on a task with a
 // mark, by dropping the values guarded since the mark, with the
 // message cloned first since those drops may free what it views, and
@@ -4755,40 +5067,24 @@ SN_HELD_STATIC static void *panic_unwind(void *arg) {
 // mark is made from the task's own stack, up to a frame above it, as a
 // checking build of the C library requires of a jump.
 SN_HELD _Noreturn void sn_panic(sn_string msg) {
-    // A thread of the runtime's own, the timers' or the poller's, has no
-    // task and never jumps into the main task's mark.
     panic_args a = { .t = my_task(), .msg = msg, .fp = __builtin_frame_address(0) };
-#if defined(_WIN32) && defined(__x86_64__)
-    sn_jmp_buf regs; // the registers the trace unwinds from, a few words on the task's stack
-    sn_setjmp_regs(regs);
-    a.regs = regs;
-#endif
-    uintptr_t sp = stack_pointer();
-    void *top = (void *)((sp - below_frame) & ~(uintptr_t)(stack_align - 1));
-    task *t = a.t;
-    if (t != NULL && t->stack_class != guarded && sp - (uintptr_t)t->stack < class_size(t->stack_class)) {
-        if (t->large == NULL) {
-            uintptr_t sched =
-                (uintptr_t)my_worker()->sched_sp; // the scheduler that switched to the task, whose frames are above
-            sn_stack_bounds on = { 0 };           // the scheduler's stack's, which Windows keeps
-#if defined(_WIN32)
-            on = frame_bounds((void *)sched);
-#endif
-            t->large =
-                ON_STACK((void *)((sched - below_frame) & ~(uintptr_t)(stack_align - 1)), &on, panic_stack, NULL);
-        }
+    PANIC_REGS(a);
+    panic_with(&a);
+}
 
-        top = (uint8_t *)t->large + stack_size;
-    }
+SN_HELD _Noreturn void sn_panic_text(const char *format, const char *text) {
+    panic_args a = { .t = my_task(), .format = format, .text = text, .fp = __builtin_frame_address(0) };
+    PANIC_REGS(a);
+    panic_with(&a);
+}
 
-    const sn_stack_bounds *bounds = NULL; // the guarded stack's the panic moves to, or none to stay on the one it is on
-#if defined(_WIN32)
-    sn_stack_bounds large;
-    if (t != NULL && t->large != NULL && top == (uint8_t *)t->large + stack_size) {
-        large = (sn_stack_bounds){ top, (uint8_t *)t->large + sn_page_size(), t->large };
-        bounds = &large;
-    }
-#endif
-    sn_mark *m = ON_STACK(top, bounds, panic_unwind, &a);
-    sn_longjmp(m->jump);
+SN_HELD _Noreturn void sn_panic_numbers(const char *format, int64_t first, int64_t second) {
+    panic_args a = { .t = my_task(),
+                     .format = format,
+                     .first = first,
+                     .second = second,
+                     .numbers = true,
+                     .fp = __builtin_frame_address(0) };
+    PANIC_REGS(a);
+    panic_with(&a);
 }

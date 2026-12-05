@@ -120,11 +120,7 @@ SN_HELD void sn_free(void *p) {
     sn_mutex_unlock(&lock);
 }
 
-SN_HELD _Noreturn void sn_released(const char *what) {
-    char buf[64];
-    snprintf(buf, sizeof buf, "a released %s was used", what);
-    sn_panic(SN_STR(buf, (int64_t)strlen(buf)));
-}
+SN_HELD _Noreturn void sn_released(const char *what) { sn_panic_text("a released %s was used", what); }
 
 // sn_check_block panics when p, the start of a block from sn_alloc,
 // was released.

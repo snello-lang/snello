@@ -50,7 +50,7 @@ Unchanged: `package`, `import`, `:=`, `var` inside a function, zero values for t
 | `if x := f(); x > 0 {` | Same. `if x := opt {` with no `;` is a binding on an optional |
 | `append`, `delete`, `slices.Clone`, `new` | `xs.Push(v)`, `m.Remove(k)`, `xs.Clone()`, `&expr`; there is no `copy` into an existing slice, `undefined: copy` |
 | `nil` | None. An absent value is `T?` |
-| `panic(v)` with a value of any type, and `recover` | `panic(msg)` with one message, a string owned or lent, the text the program wrote; there is no `recover`: a task's panic reaches whoever joins its handle (chapters 17 and 28) |
+| `panic(v)` with a value of any type, and `recover` | Neither: a failure a program means is an `Err` or a `None` for its caller, and a bug, an index past the end or an `Expect` on a `None`, is a panic the runtime reports with its message; a task's panic reaches whoever joins its handle (chapters 17 and 28) |
 | `a, b := f()` for two results | Same; several results are one tuple, returned as one, `return (n, right)`; the statement `return n, right` is refused with that form |
 | An `if` is a statement | An `if` with an `else` is also an expression |
 | A newline after `>` continues the line | A newline after `>` ends the line |

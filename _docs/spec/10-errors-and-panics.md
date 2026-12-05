@@ -180,31 +180,22 @@ func main() {
 
 Run without the two refused lines, the program prints `load /nonexistent/app.conf`, then `load /nonexistent/app.conf: Read("open /nonexistent/app.conf: no such file or directory")`, then `true 42 Missing("port")`.
 
-## The panic function
+## There is no panic function
 
-`panic(msg)` panics with the message `msg`. It takes one argument, `panic takes one message`, which is what a `ref string` parameter takes, a string owned or lent; any other value is refused, a type declared over `string` among them, `panic takes a string, the message, and a value of type int is not one`. A call of `panic` gives no value and is an expression of every type, so it may end an arm or a branch where a value is wanted ([assignability](04-types.md#assignability)), and it is a terminating statement ([terminating statements](07-statements.md#terminating-statements)).
+A program has no `panic` to call: a failure it means is a value, an option or a `Result`, for its caller to handle, and a panic is a mistake the program did not mean, which the runtime reports with its message. The name is predeclared so that a call of it is refused with what to write instead, `panic is gone: a failure is a value, an Err or a None, for the caller to handle`; a test fails through `testing.Fail` ([the standard library](12-packages-and-modules.md#packages)), which the compiler knows never returns, as it knows `os.Exit`.
 
 <!-- spec: declarations -->
 ```go
-type Reason string
-
-func name(state int) string {
-	var name string = match state {
-		0 => "idle",
-		1 => "busy",
-		_ => panic("unreachable: a state has no other value"),
+func name(state int) Result<string, string> {
+	return match state {
+		0 => Ok("idle"),
+		1 => Ok("busy"),
+		_ => Err("a state has no other value"),
 	}
-	detail := "state ".Clone() + name
-	if state > 2 {
-		panic(ref detail)
-	}
-	return detail
 }
 
 func refused() {
-	panic(42) // ERROR "panic takes a string, the message, and a value of type int is not one"
-	panic(Reason("no")) // ERROR "a value of type Reason is not one"
-	panic() // ERROR "panic takes one message"
+	panic("unreachable") // ERROR "panic is gone: a failure is a value, an Err or a None, for the caller to handle"
 }
 ```
 

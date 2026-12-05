@@ -75,7 +75,7 @@ func chosenOf(c bool, p ref string) Span {
 }
 
 func armOf(n int, p ref string) Span {
-	return Span{text: match n { 0 => p, 1 => p[0:1], _ => panic("no arm for it") }, at: 12}
+	return Span{text: match n { 0 => p, 1 => p[0:1], _ => return Span{text: p, at: 0} }, at: 12}
 }
 
 func orElse(a ref string?) Span {

@@ -32,6 +32,11 @@ enum { stdout_fd = 1 };
 // sn_testing_task is testing.task: the running task, as a number.
 int64_t sn_testing_task(void) { return (int64_t)(uintptr_t)sn_self(); }
 
+// sn_testing_Fail is testing.Fail: the test's task ends with the
+// message, which the runner catches at the test's boundary as it
+// catches a panic, since that is what ends a task with a message.
+_Noreturn void sn_testing_Fail(sn_string msg) { sn_panic(msg); }
+
 // The benchmark's state, one benchmark at a time, since the runner
 // runs them one after another on one task: how many iterations this
 // run makes, how many the loop has counted, when the timer started

@@ -63,17 +63,17 @@ func audit(readings [3]int, want int, served <-chan int, count int) {
 	fmt.Println("audited", total)
 }
 
-// flaky fails on its first two attempts and returns on the third: a
-// task a program may choose to start again. Its messages are literals,
-// since a panic abandons the plain memory of its frame.
+// flaky fails on its first two attempts, an Expect on a reading that is
+// missing, and returns on the third: a task a program may choose to
+// start again. Its messages are literals, since a panic abandons the
+// plain memory of its frame.
 func flaky(attempt int) int {
-	if attempt == 1 {
-		panic("the first attempt found nothing")
-	} else if attempt == 2 {
-		panic("the second attempt found nothing")
+	var reading int? = None
+	match attempt {
+		1 => return reading.Expect("the first attempt found nothing"),
+		2 => return reading.Expect("the second attempt found nothing"),
+		_ => return attempt,
 	}
-
-	return attempt
 }
 
 func main() {

@@ -45,7 +45,7 @@ func TestLogged() {
 func TestBoom() {
 	xs := []int{}
 	if len(xs) == 0 {
-		panic("boom")
+		testing.Fail("boom")
 	}
 }
 
@@ -323,7 +323,7 @@ func TestRunJSON(t *testing.T) {
 		t.Errorf("TestLogged's failure %+v", f)
 	}
 
-	if f := failures["TestBoom"]; f.File != testFile || f.Line != lineIn(jsonTest, `panic("boom")`) || !strings.HasPrefix(f.Message, "boom") {
+	if f := failures["TestBoom"]; f.File != testFile || f.Line != lineIn(jsonTest, `testing.Fail("boom")`) || !strings.HasPrefix(f.Message, "boom") {
 		t.Errorf("TestBoom's failure %+v", f)
 	}
 

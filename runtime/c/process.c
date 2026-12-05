@@ -352,7 +352,7 @@ SN_HELD void sn_os__signal_notify(sn_chan *ch, int64_t mask) {
     sn_mutex_lock(&notify_mu);
     if (notified == notify_room) {
         notify_room = notify_room == 0 ? 4 : notify_room * 2;
-        notifiers = realloc(notifiers, (size_t)notify_room * sizeof *notifiers);
+        notifiers = sn_c_realloc(notifiers, (size_t)notify_room * sizeof *notifiers);
         if (notifiers == NULL) {
             sn_panic(SN_STR("out of memory", 13));
         }
@@ -425,7 +425,7 @@ SN_HELD void sn_signals_stop(void) {
         sn_chan_drop(&notifiers[i].ch, SN_CHAN_SEND);
     }
 
-    free(notifiers);
+    sn_c_free(notifiers);
     notifiers = NULL;
     notified = notify_room = 0;
     sn_mutex_unlock(&notify_mu);
@@ -560,7 +560,7 @@ SN_HELD_STATIC static void children_ended(void) {
 
 // cstring copies s with a zero after it, for the system's calls.
 SN_HELD_STATIC static char *cstring(sn_string s) {
-    char *p = malloc((size_t)s.len + 1);
+    char *p = sn_c_malloc((size_t)s.len + 1);
     if (p == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
@@ -574,7 +574,7 @@ SN_HELD_STATIC static char *cstring(sn_string s) {
 // is given, into an array ending in NULL, as argv and envp are passed.
 SN_HELD_STATIC static char **cstrings(const sn_string *first, sn_slice xs) {
     size_t n = (size_t)xs.len + (first != NULL ? 1 : 0);
-    char **out = malloc((n + 1) * sizeof *out);
+    char **out = sn_c_malloc((n + 1) * sizeof *out);
     if (out == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
@@ -594,10 +594,10 @@ SN_HELD_STATIC static char **cstrings(const sn_string *first, sn_slice xs) {
 
 SN_HELD_STATIC static void free_cstrings(char **xs) {
     for (char **p = xs; *p != NULL; p++) {
-        free(*p);
+        sn_c_free(*p);
     }
 
-    free(xs);
+    sn_c_free(xs);
 }
 
 // a_pipe makes a pipe whose both ends are closed at an exec, and
@@ -711,12 +711,12 @@ SN_HELD_STATIC static int spawn_child(sn_string path, sn_slice args, sn_string d
         char *cpath = cstring(path);
         char **argv = cstrings(&path, args);
         code = posix_spawn(made, cpath, actions, &attr, argv, envp != NULL ? envp : environ);
-        free(cpath);
+        sn_c_free(cpath);
         free_cstrings(argv);
         posix_spawnattr_destroy(&attr);
     }
 
-    free(cdir);
+    sn_c_free(cdir);
     return code;
 }
 

@@ -90,7 +90,7 @@ func main() {
 	fmt.Println(twice("abc"), twice(""))
 
 	v := half(3) ?? -1
-	w := quarter(12) ?? panic("no")
+	w := quarter(12) ?? 0
 	fmt.Println(v, w, describe(4), describe(5))
 
 	o := Some(1)

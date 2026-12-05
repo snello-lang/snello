@@ -1,0 +1,40 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A method of the program's own type named so that, written as the
+// type's name and the method's after the runtime's prefix, it would be
+// the runtime's own function of that name, the move to a panic's stack,
+// which every task reaches: on.stack. The task runs a recursion, so it
+// may not be bounded, whatever the two functions of one name are taken
+// for.
+
+package main
+
+import "fmt"
+
+// How deep the recursion goes.
+const depth = 12
+
+struct on {
+	start int
+}
+
+// stack runs a recursion of two calls, which no optimizer makes a loop.
+func (o on) stack(n int) int {
+	if n == 0 {
+		return o.start
+	}
+
+	return o.stack(n-1) + o.stack(n/2)
+}
+
+func onStack(done chan int) {
+	done <- on{start: 1}.stack(depth)
+}
+
+func main() {
+	done := make(chan int)
+	spawn onStack(done.Clone())
+	fmt.Println(<-done ?? 0)
+}

@@ -86,9 +86,7 @@ _Noreturn void sn_exit(int code) {
 }
 
 _Noreturn void sn_bounds(int64_t i, int64_t len) {
-    char buf[96];
-    snprintf(buf, sizeof buf, "index out of range [%lld] with length %lld", (long long)i, (long long)len);
-    sn_panic(SN_STR(buf, (int64_t)strlen(buf)));
+    sn_panic_numbers("index out of range [%lld] with length %lld", i, len);
 }
 
 // sn_slice_grow makes room for at least need elements, doubling as Snello's
@@ -504,6 +502,8 @@ SN_HELD void sn_word_wake(_Atomic uint32_t *w) { (void)syscall(SYS_futex, w, FUT
 // one processor has no holder running to spin for, and yields once.
 SN_HELD void sn_qlock_contended(sn_qlock *l) {
     int spins = sn_sched_workers() > 1 ? lock_spins : 0; // one worker: no holder runs to spin for
+    bool roomy = sn_stack_room() >= SN_ROOM_CLOCK;       // read once: the stack the spin reads the clock on is the same
+                                                         // throughout
     uint32_t taken = SN_LOCK_HELD;                       // what the lock reads once taken: slept on, after a sleep
     for (;;) {
         uint32_t v = SN_LOCK_HELD;
@@ -517,8 +517,8 @@ SN_HELD void sn_qlock_contended(sn_qlock *l) {
             }
 
             if (round < spins) {
-                int64_t until = sn_time_mono() + lock_round_ns;
-                for (unsigned i = 1; i % lock_clock_hints != 0 || sn_time_mono() < until; i++) {
+                int64_t until = sn_time_mono_on(roomy) + lock_round_ns;
+                for (unsigned i = 1; i % lock_clock_hints != 0 || sn_time_mono_on(roomy) < until; i++) {
                     sn_spin_hint();
                 }
             } else {

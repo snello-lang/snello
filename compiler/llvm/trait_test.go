@@ -46,8 +46,10 @@ func main() {
 	fmt.Println(total(ref shapes))
 }`
 
-// traitTable matches a table of a type's methods as a trait value.
-var traitTable = regexp.MustCompile(`(?m)^@sn_(\w+)_as_Shape_tab = internal constant \[3 x ptr\] \[ptr @sn_\w+_as_Shape_drop, ptr @sn_\w+_as_Shape_Area, ptr @sn_\w+_as_Shape_Name\]`)
+// traitTable matches a table of a type's methods as a trait value, a
+// type of the program's own named in the program's space after its
+// name's length.
+var traitTable = regexp.MustCompile(`(?m)^@sn__\d+(\w+)_as_Shape_tab = internal constant \[3 x ptr\] \[ptr @sn__\w+_as_Shape_drop, ptr @sn__\w+_as_Shape_Area, ptr @sn__\w+_as_Shape_Name\]`)
 
 // TestTraitValues holds the module to one table per type and trait, its
 // drop first and then the trait's methods in order, a default method's
