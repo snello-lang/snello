@@ -457,6 +457,7 @@ type CallExpr struct {
 	Args     []Expr
 	Ellipsis token.Pos // the ... after the last argument, f(xs...), or NoPos
 	Rparen   token.Pos
+	Indexed  bool // the checker made the call for c[k] through an index trait, c.Index(k) or c.Get(k): Fun selects the method, which no file spells, from c, and Lparen is the bracket
 }
 
 // A UnaryExpr is a prefix operator applied to an operand. Op is one of
@@ -832,5 +833,31 @@ func Unparen(x Expr) Expr {
 		}
 
 		x = p.X
+	}
+}
+
+// IndexCall returns the outermost call of an index trait the place x is
+// reached through, the IndexMut of g[i][j] written (*g.IndexMut(i))[j],
+// or nil.
+func IndexCall(x Expr) *CallExpr {
+	for {
+		switch y := x.(type) {
+		case *ParenExpr:
+			x = y.X
+		case *SelectorExpr:
+			x = y.X
+		case *UnaryExpr:
+			x = y.X
+		case *IndexExpr:
+			x = y.X
+		case *CallExpr:
+			if y.Indexed {
+				return y
+			}
+
+			return nil
+		default:
+			return nil
+		}
 	}
 }

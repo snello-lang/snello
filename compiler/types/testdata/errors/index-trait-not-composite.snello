@@ -1,0 +1,22 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the index traits are listed by a struct or an enum, or a type
+// declared over one: a type declared over a slice, a map or a string
+// is indexed as that type, and a slice's own method Index, the search
+// for a value, would meet the trait's.
+// Fix: hold the slice in a field, struct Rows { v []f64 }, and list
+// the trait on the struct.
+
+package p
+
+type Rows []f64 impl Index<int, f64> // ERROR "Index is listed by a struct or an enum: Rows is declared over []f64"
+
+func (r ref Rows) Index(i int) ref f64 { return ref r[i] }
+
+type Name string impl Lookup<int, byte> // ERROR "Lookup is listed by a struct or an enum: Name is declared over string"
+
+trait Seq: Lookup<int, int> {}
+
+type Count int impl Seq // ERROR "Lookup is listed by a struct or an enum: Count is declared over int"

@@ -65,6 +65,7 @@ type exportReader struct {
 	depth   int      // the declarations being read, one inside another's, whose records wait for the outermost
 
 	ownTraits []*Trait        // the traits the package declares, resolved once every one is read
+	instances []*Trait        // the instances of the predeclared generic traits read, one per argument list, as a check keeps its own (Checker.traitInstance)
 	origins   []origin        // the methods made from a trait's, whose origins are in place once the traits are filled
 	records   []recordsToRead // the records of the units read, read once the declarations asked for are whole
 }
@@ -824,13 +825,40 @@ func (r *exportReader) traitInstance() Type {
 		return nil
 	}
 
+	if orig.standard {
+		return r.standardInstance(orig, targs)
+	}
+
 	if orig.resolved {
 		return instantiateTrait(orig, targs, substInstance)
 	}
 
-	inst := &Trait{obj: orig.obj, self: orig.self, standard: orig.standard, orig: orig, targs: targs}
+	inst := &Trait{obj: orig.obj, self: orig.self, orig: orig, targs: targs}
 	orig.instances = append(orig.instances, inst)
 	return inst
+}
+
+// standardInstance returns the predeclared generic trait orig with the
+// arguments targs, one instance per argument list in the read, the
+// instances its refinements are among them: a type's order lists the
+// very Lookup<int, T> its LookupMut<int, T> refines, as the check made
+// it.
+func (r *exportReader) standardInstance(orig *Trait, targs []Type) *Trait {
+	return keptInstance(&r.instances, orig, targs, r.substTrait)
+}
+
+// substTrait is substInstance, an instance of a predeclared generic
+// trait taken from the read's own (standardInstance).
+func (r *exportReader) substTrait(t *Trait, m map[*TypeParam]Type) *Trait {
+	if t == nil || !t.standard || t.targs == nil {
+		return substInstance(t, m)
+	}
+
+	if targs := substList(t.targs, m); !identicalTypes(targs, t.targs) {
+		return r.standardInstance(t.orig, targs)
+	}
+
+	return t
 }
 
 // finish reads the records of the units read, once the declarations

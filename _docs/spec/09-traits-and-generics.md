@@ -186,7 +186,7 @@ func describe() string {
 
 ## The standard traits
 
-These traits are predeclared ([predeclared identifiers](05-declarations.md#predeclared-identifiers)). Every method is on `ref Self` but `Drop`'s, on `mut Self`, and the operator traits', on `Self`.
+These traits are predeclared ([predeclared identifiers](05-declarations.md#predeclared-identifiers)). Every method is on `ref Self` but `Drop`'s, on `mut Self`, the arithmetic operator traits', on `Self`, and those of `IndexMut` and `LookupMut`, on `mut Self`: indexing lends and never consumes, so the index traits' methods take their receiver lent.
 
 | Trait | Requires | Refines |
 |---|---|---|
@@ -201,6 +201,10 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 | `Word` | nothing, and is never listed | |
 | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `Add(o Self) Self`, and so on, on `Self` | |
 | `Neg` | `Neg() Self`, on `Self` | |
+| `Index<K, V>` | `Index(k K) ref V` | |
+| `IndexMut<K, V>` | `IndexMut(k K) mut V`, on `mut Self` | `Index<K, V>` |
+| `Lookup<K, V>` | `Get(k K) ref V?` | |
+| `LookupMut<K, V>` | `GetMut(k K) mut V?`, on `mut Self` | `Lookup<K, V>` |
 | `Reflect`, `Attribute` | nothing | |
 | `FieldAttribute`, `VariantAttribute`, `TypeAttribute` | nothing | `Attribute` |
 
@@ -215,7 +219,7 @@ Some types implement a standard trait by their structure, with nothing listed:
 
 A type is `Word` when one atomic instruction of the processor reads and writes a value of it whole: an integer type, `bool`, an enum whose variants carry no fields, and a type declared over one of them that does not implement `Drop`. Each is `Copy` and at most eight bytes, and its `Eq` is the equality of its bits, which is why a floating-point type is not one. `Word` is the bound by which `sync.Atomic<T>` chooses one instruction over a lock, a program may bound a type parameter by it, and a type never lists it, `Word is not listed: a type is Word when one instruction reads and writes it whole`.
 
-A struct implements `Clone`, `Eq`, `Ord`, `Hash` and `Error` only by listing them, and an enum `Clone`, `Ord` and `Error`; a type implements `Drop`, the operator traits and every trait a program declares only by listing them, the numbers' and `string`'s operators aside ([operator traits](#operator-traits)). The numbers, `bool` and `string` have methods named `Eq`, `Cmp` and `Clone`, and `Hash`, with their own type for `Self`, taking the other operand by value, or lent for a string; `bool` has no `Cmp`, and `f32` and `f64` have a `Hash` method though they are not `Hash`.
+A struct implements `Clone`, `Eq`, `Ord`, `Hash` and `Error` only by listing them, and an enum `Clone`, `Ord` and `Error`; a type implements `Drop`, the operator traits, the index traits and every trait a program declares only by listing them, the numbers' and `string`'s operators aside ([operator traits](#operator-traits)). The numbers, `bool` and `string` have methods named `Eq`, `Cmp` and `Clone`, and `Hash`, with their own type for `Self`, taking the other operand by value, or lent for a string; `bool` has no `Cmp`, and `f32` and `f64` have a `Hash` method though they are not `Hash`.
 
 ### Derived methods
 
@@ -299,6 +303,40 @@ func scale(v Vec) Vec {
 }
 
 struct Pair impl Eq<int> { a int } // ERROR "Eq takes no type arguments"
+```
+
+### Index traits
+
+A struct or an enum that lists an index trait has the index expression `c[k]` through its methods ([index expressions](06-expressions.md#index-expressions)), in one of two forms. `Index<K, V>` and `IndexMut<K, V>` give the *place form*: `c[k]` is the element, of type `V`, that `Index` lends where it is read and `IndexMut` lends where it is changed or lent `mut`, a place as a slice's element is. `Lookup<K, V>` and `LookupMut<K, V>` give the *option form*, for a container whose key may have no element: `c[k]` is the option `Get` lends, and `mut c[k]` the one `GetMut` lends. `K` is the type of the key, passed as the method's argument, a borrow `ref K` when the container lends its keys, and `V` the element's; `V` is not a borrow in `IndexMut` and `LookupMut`, `cannot write mut of a borrow type: IndexMut lends mut ref f64; write the type it borrows`.
+
+Each takes its two type arguments, `Index takes two type arguments, the key's type and the element's`, and a type lists one instance of each, as of any generic trait. `IndexMut` refines `Index`, and `LookupMut` `Lookup`, at the same arguments, so a type that lists the first writes both methods. A type is indexed in one form, `Grid lists Index and Lookup: a type is indexed as a place or as an option, not both`, and a bound or a trait that asks for both is refused alike. Only a struct or an enum lists one, `Index is listed by a struct or an enum: Rows is declared over []f64`: an array, a slice, a map and a string keep their own index. A type parameter bounded by an index trait is indexed through it, and a name a package declares that is not a trait, `arena.Index<T>`, hides none of them from an `impl` list ([why](../design/00-syntax-conventions.md#the-index-operator-traits)).
+
+<!-- spec: declarations -->
+```go
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+func diagonal<C: IndexMut<int, []f64>>(c mut C, n int, v f64) {
+	for i := 0; i < n; i++ {
+		c[i][i] = v
+	}
+}
+
+func trace(g ref Grid) f64 {
+	t := 0.0
+	for i := 0; i < len(g.rows); i++ {
+		t += g[i][i]
+	}
+
+	return t
+}
+
+struct Both impl Index<int, f64>, Lookup<int, f64> { v []f64 } // ERROR "Both lists Index and Lookup: a type is indexed as a place or as an option, not both"
+
+type Rows []f64 impl Index<int, f64> // ERROR "Index is listed by a struct or an enum: Rows is declared over []f64"
 ```
 
 ## Trait values

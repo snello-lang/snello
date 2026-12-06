@@ -151,6 +151,10 @@ type Checker struct {
 	// sawParts says the body being checked reaches a field with v.[f],
 	// which selectParts makes a selector once the body is checked.
 	sawParts bool
+	// indexed holds each c[k] of the body or initializer being checked
+	// that goes through an index trait, which rewriteIndexes makes the
+	// method's call before the move and borrow passes.
+	indexed map[*ast.IndexExpr]*indexCall
 	// held is what a match whose arm is written once per variant holds,
 	// for each variant part: the value it matched, whose fields v.[f]
 	// reaches.
@@ -173,7 +177,7 @@ type Checker struct {
 	self          *TypeParam
 	pendingBounds []pendingBound
 	pendingKeys   []pendingKey // the map key questions asked before the declarations were resolved (stdtraits.go)
-	instances     []*Trait     // the operator traits written with an argument, Mul<f64>, one per argument type (stdtraits.go)
+	instances     []*Trait     // the operator traits written with an argument, Mul<f64>, one per argument type (stdtraits.go), and the instances of the predeclared generic traits, one per argument list (traitInstance)
 	defaults      []traitDefault
 
 	// How a place is being read while the typing walks a body, and what is

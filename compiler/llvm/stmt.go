@@ -188,6 +188,9 @@ func (e *Emitter) assign(s *ast.AssignStmt) {
 	}
 
 	lhs, rhs := s.Lhs[0], s.Rhs[0]
+	if call := ast.IndexCall(lhs); call != nil && s.Tok != token.DEFINE && s.Tok != token.ASSIGN {
+		defer e.forget(e.indexOnce(rhs, call))
+	}
 
 	switch s.Tok {
 	case token.DEFINE, token.ASSIGN:
@@ -262,6 +265,20 @@ func (e *Emitter) changedCompound(s *ast.AssignStmt, t types.Type) {
 	e.dropOf(p, t, s.TokPos)
 	e.store(old, p)
 	e.appendString(p, v, rhs, s.TokPos)
+}
+
+// indexOnce evaluates, for c[k] op= v written through an index trait's
+// call, v and then the call, after orderAssignment evaluated k: every
+// read and store of the place goes through the one borrow the call
+// gives, so IndexMut runs once, after the value. It returns what it
+// saved, for forget.
+func (e *Emitter) indexOnce(rhs ast.Expr, call *ast.CallExpr) []ast.Expr {
+	saved := make([]ast.Expr, 0, 2)
+	if !lower.IsConstant(e.info, rhs) {
+		saved = append(saved, e.save(rhs))
+	}
+
+	return append(saved, e.save(call))
 }
 
 // appendString writes s += v for the string at p and the string v, the

@@ -63,7 +63,11 @@ struct Index<T> impl Copy, Eq, Hash {
 //	a := arena.New<string>()
 //	i := a.Insert("one".Clone())
 //	v := a.Get(i) ?? return // a ref to "one"
-struct Arena<T> impl fmt.Stringer {
+//	w := a[i] ?? return     // the same, through Lookup
+//
+// It is indexed by an Index as an option, through Lookup and LookupMut:
+// a[i] is a.Get(i) and mut a[i] is a.GetMut(i).
+struct Arena<T> impl fmt.Stringer, LookupMut<Index<T>, T> {
 	slots []slot<T>
 	free  []int
 	count int

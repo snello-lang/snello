@@ -291,6 +291,19 @@ var handledErrors = map[string]bool{
 	// A Drop runs once, by the language, on a struct or an enum.
 	"drop-by-hand.snello":       true,
 	"drop-not-composite.snello": true,
+	// An index trait takes the key's type and the element's, is listed
+	// by a struct or an enum, gives one form of index, and lends no mut
+	// of a borrow.
+	"index-trait-args.snello":          true,
+	"index-trait-not-composite.snello": true,
+	"index-trait-forms.snello":         true,
+	"index-mut-borrow.snello":          true,
+	// c[k] through an index trait: written through IndexMut alone, the
+	// option form no place, and the element a borrow of the container.
+	"index-read-only.snello":    true,
+	"index-option-place.snello": true,
+	"index-trait-borrow.snello": true,
+	"index-key-borrow.snello":   true, // the key evaluated before the value, its borrow held until IndexMut
 	// A handle carries a task's result to the task that joins, so the
 	// result is Send.
 	"handle-not-send.snello": true,

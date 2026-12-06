@@ -1,0 +1,43 @@
+assign
+  key 1
+  value
+  IndexMut 1
+5 6
+compound
+  key 0
+  value
+  IndexMut 0
+2.25
+increment
+  key 0
+  IndexMut 0
+2
+read on the right
+  Index 1
+  IndexMut 0
+8
+value grows the container
+  grow
+  IndexMut 0
+2.75 1002
+string element
+  key 1
+  value
+  IndexMut 1
+cd-1
+own operator
+  key 0
+  IndexMut 0
+11 22
+generic
+  key 1
+  value
+  IndexMut 1
+12
+nested
+  key 0
+  key 0
+  value
+  sheet IndexMut 0
+  IndexMut 0
+7

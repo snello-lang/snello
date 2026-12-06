@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a type is indexed one way, as a place through Index and
+// IndexMut or as an option through Lookup and LookupMut, never both,
+// so that c[k] means one thing; a bound or a trait that asked for both
+// could be met by no type.
+// Fix: list the place form when every key has an element, as a slice
+// field checked by the language gives, and the option form when a key
+// may have none.
+
+package p
+
+struct Grid impl Index<int, f64>, Lookup<int, f64> { v []f64 } // ERROR "Grid lists Index and Lookup: a type is indexed as a place or as an option, not both"
+
+func at<C: IndexMut<int, f64> + LookupMut<int, f64>>(c mut C) {} // ERROR "C is bounded by Index and Lookup: a type is indexed as a place or as an option, not both"
+
+trait Both: Index<int, f64>, Lookup<int, f64> {} // ERROR "Both refines Index and Lookup: a type is indexed as a place or as an option, not both"

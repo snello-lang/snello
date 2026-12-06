@@ -60,6 +60,25 @@ func TestMapBasics() {
 	expect.Equal(ref fmt.Sprint(m), "map[z:26]")
 }
 
+// A map is indexed as an option: m[k] is m.Get(k), lending k for the
+// call, None for a key it lacks, and mut m[k] is m.GetMut(k), through
+// which a value changes in place; Insert, not m[k] = v, adds a key.
+func TestIndexed() {
+	m := btree.New<string, int>()
+	m.Insert("apple".Clone(), 1)
+	m.Insert("fig".Clone(), 2)
+	expect.Equal(ref (m["fig"] ?? 0), ref 2)
+	expect.True(m["kiwi"].IsNone())
+	name := "apple".Clone()
+	if v := mut m[name] {
+		*v += 10
+	}
+
+	expect.Equal(ref (m[name] ?? 0), ref 11)
+	expect.True((mut m["kiwi"]).IsNone())
+	expect.Equal(ref fmt.Sprint(m), "map[apple:11 fig:2]")
+}
+
 // Thousands of keys inserted and removed in scattered and sorted
 // orders, against a sorted slice: every split, refill and merge of
 // the nodes keeps the keys in order and every key findable.

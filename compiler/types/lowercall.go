@@ -188,29 +188,13 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 			continue
 		}
 
-		var want Type
-		var param *Var
-		packed := false
-		if k.sig != nil && (i < k.sig.fixed() || k.sig.variadic) {
-			param, want, _, packed = argSlot(k.sig, i, x.Ellipsis.IsValid(), kind, each)
-		} else if v, ok := k.obj.(*Variant); ok {
-			want = l.borrowField(x, v, i) // a ref field given an owned value lends it, as a struct's ref field does
+		a, early := Operand{}, false
+		if x.Indexed {
+			a, early = l.reachedValue(arg) // the key an assignment's place evaluated before the values (eachIndex)
 		}
 
-		l.keepArg(arg, i, k, param, packed || builtin != nil && builtin.id == BuiltinReplace && i == 1, x == l.spawning)
-
-		if r, ok := want.(*Ref); ok && isBorrow(l.typeOf(arg)) && !Identical(r.elem, l.typeOf(arg)) { // a borrow variable passed on is lent again, not moved: a borrow of the variable for the call; given where a borrow of it is wanted, value lends the variable itself
-			if p, ok := l.placeOrPart(arg); ok {
-				l.emit(Instr{Op: OpRead, Place: p, Expr: arg, Pos: arg.Pos()})
-				l.argStack = append(l.argStack, l.lendFor(p, arg, l.ref(l.typeOf(arg), r.mut)))
-				continue
-			}
-		}
-
-		a := l.value(arg, want)
-		if want != nil && !isBorrow(want) || k.makes() || builtin != nil && builtin.id == BuiltinReplace && i == 1 || l.isBorrowTemp(a) {
-			l.take(a) // given by value, the callee or the variant owns it; a borrow made for the call ends when the call returns
-			l.takeParts(a)
+		if !early {
+			a = l.passArg(x, k, i, arg, kind, each)
 		}
 
 		l.argStack = append(l.argStack, a)
@@ -233,6 +217,39 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 	args := l.args(l.argStack[start:]...)
 	l.argStack = l.argStack[:start]
 	return args, recvExpr != nil
+}
+
+// passArg evaluates the i-th argument arg of the call x to k as the call
+// gives it to its parameter, a builtin's but replace's value aside,
+// which callArgs reads.
+func (l *lowering) passArg(x *ast.CallExpr, k callee, i int, arg ast.Expr, kind VariadicKind, each Type) Operand {
+	builtin := k.builtin()
+	replaced := builtin != nil && builtin.id == BuiltinReplace && i == 1
+	var want Type
+	var param *Var
+	packed := false
+	if k.sig != nil && (i < k.sig.fixed() || k.sig.variadic) {
+		param, want, _, packed = argSlot(k.sig, i, x.Ellipsis.IsValid(), kind, each)
+	} else if v, ok := k.obj.(*Variant); ok {
+		want = l.borrowField(x, v, i) // a ref field given an owned value lends it, as a struct's ref field does
+	}
+
+	l.keepArg(arg, i, k, param, packed || replaced, x == l.spawning)
+
+	if r, ok := want.(*Ref); ok && isBorrow(l.typeOf(arg)) && !Identical(r.elem, l.typeOf(arg)) { // a borrow variable passed on is lent again, not moved: a borrow of the variable for the call; given where a borrow of it is wanted, value lends the variable itself
+		if p, ok := l.placeOrPart(arg); ok {
+			l.emit(Instr{Op: OpRead, Place: p, Expr: arg, Pos: arg.Pos()})
+			return l.lendFor(p, arg, l.ref(l.typeOf(arg), r.mut))
+		}
+	}
+
+	a := l.value(arg, want)
+	if want != nil && !isBorrow(want) || k.makes() || replaced || l.isBorrowTemp(a) {
+		l.take(a) // given by value, the callee or the variant owns it; a borrow made for the call ends when the call returns
+		l.takeParts(a)
+	}
+
+	return a
 }
 
 // keepArg records where the i-th argument arg of a call goes when it is a

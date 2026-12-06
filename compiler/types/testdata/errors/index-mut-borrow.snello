@@ -1,0 +1,15 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: IndexMut and LookupMut take no element that is a borrow: their
+// method lends mut V, and a mut of a borrow is no type, since a borrow
+// is not borrowed mut.
+// Fix: write the type the element borrows, IndexMut<int, f64>, or list
+// Index alone, whose ref of a borrow is the borrow itself.
+
+package p
+
+struct Views impl IndexMut<int, ref f64> { n int } // ERROR "cannot write mut of a borrow type: IndexMut lends mut ref f64; write the type it borrows"
+
+func at<C: LookupMut<int, ref string>>(c mut C) {} // ERROR "cannot write mut of a borrow type: LookupMut lends mut ref string; write the type it borrows"

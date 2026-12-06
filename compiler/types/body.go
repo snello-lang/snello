@@ -78,6 +78,10 @@ func (c *Checker) checkBody(sig *Signature, recv *ast.Param, params []*ast.Param
 	first := len(c.errors)
 	c.funcBody(sig, recv, params, body)
 	if body != nil && len(c.errors) == first { // a body that typed: what the passes would say of one that did not follows from the typing's refusal
+		if c.indexed != nil {
+			c.rewriteIndexes(body)
+		}
+
 		form := c.lowerBody(sig, body) // the closures' forms, lowered inside their body's, are kept with it
 		c.formMoves(form)              // each pass runs the closures' after their body's
 		c.formBorrows(form, sig, token.NoPos)
@@ -85,6 +89,7 @@ func (c *Checker) checkBody(sig *Signature, recv *ast.Param, params []*ast.Param
 	}
 
 	c.sig, c.recv = nil, nil
+	c.indexed = nil
 	if c.sawParts {
 		c.selectParts(body)
 	}
@@ -162,10 +167,18 @@ func (c *Checker) initializersOf(d *ast.VarDecl, scope *Scope) {
 	first := len(c.errors)
 	ops := c.values(len(d.Names), d.Values, declared, d.Pos(), nil)
 	if scope == c.pkg.scope && len(c.errors) == first { // a package variable's values, typed: what they move and borrow the passes decide on their form
+		if c.indexed != nil {
+			c.rewriteIndexes(d)
+		}
+
 		form := c.lowerInit(d, declared)
 		c.formMoves(form)
 		c.formBorrows(form, nil, token.NoPos)
 		c.spareClosures(form)
+	}
+
+	if scope == c.pkg.scope {
+		c.indexed = nil
 	}
 
 	for i, name := range d.Names {

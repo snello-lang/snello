@@ -459,6 +459,9 @@ func (c *Checker) traitList(ts []ast.Type, where string) []*Trait {
 			if tr = c.traitArgs(tr, n); tr == nil {
 				continue
 			}
+		} else if isIndexTrait(tr) {
+			c.errorf(t.Pos(), tr.obj.name+indexArgs)
+			continue
 		} else if tr.tparams != nil {
 			c.errorf(t.Pos(), tr.obj.name+" takes "+plural(len(tr.tparams), "type argument")+": "+tr.obj.name+"<...>")
 			continue
@@ -506,7 +509,12 @@ func (c *Checker) lookupTrait(ident *ast.Ident) Object {
 func (c *Checker) traitArgs(tr *Trait, n *ast.NamedType) *Trait {
 	if tr.tparams != nil {
 		if len(n.Args) != len(tr.tparams) {
-			c.errorf(n.Pos(), tr.obj.name+" takes "+plural(len(tr.tparams), "type argument"))
+			if isIndexTrait(tr) {
+				c.errorf(n.Pos(), tr.obj.name+indexArgs)
+			} else {
+				c.errorf(n.Pos(), tr.obj.name+" takes "+plural(len(tr.tparams), "type argument"))
+			}
+
 			return nil
 		}
 
@@ -515,6 +523,10 @@ func (c *Checker) traitArgs(tr *Trait, n *ast.NamedType) *Trait {
 			if targs[i] = c.typ(a); targs[i] == Typ[Invalid] {
 				return nil
 			}
+		}
+
+		if isIndexTrait(tr) && !c.checkIndexArgs(tr, targs, n.Args[1].Pos()) {
+			return nil
 		}
 
 		return c.traitInstance(tr, targs)
@@ -540,9 +552,29 @@ func (c *Checker) traitArgs(tr *Trait, n *ast.NamedType) *Trait {
 
 // traitInstance returns the generic trait tr with the given arguments
 // (instantiateTrait), its refinements substituted through the check's
-// own operator instances.
+// own operator instances. An instance of a predeclared trait is kept
+// with them, one per argument list in the check.
 func (c *Checker) traitInstance(tr *Trait, targs []Type) *Trait {
-	return instantiateTrait(tr, targs, c.substTrait)
+	if !tr.standard {
+		return instantiateTrait(tr, targs, c.substTrait)
+	}
+
+	return keptInstance(&c.instances, tr, targs, c.substTrait)
+}
+
+// keptInstance returns the instance of the predeclared generic trait
+// orig with the arguments targs among kept, made and added when there
+// is none.
+func keptInstance(kept *[]*Trait, orig *Trait, targs []Type, sub traitSubst) *Trait {
+	for _, inst := range *kept {
+		if inst.orig == orig && identicalTypes(inst.targs, targs) {
+			return inst
+		}
+	}
+
+	inst := instantiateTrait(orig, targs, sub)
+	*kept = append(*kept, inst)
+	return inst
 }
 
 // A traitSubst puts a substitution's arguments in place in a trait: the
@@ -559,15 +591,24 @@ type traitSubst func(t *Trait, m map[*TypeParam]Type) *Trait
 // methods are resolved, and when they are otherwise (resolveTrait),
 // since an impl list or a bound may name an instance before the trait's
 // methods are known. Self is shared with the declaration, as the
-// operator instances share theirs.
+// operator instances share theirs. A predeclared trait's instance is
+// made anew and kept by the caller, since the universe is shared by
+// every check in the process; sameInstance compares two by what they
+// hold.
 func instantiateTrait(orig *Trait, targs []Type, sub traitSubst) *Trait {
+	if orig.standard {
+		inst := &Trait{obj: orig.obj, self: orig.self, standard: true, orig: orig, targs: targs}
+		inst.fill(sub)
+		return inst
+	}
+
 	for _, inst := range orig.instances {
 		if identicalTypes(inst.targs, targs) {
 			return inst
 		}
 	}
 
-	inst := &Trait{obj: orig.obj, self: orig.self, standard: orig.standard, orig: orig, targs: targs}
+	inst := &Trait{obj: orig.obj, self: orig.self, orig: orig, targs: targs}
 	orig.instances = append(orig.instances, inst)
 	if orig.resolved {
 		inst.fill(sub)
@@ -606,7 +647,7 @@ func twoInstances(listed []*Trait) (a, viaA, b, viaB *Trait) {
 				continue
 			}
 
-			if first[0] != t {
+			if !sameInstance(first[0], t) {
 				return first[0], first[1], t, l
 			}
 		}
@@ -944,6 +985,8 @@ func (c *Checker) resolveBounds(ps []*ast.TypeParam, tparams []*TypeParam) *Scop
 		bounds := c.traitList(p.Bounds, "as a bound")
 		if a, viaA, b, viaB := twoInstances(bounds); a != nil {
 			c.errorf(p.Name.Pos(), twoInstancesMessage(p.Name.Name, "implements", a, viaA, b, viaB))
+		} else {
+			c.checkIndexForms(bounds, p.Name.Pos(), p.Name.Name, "is bounded by")
 		}
 
 		tparams[i].setBounds(bounds)
@@ -1149,6 +1192,10 @@ func (c *Checker) checkRefinements(f *ast.File) {
 			continue
 		}
 
+		if c.checkIndexForms(tr.refines, d.Name.Pos(), tr.obj.name, "refines") {
+			continue
+		}
+
 		for _, field := range tr.fields {
 			c.checkFieldRedeclared(tr, field)
 		}
@@ -1330,6 +1377,10 @@ func (c *Checker) checkImpls(f *ast.File) {
 			continue // one mistake, one message: the methods of both are not asked for
 		}
 
+		if c.checkIndexForms(n.impls, d.Name.Pos(), n.obj.name, "lists") {
+			continue
+		}
+
 		reported := c.inherit(n, d.Name.Pos(), c.closedNames(n))
 		seen := make(map[*Trait]bool)
 		var sealedOwners []*Trait // the traits n was refused an unexported requirement of, each reported once
@@ -1347,6 +1398,11 @@ func (c *Checker) checkImpls(f *ast.File) {
 
 				c.errorf(t.Pos(), n.obj.name+" cannot implement Drop"+by+": it is declared over "+u+", and only a struct or an enum has a Drop; hold the "+u+" in a field, struct "+n.obj.name+" { v "+u+" }")
 				continue // one mistake, one message: the methods Drop asks for are not asked again
+			}
+
+			if ix := indexTraitIn(listed); ix != nil && !composite(n) { // a slice, a map or a string keeps its own index, and a slice its own Index method
+				c.errorf(t.Pos(), ix.obj.name+" is listed by a struct or an enum: "+n.obj.name+" is declared over "+n.Underlying().String())
+				continue
 			}
 
 			if listed.Refines(AttributeTrait) && (n.tparams != nil || !constType(n)) { // an attribute is a constant, which only these types have

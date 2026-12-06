@@ -93,12 +93,23 @@ var (
 	// type declared over one. A type is Word by its structure
 	// (predicates.go), as it is Send, and listing it is refused.
 	WordTrait = standardTrait("Word")
+	// IndexTrait and IndexMutTrait give a struct or an enum the index
+	// expression as a place, c[k] the element the method lends; and
+	// LookupTrait and LookupMutTrait give it as an option, c[k] what Get
+	// lends. Each takes the key's type and the element's; they are the
+	// predeclared generic traits, whose instances each check keeps
+	// (Checker.traitInstance).
+	IndexTrait     = standardTrait("Index")
+	IndexMutTrait  = standardTrait("IndexMut")
+	LookupTrait    = standardTrait("Lookup")
+	LookupMutTrait = standardTrait("LookupMut")
 )
 
 var standardTraits = [...]*Trait{
 	CopyTrait, CloneTrait, EqTrait, OrdTrait, HashTrait, DropTrait, ErrorTrait,
 	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, WordTrait, ReflectTrait, AttributeTrait,
 	FieldAttributeTrait, VariantAttributeTrait, TypeAttributeTrait,
+	IndexTrait, IndexMutTrait, LookupTrait, LookupMutTrait,
 }
 
 var predeclaredBuiltins = [...]struct {
@@ -176,6 +187,8 @@ func init() {
 	}
 
 	operator(NegTrait, "Neg", false)
+	indexes(IndexTrait, IndexMutTrait, "Index", "IndexMut", false)
+	indexes(LookupTrait, LookupMutTrait, "Get", "GetMut", true)
 
 	SomeVariant = NewVariant(token.NoPos, "Some", nil, 0, nil)
 	NoneVariant = NewVariant(token.NoPos, "None", nil, 1, nil)
@@ -224,6 +237,33 @@ func operator(t *Trait, name string, binary bool) {
 
 	recv := NewVar(token.NoPos, "a", t.self)
 	t.required = []*Func{NewFunc(token.NoPos, name, NewSignature(recv, params, t.self))}
+}
+
+// indexes gives a pair of index traits their parameters, K the key's
+// type and V the element's, and their one method each: read on c ref
+// Self, lending ref V, and write on c mut Self, lending mut V, each an
+// option when optional. The write trait refines the read one at its own
+// parameters, as IndexMut<K, V> refines Index<K, V>.
+func indexes(read, write *Trait, readName, writeName string, optional bool) {
+	method := func(t *Trait, name string, mut bool) *Func {
+		var elem Type = NewRef(t.tparams[1], mut)
+		if optional {
+			elem = NewOption(elem)
+		}
+
+		recv := NewVar(token.NoPos, "c", NewRef(t.self, mut))
+		key := NewVar(token.NoPos, "k", t.tparams[0])
+		return NewFunc(token.NoPos, name, NewSignature(recv, []*Var{key}, elem))
+	}
+
+	for _, t := range []*Trait{read, write} {
+		t.tparams = []*TypeParam{NewTypeParam(NewTypeName(token.NoPos, "K", nil), 0), NewTypeParam(NewTypeName(token.NoPos, "V", nil), 1)}
+		t.resolved = true
+	}
+
+	read.required = []*Func{method(read, readName, false)}
+	write.required = []*Func{method(write, writeName, true)}
+	refines(write, instantiateTrait(read, []Type{write.tparams[0], write.tparams[1]}, substInstance))
 }
 
 // otherParam is the parameter of a method comparing a value with
