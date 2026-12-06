@@ -34,7 +34,7 @@ The binary is written to the current directory, named after the file, or after t
 | files/ | `Drop` against `defer`, a consuming `Close`; then `os.OpenFile` to append to a log, `MkdirAll`, `Rename`, `ReadDir` and `Stat` |
 | paths/ | `path` on paths as a user types them: `Clean` to see a path that climbs out of its directory, `Join`, `Split`, `Dir`, `Base`, `Ext` and `IsAbs`, with the environment read by `os.LookupEnv` and set by `os.Setenv` |
 | lru/ | A map into a linked list kept in an arena; two `mut` paths into one slice refused |
-| matrix/ | `Copy` types, operator traits, no hidden allocation |
+| matrix/ | `Copy` types, operator traits, a `Grid` indexed `m[i][j]` through `Index` and `IndexMut`, no hidden allocation |
 | state-machine/ | Enum states, consuming transitions, a connection closed where its state is dropped |
 | iterators/ | Closure capture modes, an iterator over `iter.Iterator` and its adapters |
 | subprocess/ | `os/exec`: a program that runs itself as a worker, collects a run's output whole, talks to a worker over its pipes while a task runs beside, reads its exit code, drops a worker it no longer needs, which kills it, and meets the error of a program that does not exist |

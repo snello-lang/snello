@@ -241,7 +241,7 @@ A call through a bound is a direct call. `TotalArea` is compiled once for `Circl
 
 ## The standard traits
 
-Some traits come with the language and can be listed after `impl` or used as bounds without being declared: `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, and the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`. Each of the first seven asks for one method, or none:
+Some traits come with the language and can be listed after `impl` or used as bounds without being declared: `Copy`, `Clone`, `Eq`, `Ord`, `Hash`, `Drop`, `Error`, the operator traits `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the index traits `Index`, `IndexMut`, `Lookup` and `LookupMut`. Each of the first seven asks for one method, or none:
 
 | Trait | Method | What it gives |
 |---|---|---|
@@ -289,6 +289,37 @@ fmt.Println(c, c - a == b, a * 2.0, -a)              // {4 6} true {2 4} {-1 -2}
 ```
 
 Each trait in the list stands alone: `Add` gives `+` and nothing more. `Vec2` lists `Copy` so that `a + b` leaves `a` and `b` usable, and `Eq` so that `==` is defined; without `Copy`, the operands move. `a + b` is `a.Add(b)`, and the compiler writes it as that direct call. The operands move into the method unless their type is `Copy`, as a value receiver and a by-value argument always do, so a `Money` that owns its currency string is consumed by `wallet + tip`, and a borrow of such a value cannot be an operand, as it could not be a value receiver: `cannot move a out of a borrow`. The right operand must have the type the method asks for, and a literal takes it, so `v * 2` scales by `2.0`; `v * w` on a `Vec2` that lists `Mul<f64>` is refused with `cannot use w (Vec2) as f64 in the right operand of *`. `a + a` on a value that moves is a use after a move, as `a.Add(a)` is, since the left operand is taken first. Compound assignment follows: `v += w` is `v = v + w` and `vs[0] *= 2` is `vs[0] = vs[0] * 2`, the old value going into the method and the result coming back to the place. Numbers have every operator with their own type on the right, and strings have `+`, so a bound admits them: `Sum<T: Add + Copy>` runs over a `[]int` and a `[]Vec2` alike, and `T: Mul<f64>` admits `f64` and `Vec2` but not `int`. `==` is not an operator trait, it is `Eq`; and `<` has no trait, since an ordering is asked for by name, `a.Cmp(b)`. `compiler/internal/backendtest/testdata/standard.snello` runs all of this.
+
+### The index traits
+
+The index traits give a struct or an enum the index expression a slice has, `c[k]`, in one of two forms. A container whose every key has an element, a matrix over a slice of rows, lists `Index<K, V>` and `IndexMut<K, V>`, and `c[k]` is the element, a place as a slice's element is. A container whose key may have no element, a deque past its end or a map without the key, lists `Lookup<K, V>` and `LookupMut<K, V>`, and `c[k]` is an option, read as one. `K` is the key's type and `V` the element's, both written:
+
+| Trait | Method | `c[k]` is |
+|---|---|---|
+| `Index<K, V>` | `func (c ref Self) Index(k K) ref V` | the element, read |
+| `IndexMut<K, V>`, refining `Index` | `func (c mut Self) IndexMut(k K) mut V` | the element, changed or lent `mut` |
+| `Lookup<K, V>` | `func (c ref Self) Get(k K) ref V?` | an option of the element |
+| `LookupMut<K, V>`, refining `Lookup` | `func (c mut Self) GetMut(k K) mut V?` | `mut c[k]`, an option of the element lent `mut` |
+
+```go
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+g[0][1] = 2.5                  // *g.IndexMut(0), then the slice's element
+g[1][0] += g[0][1]             // g[0] read through Index
+fmt.Println(len(g[0]))
+
+d := deque.New<int>()
+d.PushBack(7)
+fmt.Println(d[0] ?? -1, d[3] ?? -1)   // 7 -1
+if v := mut d[0] { *v += 1 }          // d.GetMut(0)
+```
+
+`c[k]` is a call the compiler writes, and it is checked as the call is: the borrow of `c` it makes lives as long as the element it lends, so `first := ref g[0]` followed by `g[1] = row` is refused as two borrows of `g` are, and an element that is not `Copy` is lent, never moved out, `cannot move g[0] out of a borrow`. A use that changes the element, an assignment, `op=`, `++`, a `mut` method called on it or `mut g[0]`, goes through `IndexMut`; every other through `Index`, and a type that lists `Index` alone is refused at a change, `cannot assign to r[0]: Row implements Index and not IndexMut`. The option form is no place: `d[0] = 1` is refused with `cannot assign to d[0]: deque.Deque<int> lends an option; write if v := mut d[0] { *v = x }`, so a `btree.Map` is indexed and not assigned as a built-in map is, and `Insert` adds a key. `g[i] = v` evaluates `i`, then `v`, then calls `IndexMut`, and `g[i] op= v` calls it once, after both, with the operator applied through the borrow it gives.
+
+A type is indexed one way, `Grid lists Index and Lookup: a type is indexed as a place or as an option, not both`, and only a struct or an enum lists an index trait, since an array, a slice, a map and a string have their own index. A generic function bounded by one indexes its parameter, `func fill<C: IndexMut<int, []f64>>(c mut C)`. The standard library's `deque.Deque<T>`, `btree.Map<K, V>` and `arena.Arena<T>` list the option form over the `Get` and `GetMut` they have. `examples/matrix/matrix.snello` multiplies two `Grid`s through `m[i][j]`, and `compiler/internal/backendtest/testdata/index-order.snello` prints the order each form calls its methods in.
 
 ## A trait as a type
 

@@ -58,7 +58,9 @@ func (l *lowering) indexes(e ast.Expr) { l.eachIndex(e, func(i ast.Expr) { l.val
 func (l *lowering) keys(e ast.Expr) { l.eachIndex(e, func(i ast.Expr) { l.read(i) }) }
 
 // eachIndex calls f with each index and key inside the place e, the
-// inner first.
+// inner first; the key of an index trait's call, which only an
+// assignment's place holds, is passed as the call passes it and held
+// until the call is made, where the store reaches the place.
 func (l *lowering) eachIndex(e ast.Expr, f func(ast.Expr)) {
 	switch x := e.(type) {
 	case *ast.ParenExpr:
@@ -70,21 +72,36 @@ func (l *lowering) eachIndex(e ast.Expr, f func(ast.Expr)) {
 	case *ast.IndexExpr:
 		l.eachIndex(x.X, f)
 		f(x.Index)
+	case *ast.CallExpr:
+		if x.Indexed {
+			l.eachIndex(x.Fun.(*ast.SelectorExpr).X, f)
+			l.bases = append(l.bases, reached{x.Args[0], l.passArg(x, l.c.calledBy(x), 0, x.Args[0], 0, nil)})
+		}
 	}
 }
 
 // baseValue evaluates a value a place is reached through, a call's
 // result, once within the statement.
 func (l *lowering) baseValue(e ast.Expr) Operand {
-	for _, r := range l.bases {
-		if r.e == e {
-			return r.o
-		}
+	if o, ok := l.reachedValue(e); ok {
+		return o
 	}
 
 	o := l.value(e, nil)
 	l.bases = append(l.bases, reached{e, o})
 	return o
+}
+
+// reachedValue returns the operand e was evaluated into earlier in the
+// statement, by baseValue or as an index call's key.
+func (l *lowering) reachedValue(e ast.Expr) (Operand, bool) {
+	for _, r := range l.bases {
+		if r.e == e {
+			return r.o, true
+		}
+	}
+
+	return Operand{}, false
 }
 
 // placeOf returns the operand of a place expression: a variable, with

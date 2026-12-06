@@ -503,6 +503,31 @@ trait Rem { func (a Self) Rem(o Self) Self }
 // a.Neg(), taking the operand by value.
 trait Neg { func (a Self) Neg() Self }
 
+// Index is the trait behind c[k] on a struct or an enum whose key always
+// has an element: c[k] is the element, *c.Index(k), a place of type V
+// read as a slice's element is, a Copy one copied and any other lent.
+// A slice, a map and a string keep their own index and list none of the
+// index traits. A type lists Index or Lookup, never both.
+trait Index<K, V> { func (c ref Self) Index(k K) ref V }
+
+// IndexMut refines Index with the method c[k] goes through where it is
+// changed or lent mut: c[k] = v, c[k] op= v, c[k]++, a mut method called
+// on it and mut c[k]. c[k] = v evaluates k, then v, then calls IndexMut;
+// c[k] op= v evaluates k and v, then calls IndexMut once. V is not a
+// borrow.
+trait IndexMut<K, V>: Index<K, V> { func (c mut Self) IndexMut(k K) mut V }
+
+// Lookup is the trait behind c[k] on a struct or an enum whose key may
+// have no element: c[k] is the option c.Get(k), read as one, as in
+// d[i] ?? fallback and if v := d[i] { ... }. It is no place: c[k] = v
+// is refused, and the container's own method inserts.
+trait Lookup<K, V> { func (c ref Self) Get(k K) ref V? }
+
+// LookupMut refines Lookup with GetMut, which mut c[k] calls: the option
+// of a mut borrow of the element, as in if v := mut d[i] { *v = x }. V is
+// not a borrow.
+trait LookupMut<K, V>: Lookup<K, V> { func (c mut Self) GetMut(k K) mut V? }
+
 // Send marks a type whose values may cross from one task to another:
 // captured by a spawn, sent on a channel, received from one. It is
 // never listed on a type; the compiler reads it from the structure, and

@@ -378,10 +378,18 @@ func exprText(e ast.Expr) string {
 			return e.Op.String() + " " + exprText(e.X) // the keyword, then the operand: ref fs
 		}
 
+		if call, ok := e.X.(*ast.CallExpr); ok && e.Op == token.MUL && call.Indexed { // *c.Index(k), the element c[k] names
+			return exprText(call)
+		}
+
 		return e.Op.String() + exprText(e.X)
 	case *ast.BinaryExpr:
 		return exprText(e.X) + " " + e.Op.String() + " " + exprText(e.Y)
 	case *ast.CallExpr:
+		if e.Indexed {
+			return exprText(e.Fun.(*ast.SelectorExpr).X) + "[" + exprText(e.Args[0]) + "]"
+		}
+
 		if len(e.Args) == 0 {
 			return exprText(e.Fun) + "()"
 		}

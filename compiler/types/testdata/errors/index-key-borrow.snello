@@ -1,0 +1,29 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: c[k] = v and c[k] op= v evaluate k, then v, then call IndexMut,
+// so a key that is a borrow stays lent while the value is evaluated: a
+// value that changes what the key lends is refused, where a built-in
+// map, which copies its key, takes it.
+// Fix: evaluate the value first, n := f(mut name), then t[name] += n.
+
+package p
+
+struct Tally impl IndexMut<ref string, int> { n []int }
+
+func (t ref Tally) Index(k ref string) ref int { return ref t.n[len(*k)%2] }
+
+func (t mut Tally) IndexMut(k ref string) mut int { return mut t.n[len(*k)%2] }
+
+func f(s mut string) int {
+	*s += "x"
+	return 1
+}
+
+func add(t mut Tally, name string) {
+	t[name] += f(mut name) // ERROR "cannot borrow name as mut: name is borrowed as ref"
+	t[name] = f(mut name)  // ERROR "cannot borrow name as mut: name is borrowed as ref"
+	n := f(mut name)
+	t[name] += n
+}

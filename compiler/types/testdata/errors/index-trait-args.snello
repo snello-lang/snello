@@ -1,0 +1,16 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an index trait takes two type arguments, the type of the key
+// and the type of the element, since no default is right for every
+// container.
+// Fix: write both, Index<int, f64>.
+
+package p
+
+struct Grid impl Index { rows [][]f64 } // ERROR "Index takes two type arguments, the key's type and the element's"
+
+struct Table impl Lookup<string> { n int } // ERROR "Lookup takes two type arguments, the key's type and the element's"
+
+func sum<C: IndexMut<int, f64, f64>>(c ref C) {} // ERROR "IndexMut takes two type arguments, the key's type and the element's"

@@ -226,7 +226,7 @@ No part moves out of a value whose type implements `Drop` ([Types that implement
 
 Nothing moves out through a borrow: the owner keeps what it lends. A move of a borrowed value or of a part of one is refused, `cannot move n.value out of a borrow`.
 
-An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied.
+An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`.
 
 <!-- spec: declarations -->
 ```go
@@ -1167,7 +1167,8 @@ Moves and borrows take effect in the order the program evaluates its expressions
 
 - in a call, the receiver is read, the arguments are evaluated left to right, each `mut` argument is lent in its place among them, and the receiver is lent last, after the arguments;
 - in an assignment, the indexes and keys of its places are evaluated left to right, then its values left to right, then each store, where the rest of its place is reached; a value is made before it is stored, so `a, b = b, a` swaps;
-- a compound assignment reads its place, evaluates its value, and reaches the place again to store;
+- a compound assignment reads its place, evaluates its value, and reaches the place again to store; one whose place is reached through an index trait evaluates the key, then the value, then calls `IndexMut` once and reads and stores through it, so a key that is a borrow stays lent while the value is evaluated, `cannot borrow name as mut: name is borrowed as ref`;
+- in an assignment through an index trait, `c[k] = v`, the key is evaluated with the place's other indexes, before the value, and `IndexMut` is called where the store is made;
 - a `defer` evaluates its arguments where it is written;
 - an index or a key is evaluated where it is written, so a value moved in it is moved for what follows.
 

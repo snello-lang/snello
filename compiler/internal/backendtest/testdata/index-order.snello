@@ -1,0 +1,136 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// c[k] through the index traits, in the order the program runs it:
+// c[k] = v evaluates k, then v, then calls IndexMut; c[k] op= v and
+// c[k]++ evaluate k and v, then call IndexMut once and apply the
+// operator through the borrow it gives, so a value that grows the
+// container is added where the element then is. The same through a
+// string element, a type's own +, a generic function and two index
+// traits one inside the other.
+package main
+
+import "fmt"
+
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 {
+	fmt.Println("  Index", i)
+	return ref g.rows[i]
+}
+
+func (g mut Grid) IndexMut(i int) mut []f64 {
+	fmt.Println("  IndexMut", i)
+	return mut g.rows[i]
+}
+
+func (g mut Grid) Grow() f64 {
+	fmt.Println("  grow")
+	for i := 0; i < 1000; i++ {
+		g.rows.Push([]f64{0.0})
+	}
+
+	return 0.5
+}
+
+func (g ref Grid) At(i int, j int) f64 { return g.rows[i][j] }
+
+struct Names impl IndexMut<int, string> { v []string }
+
+func (n ref Names) Index(i int) ref string { return ref n.v[i] }
+
+func (n mut Names) IndexMut(i int) mut string {
+	fmt.Println("  IndexMut", i)
+	return mut n.v[i]
+}
+
+struct V2 impl Add {
+	x int
+	y int
+}
+
+func (a V2) Add(o V2) V2 { return V2{x: a.x + o.x, y: a.y + o.y} }
+
+struct Path impl IndexMut<int, V2> { p []V2 }
+
+func (p ref Path) Index(i int) ref V2 { return ref p.p[i] }
+
+func (p mut Path) IndexMut(i int) mut V2 {
+	fmt.Println("  IndexMut", i)
+	return mut p.p[i]
+}
+
+struct Sheets impl IndexMut<int, Grid> { g []Grid }
+
+func (s ref Sheets) Index(i int) ref Grid { return ref s.g[i] }
+
+func (s mut Sheets) IndexMut(i int) mut Grid {
+	fmt.Println("  sheet IndexMut", i)
+	return mut s.g[i]
+}
+
+func key(k int) int {
+	fmt.Println("  key", k)
+	return k
+}
+
+func val(v f64) f64 {
+	fmt.Println("  value")
+	return v
+}
+
+func bump<C: IndexMut<int, f64>>(c mut C, k int) { c[key(k)] += val(10.0) }
+
+struct Cells impl IndexMut<int, f64> { c []f64 }
+
+func (c ref Cells) Index(i int) ref f64 { return ref c.c[i] }
+
+func (c mut Cells) IndexMut(i int) mut f64 {
+	fmt.Println("  IndexMut", i)
+	return mut c.c[i]
+}
+
+func main() {
+	g := Grid{rows: [][]f64{[]f64{1.0, 2.0}, []f64{3.0, 4.0}}}
+
+	fmt.Println("assign")
+	g[key(1)] = []f64{val(5.0), 6.0}
+	fmt.Println(g.At(1, 0), g.At(1, 1))
+
+	fmt.Println("compound")
+	g[key(0)][1] += val(0.25)
+	fmt.Println(g.At(0, 1))
+
+	fmt.Println("increment")
+	g[key(0)][0]++
+	fmt.Println(g.At(0, 0))
+
+	fmt.Println("read on the right")
+	g[0][0] += g[1][1]
+	fmt.Println(g.At(0, 0))
+
+	fmt.Println("value grows the container")
+	g[0][1] += g.Grow()
+	fmt.Println(g.At(0, 1), len(g.rows))
+
+	fmt.Println("string element")
+	n := Names{v: []string{"ab".Clone(), "cd".Clone()}}
+	n[key(1)] += fmt.Sprint("-", val(1.0))
+	fmt.Println(n.v[1])
+
+	fmt.Println("own operator")
+	p := Path{p: []V2{V2{x: 1, y: 2}}}
+	p[key(0)] += V2{x: 10, y: 20}
+	fmt.Println(p.p[0].x, p.p[0].y)
+
+	fmt.Println("generic")
+	c := Cells{c: []f64{1.0, 2.0}}
+	bump(mut c, 1)
+	fmt.Println(c.c[1])
+
+	fmt.Println("nested")
+	s := Sheets{g: []Grid{Grid{rows: [][]f64{[]f64{0.0, 0.0, 0.0}}}}}
+	s[key(0)][key(0)][2] += val(7.0)
+	fmt.Println(s.g[0].At(0, 2))
+}

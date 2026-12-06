@@ -1,0 +1,28 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: c[k] through an index trait is the element the method lends, so
+// it borrows the whole container for as long as it lives, as a slice's
+// element does: no other element is changed while it is held, and it is
+// lent, never moved out.
+// Fix: end the use of the first element before changing another, and
+// clone an element to keep a copy of it.
+
+package p
+
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+func swap(g mut Grid) int {
+	first := ref g[0]
+	g[1] = []f64{} // ERROR "cannot borrow g as mut: g is borrowed as ref by first"
+	return len(first)
+}
+
+func row(g ref Grid) []f64 {
+	return g[0] // ERROR "cannot move g[0] out of a borrow"
+}

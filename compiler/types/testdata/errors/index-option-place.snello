@@ -1,0 +1,46 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: c[k] on a type that lists Lookup is the option Get lends, not a
+// place, since a key may have no element: it is not assigned, changed by
+// an operator or taken; mut c[k] is the option GetMut lends, never the
+// element itself, and it is not lent through a ref, since GetMut takes
+// the container mut.
+// Fix: bind the element, if v := mut d[0] { *v = x }, and insert a new
+// key with the container's own method.
+
+package p
+
+struct Bag impl LookupMut<int, int> { v []int }
+
+func (b ref Bag) Get(i int) ref int? {
+	if i < 0 || i >= len(b.v) {
+		return None
+	}
+
+	return Some(ref b.v[i])
+}
+
+func (b mut Bag) GetMut(i int) mut int? {
+	if i < 0 || i >= len(b.v) {
+		return None
+	}
+
+	return Some(mut b.v[i])
+}
+
+func take(x mut int) { *x = 0 }
+
+func set(b mut Bag) {
+	b[0] = 1       // ERROR "cannot assign to b[0]: Bag lends an option; write if v := mut b[0] { *v = x }"
+	b[1] += 1      // ERROR "cannot assign to b[1]: Bag lends an option"
+	b[2]++         // ERROR "cannot assign to b[2]: Bag lends an option"
+	take(mut b[3]) // ERROR "cannot use a value of type mut int? as mut int in argument"
+}
+
+func read(b ref Bag) {
+	if v := mut b[0] { // ERROR "cannot borrow b[0] as mut through a ref"
+		*v = 1
+	}
+}

@@ -354,6 +354,52 @@ func withHead(head int, n int) deque.Deque<int> {
 	return d
 }
 
+// A deque is indexed as an option: d[i] is d.Get(i), None past either
+// end, and mut d[i] is d.GetMut(i), through which an element changes in
+// place; a generic function bounded by LookupMut indexes it as well.
+func TestIndexed() {
+	d := deque.New<int>()
+	for i := 1; i <= 5; i++ {
+		d.PushBack(i * 10)
+	}
+
+	d.PushFront(0) // the head wraps round the buffer
+	expect.Equal(ref (d[0] ?? -1), ref 0)
+	expect.Equal(ref (d[5] ?? -1), ref 50)
+	expect.True(d[6].IsNone())
+	expect.True(d[-1].IsNone())
+	if v := d[2] {
+		expect.Equal(v, ref 20)
+	} else {
+		expect.Fail("no element 2")
+	}
+
+	if v := mut d[2] {
+		*v += 5
+	}
+
+	expect.Equal(ref expect.IsSome(d.Get(2)), ref 25)
+	expect.True((mut d[9]).IsNone())
+	expect.Equal(ref expect.IsSome(second(ref d)), ref 10)
+	bumpAll(mut d, 6)
+	expect.Equal(ref fmt.Sprint(d), "deque[1 11 26 31 41 51]")
+}
+
+// second is the element 1 of what d holds, through d[1]?.
+func second(d ref deque.Deque<int>) int? {
+	v := d[1]?
+	return Some(*v)
+}
+
+// bumpAll adds one to the elements 0 to n-1 of c, through mut c[i].
+func bumpAll<C: LookupMut<int, int>>(c mut C, n int) {
+	for i := 0; i < n; i++ {
+		if v := mut c[i] {
+			*v += 1
+		}
+	}
+}
+
 // counting returns the slice 0 to n-1.
 func counting(n int) []int {
 	xs := []int{}

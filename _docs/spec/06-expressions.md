@@ -312,7 +312,9 @@ func selectors(n Node, r ref Node, p *Node, rp ref *Node) int {
 - On a string, `i` is a value of any integer type, and `s[i]` is the byte at the byte offset `i`, a `byte` value and not a place, so it is not assigned, `cannot assign to s[0]: a string's bytes are never changed`; an index out of range panics.
 - On a map of key type `K`, `i` is a value assignable to `K`, and `m[k]` is the value the map holds for `k`. Read, it gives the value type's zero value when the map holds no such key, and a read whose value type has no zero value is refused ([Zero values](04-types.md#zero-values)); assigned, `m[k] = v` puts the entry in the map ([Statements](07-statements.md)).
 
-A value of any other type is not indexed, `cannot index a value of type int`. An element is moved out of its array, slice or map only as [Moving out of a borrow or an element](08-ownership.md#moving-out-of-a-borrow-or-an-element) allows.
+- On a struct or an enum that lists an index trait ([index traits](09-traits-and-generics.md#index-traits)), or a type parameter bounded by one, `k` is a value assignable to the trait's key type `K`, passed as the method's argument is, a borrow `ref K` lending its key for the call. Through `Index` and `IndexMut`, `c[k]` is the element `*c.Index(k)`, a place of type `V`, reached through `*c.IndexMut(k)` where it is changed or lent `mut`: assigned, changed by an operator or by `++`, a field or an element of it assigned, a method with a `mut` receiver called on it, lent `mut` or ranged over `mut`; a type that lists `Index` alone is read and never changed, `cannot assign to r[0]: Row implements Index and not IndexMut`. The write method takes its receiver `mut`, as any method may, so a constant is not changed through it, `IndexMut lends its receiver mut, which needs a place, a variable or a field, element or *p of one: origin is not one`, and the element of a value the expression makes, `mk()[0]`, is assigned no more than a slice's element of one. Through `Lookup` and `LookupMut`, `c[k]` is the option `c.Get(k)`, a `ref V?`, and `mut c[k]` is `c.GetMut(k)`, a `mut V?`: it is no place, `cannot assign to b[0]: Bag lends an option; write if v := mut b[0] { *v = x }`. A message names the expression as written, `g[0]`, and never the call.
+
+A value of any other type is not indexed, `cannot index a value of type int`. An element is moved out of its array, slice or map, or lent by an index trait, only as [Moving out of a borrow or an element](08-ownership.md#moving-out-of-a-borrow-or-an-element) allows.
 
 <!-- spec: statements -->
 ```go
@@ -332,6 +334,45 @@ _ = age
 wrong := xs["one"] // ERROR "index must be an integer, not string"
 n := 5
 digit := n[0] // ERROR "cannot index a value of type int"
+```
+
+<!-- spec: declarations -->
+```go
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+struct Bag impl LookupMut<int, int> { v []int }
+
+func (b ref Bag) Get(i int) ref int? {
+	if i < 0 || i >= len(b.v) {
+		return None
+	}
+
+	return Some(ref b.v[i])
+}
+
+func (b mut Bag) GetMut(i int) mut int? {
+	if i < 0 || i >= len(b.v) {
+		return None
+	}
+
+	return Some(mut b.v[i])
+}
+
+func update(g mut Grid, b mut Bag) {
+	g[0][1] = 2.5
+	g[1][0] += g[0][1]
+	g[1].Push(f64(len(g[0])))
+	first := b[0] ?? 0
+	if v := mut b[1] {
+		*v += first
+	}
+
+	b[2] = 3 // ERROR "cannot assign to b[2]: Bag lends an option"
+}
 ```
 
 ## Slice expressions
@@ -1050,7 +1091,7 @@ The operands of an expression are evaluated from left to right, each completely,
 - a binary operator evaluates its left operand, then its right, but that `&&` and `||` evaluate the right only when the left leaves the answer open, and `??` evaluates its right side only when the left holds no value; an operator a declared type gives through a trait takes its left operand before the right is evaluated;
 - a call evaluates the function value, then reads the receiver, then evaluates the arguments from left to right, lending each `mut` argument in its place among them, and lends the receiver last, after the arguments; the function runs when every argument is in ([Evaluation order](08-ownership.md#evaluation-order));
 - a composite literal, a tuple and a variant evaluate their parts in the order they are written, a positional struct literal's in its fields' order;
-- an index or a slice expression evaluates the value indexed, then the index or the bounds, before it checks the bounds;
+- an index or a slice expression evaluates the value indexed, then the index or the bounds, before it checks the bounds; through an index trait, the value indexed is read, then the key evaluated, then the method called, as a call does;
 - a `?` returns from the function as soon as its operand holds no value, and nothing after it in the expression is evaluated;
 - an `if` evaluates its condition and then one branch; a `match` evaluates its scrutinee once and then, arm by arm, each pattern and guard, until one arm is taken, and only that arm's body.
 

@@ -389,6 +389,8 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 		c.errorf(e.X.Pos(), e.Sel.Name+" lends its receiver mut, which "+needsPlace(e.X))
 	} else if r.mut && isBorrow(x.typ) && !isMut(x.typ) { // the receiver is itself a ref borrow
 		c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X))
+	} else if r.mut {
+		c.indexWrite(e.X, "cannot borrow %s as mut", e.X)
 	}
 }
 
@@ -692,6 +694,10 @@ func (c *Checker) index(e *ast.IndexExpr) operand {
 		}
 	}
 
+	if op, ok := c.traitIndex(e, x); ok {
+		return op
+	}
+
 	c.errorf(e.Pos(), "cannot index a value of type "+x.typ.String())
 	return invalidOperand
 }
@@ -897,6 +903,14 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 
 		if e.Op == token.MUT && x.mode == borrowed {
 			c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut through a ref "+c.throughWhat(e.X))
+			return invalidOperand
+		}
+
+		if ix := c.optionIndex(e.X); ix != nil {
+			return c.lendIndex(e, ix, x, forBuiltin)
+		}
+
+		if e.Op == token.MUT && !c.indexWrite(e.X, "cannot borrow %s as mut", e.X) {
 			return invalidOperand
 		}
 

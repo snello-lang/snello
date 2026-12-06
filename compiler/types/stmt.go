@@ -57,6 +57,10 @@ func (c *Checker) stmt(s ast.Stmt) bool {
 		c.send(s)
 	case *ast.IncDecStmt:
 		x := c.expr(s.X, nil)
+		if x.mode != invalid && c.optionPlace(s.X, "cannot assign to %s") {
+			break
+		}
+
 		if x.mode != invalid && !hasInfo(x.typ, IsNumeric) { // a bare borrow is written through with (*x)++, as x = v rebinds it
 			c.errorf(s.TokPos, s.Tok.String()+" is not defined on "+x.typ.String())
 		} else if x.mode != invalid {
@@ -162,6 +166,11 @@ func (c *Checker) assignStmt(s *ast.AssignStmt) {
 			return
 		}
 
+		if c.optionPlace(s.Lhs[0], "cannot assign to %s") {
+			c.expr(s.Rhs[0], nil)
+			return
+		}
+
 		if fn := OperatorMethod(valueType(x), s.Tok.Binary(), false); fn != nil {
 			c.operatorAssign(s, x, fn)
 			return
@@ -216,6 +225,10 @@ func (c *Checker) operatorAssign(s *ast.AssignStmt, x operand, fn *Func) {
 func (c *Checker) writable(e ast.Expr, x operand) {
 	if x.mode == borrowed {
 		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+" through a ref "+c.throughWhat(e))
+		return
+	}
+
+	if !c.indexWrite(e, "cannot assign to %s", e) {
 		return
 	}
 
@@ -455,6 +468,10 @@ func (c *Checker) target(e ast.Expr) operand {
 	c.noUse = true
 	x := c.expr(e, nil)
 	c.noUse = false
+	if x.mode != invalid && c.optionPlace(e, "cannot assign to %s") {
+		return invalidOperand
+	}
+
 	if x.mode != invalid {
 		c.writable(e, x)
 	}
@@ -645,6 +662,7 @@ func (c *Checker) rangeStmt(s *ast.RangeStmt) {
 		switch {
 		case iterator && shared:
 			c.errorf(s.X.Pos(), "cannot range over "+exprText(s.X)+": Next changes the iterator, which a ref lends for reading; range over the variable, or mut of it")
+		case iterator && !c.indexWrite(s.X, "cannot range over %s", s.X): // Next changes an element the loop reaches through c[k]
 		case iterator && s.Value == nil:
 			key, ok = item, true
 		case iterator:

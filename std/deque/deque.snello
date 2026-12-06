@@ -45,10 +45,14 @@ const maxCapacity int = 1 << 62
 //	d.PushBack("a")
 //	d.PushFront("b")
 //	first := d.PopFront() // Some("b")
+//	if v := d[0] { ... }  // d.Get(0), an option
 //
+// It is indexed as an option, through Lookup and LookupMut: d[i] is
+// d.Get(i) and mut d[i] is d.GetMut(i), so d[i] is never assigned, and
+// an element is changed through the borrow, if v := mut d[i] { *v = x }.
 // It prints as deque[b a], the elements from front to back. It is Send
 // when T is, so it may be sent to another task whole.
-struct Deque<T> impl Drop, fmt.Stringer {
+struct Deque<T> impl Drop, fmt.Stringer, LookupMut<int, T> {
 	elemType [0]*T // holds nothing: it gives the deque its elements' type, so that it is Send as they are, and a pointer, so that a type may hold a Deque of itself
 	buf      int   // the block of slots, 0 before the first is made
 	cap      int   // the slots, a power of two, or 0

@@ -84,6 +84,14 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A type's `Drop` runs once, when its value goes: a program does not call it, take it as a value, defer it or reach it through a bound; `_ = v` drops a value early | drop-by-hand |
 | A value no variable holds is dropped when its statement ends, with every part of it, a field, an element, a piece, what a pointer it is points at: a borrow of any of them, written with `ref` or made where a borrow is wanted, is not kept past the statement | borrow-of-temporary-part |
 | A type that implements `Drop` is a struct or an enum, or a type declared over one, whose live flag is kept beside its fields | drop-not-composite |
+| An index trait takes two type arguments, the key's type and the element's | index-trait-args |
+| The index traits are listed by a struct or an enum, or a type declared over one: a slice, a map or a string keeps its own index | index-trait-not-composite |
+| A type is indexed as a place, `Index`, or as an option, `Lookup`, not both; a bound or a trait asking for both is refused | index-trait-forms |
+| `IndexMut` and `LookupMut` lend `mut V`, so `V` is not a borrow | index-mut-borrow |
+| `c[k]` is written, or lent `mut`, through `IndexMut`; a type with `Index` alone is only read | index-read-only |
+| `c[k]` through `Lookup` is an option, not a place: it is not assigned or changed, and `mut c[k]` is not lent through a `ref` | index-option-place |
+| `c[k]` through an index trait borrows the container while it is held and is lent, never moved out | index-trait-borrow |
+| `c[k] = v` and `c[k] op= v` evaluate `k` before `v`, so a key that is a borrow stays lent while the value is evaluated | index-key-borrow |
 | `match` is exhaustive | missing-arm |
 | `?` propagates to the same kind | wrong-question-kind |
 

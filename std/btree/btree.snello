@@ -67,10 +67,14 @@ const noNode = 0
 //	m.Insert("b".Clone(), 2)
 //	m.Insert("a".Clone(), 1)
 //	for k, v := range ref m { ... } // a 1, then b 2
+//	n := m["a"] ?? 0                // m.Get("a"), an option
 //
-// A Map prints as map[a:1 b:2], its entries in key order. It is Send
-// when K and V are, so it may be sent to another task whole.
-struct Map<K: Ord, V> impl Drop, fmt.Stringer {
+// It is indexed as an option, through Lookup and LookupMut: m[k] is
+// m.Get(k) and mut m[k] is m.GetMut(k), each lending k for the call.
+// Unlike a built-in map's, m[k] = v does not insert; Insert does. A Map
+// prints as map[a:1 b:2], its entries in key order. It is Send when K
+// and V are, so it may be sent to another task whole.
+struct Map<K: Ord, V> impl Drop, fmt.Stringer, LookupMut<ref K, V> {
 	keyType [0]*K // holds nothing: it gives the map its keys' type, so that it is Send as they are, and a pointer, so that a type may hold a Map of itself
 	valType [0]*V // the same for the values
 	root    int   // the root's block, or noNode

@@ -12,8 +12,9 @@ import (
 // PlaceOperands calls f, in the order they are evaluated, for each
 // operand of the place x an assignment writes to that is a value of its
 // own: the index or key of each element on the way, a[i][k] giving i,
-// then k. The collections and fields on the way are places, reached
-// where they are.
+// then k, and the key of an index trait's call, g[i] written
+// *g.IndexMut(i). The collections and fields on the way are places,
+// reached where they are.
 func PlaceOperands(x ast.Expr, f func(ast.Expr)) {
 	switch x := x.(type) {
 	case *ast.ParenExpr:
@@ -25,6 +26,11 @@ func PlaceOperands(x ast.Expr, f func(ast.Expr)) {
 	case *ast.IndexExpr:
 		PlaceOperands(x.X, f)
 		f(x.Index)
+	case *ast.CallExpr:
+		if x.Indexed {
+			PlaceOperands(x.Fun.(*ast.SelectorExpr).X, f)
+			f(x.Args[0])
+		}
 	}
 }
 

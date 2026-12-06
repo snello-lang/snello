@@ -915,7 +915,9 @@ func (v *view) each(f func(id *ast.Ident, obj types.Object, decl bool)) {
 	}
 
 	for id, obj := range v.info.Uses {
-		f(id, obj, false)
+		if id.NamePos.IsValid() { // the method of c[k] through an index trait, which no file spells
+			f(id, obj, false)
+		}
 	}
 }
 

@@ -56,6 +56,26 @@ func TestGetMut() {
 	expect.Equal(ref a.String(), "arena[42]")
 }
 
+// TestIndexed indexes an Arena by an Index as an option: a[i] is
+// a.Get(i), None once i is stale, and mut a[i] is a.GetMut(i), through
+// which the value changes in place.
+func TestIndexed() {
+	a := arena.New<int>()
+	i := a.Insert(1)
+	j := a.Insert(2)
+	if v := mut a[i] {
+		*v += 41
+	}
+
+	expect.Equal(ref (a[i] ?? 0), ref 42)
+	expect.Equal(ref (a[j] ?? 0), ref 2)
+	_ = a.Remove(j)
+	expect.True(a[j].IsNone())
+	expect.True((mut a[j]).IsNone())
+	var zero arena.Index<int>
+	expect.True(a[zero].IsNone())
+}
+
 // BenchmarkInsertRemove measures an Insert into a reused slot and the
 // Remove that frees it again.
 func BenchmarkInsertRemove() {

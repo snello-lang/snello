@@ -218,8 +218,15 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 		}
 	default:
 		lhs := s.Lhs[0]
-		p := l.place(lhs, false)
-		l.emit(Instr{Op: OpRead, Place: p, Expr: lhs, Pos: lhs.Pos()})
+		once := ast.IndexCall(lhs) != nil // c[k] op= v through an index trait: k, then v, then the one IndexMut the place is read and written through
+		var p Operand
+		if once {
+			l.indexes(lhs)
+		} else {
+			p = l.place(lhs, false)
+			l.emit(Instr{Op: OpRead, Place: p, Expr: lhs, Pos: lhs.Pos()})
+		}
+
 		var v Operand
 		if fn := OperatorMethod(pointee(l.typeOf(lhs)), s.Tok.Binary(), false); fn != nil { // a type's own operator: the right side goes to its parameter
 			v = l.value(s.Rhs[0], fn.typ.(*Signature).params[0].typ)
@@ -228,9 +235,17 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 			v = l.read(s.Rhs[0]) // an operator reads its right side; nothing moves
 		}
 
+		if once {
+			p = l.place(lhs, true)
+			l.emit(Instr{Op: OpRead, Place: p, Expr: lhs, Pos: lhs.Pos()})
+		}
+
 		t := l.temp(l.typeOf(lhs), false, lhs)
 		l.emit(Instr{Op: OpMake, To: t, Args: l.args(p, v), Expr: lhs, Pos: s.TokPos})
-		l.reachAgain(lhs)
+		if !once {
+			l.reachAgain(lhs)
+		}
+
 		l.store(l.place(lhs, true), t, lhs)
 	}
 

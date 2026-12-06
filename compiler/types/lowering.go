@@ -50,7 +50,7 @@ type lowering struct {
 	parts     []lentPart  // the borrows made into temporaries that a value made here holds as parts: lent for the call that takes the value, else the statement's
 	ownedMark int         // where the owned temporaries of the statement or arm being lowered begin; those before it belong to the statements and expressions around it
 	taken     []bool      // each temporary, whether a place or a call took it
-	bases     []reached   // the places reached through a call within the statement, reached once
+	bases     []reached   // the places reached through a call within the statement, reached once, and the keys of the index calls its place is reached through, evaluated before its values
 	params    int         // how many of the form's variables are the receiver and the parameters, the first ones
 	results   Type
 	spawning  *ast.CallExpr // the call the spawn starts, whose closure's captures and arguments go to the task; nil otherwise

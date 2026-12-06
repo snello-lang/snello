@@ -308,6 +308,79 @@ func notify<E>(ls mut []Listener<E>, e ref E) {   // any listeners of any event
 
 **Memory safe, no collector.** The value is a trait value: one owner, a box holding the value and a pointer to a table, freed by its `Drop`, which drops the value it holds. Nothing is added when the program runs.
 
+### The index operator traits
+
+A struct or an enum lists `Add` and gets `+`; it lists nothing that gets `c[k]`, so a library's deque, matrix or map is read `d.Get(i)` beside a slice read `xs[i]`. Four predeclared traits give the index operator to a type that lists them, in two forms, and the operator is a call of their methods:
+
+```go
+trait Index<K, V> {                  // c[k] is the element, a place
+	func (c ref Self) Index(k K) ref V
+}
+
+trait IndexMut<K, V>: Index<K, V> {
+	func (c mut Self) IndexMut(k K) mut V
+}
+
+trait Lookup<K, V> {                 // c[k] is the element or nothing, an optional borrow
+	func (c ref Self) Get(k K) ref V?
+}
+
+trait LookupMut<K, V>: Lookup<K, V> {
+	func (c mut Self) GetMut(k K) mut V?
+}
+```
+
+```go
+struct Grid impl Index<int, []f64>, IndexMut<int, []f64> { rows [][]f64 }
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+g[1][2] = 0.5                  // IndexMut(1), then the slice's own element
+total := g[0][0] + g[1][2]     // Index(0) and Index(1), each element copied
+
+d := deque.New<int>()          // Deque<T> lists Lookup<int, T> and LookupMut<int, T>
+d.PushBack(7)
+first := d[0] ?? 0             // d.Get(0)
+if v := mut d[0] { *v += 1 }   // d.GetMut(0)
+```
+
+**Why two forms.** The standard library stops no program on a mistake its caller can make, an index past the end the first of them ([the standard library does not panic](../spec/10-errors-and-panics.md#the-standard-library-does-not-panic)), so a container of the library cannot lend an element that is not there: it lends an option, as `Get` does. A container a program declares over a slice field, `Grid`, lends a place, and answers a key out of range with the slice's own check, which is the language's. The form is in the trait's name and not in the element's type: a rule that read `Index<int, T?>` as an optional borrow would depend on how the element is spelled, and generic code spells it with a parameter, `C: IndexMut<int, V>`, checked once as a place and then called with a container whose `V` is an option. The option form's methods are the ones the library's containers already have, `Get` and `GetMut`, so the trait is named for what it does and its method for what a reader already calls, as `Ord` requires `Cmp`.
+
+**The receivers.** The arithmetic traits' methods take `Self` by value, since `a + b` makes a new value from two; these four take `ref Self` and `mut Self`, since an index names a part of a value that stays where it is, and lends it. The table of standard traits says so in its sentence on receivers: every method is on `ref Self` but `Drop`'s, `IndexMut`'s and `LookupMut`'s, on `mut Self`, and the arithmetic traits', on `Self`.
+
+**The type arguments.** `K` is the type of the key's parameter and `V` the element's, both required, since no default is right for a container: written bare or with another count, `Index takes two type arguments, the key's type and the element's`, in place of today's `Index takes 2 type arguments: Index<...>` and `Index takes 2 type arguments`. A type lists one instance of each, `Index<int, f64> listed with another instance of Index: a type implements a generic trait at one argument`, and is indexed one way, `Grid lists Index and Lookup: a type is indexed as a place or as an option, not both`. The refining trait implements the refined one at the same arguments, as `Ord` gives `Eq`, so a type that lists `IndexMut` alone writes both methods, and one that writes only `IndexMut` is refused at the name, `Grid does not implement IndexMut<int, []f64>: missing method Index(int) ref []f64, required by Index<int, []f64>`, which is the issue's "IndexMut without Index"; the two listed at different arguments are refused as two instances through refinement are, `Grid implements Index<int, f64> and through IndexMut<int, i64>, Index<int, i64>: a type implements a generic trait at one argument`. The traits are listed by a struct or an enum alone, `Index is listed by a struct or an enum`: a type declared over a slice, a map or a string is indexed as that type, and has the slice's or the string's own `Index` method, Go's search, which the trait's would collide with. A `mut` method takes no element that is a borrow, since `mut ref T` is no type: `IndexMut<int, ref T>` is refused as the type written, `cannot write mut of a borrow type`.
+
+**The key.** The key is the method's argument and is passed as a call passes one. It is a value assignable to `K`, so a slice's index of any integer type is not given, and `g[i]` with `i` a `u8` is written `g[int(i)]`. A key the container lends is a borrow, `Lookup<ref K, V>`, so `m[name]` lends `name` for the call as `Get(k ref K)` does today, and no key is moved into a lookup; a method's returned borrow is tied to its receiver alone ([returned borrows](../spec/08-ownership.md#returned-borrows)), so the key's borrow ends with the call. A borrow as an argument keeps the instance from being a type, as for any generic trait (above): a container that lends its keys is listed, never held as a trait value.
+
+**The place form.** For a type that lists `Index`, `c[k]` denotes the element, `*c.Index(k)` where it is read and `*c.IndexMut(k)` where it is changed, of type `V`, a place as a slice's element is. Read, a Copy element is copied, `x := g[0][0]`, and any other is lent and never moved, `cannot move g[0] out of a borrow`; `ref c[k]` lends it through `Index`. A use that changes the element or lends it `mut` goes through `IndexMut`: `c[k] = v`, `c[k] op= v`, `c[k]++`, a field assigned through it, `c[k].f = v`, a method with a `mut` receiver called on it or taken as a method value, a nested index assigned, `c[i][j] = v`, `mut c[k]` passed to a `mut` parameter, `take(mut c[k])` and `replace(mut c[k], v)`, and a range that lends it `mut`, `range mut c[k]` or a range over an element that is an iterator. A `match` or an `if` binding on `c[k]` reaches the element through `Index`, a `ref` borrow, and binds as through one ([patterns and borrows](../spec/08-ownership.md#patterns-and-borrows)); `match mut c[k]` binds `mut`. A type that lists `Index` alone, given a use that needs `IndexMut`, is refused, `cannot assign to g[0]: Grid implements Index and not IndexMut`. A deferred call takes `c[k]` as it takes a slice's element, so `defer show(ref g[0])` is refused as `defer show(ref xs[0])` is.
+
+**The option form.** For a type that lists `Lookup`, `c[k]` is `c.Get(k)`, a `ref V?`, and is read as an option is: `d[i] ?? fallback`, which lends the fallback where `V` is not Copy, as `d.Get(i) ?? fallback` does; `if v := d[i] { ... }`; `d[i]?` in a function returning an option; and a chain through the option, `t[i]?[j]`. `ref c[k]` is the same value, and `mut c[k]` is `c.GetMut(k)`, a `mut V?`. It is not a place: `c[k] = v`, `c[k] op= v`, `take(mut c[k])` and the other uses that need one are refused, `cannot assign to d[0]: deque.Deque<int> lends an option; write if v := mut d[0] { *v = x }`. So a `btree.Map` is indexed and not assigned as a built-in map is: `m[k] = v` does not insert, and `Insert` does.
+
+**Evaluation.** `c[k]` evaluates `c`, then `k`, then calls the method, as a call reads its receiver and evaluates its arguments ([order of evaluation](../spec/06-expressions.md#order-of-evaluation)). `c[k] = v` evaluates `k`, then `v`, then calls `IndexMut` where the store is made, as an assignment reaches the rest of its place at the store, so `g[0] = g.Fresh()`, with `Fresh` on `ref Grid`, is accepted. `c[k] op= v` evaluates `k` and `v`, then calls `IndexMut` once and applies the operator through the borrow it gives: one lookup and one key passed, where reading through `Index` and storing through `IndexMut` would look up twice and pass a key it may have moved. It differs from a slice's compound assignment, which reads its place before its value, in two ways the slice does not have: the value's effects come before the method's own check of the key, and a key that is a borrow stays lent while the value is evaluated, so `m[name] += f(mut name)` is refused where a built-in map takes it. Both are safe and need an unusual program to show; the specification's sentence on compound assignment gains one clause for this form. Reading through `Index` and storing through `IndexMut`, the slice's order exactly, was weighed and not taken: it pays a second lookup on every compound assignment and asks a key taken by value to be Copy, to match the slice in those two cases alone.
+
+**The borrows.** `c[k]` lends `c` as `ref` for as long as what it gives lives, and a use through `IndexMut` or `GetMut` lends it `mut`; `r := ref g[0]` followed by `g[1] = row` is refused as two borrows of `g` are today, `cannot borrow g as mut: g is borrowed as ref by r`. The borrow checker sees the method calls the lowering writes; what is new is only which method a use calls, decided above.
+
+**Where it applies.** A struct or an enum that lists the traits; a type parameter bounded by them, `func sum<C: Index<int, f64>>(c ref C, n int) f64`, each instance calling the type's method directly, as `T: Add` gives `+`; and a trait value of an instance whose arguments hold no borrow, through its table, since no method of the four is written with `Self`. A slice, an array, a string and a map keep their built-in index and implement none of the traits: a slice already has a method named `Index`, Go's search for a value, `xs.Index(v)`, and a bound that took slices would see two methods of that name with two meanings. A type that lists none keeps today's message, `cannot index a value of type Point`, and a slice expression on one that lists them, `d[1:3]`, is refused as today, `cannot slice a value of type deque.Deque<int>`.
+
+**The names it meets.** `arena.Index<T>` is a struct and `deque.Index` a function; each shadows the predeclared trait inside its own package alone, and an `impl` list looks a trait up past any name that is not one. `arena.Index<T>` keeps its name, the right word for what it is, and `Arena<T>` lists `Lookup<Index<T>, T>`, where `Index<T>` is the struct, as a type position names it. `deque.Index` keeps its name too, where the issue proposed `deque.Position` because a function named for a trait it does not implement misleads: with the option form `Deque` lists `Lookup`, so no method `Index` sits beside the function, and `deque.Index(ref d, ref v)` is for a deque what `xs.Index(v)` is for a slice, the same name for the same search, which renaming would part.
+
+**The first users.** `deque.Deque<T>` lists `Lookup<int, T>` and `LookupMut<int, T>`, `btree.Map<K, V>` `Lookup<ref K, V>` and `LookupMut<ref K, V>`, and `arena.Arena<T>` `Lookup<Index<T>, T>` and `LookupMut<Index<T>, T>`, each with the `Get` and `GetMut` it has, so none of them writes a new method. `slots.Block<T>` lists `Lookup<int, T>` once #258 lands, and `json.Value`, whose `Get(key ref string) ref Value?` has the shape, could list `Lookup<ref string, Value>` next. The place form's first user is the matrix in `examples/`, `Grid` above, indexed `m[i][j]`, with its expected output.
+
+**Not taken in this version.**
+
+- *`Index` returning `V` by value for a Copy element.* One form keeps the rule one line, and a Copy element is copied out of the place at the use, so `x := g[0][0]` is an `f64` already.
+- *One pair of traits, with an option element read as an optional borrow,* the issue's `Index<K, V?>`. Unsound in generic code, above; refusing an option for an element given through a parameter instead would make a bound's meaning depend on the instance it meets.
+- *Stopping the program in the library's `Index`.* The library's rule forbids it, though the library could reach a stop through a slice's index or `Unwrap`; a container a program declares over a slice gets the slice's check for nothing.
+- *A result parameter, `Index<K, R>` with `Index(k K) R` and `R` any borrow.* It needs no second pair, but `IndexMut` could not refine `Index` with the same `R`, one `ref` and one `mut`, and the place form would have to dig the element's type out of `R`.
+- *Implementing the traits on slices by structure*, so that generic code takes a slice and a deque alike: the slice's `Index` already searches, above.
+
+**Memory safe, no reflection, no collector.** An index is a method call, with a method call's borrow rules: the result borrows the receiver, and nothing new is checked or allocated. The method is chosen when the program is compiled, by the type, as every method is. The language gains four rows in the table of standard traits and the receivers' sentence, and a reader who knows `xs[i]` reads `g[i][j]` and `d[i] ?? 0`.
+
+**What it costs.** Nothing at run time beyond the method's own body, a direct call the optimizer may inline: `d[i]` costs what `d.Get(i)` costs. In the compiler, the index expression's resolution by the type's instance and the lowering to the calls. The four traits are generic and predeclared, which no trait has been: the universe is shared by every check in the process, so their instances are kept per check, as the operator traits' are, and not on the declaration, as a declared generic trait's are; an instance of two arguments has not been made before, and is tested first. The compiler's allocations per operation over the examples are held level with main.
+
+**Comparison, not reason.** One language gives the index operator through two traits and panics on a missing key in its maps' `Index`; another gives no index operator to a type a program declares. Snello already gives the arithmetic operators through traits, and the index operator is the same table four rows longer, two of them for the option form the library's rule asks for.
+
 ### Functions of a type
 
 A type may declare a function that takes no value of it, written with **the type's name, a dot and the function's name**, as it is called: `func Point.Parse(text ref string) Result<Point, ParseError>`, called `Point.Parse("1,2")`. A generic type writes its parameters, `func Pair<A, B>.Of(a A, b B) Pair<A, B>`. It is a function, compiled as any is, that lives in the type's name. Where the type is known it is no different from a package function, `NewPoint`: the same direct call, a name in another place. What a plain function cannot do is be required by a trait and called on a type parameter, `T.Parse(s)`, which generic code needs to make a value of a type it does not know, as `encoding/json` does with `T.UnmarshalJSON(text)`; that is why it is in the language.

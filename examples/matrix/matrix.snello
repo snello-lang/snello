@@ -2,10 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Small numeric code: vectors, a 4x4 matrix, operator methods.
+// Small numeric code: vectors, a 4x4 matrix, a matrix of any size
+// indexed m[i][j], operator methods.
 //
-// Tests Copy types, operator traits, and that hot loops have no hidden
-// allocation or reference counting.
+// Tests Copy types, operator traits, the index traits, and that hot
+// loops have no hidden allocation or reference counting.
 
 package linalg
 
@@ -54,6 +55,45 @@ func (a Mat4) Mul(b Mat4) Mat4 {
 	return r
 }
 
+// A matrix of any size, a slice per row, indexed m[i][j] as a slice of
+// slices is. Grid lists IndexMut, which refines Index, so m[i] is the
+// row Index lends where it is read and the row IndexMut lends where it
+// is changed; a row out of range stops the program, as the slice's own
+// index does.
+struct Grid impl IndexMut<int, []f64> { rows [][]f64 }
+
+func NewGrid(n, m int) Grid {
+	rows := [][]f64{}
+	for i := 0; i < n; i++ {
+		row := []f64{}
+		for j := 0; j < m; j++ {
+			row.Push(0)
+		}
+
+		rows.Push(row)
+	}
+
+	return Grid{rows}
+}
+
+func (g ref Grid) Index(i int) ref []f64 { return ref g.rows[i] }
+func (g mut Grid) IndexMut(i int) mut []f64 { return mut g.rows[i] }
+
+// Times returns the product of g and h, read and written as m[i][j].
+func (g ref Grid) Times(h ref Grid) Grid {
+	n, m, p := len(g.rows), len(h.rows), len(h.rows[0])
+	r := NewGrid(n, p)
+	for i := 0; i < n; i++ {
+		for j := 0; j < p; j++ {
+			for k := 0; k < m; k++ {
+				r[i][j] += g[i][k] * h[k][j]
+			}
+		}
+	}
+
+	return r
+}
+
 // A buffer of vectors mutated in place through a mut borrow. Ranging over
 // `mut vs` yields a mut borrow of each element; assigning a whole new
 // value through a borrow uses `*`.
@@ -72,4 +112,16 @@ func main() {
 	pts := []Vec3{a, b}
 	ScaleAll(mut pts, 2)
 	fmt.Println(pts[0])
+
+	g, h := NewGrid(2, 3), NewGrid(3, 2)
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 3; j++ {
+			g[i][j] = f64(i*3 + j + 1)
+			h[j][i] = f64(j*2 + i + 1)
+		}
+	}
+
+	c := g.Times(ref h)
+	c[1][1]++
+	fmt.Println(c[0][0], c[0][1], c[1][0], c[1][1])
 }
