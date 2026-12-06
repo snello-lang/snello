@@ -1,0 +1,90 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A sync.Sharded is reached from the main thread before any task is
+// spawned, when no thread is a worker yet and the scheduler has not
+// started, and then from four tasks at once: every add lands in a piece
+// and the walk over the pieces finds them all. A piece that is a struct
+// of a Counter and an Atomic of a string, a lock form, is changed in
+// place from both. The checking build asserts the alignment of every
+// block the allocator hands out, the pieces' among them.
+
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+const tasks = 4
+const addsEach = 1000
+
+struct Stats {
+	hits sync.Counter
+	last sync.Atomic<string>
+}
+
+func newStats() Stats {
+	return Stats{hits: sync.NewCounter(0), last: sync.NewAtomic("".Clone())}
+}
+
+var counts = sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+var stats = sync.NewSharded(newStats)
+
+func total() int {
+	n := 0
+	for c := range ref counts {
+		n += c.Load()
+	}
+
+	return n
+}
+
+func hits() int {
+	n := 0
+	for s := range ref stats {
+		n += s.hits.Load()
+	}
+
+	return n
+}
+
+func work(id int) {
+	for i := 0; i < addsEach; i++ {
+		counts.Shard().Add(1)
+	}
+
+	s := stats.Shard()
+	s.hits.Add(id)
+	s.last.Store("task".Clone())
+}
+
+func main() {
+	counts.Shard().Add(5) // no worker yet: the main thread before the scheduler starts
+	stats.Shard().hits.Add(10)
+	stats.Shard().last.Store("main".Clone())
+	fmt.Println("before any task", total(), hits())
+
+	wg := sync.NewWaitGroup()
+	for id := 1; id <= tasks; id++ {
+		w := wg.Clone() // the task's own handle on the group
+		wg.Add(1)
+		spawn func() {
+			work(id)
+			w.Done()
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println("after the tasks", total(), hits())
+
+	named := 0
+	for s := range ref stats {
+		if s.last.Load().Len() > 0 {
+			named++
+		}
+	}
+
+	fmt.Println("a piece was named", named > 0)
+}

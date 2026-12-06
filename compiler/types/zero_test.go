@@ -110,6 +110,8 @@ func TestZeroAcrossPackages(t *testing.T) {
 		{"func f() { var r rc.Rc<int>; print(r) }", []string{"cannot declare r without a value: rc.Rc<int> has no zero value"}},         // it implements Drop
 		{"func f() { var w rc.Weak<int>?; print(w) }", nil}, // an optional handle starts as None
 		{"func f() { m := sync.NewMutex(1); print(m) }", nil},
+		{"func f() { var s sync.Sharded<sync.Counter>; print(s) }", []string{"cannot declare s without a value: sync.Sharded<sync.Counter> has no zero value"}}, // it would hold no piece for Shard to lend
+		{"func f() { s := sync.Sharded<sync.Counter>{}; print(s) }", []string{"cannot build a sync.Sharded<sync.Counter> with a literal: it has no zero value, and its field shards is not exported"}},
 		{"func f() { var b strings.Builder; b.WriteString(\"a\"); print(b.String()) }", nil}, // a zero value of its own
 		// Another package's struct with defaults: its exported fields are named, the rest take the defaults.
 		{"func f() { var o os.OpenOptions; print(o.Read) }", []string{"cannot declare o without a value: os.OpenOptions declares defaults, which a zero value would skip; write o := os.OpenOptions{}"}},

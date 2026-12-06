@@ -4116,6 +4116,15 @@ SN_HELD void sn_sched_start(void) { sched_ready(); }
 
 SN_HELD int64_t sn_worker_index(void) { return my_worker() - workers; }
 
+// sn_sync_worker is sync.worker: the index of the calling thread's
+// worker, 0 on a thread that is none, the main thread before the
+// scheduler starts. A task may be switched to another worker as soon as
+// it returns, so it is a hint, for sync.Sharded alone.
+SN_HELD int64_t sn_sync_worker(void) {
+    worker *w = my_worker();
+    return w == NULL ? 0 : w - workers;
+}
+
 SN_HELD int64_t sn_sched_preempted(void) { return atomic_load_explicit(&preempted, memory_order_relaxed); }
 
 SN_HELD int64_t sn_sched_stepped(void) {

@@ -1,0 +1,7 @@
+requests 40000
+bytes 18239360
+failed 2353
+under 1 ms 266
+under 10 ms 2402
+under 100 ms 24002
+slower 13330

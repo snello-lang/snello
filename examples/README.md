@@ -30,6 +30,7 @@ The binary is written to the current directory, named after the file, or after t
 | records/ | `bytes`, `io` and `bufio` for a file format of the program's own: records encoded into a `bytes.Buffer` and decoded from any reader with `io.ReadFull`, a cut record reported as an error, `Seek` back to a record, a header looked at with `Peek`, `ReadBytes`, `UnreadByte`, a word `Scanner`, `io.ReadAll` and `io.Discard` |
 | json/ | A JSON value type, encoder and decoder written in the example itself, over `strings` and `strconv`: a recursive enum holding collections, a decoder holding a borrow of its input |
 | worker-pool/ | `select`, timeouts, a cancellation token |
+| metrics/ | Counting from many tasks at once: a server's statistics in a `sync.Sharded`, a piece per core, added to without contention and added up for a report |
 | actor/ | State a task owns, message passing, reply channels |
 | files/ | `Drop` against `defer`, a consuming `Close`; then `os.OpenFile` to append to a log, `MkdirAll`, `Rename`, `ReadDir` and `Stat` |
 | paths/ | `path` on paths as a user types them: `Clean` to see a path that climbs out of its directory, `Join`, `Split`, `Dir`, `Base`, `Ext` and `IsAbs`, with the environment read by `os.LookupEnv` and set by `os.Setenv` |
