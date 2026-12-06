@@ -179,6 +179,31 @@ The guard is what makes the lock safe to use: it holds a borrow of the value, so
 
 Each of these types is made with its `New` function, and none has a zero value: `var m sync.Mutex<int>` is refused, since a lock with nothing behind it could only fail when used (chapter 18). `WaitGroup.Add` and `Done` return `false`, leaving the count as it was, for a count that would go below zero. Each lock is reached through its own handle, so tasks taking locks of their own never wait on one another.
 
+### Counting at scale: `sync.Sharded`
+
+A `Counter` every task adds to is one cache line, which the cores take from one another on every add: four tasks adding 100,000 times each to one `Counter` take about ten times as long as four tasks adding to counters of their own. **`sync.Sharded<T>`** holds a value in pieces instead, one for each core, each on a cache line of its own. `sync.NewSharded(f)` makes the pieces, calling `f` once for each; `Shard()` lends the piece of the core the task is running on; and `range ref` walks every piece, which is how a total is read:
+
+```go
+var hits = sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+
+func served() {
+	hits.Shard().Add(1) // the piece of this core: no other core writes its line
+}
+
+func total() int {
+	n := 0
+	for c := range ref hits {
+		n += c.Load()
+	}
+
+	return n
+}
+```
+
+A piece changes only through what it holds, as any value tasks share does, so a piece is a `Counter`, an `Atomic`, a lock, or a struct of them, `struct Stats { hits sync.Counter; bytes sync.Counter }`; a `Sharded<int>` can only be read: with `plain := sync.NewSharded(func() int { return 0 })`, `*plain.Shard() += 1` is refused as every write through a `ref` is. A task may move to another core at any point where it can be switched, so it may add to the piece of the core it left: that costs the add a contended line, and loses nothing, since the add is the piece's own atomic step.
+
+A total read while tasks still add is no single moment's count, since each piece is read at its own moment; it is exact once the tasks adding have stopped, after a `WaitGroup`'s `Wait`, say. That is the trade: adds that scale with the cores, for reads that visit every piece. A value written often and read seldom, requests served, bytes sent, errors seen, is what `Sharded` is for; a value read as often as it is written stays a `Counter`, and one that must be read exactly while it changes, a balance, stays behind a lock. A `Sharded` has no zero value either; one comes only from `NewSharded`.
+
 ## Package variables
 
 A `var` at the top level of a file is a package variable, and it is the one value no move ever touches: a `spawn` moves what its closure mentions, a channel moves what it carries, but a package variable is mentioned by no one and reached by every task. So it is under one rule, in three sentences. It may be read from any task and lent as `ref`, and it is never assigned, lent as `mut` or moved out of. Its type is one every task may share, `Send`, so an `rc` handle cannot be one. A change goes through what it holds: a `Counter`, an `Atomic` or a lock.

@@ -19,7 +19,8 @@
 // number of them have arrived, a Semaphore bounds how many hold its
 // units at once, and a Lazy makes a value the first time it is asked
 // for. Their waits are where a cancel of the task's work lands: each
-// says so in what it returns.
+// says so in what it returns. A Sharded holds a value in pieces, one a
+// core, for a count every task changes and a reader seldom adds up.
 //
 // Arc<T>, Mutex<T> and RwLock<T> are Send when T is, which is what
 // lets an Arc<Mutex<T>> be cloned into every task that shares the
@@ -37,6 +38,8 @@
 // empty state stands in for, so no operation on one has a case for a
 // handle without its value.
 package sync
+
+import "iter"
 
 // An Arc is a handle on a shared value, one of its owners, that may
 // be in another task than its clones. It is moved, cloned for another
@@ -115,6 +118,35 @@ struct Counter {
 struct Atomic<T: Send + Clone + Eq> {
 	value T
 	kind  [0]*T // holds nothing: it keeps an Atomic from being Copy, and makes it Send as T is
+}
+
+// A Sharded<T> is a value held in pieces, one a core, each on a cache
+// line of its own, for a value every task changes often and a reader
+// goes over seldom: a count of requests or of bytes, a set of counters.
+// A task changes the piece of the core it runs on, through Shard, so
+// tasks on different cores never contend for a line; a reader goes over
+// every piece with range ref and adds them up. A piece changes only
+// through what it holds, an atomic or a lock, as any value several
+// tasks reach does, so T is a Counter, an Atomic, a Mutex, an RwLock or
+// a struct of them; a Sharded<int> can only be read.
+//
+// A total read while tasks still write is no one moment's, since each
+// piece is read at its own; it is exact once the writers have stopped.
+//
+//	var hits = sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+//	hits.Shard().Add(1)
+//	n := 0
+//	for c := range ref hits { n += c.Load() }
+struct Sharded<T: Send> {
+	shards []shard<T>
+	kind   [0]*T      // holds nothing: it leaves a Sharded no zero value, which would have no piece for Shard to lend
+}
+
+// A Shards walks the pieces of a Sharded, lending each; it lends the
+// Sharded for as long as it lives. Sharded.Iter makes one.
+struct Shards<T: Send> impl iter.Iterator<ref T> {
+	s ref Sharded<T>
+	i int            // the piece Next gives
 }
 
 // A Mutex owns a value and lends it for changing to one task at a
@@ -274,6 +306,12 @@ struct arcCell<T> {
 // the lock.
 struct box<T> {
 	lock  int
+	value T
+}
+
+// A shard is one piece of a Sharded, on a cache line of its own, so
+// that two cores changing their pieces never share a line.
+struct shard<T: Send> @CacheLine {
 	value T
 }
 
@@ -539,6 +577,59 @@ func hold<T: Send + Clone + Eq>(a ref Atomic<T>) held<T> {
 // goes out of scope.
 func (h mut held<T>) Drop() {
 	slotUnlock(h.a)
+}
+
+// NewSharded returns a Sharded with a piece for each core the program
+// runs on, each made by newShard, which it calls once a piece, all of
+// them now. It allocates the pieces, once.
+//
+//	var bytes = sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+func NewSharded<T: Send>(newShard func() T) Sharded<T> {
+	n := cores()
+	shards := []shard<T>{}
+	shards.Grow(n)
+	for i := 0; i < n; i++ {
+		shards.Push(shard<T>{value: newShard()})
+	}
+
+	return Sharded<T>{shards: shards, kind: [0]*T{}}
+}
+
+// Shard lends the piece of the core the task runs on, for as long as the
+// Sharded is lent. A task may move to another core wherever it may be
+// switched, so the piece is the core's as Shard is called: a task that
+// moved changes another core's piece, which costs contention on that
+// change and loses nothing.
+//
+//	hits.Shard().Add(1)
+func (s ref Sharded<T>) Shard() ref T {
+	i := worker()
+	if i >= len(s.shards) { // a worker the scheduler added while others were held shares a piece
+		i %= len(s.shards)
+	}
+
+	return s.shards[i].value
+}
+
+// Iter returns a walk over the pieces, lending each for as long as the
+// Sharded is lent. A range over the Sharded lent walks through it.
+//
+//	for c := range ref hits { n += c.Load() }
+func (s ref Sharded<T>) Iter() Shards<T> {
+	return Shards<T>{s: s, i: 0}
+}
+
+// Next lends the next piece of the walk, or None once every piece has
+// been given. The piece is lent from the Sharded, not from the Shards,
+// so it stays good while the walk goes on.
+func (it mut Shards<T>) Next() ref T? {
+	i := it.i
+	if i >= len(it.s.shards) {
+		return None
+	}
+
+	it.i = i + 1
+	return Some(it.s.shards[i].value)
 }
 
 // NewMutex puts v behind a new lock. It takes v, owned: the Mutex holds
@@ -1276,6 +1367,15 @@ func wait(h int)
 // atomicAdd adds d to n as one step that no other task's add can
 // interleave with, and returns the new value.
 func atomicAdd(n mut i64, d i64) i64
+
+// worker returns the index of the worker the calling task runs on, 0
+// before the scheduler starts: a hint, out of date once the task may be
+// switched, which Shard needs no more than.
+func worker() int
+
+// cores returns the number of processors the scheduler starts a worker
+// for, the pieces a Sharded holds.
+func cores() int
 
 // The functions below are written by the compiler for this package, by
 // their type argument. The word ones read and write the value of an

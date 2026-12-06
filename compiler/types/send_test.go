@@ -101,6 +101,39 @@ func TestIsSend(t *testing.T) {
 	}
 }
 
+// TestShardedBounds checks what a sync.Sharded holds: pieces that are
+// Send, changed only through what they hold, an atomic or a lock, so a
+// piece of a plain value can only be read.
+func TestShardedBounds(t *testing.T) {
+	const prelude = "package main\nimport (\n\t\"rc\"\n\t\"sync\"\n)\n" +
+		"struct Stats { hits sync.Counter; bytes sync.Counter }\n" +
+		"func newStats() Stats { return Stats{hits: sync.NewCounter(0), bytes: sync.NewCounter(0)} }\n"
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{"func f() { s := sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) }); s.Shard().Add(1) }", nil},
+		{"func f() { s := sync.NewSharded(newStats); s.Shard().bytes.Add(512); for p := range ref s { print(p.hits.Load()) } }", nil},
+		{"func f() { s := sync.NewSharded(func() sync.Mutex<[]int> { return sync.NewMutex([]int{}) }); g := s.Shard().Lock(); g.Get().Push(1) }", nil},
+		{"func f() { s := sync.NewSharded(func() int { return 0 }); *s.Shard() += 1 }", []string{"cannot assign to *s.Shard() through a ref borrow"}},
+		{"func f() { s := sync.NewSharded(func() int { return 0 }); for p := range ref s { *p = 1 } }", []string{"cannot assign to *p through a ref borrow"}},
+		{"func f() { s := sync.NewSharded(func() rc.Rc<int> { return rc.New(0) }); print(s.Shard()) }", []string{"rc.Rc<int> does not implement Send"}},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, prelude+tt.src)
+		if len(got) != len(tt.want) {
+			t.Errorf("%s:\n  got %d errors %q\n  want %d %q", tt.src, len(got), got, len(tt.want), tt.want)
+			continue
+		}
+
+		for i := range got {
+			if !strings.Contains(got[i], tt.want[i]) {
+				t.Errorf("%s:\n  got  %q\n  want %q", tt.src, got[i], tt.want[i])
+			}
+		}
+	}
+}
+
 // TestSendInPrograms checks what a program may write: Send as a bound
 // and a refinement, never in an impl list; local only in the library;
 // and rc's handles not Send, named by their package.

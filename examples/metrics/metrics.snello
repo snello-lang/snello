@@ -1,0 +1,127 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Metrics counted from many tasks at once: a server's requests, bytes,
+// errors and a histogram of how long requests took, kept in a
+// sync.Sharded. Each task adds to the piece of the core it runs on, so
+// tasks on different cores never contend for a cache line, which one
+// Counter every task adds to would make them do on every add; a report
+// walks every piece and adds them up. The total is exact here because
+// every task has stopped before it is read: read while tasks still add,
+// it would be no single moment's count.
+
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+const workers = 8
+const requestsEach = 5000
+
+// The bounds of the histogram's buckets, in microseconds: under 1 ms,
+// under 10 ms, under 100 ms, and slower.
+const underOne = 1000
+const underTen = 10000
+const underHundred = 100000
+
+// A Stats is one piece: a struct of Counters, each changed as one step,
+// which is what lets tasks share it through a ref.
+struct Stats {
+	requests sync.Counter
+	bytes    sync.Counter
+	failed   sync.Counter
+	took     [4]sync.Counter // requests by bucket of time taken
+}
+
+func newStats() Stats {
+	return Stats{
+		requests: sync.NewCounter(0),
+		bytes: sync.NewCounter(0),
+		failed: sync.NewCounter(0),
+		took: [4]sync.Counter{sync.NewCounter(0), sync.NewCounter(0), sync.NewCounter(0), sync.NewCounter(0)},
+	}
+}
+
+// stats is reached by every task: a package variable changes only
+// through what it holds, and a Sharded holds Counters.
+var stats = sync.NewSharded(newStats)
+
+func bucket(micros int) int {
+	if micros < underOne {
+		return 0
+	}
+
+	if micros < underTen {
+		return 1
+	}
+
+	if micros < underHundred {
+		return 2
+	}
+
+	return 3
+}
+
+// record counts one request in the piece of the core the task runs on.
+func record(size int, micros int, ok bool) {
+	s := stats.Shard()
+	s.requests.Add(1)
+	s.bytes.Add(size)
+	if !ok {
+		s.failed.Add(1)
+	}
+
+	s.took[bucket(micros)].Add(1)
+}
+
+// serve stands for a worker answering its requests, each one's size,
+// time and outcome drawn from its number so that every run prints the
+// same.
+func serve(worker int) {
+	for i := 0; i < requestsEach; i++ {
+		id := worker*requestsEach + i
+		record(200+id%9*64, id*7919%150000, id%17 != 0)
+	}
+}
+
+// A Report is the pieces added up.
+struct Report {
+	requests int
+	bytes    int
+	failed   int
+	took     [4]int
+}
+
+func report() Report {
+	var r Report
+	for s := range ref stats {
+		r.requests += s.requests.Load()
+		r.bytes += s.bytes.Load()
+		r.failed += s.failed.Load()
+		for b := 0; b < len(r.took); b++ {
+			r.took[b] += s.took[b].Load()
+		}
+	}
+
+	return r
+}
+
+func main() {
+	wg := sync.NewWaitGroup()
+	for w := 0; w < workers; w++ {
+		wg.Spawn(serve, w)
+	}
+
+	wg.Wait() // every add done: the report below is exact
+	r := report()
+	fmt.Println("requests", r.requests)
+	fmt.Println("bytes", r.bytes)
+	fmt.Println("failed", r.failed)
+	fmt.Println("under 1 ms", r.took[0])
+	fmt.Println("under 10 ms", r.took[1])
+	fmt.Println("under 100 ms", r.took[2])
+	fmt.Println("slower", r.took[3])
+}

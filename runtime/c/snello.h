@@ -807,6 +807,8 @@ int64_t sn_sync_eventSelf(void);
 void sn_sync_eventSet(int64_t h);
 bool sn_sync_eventWait(int64_t h);
 int64_t sn_sync_atomicAdd(int64_t *n, int64_t d);
+int64_t sn_sync_worker(void); // the calling thread's worker, a hint for sync.Sharded; see sched.c
+int64_t sn_sync_cores(void);
 void sn_sync_lockAt(const void *p); // the lock of the slot an Atomic's address selects; see sync.c
 void sn_sync_unlockAt(const void *p);
 int64_t sn_net_listen(sn_string host, int64_t port, int64_t *fd, int64_t *got,

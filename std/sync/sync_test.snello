@@ -6,6 +6,7 @@ package sync_test
 
 import (
 	"expect"
+	"os"
 	"sync"
 	"task"
 	"testing"
@@ -138,6 +139,99 @@ func TestCounterFromTasks() {
 	<-done
 	<-done
 	expect.Equal(ref hits.Get().Load(), ref (2 * counterAdds))
+}
+
+// shardedHits is a Sharded every task reaches as a package variable,
+// and shardsMade counts the pieces made for the tests of a Sharded.
+var shardedHits = sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+var shardsMade = sync.NewCounter(0)
+
+func newCountedShard() sync.Counter {
+	shardsMade.Add(1)
+	return sync.NewCounter(0)
+}
+
+// TestShardedFromTasks adds to a Sharded package variable from four
+// tasks at once and loses no add over its pieces.
+func TestShardedFromTasks() {
+	before := 0
+	for c := range ref shardedHits {
+		before += c.Load()
+	}
+
+	wg := sync.NewWaitGroup()
+	for i := 0; i < 4; i++ {
+		wg.Spawn(func(n int) {
+			for k := 0; k < n; k++ {
+				shardedHits.Shard().Add(1)
+			}
+		}, counterAdds)
+	}
+
+	wg.Wait()
+	total := 0
+	for c := range ref shardedHits {
+		total += c.Load()
+	}
+
+	expect.Equal(ref (total - before), ref (4 * counterAdds))
+}
+
+// TestShardedPieces makes a piece for each core the program may run on,
+// each made once and walked once.
+func TestShardedPieces() {
+	made := shardsMade.Load()
+	s := sync.NewSharded(newCountedShard)
+	expect.Equal(ref (shardsMade.Load() - made), ref os.Cores())
+	s.Shard().Add(3)
+	pieces := 0
+	total := 0
+	for c := range ref s {
+		pieces++
+		total += c.Load()
+	}
+
+	expect.Equal(ref pieces, ref os.Cores())
+	expect.Equal(ref total, ref 3)
+}
+
+// TestShardedLends keeps the first piece of a walk while the walk goes
+// on: Next lends from the Sharded, not from the walk.
+func TestShardedLends() {
+	s := sync.NewSharded(func() sync.Counter { return sync.NewCounter(1) })
+	it := s.Iter()
+	first := expect.IsSome(it.Next())
+	rest := 0
+	for c := range it {
+		rest += c.Load()
+	}
+
+	expect.Equal(ref first.Add(1), ref 2)
+	expect.Equal(ref rest, ref (os.Cores() - 1))
+}
+
+// TestShardedMutex shards a Mutex<[]int> shared through an Arc: four
+// tasks push under their piece's lock and every push is in a piece.
+func TestShardedMutex() {
+	s := sync.NewArc(sync.NewSharded(func() sync.Mutex<[]int> { return sync.NewMutex([]int{}) }))
+	wg := sync.NewWaitGroup()
+	for i := 0; i < 4; i++ {
+		wg.Spawn(func(h sync.Arc<sync.Sharded<sync.Mutex<[]int>>>) {
+			for k := 0; k < mutexAdds; k++ {
+				g := h.Get().Shard().Lock()
+				g.Get().Push(k)
+			}
+		}, s.Clone())
+	}
+
+	wg.Wait()
+	pushed := 0
+	pieces := s.Get()
+	for m := range pieces {
+		pushed += len(m.Lock().Get())
+	}
+
+	expect.Equal(ref pushed, ref (4 * mutexAdds))
 }
 
 // A State is an enum whose variants carry no fields: a Word, so an
@@ -496,6 +590,63 @@ func BenchmarkCountersAligned() {
 					c.Get()[at].hits.Add(1)
 				}
 			}, (lines.Clone(), i))
+		}
+
+		wg.Wait()
+	}
+}
+
+// BenchmarkCounterAddShared is BenchmarkCounterAdd on a Counter behind
+// an Arc, in a block the compiler cannot see whole, as a piece of a
+// Sharded is: the add BenchmarkShardedAdd is measured against.
+func BenchmarkCounterAddShared() {
+	hits := sync.NewArc(sync.NewCounter(0))
+	c := hits.Get()
+	for testing.Loop() {
+		c.Add(1)
+	}
+}
+
+// BenchmarkShardedAdd measures one Add on the piece of a Sharded no
+// other task touches: a Counter's add and the worker's index.
+func BenchmarkShardedAdd() {
+	s := sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+	for testing.Loop() {
+		s.Shard().Add(1)
+	}
+}
+
+// BenchmarkCounterFromTasks measures four tasks adding to one Counter:
+// every add moves its line between cores.
+func BenchmarkCounterFromTasks() {
+	hits := sync.NewArc(sync.NewCounter(0))
+	for testing.Loop() {
+		wg := sync.NewWaitGroup()
+		for i := 0; i < 4; i++ {
+			wg.Spawn(func(h sync.Arc<sync.Counter>) {
+				for n := 0; n < sharedAdds; n++ {
+					h.Get().Add(1)
+				}
+			}, hits.Clone())
+		}
+
+		wg.Wait()
+	}
+}
+
+// BenchmarkShardedFromTasks is BenchmarkCounterFromTasks over a Sharded:
+// each task adds to its core's piece, so no add moves a line another
+// core writes, as in BenchmarkCountersAligned.
+func BenchmarkShardedFromTasks() {
+	hits := sync.NewArc(sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) }))
+	for testing.Loop() {
+		wg := sync.NewWaitGroup()
+		for i := 0; i < 4; i++ {
+			wg.Spawn(func(h sync.Arc<sync.Sharded<sync.Counter>>) {
+				for n := 0; n < sharedAdds; n++ {
+					h.Get().Shard().Add(1)
+				}
+			}, hits.Clone())
 		}
 
 		wg.Wait()

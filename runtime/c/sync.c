@@ -621,6 +621,10 @@ SN_HELD void sn_sync_wait(int64_t h) {
 // with it, and the handle that brings it to zero drops the value.
 int64_t sn_sync_atomicAdd(int64_t *n, int64_t d) { return __atomic_add_fetch(n, d, __ATOMIC_SEQ_CST); }
 
+// sn_sync_cores is sync.cores, the processors the scheduler starts a
+// worker for, which os.Cores is too; sync cannot import os.
+SN_HELD int64_t sn_sync_cores(void) { return sn_cores(); }
+
 // A sync.Atomic<T> of a type no instruction reads and writes whole, a
 // lock form, takes a lock of this table at the slot its address
 // selects, so that an atomic is exactly its value, allocates nothing and

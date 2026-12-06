@@ -40,6 +40,7 @@ var FunctionValues = map[string]string{
 	"catch-across-threads": "testing.Catch calls the function it is given",
 	"map-task":             "Retain calls the function it is given",
 	"spawn-values":         "a spawn of a function value calls it",
+	"sharded":              "NewSharded calls the function it is given, making a package variable on its first use",
 }
 
 // Recursions are the programs a spawn of which drops a value of a type
