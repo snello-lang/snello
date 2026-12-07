@@ -5,6 +5,7 @@
 package llvm
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,14 @@ import (
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
 	"github.com/snello-lang/snello/compiler/lower"
 )
+
+// boundCallWaitLimit is how long, in microseconds, a task woken before
+// a bound C function blocks its worker may wait to run: a third of the
+// 300 ms the function sleeps, so that a task left to wait out the call
+// misses it, and five times the longest such a task was measured to
+// wait, up to 10 ms on macOS and 3 ms in the Linux image with every core
+// kept busy, and 20 ms on CI's Windows runner under its build's load.
+const boundCallWaitLimit = 100000
 
 // conversion writes string(r) and string(rs) as calls of the runtime's
 // sn_string_from_rune and sn_string_from_runes.
@@ -88,9 +97,11 @@ func TestBoundCallsAnnounced(t *testing.T) {
 // waiting on a channel, and then call it, all at once, so that no worker
 // is idle: each call goes through the stub that announces it, so the
 // monitor hands each worker on to a spare runner and the woken tasks run
-// in microseconds on an Apple M1, and before held_limit, ten
-// milliseconds, on any machine, where called directly they waited for
-// the monitor to start a thread, after held_limit and three tries.
+// in microseconds on an Apple M1, and under boundCallWaitLimit on a
+// machine with every core busy, where called directly they waited for
+// the monitor to start a thread, after held_limit and three tries. The
+// runtime's count of the calls that hurried its monitor shows the stub
+// was called.
 func TestBoundCallHandsOnQueuedTask(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
@@ -137,10 +148,10 @@ func main() {
 		longest = max(longest, <-waited ?? -1)
 	}
 
-	fmt.Println(longest < 10000, longest)
+	fmt.Println(longest, nap.Hurried())
 }
 `,
-		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n",
+		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n\n// Hurried returns how many times a call put the runtime's monitor into its quick looks.\nfunc Hurried() int\n",
 		"nap/nap.c": `#include "nap.snello.h"
 
 #if defined(_WIN32)
@@ -148,6 +159,10 @@ func main() {
 #else
 #include <time.h>
 #endif
+
+int64_t sn_sched_hurried(void); // as internal.h declares it: the runtime's count, for a test
+
+sn_int snm_nap_Hurried(void) { return (sn_int)sn_sched_hurried(); }
 
 void snm_nap_Sleep(sn_int ms) {
 #if defined(_WIN32)
@@ -171,9 +186,17 @@ void snm_nap_Sleep(sn_int ms) {
 	}
 
 	out, _, code := runDir(t, dir, false)
-	if code != 0 || !strings.HasPrefix(out, "true ") {
-		t.Fatalf("the tasks woken before bound calls that sleep, on every worker: %q, exit %d; want each run before held_limit, 10,000 us", out, code)
+	var longest, hurried int
+	if _, err := fmt.Sscanf(out, "%d %d", &longest, &hurried); code != 0 || err != nil {
+		t.Fatalf("the tasks woken before bound calls that sleep, on every worker: %q, exit %d; want the longest wait and the monitor's hurries", out, code)
 	}
 
-	t.Logf("the longest a woken task waited: %s us", strings.TrimSpace(strings.TrimPrefix(out, "true ")))
+	t.Logf("the longest a woken task waited: %d us; the calls hurried the monitor %d times", longest, hurried)
+	if hurried < 1 {
+		t.Errorf("the bound calls hurried the monitor %d times, want at least once: they were not announced", hurried)
+	}
+
+	if longest < 0 || longest >= boundCallWaitLimit {
+		t.Errorf("a task woken before a bound call that sleeps waited %d us, want under %d us, well before the call ends", longest, boundCallWaitLimit)
+	}
 }

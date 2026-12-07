@@ -67,10 +67,13 @@ const wakeRuns = 5
 // more. Three lies between the two on a ratio's scale.
 const allocScalesLimit = 3.0
 
-// heldLimit is the runtime's held_limit in microseconds: how long the
-// monitor's rule for a worker held on one task let a timer or a queued
-// task wait, which a call the scheduler is told of never does.
-const heldLimit = 10000
+// waitLimit is how long, in microseconds, the tests of blocking calls
+// let a queued task or a timer wait: a half to a third of the 150 to
+// 300 ms a task left to its calls' end would wait, and five times the
+// longest a woken task was measured to wait, up to 10 ms on macOS and
+// 3 ms in the Linux image with every core kept busy, and 20 ms on CI's
+// Windows runner under its build's load.
+const waitLimit = 100000
 
 // The debuggers a hung probe's threads are read with: cdb on Windows,
 // from Windows' SDK, which installs it under its kit's directory for
@@ -2290,8 +2293,8 @@ int main(int argc, char **argv) {
 // inject queue and wakes an idle worker to run it, about 100 us after
 // the wake on an Apple M1, where unannounced every round waited for the
 // monitor's slower look at stale slots, 3.8 ms. The times are logged and
-// held to held_limit alone: a shared machine may take milliseconds to
-// run a woken thread, as long as the old rule did.
+// held to waitLimit, under the call, since a machine with every core
+// busy can keep a woken thread from a core for milliseconds.
 func TestBlockedCallHandsOnQueuedTask(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
@@ -2336,7 +2339,7 @@ int main(int argc, char **argv) {
         atomic_store(&round_done, 0);
         sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
         sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
-        sn_sleep(100000000);
+        sn_sleep(300000000);
         (void)!probe_write(fds[1], "x", 1);
         while (atomic_load(&ran_at) == 0 || atomic_load(&round_done) == 0) {
             sn_sleep(1000000);
@@ -2378,8 +2381,8 @@ int main(int argc, char **argv) {
 	}
 
 	slices.Sort(waits)
-	if longest := waits[len(waits)-1]; longest >= heldLimit {
-		t.Errorf("a task queued behind a worker blocked in an announced call waited %d us, want before held_limit, %d us", longest, heldLimit)
+	if longest := waits[len(waits)-1]; longest >= waitLimit {
+		t.Errorf("a task queued behind a worker blocked in an announced call waited %d us, want under %d us, well before the call ends", longest, waitLimit)
 	}
 }
 
@@ -2387,9 +2390,10 @@ int main(int argc, char **argv) {
 // its worker's next slot and then block in an announced read of a pipe,
 // all at once, so that no worker is idle to take the woken tasks: the
 // monitor hands each blocked worker on to a spare runner once its call
-// has lasted, and each woken task runs in about 150 us on an Apple M1,
-// before held_limit wherever a woken thread is slow to run, where the
-// old rule started a thread only after held_limit and three tries. Once the
+// has lasted, the first call's hurry of the monitor counted, and each
+// woken task runs in about 150 us on an Apple M1, and under waitLimit
+// wherever a woken thread is slow to run, where the old rule started a
+// thread only after held_limit and three tries. Once the
 // reads return, the runners left without a worker end after the idle
 // time, set short here, and the threads running workers are one a core
 // again.
@@ -2456,8 +2460,9 @@ int main(int argc, char **argv) {
         longest = waited > longest ? waited : longest;
     }
     sn_sleep(800000000); // the idle time four times over
-    printf("waited at most %lld us, runners %lld during, %lld after, workers %lld\n", (long long)(longest / 1000),
-           (long long)during, (long long)sn_sched_runners(), (long long)sn_sched_workers());
+    printf("waited at most %lld us, runners %lld during, %lld after, workers %lld, hurried %lld\n",
+           (long long)(longest / 1000), (long long)during, (long long)sn_sched_runners(), (long long)sn_sched_workers(),
+           (long long)sn_sched_hurried());
     return 0;
 }
 `
@@ -2466,14 +2471,18 @@ int main(int argc, char **argv) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	var waited, during, after, workers int
-	if _, err := fmt.Sscanf(string(out), "waited at most %d us, runners %d during, %d after, workers %d", &waited, &during, &after, &workers); err != nil {
+	var waited, during, after, workers, hurried int
+	if _, err := fmt.Sscanf(string(out), "waited at most %d us, runners %d during, %d after, workers %d, hurried %d", &waited, &during, &after, &workers, &hurried); err != nil {
 		t.Fatalf("unexpected output: %s", out)
 	}
 
 	t.Logf("%s", strings.TrimSpace(string(out)))
-	if waited >= heldLimit {
-		t.Errorf("a task queued behind a worker blocked with none idle waited %d us, want before held_limit, %d us", waited, heldLimit)
+	if waited >= waitLimit {
+		t.Errorf("a task queued behind a worker blocked with none idle waited %d us, want under %d us, well before the calls end", waited, waitLimit)
+	}
+
+	if hurried < 1 {
+		t.Errorf("the calls with tasks woken behind them hurried the monitor %d times, want at least once", hurried)
 	}
 
 	if during <= workers {
@@ -2488,12 +2497,12 @@ int main(int argc, char **argv) {
 // TestBlockedWorkersKeepTime has every worker's task block in an
 // announced read of a pipe, all at once, while a task sleeps 50 ms on
 // one of their wheels: no worker runs or waits to fire the timer, so the
-// monitor hands that worker on once its call has lasted, and the spare
-// runner keeps time, one runner more than the workers; the sleeper wakes
-// at its time, as late as the system's own timer is, 48 us on an Apple
-// M1 and a few milliseconds in a virtual machine whose timers slip, and
-// before held_limit, ten milliseconds, which the monitor's rule for a
-// held worker took.
+// last call to block hurries the monitor, which hands that worker on once
+// its call has lasted, and the spare runner keeps time, one runner more
+// than the workers; the sleeper wakes at its time, as late as the
+// system's own timer is, 48 us on an Apple M1 and a few milliseconds in a
+// virtual machine whose timers slip, and under waitLimit, where a timer
+// left to the calls' end would wake 250 ms late.
 func TestBlockedWorkersKeepTime(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
@@ -2538,8 +2547,8 @@ int main(int argc, char **argv) {
     while (atomic_load(&done) < n || atomic_load(&late) < 0) {
         sn_sleep(1000000);
     }
-    printf("late %lld us, runners %lld, workers %lld\n", (long long)(atomic_load(&late) / 1000), (long long)during,
-           (long long)sn_sched_workers());
+    printf("late %lld us, runners %lld, workers %lld, hurried %lld\n", (long long)(atomic_load(&late) / 1000),
+           (long long)during, (long long)sn_sched_workers(), (long long)sn_sched_hurried());
     return 0;
 }
 `
@@ -2548,8 +2557,8 @@ int main(int argc, char **argv) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	var late, during, workers int
-	if _, err := fmt.Sscanf(string(out), "late %d us, runners %d, workers %d", &late, &during, &workers); err != nil {
+	var late, during, workers, hurried int
+	if _, err := fmt.Sscanf(string(out), "late %d us, runners %d, workers %d, hurried %d", &late, &during, &workers, &hurried); err != nil {
 		t.Fatalf("unexpected output: %s", out)
 	}
 
@@ -2558,8 +2567,12 @@ int main(int argc, char **argv) {
 		t.Errorf("%d runners while every worker was blocked with a timer to keep, want one more than its %d workers: no worker was handed on", during, workers)
 	}
 
-	if late >= heldLimit {
-		t.Fatalf("a task asleep while every worker was blocked in a call woke %d us late, want before held_limit, %d us", late, heldLimit)
+	if hurried < 1 {
+		t.Errorf("the calls that left a timer with no worker to keep it hurried the monitor %d times, want at least once", hurried)
+	}
+
+	if late >= waitLimit {
+		t.Fatalf("a task asleep while every worker was blocked in a call woke %d us late, want under %d us, well before the calls end", late, waitLimit)
 	}
 }
 
@@ -2567,9 +2580,10 @@ int main(int argc, char **argv) {
 // each through os's read while nothing is written: each waits in the
 // poller, parked, so no thread is added for them, the one runner a
 // spare may take for the shared pipe's announced reader aside, and a
-// task asleep for 50 ms wakes at its time, before held_limit; two tasks read one pipe, the second with its read
-// announced; and a pipe whose writing end is closed reads its end. Once
-// the pipes are written, every read has its byte.
+// task asleep for 50 ms wakes at its time, under waitLimit; two tasks
+// read one pipe, the second with its read announced; and a pipe whose
+// writing end is closed reads its end. Once the pipes are written, every
+// read has its byte.
 func TestPipeReadsHoldNoThread(t *testing.T) {
 	if runtime.GOOS == windowsOS {
 		t.Skip("Windows reads a pipe announced: its anonymous pipes take no overlapped read")
@@ -2659,8 +2673,8 @@ int main(int argc, char **argv) {
 		t.Errorf("%d runners while %d tasks read empty pipes, want its %d workers and at most one more, for the shared pipe's second reader, which reads announced: a read waiting in the poller holds no thread", during, reads, workers)
 	}
 
-	if late >= heldLimit {
-		t.Errorf("a task asleep while the reads waited woke %d us late, want before held_limit, %d us", late, heldLimit)
+	if late >= waitLimit {
+		t.Errorf("a task asleep while the reads waited woke %d us late, want under %d us, well before the reads are written", late, waitLimit)
 	}
 
 	if want := reads - 3 + 2; bytes != want || atEnd != 0 {
