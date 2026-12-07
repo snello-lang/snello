@@ -792,6 +792,8 @@ sn_time sn_time_read(void);
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono); // package time's clock
 int64_t sn_time_mono(void);                                     // the monotonic clock, in nanoseconds, never 0
 void sn_outside(int64_t n);    // wakes promised by a thread that is not a worker; see sched.c
+void sn_block_begin(void);     // a call of the system that may wait begins; see sched.c
+void sn_block_end(void);       // and ends
 int64_t sn_sync_newLock(void); // a sync lock's handle is its address; see the lock section of snello.c
 int64_t sn_sync_newRwLock(void);
 void sn_sync_freeLock(int64_t h);

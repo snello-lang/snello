@@ -6,6 +6,7 @@ package native
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/lower"
@@ -26,6 +27,53 @@ func Header(b lower.Binding) []byte {
 	}
 
 	return out.Bytes()
+}
+
+// Announcers writes the stubs through which the program calls each
+// function the package binds, lower.AnnouncedName's, in C beside the
+// header, so that the C compiler passes their arguments as the bound
+// function takes them: each announces the call to the scheduler,
+// sn_block_begin and sn_block_end around it, since a C function may wait
+// in the system for as long as it likes, and is written into no caller,
+// so that the two are never further apart than the stub. The package's
+// C is compiled apart from the program and outside the code a
+// preemption lands in, so the task stays on its thread from the one to
+// the other.
+func Announcers(b lower.Binding) []byte {
+	var out bytes.Buffer
+	put(&out, "// Written by the Snello compiler for package ", b.Path, ": each function the package binds, called through a stub that announces the call. Do not edit.\n\n#include \"", b.Header, "\"\n")
+	for _, fn := range b.Funcs {
+		sig := fn.Type().(*types.Signature)
+		names := make([]string, len(sig.Params()))
+		parts := make([]string, len(sig.Params()))
+		for i, p := range sig.Params() {
+			names[i] = "a" + strconv.Itoa(i)
+			parts[i] = cType(p.Type()) + " " + names[i]
+		}
+
+		list := "void"
+		if len(parts) > 0 {
+			list = strings.Join(parts, ", ")
+		}
+
+		result := resultType(sig)
+		put(&out, "\n__attribute__((noinline)) ", result, " ", lower.AnnouncedName(fn), "(", list, ") {\n    sn_block_begin();\n")
+		call := lower.FuncName(fn) + "(" + strings.Join(names, ", ") + ")"
+		if result == "void" {
+			put(&out, "    ", call, ";\n    sn_block_end();\n}\n")
+			continue
+		}
+
+		put(&out, "    ", result, " result = ", call, ";\n    sn_block_end();\n    return result;\n}\n")
+	}
+
+	return out.Bytes()
+}
+
+// AnnouncersFile names the file Announcers is written to, beside the
+// header, whose name no file a package brings has.
+func AnnouncersFile(b lower.Binding) string {
+	return strings.TrimSuffix(b.Header, ".h") + ".announced.c"
 }
 
 // params writes the parameters of a prototype, each its type and the

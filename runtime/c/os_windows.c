@@ -654,6 +654,7 @@ SN_HELD_STATIC static int64_t win_read_whole(sn_string path, sn_slice *buf, int6
 }
 
 SN_HELD int64_t sn_os_readToString(sn_string path, sn_string *out, int64_t *inRead) {
+    SN_BLOCKING;
     sn_slice buf = { 0 };
     int64_t code = win_read_whole(path, &buf, inRead);
     if (code != 0) {
@@ -666,6 +667,7 @@ SN_HELD int64_t sn_os_readToString(sn_string path, sn_string *out, int64_t *inRe
 }
 
 SN_HELD int64_t sn_os_readFile(sn_string path, sn_slice_u8 *out, int64_t *inRead) {
+    SN_BLOCKING;
     sn_slice buf = { 0 };
     int64_t code = win_read_whole(path, &buf, inRead);
     if (code != 0) {
@@ -678,6 +680,7 @@ SN_HELD int64_t sn_os_readFile(sn_string path, sn_slice_u8 *out, int64_t *inRead
 }
 
 SN_HELD int64_t sn_os_open(sn_string path, int64_t *fd) {
+    SN_BLOCKING;
     int f = win_open(path, _O_RDONLY, 0, false);
     if (f < 0) {
         return errno;
@@ -688,6 +691,7 @@ SN_HELD int64_t sn_os_open(sn_string path, int64_t *fd) {
 }
 
 SN_HELD int64_t sn_os_create(sn_string path, int64_t *fd) {
+    SN_BLOCKING;
     int f = win_open(path, _O_RDWR | _O_CREAT | _O_TRUNC, mode_read_write, false); // read-write, as os.Create says
     if (f < 0) {
         return errno;
@@ -698,6 +702,7 @@ SN_HELD int64_t sn_os_create(sn_string path, int64_t *fd) {
 }
 
 SN_HELD int64_t sn_os_openFile(sn_string path, int64_t flag, uint32_t perm, int64_t *fd) {
+    SN_BLOCKING;
     const int64_t known = SN_O_WRONLY | SN_O_RDWR | SN_O_APPEND | SN_O_CREATE | SN_O_EXCL | SN_O_SYNC | SN_O_TRUNC;
     if ((flag & ~known) != 0 || (flag & 3) == 3) {
         return EINVAL;
@@ -718,6 +723,7 @@ SN_HELD int64_t sn_os_openFile(sn_string path, int64_t flag, uint32_t perm, int6
 }
 
 SN_HELD int64_t sn_os_read(int64_t fd, sn_slice_u8 *buf, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)buf);
     int got = win_read((int)fd, buf->ptr, (size_t)buf->len);
     if (got < 0) {
@@ -771,6 +777,7 @@ static void restore_position(HANDLE h, LARGE_INTEGER at) { SetFilePointerEx(h, a
 // system is asked as often as it takes to fill buf, so the count is
 // short only at the end of the file and zero at or past it.
 SN_HELD int64_t sn_os_pread(int64_t fd, sn_slice_u8 *buf, uint64_t off, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)buf);
     *n = 0;
     if (off > (uint64_t)INT64_MAX) {
@@ -806,6 +813,7 @@ SN_HELD int64_t sn_os_pread(int64_t fd, sn_slice_u8 *buf, uint64_t off, int64_t 
 // the file's position where it was, and stores how many bytes it wrote,
 // all of them or those before a failure.
 SN_HELD int64_t sn_os_pwrite(int64_t fd, sn_slice_u8 buf, uint64_t off, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)&buf);
     if (off > (uint64_t)INT64_MAX) {
         return EINVAL;
@@ -837,11 +845,18 @@ SN_HELD int64_t sn_os_pwrite(int64_t fd, sn_slice_u8 buf, uint64_t off, int64_t 
     return code;
 }
 
-SN_HELD int64_t sn_os_closeFile(int64_t fd) { return _close((int)fd) == 0 ? 0 : errno; }
+SN_HELD int64_t sn_os_closeFile(int64_t fd) {
+    SN_BLOCKING;
+    return _close((int)fd) == 0 ? 0 : errno;
+}
 
-SN_HELD int64_t sn_os_syncFile(int64_t fd) { return _commit((int)fd) == 0 ? 0 : errno; }
+SN_HELD int64_t sn_os_syncFile(int64_t fd) {
+    SN_BLOCKING;
+    return _commit((int)fd) == 0 ? 0 : errno;
+}
 
 SN_HELD int64_t sn_os_seek(int64_t fd, int64_t whence, int64_t off, uint64_t *at) {
+    SN_BLOCKING;
     static const int whences[] = { SEEK_SET, SEEK_CUR, SEEK_END };
     if (whence < 0 || whence > 2) {
         return EINVAL;
@@ -861,6 +876,7 @@ SN_HELD_STATIC static int make_dir(const wchar_t *p) { return CreateDirectoryW(p
 
 // sn_os_mkdir is os.Mkdir; Windows keeps no permissions to give it.
 SN_HELD int64_t sn_os_mkdir(sn_string path, uint32_t perm) {
+    SN_BLOCKING;
     (void)perm;
     wchar_t *p = wpath(path);
     if (p == NULL) {
@@ -897,6 +913,7 @@ SN_HELD_STATIC static int remove_one(const wchar_t *p) {
 
 // sn_os_remove removes a file or an empty directory, as os.Remove does.
 SN_HELD int64_t sn_os_remove(sn_string path) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1010,6 +1027,7 @@ SN_HELD_STATIC static bool clear_level(sn_slice *levels, int *code, sn_string *f
 // remove, as os.RemoveAll has it. On a failure, failed and op name the
 // entry it failed on and the call.
 SN_HELD int64_t sn_os_removeAll(sn_string path, sn_string *failed, sn_string *op) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         int code = errno;
@@ -1145,6 +1163,7 @@ SN_HELD_STATIC static int listed_stat(const wchar_t *p, int64_t *size, uint32_t 
 // file.
 SN_HELD int64_t sn_os_stat(sn_string path, bool follow, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec,
                            uint64_t *dev, uint64_t *ino) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1185,6 +1204,7 @@ SN_HELD int64_t sn_os_stat(sn_string path, bool follow, int64_t *size, uint32_t 
 // sn_os_rename is the system's rename, which replaces a file at to, as
 // rename does on the other systems.
 SN_HELD int64_t sn_os_rename(sn_string from, sn_string to) {
+    SN_BLOCKING;
     wchar_t *f = wpath(from);
     if (f == NULL) {
         return errno;
@@ -1203,6 +1223,7 @@ SN_HELD int64_t sn_os_rename(sn_string from, sn_string to) {
 }
 
 SN_HELD int64_t sn_os_chdir(sn_string path) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1214,6 +1235,7 @@ SN_HELD int64_t sn_os_chdir(sn_string path) {
 }
 
 SN_HELD int64_t sn_os_getcwd(sn_string *out) {
+    SN_BLOCKING;
     DWORD n = GetCurrentDirectoryW(0, NULL); // the length with the zero after it
     for (;;) {
         wchar_t *w = sn_alloc((size_t)n * sizeof *w);
@@ -1239,6 +1261,7 @@ SN_HELD int64_t sn_os_getcwd(sn_string *out) {
 // four bytes of its os.FileMode's kind, lowest first, then its name and
 // a zero byte, as os.c packs them on the other systems.
 SN_HELD int64_t sn_os_readDir(sn_string path, sn_slice_u8 *out, sn_string *op) {
+    SN_BLOCKING;
     sn_string_drop(op);
     *op = SN_STR(OP_OPEN, sizeof OP_OPEN - 1);
     if (path.len == 0) { // which would list the root of the drive
@@ -1418,6 +1441,7 @@ SN_HELD_STATIC static HANDLE open_attributes(const wchar_t *p, DWORD access) {
 // owner's write bit alone counts, a mode without it making the file
 // read-only and one with it writable, as os.FileMode says of Windows.
 SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1444,6 +1468,7 @@ SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
 // which the system takes as a time of NULL.
 SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange, int64_t msec,
                               int64_t mnsec) {
+    SN_BLOCKING;
     FILETIME access, change;
     if ((setAccess && !file_time(asec, ansec, &access)) || (setChange && !file_time(msec, mnsec, &change))) {
         return EINVAL;
@@ -1476,6 +1501,7 @@ SN_HELD_STATIC static int set_size(HANDLE h, int64_t size) {
 
 // sn_os_truncate is os.Truncate, and sn_os_ftruncate File.Truncate.
 SN_HELD int64_t sn_os_truncate(sn_string path, int64_t size) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1494,6 +1520,7 @@ SN_HELD int64_t sn_os_truncate(sn_string path, int64_t size) {
 }
 
 SN_HELD int64_t sn_os_ftruncate(int64_t fd, int64_t size) {
+    SN_BLOCKING;
     HANDLE h = (HANDLE)_get_osfhandle((int)fd);
     if (h == INVALID_HANDLE_VALUE) {
         return EBADF;
@@ -1504,6 +1531,7 @@ SN_HELD int64_t sn_os_ftruncate(int64_t fd, int64_t size) {
 
 // sn_os_link is os.Link.
 SN_HELD int64_t sn_os_link(sn_string from, sn_string to) {
+    SN_BLOCKING;
     wchar_t *f = wpath(from);
     if (f == NULL) {
         return errno;
@@ -1565,6 +1593,7 @@ SN_HELD_STATIC static bool links_directory(sn_string target, sn_string link) {
 // without a privilege, developer mode, is asked for first, and the call
 // made again without it on a system too old to know the flag.
 SN_HELD int64_t sn_os_symlink(sn_string target, sn_string link) {
+    SN_BLOCKING;
     wchar_t *t = sn_os_wide(target);
     if (t == NULL) {
         return errno;
@@ -1624,6 +1653,7 @@ SN_HELD_STATIC static sn_string without_prefix(const wchar_t *w, int n) {
 // point holds, read from its reparse point; a file that is neither is
 // refused as an invalid argument, as on the other systems.
 SN_HELD int64_t sn_os_readlink(sn_string path, sn_string *out) {
+    SN_BLOCKING;
     wchar_t *p = wpath(path);
     if (p == NULL) {
         return errno;
@@ -1670,6 +1700,7 @@ SN_HELD int64_t sn_os_readlink(sn_string path, sn_string *out) {
 // sn_os_readExecutable reads the path of the program's file, once, for
 // os.Executable, in a block that doubles while the path does not fit.
 SN_HELD int64_t sn_os_readExecutable(sn_string *out) {
+    SN_BLOCKING;
     for (DWORD cap = 260;; cap *= 2) {
         wchar_t *w = sn_alloc(cap * sizeof *w);
         DWORD n = GetModuleFileNameW(NULL, w, cap);
@@ -1694,6 +1725,7 @@ SN_HELD int64_t sn_os_readExecutable(sn_string *out) {
 // file.
 SN_HELD int64_t sn_os_fstat(int64_t fd, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec, uint64_t *dev,
                             uint64_t *ino) {
+    SN_BLOCKING;
     HANDLE h = (HANDLE)_get_osfhandle((int)fd);
     if (h == INVALID_HANDLE_VALUE) {
         return EBADF;

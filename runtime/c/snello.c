@@ -321,6 +321,15 @@ void sn_init(int argc, char **argv) {
 }
 #endif
 
+// sn_write_out is sn_write_fd announced to the scheduler, for the
+// writes of a program's output, the prints and the library's; the
+// fatal paths and the signal handler call sn_write_fd itself, where no
+// lock may be taken.
+SN_HELD int64_t sn_write_out(int fd, const uint8_t *p, int64_t len) {
+    SN_BLOCKING;
+    return sn_write_fd(fd, p, len);
+}
+
 // sn_write_fd writes every byte of p, asking again after a short write or
 // an interrupted call, and returns how many it wrote: all of len, or
 // fewer with errno saying why.

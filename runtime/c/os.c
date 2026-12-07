@@ -182,6 +182,7 @@ SN_HELD_STATIC static int64_t read_whole(sn_string path, sn_slice *buf, int64_t 
 }
 
 SN_HELD int64_t sn_os_readToString(sn_string path, sn_string *out, int64_t *inRead) {
+    SN_BLOCKING;
     sn_slice buf = { 0 };
     int64_t code = read_whole(path, &buf, inRead);
     if (code != 0) {
@@ -196,6 +197,7 @@ SN_HELD int64_t sn_os_readToString(sn_string path, sn_string *out, int64_t *inRe
 // sn_os_readFile is os.ReadFile: the same read, into bytes the slice
 // owns.
 SN_HELD int64_t sn_os_readFile(sn_string path, sn_slice_u8 *out, int64_t *inRead) {
+    SN_BLOCKING;
     sn_slice buf = { 0 };
     int64_t code = read_whole(path, &buf, inRead);
     if (code != 0) {
@@ -208,6 +210,7 @@ SN_HELD int64_t sn_os_readFile(sn_string path, sn_slice_u8 *out, int64_t *inRead
 }
 
 SN_HELD int64_t sn_os_open(sn_string path, int64_t *fd) {
+    SN_BLOCKING;
     int f = sysopen(path, O_RDONLY);
     if (f < 0) {
         return errno;
@@ -218,6 +221,7 @@ SN_HELD int64_t sn_os_open(sn_string path, int64_t *fd) {
 }
 
 SN_HELD int64_t sn_os_create(sn_string path, int64_t *fd) {
+    SN_BLOCKING;
     int f = sysopen(path, O_RDWR | O_CREAT |
                               O_TRUNC); // read-write: a stat of a write-only file costs the kernel more on macOS
     if (f < 0) {
@@ -333,6 +337,7 @@ SN_HELD_STATIC static int remove_top(sn_slice *levels, char *path, sn_string *fa
 // in hand kept in full, the path asked for and then a slash and a name
 // per level.
 SN_HELD int64_t sn_os_removeAll(sn_string path, sn_string *failed, sn_string *op) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         int code = errno;
@@ -388,6 +393,7 @@ SN_HELD int64_t sn_os_removeAll(sn_string path, sn_string *failed, sn_string *op
 // then rmdir, and when both fail the error of the one that fits, which
 // rmdir's ENOTDIR on a file says.
 SN_HELD int64_t sn_os_remove(sn_string path) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -405,9 +411,18 @@ SN_HELD int64_t sn_os_remove(sn_string path) {
     return code;
 }
 
-SN_HELD int64_t sn_os_closeFile(int64_t fd) { return close((int)fd) == 0 ? 0 : errno; }
+SN_HELD int64_t sn_os_closeFile(int64_t fd) {
+#if !defined(_WIN32)
+    sn_net_file_forget((int)fd); // off the poller first, since a copy of it would keep it registered
+#endif
+    SN_BLOCKING;
+    return close((int)fd) == 0 ? 0 : errno;
+}
 
-SN_HELD int64_t sn_os_syncFile(int64_t fd) { return fsync((int)fd) == 0 ? 0 : errno; }
+SN_HELD int64_t sn_os_syncFile(int64_t fd) {
+    SN_BLOCKING;
+    return fsync((int)fd) == 0 ? 0 : errno;
+}
 
 // sn_os_seek moves the file's position as lseek does, whence one of
 // SEEK_SET, SEEK_CUR and SEEK_END, which io.SeekFrom's variants are in
@@ -418,6 +433,7 @@ SN_HELD int64_t sn_os_syncFile(int64_t fd) { return fsync((int)fd) == 0 ? 0 : er
 _Static_assert(sizeof(off_t) == sizeof(int64_t), "off_t is not 64 bits");
 
 SN_HELD int64_t sn_os_seek(int64_t fd, int64_t whence, int64_t off, uint64_t *at) {
+    SN_BLOCKING;
     static const int whences[] = { SEEK_SET, SEEK_CUR, SEEK_END };
     if (whence < 0 || whence > 2) {
         return EINVAL;
@@ -518,6 +534,7 @@ SN_HELD_STATIC static int set_sticky(const char *p) {
 // whether two paths name one file.
 SN_HELD int64_t sn_os_stat(sn_string path, bool follow, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec,
                            uint64_t *dev, uint64_t *ino) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -550,6 +567,7 @@ SN_HELD int64_t sn_os_stat(sn_string path, bool follow, int64_t *size, uint32_t 
 
 // sn_os_mkdir is os.Mkdir.
 SN_HELD int64_t sn_os_mkdir(sn_string path, uint32_t perm) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -574,6 +592,7 @@ SN_HELD int64_t sn_os_mkdir(sn_string path, uint32_t perm) {
 // sn_os_rename is the system's rename, which os.Rename calls once it
 // has refused a rename onto a directory.
 SN_HELD int64_t sn_os_rename(sn_string from, sn_string to) {
+    SN_BLOCKING;
     char *f = cpath(from);
     if (f == NULL) {
         return errno;
@@ -597,6 +616,7 @@ SN_HELD int64_t sn_os_rename(sn_string from, sn_string to) {
 
 // sn_os_chdir is os.Chdir.
 SN_HELD int64_t sn_os_chdir(sn_string path) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -610,6 +630,7 @@ SN_HELD int64_t sn_os_chdir(sn_string path) {
 // sn_os_getcwd asks the system for the current directory, in a block
 // that doubles while the path does not fit.
 SN_HELD int64_t sn_os_getcwd(sn_string *out) {
+    SN_BLOCKING;
     size_t cap = 1024;
     for (;;) {
         char *p = sn_alloc(cap);
@@ -633,6 +654,7 @@ SN_HELD int64_t sn_os_getcwd(sn_string *out) {
 // sn_os_openFile is os.OpenFile. A flag the package does not name, or
 // both of O_WRONLY and O_RDWR, is an invalid argument.
 SN_HELD int64_t sn_os_openFile(sn_string path, int64_t flag, uint32_t perm, int64_t *fd) {
+    SN_BLOCKING;
     const int64_t known = SN_O_WRONLY | SN_O_RDWR | SN_O_APPEND | SN_O_CREATE | SN_O_EXCL | SN_O_SYNC | SN_O_TRUNC;
     if ((flag & ~known) != 0 || (flag & 3) == 3) {
         return EINVAL;
@@ -680,6 +702,7 @@ SN_HELD int64_t sn_os_openFile(sn_string path, int64_t flag, uint32_t perm, int6
 // On a failure op names the call that failed: open, or the read of the
 // directory, readdirent on Linux and readdir on Darwin.
 SN_HELD int64_t sn_os_readDir(sn_string path, sn_slice_u8 *out, sn_string *op) {
+    SN_BLOCKING;
 #if defined(__APPLE__)
     const sn_string read_op = SN_STR("readdir", 7);
 #else
@@ -797,6 +820,7 @@ SN_HELD int64_t sn_os_hostname(sn_string *out) {
 // sn_os_chmod is os.Chmod: the permission bits and the setuid, setgid
 // and sticky bits of mode, the bits of the file's kind left out.
 SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -815,6 +839,7 @@ SN_HELD int64_t sn_os_chmod(sn_string path, uint32_t mode) {
 // changed, each set when its flag says so and left as it is otherwise.
 SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int64_t ansec, bool setChange, int64_t msec,
                               int64_t mnsec) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -838,6 +863,7 @@ SN_HELD int64_t sn_os_chtimes(sn_string path, bool setAccess, int64_t asec, int6
 // file's size set, a shorter file cut and a longer one filled with
 // zeros.
 SN_HELD int64_t sn_os_truncate(sn_string path, int64_t size) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -853,6 +879,7 @@ SN_HELD int64_t sn_os_truncate(sn_string path, int64_t size) {
 }
 
 SN_HELD int64_t sn_os_ftruncate(int64_t fd, int64_t size) {
+    SN_BLOCKING;
     int r;
     do {
         r = ftruncate((int)fd, (off_t)size);
@@ -863,6 +890,7 @@ SN_HELD int64_t sn_os_ftruncate(int64_t fd, int64_t size) {
 // sn_os_link is os.Link, and sn_os_symlink os.Symlink: a second name for
 // a file, and a file holding the text of a path.
 SN_HELD int64_t sn_os_link(sn_string from, sn_string to) {
+    SN_BLOCKING;
     char *f = cpath(from);
     if (f == NULL) {
         return errno;
@@ -881,6 +909,7 @@ SN_HELD int64_t sn_os_link(sn_string from, sn_string to) {
 }
 
 SN_HELD int64_t sn_os_symlink(sn_string target, sn_string link) {
+    SN_BLOCKING;
     char *t = cpath(target);
     if (t == NULL) {
         return errno;
@@ -924,6 +953,7 @@ SN_HELD_STATIC static int64_t read_link(const char *p, sn_string *out) {
 
 // sn_os_readlink is os.Readlink.
 SN_HELD int64_t sn_os_readlink(sn_string path, sn_string *out) {
+    SN_BLOCKING;
     char *p = cpath(path);
     if (p == NULL) {
         return errno;
@@ -939,6 +969,7 @@ SN_HELD int64_t sn_os_readlink(sn_string path, sn_string *out) {
 // file, and on macOS the path the loader has for it, made absolute and
 // resolved, since the loader keeps the path the program was started by.
 SN_HELD int64_t sn_os_readExecutable(sn_string *out) {
+    SN_BLOCKING;
 #if defined(__APPLE__)
     uint32_t size = 0;
     (void)_NSGetExecutablePath(NULL, &size); // asks the length
@@ -967,6 +998,7 @@ SN_HELD int64_t sn_os_readExecutable(sn_string *out) {
 // file.
 SN_HELD int64_t sn_os_fstat(int64_t fd, int64_t *size, uint32_t *mode, int64_t *sec, int64_t *nsec, uint64_t *dev,
                             uint64_t *ino) {
+    SN_BLOCKING;
     struct stat st;
     int r;
     do {
@@ -1374,23 +1406,46 @@ SN_HELD void sn_os_env_free(void) {
 // wrote: all of it, or on a failure, a disk that filled, what went
 // before it, which the library's Error carries.
 SN_HELD int64_t sn_os_write(int64_t fd, sn_slice_u8 buf, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)&buf);
     *n = sn_write_fd((int)fd, buf.ptr, buf.len);
     return *n < buf.len ? errno : 0;
 }
 
 SN_HELD int64_t sn_os_writeString(int64_t fd, sn_string s, int64_t *n) {
+    SN_BLOCKING;
     sn_check_string(s);
     *n = sn_write_fd((int)fd, s.ptr, s.len);
     return *n < s.len ? errno : 0;
 }
 
 #if !defined(_WIN32) // os_windows.c has Windows'
+// read_announced is sysread announced to the scheduler, apart from the
+// wait before it, which parks: what it read, or the error the read
+// failed with, negated, read before the call's end, after which the
+// task may be on another thread with another errno.
+SN_HELD_STATIC static ssize_t read_announced(int fd, void *p, size_t len) {
+    SN_BLOCKING;
+    ssize_t got = sysread(fd, p, len);
+    return got < 0 ? -(ssize_t)errno : got;
+}
+
+// sn_os_read reads what the file holds into buf and stores how much,
+// 0 at its end. A pipe, a FIFO, a socket or a terminal, which another
+// program fills, is waited for in the poller while it holds nothing,
+// with the task parked and its thread free, and a wait the task's scope
+// ended is ECANCELED, or ETIMEDOUT for a deadline; the read itself is
+// announced, as a read of a regular file is.
 SN_HELD int64_t sn_os_read(int64_t fd, sn_slice_u8 *buf, int64_t *n) {
     sn_check_slice((sn_slice *)buf);
-    ssize_t got = sysread((int)fd, buf->ptr, (size_t)buf->len);
+    int cut = buf->len > 0 ? sn_net_file_wait((int)fd) : 0;
+    if (cut != 0) {
+        return cut == SN_NET_TIMED_OUT ? ETIMEDOUT : ECANCELED;
+    }
+
+    ssize_t got = read_announced((int)fd, buf->ptr, (size_t)buf->len);
     if (got < 0) {
-        return errno;
+        return -got;
     }
 
     *n = got;
@@ -1404,6 +1459,7 @@ SN_HELD int64_t sn_os_read(int64_t fd, sn_slice_u8 *buf, int64_t *n) {
 // file and zero at or past it; a read a signal interrupted is asked
 // again.
 SN_HELD int64_t sn_os_pread(int64_t fd, sn_slice_u8 *buf, uint64_t off, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)buf);
     *n = 0;
     if (off > (uint64_t)INT64_MAX) {
@@ -1436,6 +1492,7 @@ SN_HELD int64_t sn_os_pread(int64_t fd, sn_slice_u8 *buf, uint64_t off, int64_t 
 // takes, and stores how many bytes it wrote, all of them or those
 // before a failure.
 SN_HELD int64_t sn_os_pwrite(int64_t fd, sn_slice_u8 buf, uint64_t off, int64_t *n) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)&buf);
     if (off > (uint64_t)INT64_MAX) {
         return EINVAL;

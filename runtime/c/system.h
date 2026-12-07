@@ -58,6 +58,7 @@ typedef struct {
 } sn_thread_start_args;
 
 SN_SYSTEM_CALL void sn_mutex_init(sn_mutex *m) { InitializeSRWLock(m); }
+SN_SYSTEM_CALL void sn_cond_init(sn_cond *c) { InitializeConditionVariable(c); }
 SN_SYSTEM_CALL void sn_mutex_lock(sn_mutex *m) { AcquireSRWLockExclusive(m); }
 SN_SYSTEM_CALL void sn_mutex_unlock(sn_mutex *m) { ReleaseSRWLockExclusive(m); }
 SN_SYSTEM_CALL void sn_cond_wait(sn_cond *c, sn_mutex *m) { SleepConditionVariableSRW(c, m, INFINITE, 0); }
@@ -145,6 +146,34 @@ SN_SYSTEM_CALL void sn_sleep_ns(int64_t ns) {
     Sleep((DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms));
 }
 
+// An sn_nap is a wait of nanoseconds that a wake from another thread
+// ends early. A wait on a condition counts in milliseconds and is
+// rounded to the system's tick of 15.6 ms, so it is a high-resolution
+// waitable timer and an event, waited for together; on a system without
+// the timer, the event is waited for the milliseconds rounded up.
+typedef struct {
+    HANDLE timer, event;
+} sn_nap;
+
+SN_SYSTEM_CALL bool sn_nap_init(sn_nap *n) {
+    n->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    n->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    return n->event != NULL;
+}
+
+SN_SYSTEM_CALL void sn_nap_wait(sn_nap *n, int64_t ns) {
+    LARGE_INTEGER due = { .QuadPart = -(ns + 99) / 100 }; // relative, in ticks of 100 ns
+    if (n->timer != NULL && SetWaitableTimer(n->timer, &due, 0, NULL, NULL, FALSE)) {
+        HANDLE both[2] = { n->event, n->timer };
+        WaitForMultipleObjects(2, both, FALSE, INFINITE);
+        return;
+    }
+
+    WaitForSingleObject(n->event, (DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms));
+}
+
+SN_SYSTEM_CALL void sn_nap_wake(sn_nap *n) { SetEvent(n->event); }
+
 // A sn_jmp_buf is where a panic's mark keeps the context it jumps back
 // to: the runtime's own setjmp, a pair of functions of sched.c's that
 // save the registers the system's convention has a callee keep and
@@ -210,6 +239,7 @@ typedef pthread_cond_t sn_cond;
 #define SN_COND_INIT               PTHREAD_COND_INITIALIZER
 
 SN_SYSTEM_CALL void sn_mutex_init(sn_mutex *m) { pthread_mutex_init(m, NULL); }
+SN_SYSTEM_CALL void sn_cond_init(sn_cond *c) { pthread_cond_init(c, NULL); }
 SN_SYSTEM_CALL void sn_mutex_lock(sn_mutex *m) { pthread_mutex_lock(m); }
 SN_SYSTEM_CALL void sn_mutex_unlock(sn_mutex *m) { pthread_mutex_unlock(m); }
 SN_SYSTEM_CALL void sn_cond_wait(sn_cond *c, sn_mutex *m) { pthread_cond_wait(c, m); }
@@ -267,6 +297,75 @@ SN_SYSTEM_CALL bool sn_cond_wait_ms(sn_cond *c, sn_mutex *m, int64_t ms) {
     }
 
     return pthread_cond_timedwait(c, m, &until) != ETIMEDOUT;
+}
+#endif
+
+// An sn_nap is a wait of nanoseconds that a wake from another thread
+// ends early, on the monotonic clock, which no change of the time of
+// day moves: on Linux a condition made to read it, and on macOS a
+// condition's relative wait. A wake that comes before the wait is kept
+// for it.
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cond;
+    bool woken;
+} sn_nap;
+
+// The calls the system's header declares only under a feature macro
+// that not every file of the runtime defines: macOS's relative wait,
+// under the Darwin macro, and glibc's choice of a condition's clock,
+// under POSIX 2001's.
+#if defined(__APPLE__)
+int pthread_cond_timedwait_relative_np(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *span);
+#else
+int pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock);
+#endif
+
+#if defined(CLOCK_MONOTONIC)
+SN_SYSTEM_CALL bool sn_nap_init(sn_nap *n) {
+    n->woken = false;
+    pthread_condattr_t attr;
+    if (pthread_mutex_init(&n->mu, NULL) != 0 || pthread_condattr_init(&attr) != 0) {
+        return false;
+    }
+
+#if !defined(__APPLE__)
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+#endif
+    bool made = pthread_cond_init(&n->cond, &attr) == 0;
+    pthread_condattr_destroy(&attr);
+    return made;
+}
+
+SN_SYSTEM_CALL void sn_nap_wait(sn_nap *n, int64_t ns) {
+    pthread_mutex_lock(&n->mu);
+    if (!n->woken) {
+#if defined(__APPLE__)
+        struct timespec span = { (time_t)(ns / sn_ns_per_s), (long)(ns % sn_ns_per_s) };
+        pthread_cond_timedwait_relative_np(&n->cond, &n->mu, &span);
+#else
+        struct timespec until;
+        clock_gettime(CLOCK_MONOTONIC, &until);
+        until.tv_sec += (time_t)(ns / sn_ns_per_s);
+        until.tv_nsec += (long)(ns % sn_ns_per_s);
+        if (until.tv_nsec >= sn_ns_per_s) {
+            until.tv_sec++;
+            until.tv_nsec -= sn_ns_per_s;
+        }
+
+        pthread_cond_timedwait(&n->cond, &n->mu, &until);
+#endif
+    }
+
+    n->woken = false;
+    pthread_mutex_unlock(&n->mu);
+}
+
+SN_SYSTEM_CALL void sn_nap_wake(sn_nap *n) {
+    pthread_mutex_lock(&n->mu);
+    n->woken = true;
+    pthread_cond_signal(&n->cond);
+    pthread_mutex_unlock(&n->mu);
 }
 #endif
 

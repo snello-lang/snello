@@ -5,8 +5,14 @@
 package llvm
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/snello-lang/snello/compiler/internal/backendtest"
+	"github.com/snello-lang/snello/compiler/lower"
 )
 
 // conversion writes string(r) and string(rs) as calls of the runtime's
@@ -41,4 +47,104 @@ func TestDerivedErrorMethods(t *testing.T) {
 	if !strings.Contains(out, "@sn__7Wrapped_as_Error_tab = internal constant [3 x ptr] [ptr @sn__7Wrapped_as_Error_drop, ptr @sn__7Wrapped_as_Error_Error, ptr @sn__7Wrapped_as_Error_Source]") {
 		t.Error("the Error table is not the drop, then Error, then Source")
 	}
+}
+
+// TestBoundCallsAnnounced writes the bound example's program and finds
+// every call of a C function its packages bind made through the stub
+// that announces it, sn_announced_ and the function's symbol, and none
+// made to the function itself.
+func TestBoundCallsAnnounced(t *testing.T) {
+	prog, info, libs, err := backendtest.LoadDirectory(backendtest.Examples + "/bound")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exports := func(words int) (*Named, int, error) {
+		packages, err := EmitPackages(Config{}, words, prog.Files, prog.Syntax, info, libs...)
+		return NamedOf(packages), 0, err
+	}
+
+	module, _, err := EmitProgram(Config{}, prog.Files, prog.Syntax, info, exports, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ir := string(module)
+	if !strings.Contains(ir, "@sn_announced_snm_tally_open(") {
+		t.Errorf("the program does not call tally's open through its stub")
+	}
+
+	for _, b := range lower.Bindings(info, libs) {
+		for _, fn := range b.Funcs {
+			if direct := regexp.MustCompile(`call [^\n]*@` + regexp.QuoteMeta(lower.FuncName(fn)) + `\(`).FindString(ir); direct != "" {
+				t.Errorf("%s called directly, not through its stub: %s", fn.Name(), direct)
+			}
+		}
+	}
+}
+
+// TestBoundCallHandsOnQueuedTask builds a module whose package binds a
+// C function that sleeps, and has a task wake another, which waits on a
+// channel, and then call it: the call goes through the stub that
+// announces it, so the woken task goes to an idle worker and runs at
+// once, where called directly it waited for the monitor to find it, a
+// few milliseconds.
+func TestBoundCallHandsOnQueuedTask(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"snello.mod": "module blocked\n\nsnello 0.1.0\n",
+		"main.snello": `package main
+
+import (
+	"fmt"
+	"nap"
+	"time"
+)
+
+func main() {
+	wake := make(chan time.Time)
+	waited := make(chan i64)
+	rx := wake.Clone()
+	tx := waited.Clone()
+	spawn func() {
+		for t := range rx {
+			tx <- time.Since(t).Microseconds()
+		}
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	wake <- time.Now()
+	nap.Sleep(200)
+	us := <-waited ?? -1
+	fmt.Println(us < 1000, us)
+}
+`,
+		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n",
+		"nap/nap.c": `#include "nap.snello.h"
+
+#include <time.h>
+
+void snm_nap_Sleep(sn_int ms) {
+    struct timespec span = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    nanosleep(&span, NULL);
+}
+`,
+	}
+	for name, text := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, _, code := runDir(t, dir, false)
+	if code != 0 || !strings.HasPrefix(out, "true ") {
+		t.Fatalf("the task woken before a bound call that sleeps: %q, exit %d; want it run within a millisecond", out, code)
+	}
+
+	t.Logf("the woken task waited %s us", strings.TrimSpace(strings.TrimPrefix(out, "true ")))
 }

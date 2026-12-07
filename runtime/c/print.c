@@ -9,7 +9,7 @@
 
 void sn_print_string(sn_string s) {
     sn_check_string(s);
-    sn_write_fd(1, s.ptr, s.len);
+    sn_write_out(1, s.ptr, s.len);
 }
 
 void sn_print_owned(sn_string s) {
@@ -24,18 +24,18 @@ void sn_print_int(int64_t v) {
         *--p = '-';
     }
 
-    sn_write_fd(1, (const uint8_t *)p, end - p);
+    sn_write_out(1, (const uint8_t *)p, end - p);
 }
 
 void sn_print_uint(uint64_t v) {
     char buf[24];
     char *end = buf + sizeof buf, *p = sn_format_uint(v, end);
-    sn_write_fd(1, (const uint8_t *)p, end - p);
+    sn_write_out(1, (const uint8_t *)p, end - p);
 }
 
 void sn_eprint_string(sn_string s) {
     sn_check_string(s);
-    sn_write_fd(2, s.ptr, s.len);
+    sn_write_out(2, s.ptr, s.len);
 }
 
 void sn_eprint_owned(sn_string s) {

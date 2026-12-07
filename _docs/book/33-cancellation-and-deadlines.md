@@ -52,7 +52,7 @@ A cancel lands where a task waits, and each call says it in the form it already 
 | `sync`'s `Cond.Wait` and `WaitWhile`, `Barrier.Wait`, `Semaphore.Acquire` | `false` from the first two, with the lock taken again; `None` from the others, an arrival at a barrier withdrawn and nothing acquired |
 | `h.Join()`, `g.Wait()`, `wg.Wait()`, a lock's `Lock`, `Lazy.Get` | not affected, below |
 
-A call that need not wait does not look: a send to a channel with room, a receive of a value already there, a `Read` of bytes the system has buffered. A loop that drains a full channel drains it.
+A call that need not wait does not look: a send to a channel with room, a receive of a value already there, a `Read` of bytes the system has buffered. A loop that drains a full channel drains it. A file's `Read` is cancelled where it waits for another program: on Linux and macOS a pipe's, a terminal's and standard input's, so that an interrupt ends a program waiting for its input at once. A read of a regular file waits for the disk, which answers, and runs to its end, as every file's read does on Windows.
 
 **`task.Cancelled()`** reports whether the running task's work is cancelled, by a `Cancel`, a panic in its group, or a deadline passed. A task whose receive gave `None` asks it to tell a cancel from the end of its channel, and a task that computes without waiting asks it between rounds, since a cancel lands only where a task waits:
 

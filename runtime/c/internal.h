@@ -48,6 +48,19 @@
 #endif
 #define SN_HELD __attribute__((noinline)) SN_HELD_STATIC
 
+// SN_BLOCKING, the first line of a function of the held section that may
+// wait in a call of the system, announces the wait to the scheduler:
+// sn_block_begin there, and sn_block_end as the function returns,
+// whichever return it takes, after its value is made. The function
+// parks nowhere, so its task stays on its thread from the one to the
+// other; a function that calls another that announces is counted once.
+static inline void sn_block_cleanup(int *unused) {
+    (void)unused;
+    sn_block_end();
+}
+
+#define SN_BLOCKING __attribute__((cleanup(sn_block_cleanup), unused)) int sn_blocking_ = (sn_block_begin(), 0)
+
 #include <stdatomic.h>
 
 // SN_CACHE_LINE is the widest cache line of the processors the runtime
@@ -280,6 +293,7 @@ char *sn_format_uint(uint64_t u, char *end);
 // sn_write_fd writes every byte of p to fd and returns how many it
 // wrote, all of len or fewer with errno saying why.
 int64_t sn_write_fd(int fd, const uint8_t *p, int64_t len);
+int64_t sn_write_out(int fd, const uint8_t *p, int64_t len); // sn_write_fd, announced
 
 // sn_next_random is the calling thread's next random number.
 uint64_t sn_next_random(void);
@@ -295,6 +309,7 @@ int64_t sn_cores(void);
 // thread.
 void sn_alloc_note(size_t n);
 void sn_alloc_counts(int64_t *blocks, int64_t *bytes);
+int64_t sn_alloc_lines(void); // how many lines of counts the threads have, for a test
 
 // sn_task_places returns the running task's slots for the place of a
 // test's call: the file and line of a testing.Log, the file, line and
@@ -347,11 +362,14 @@ int64_t sn_timers_pending(void);
 // timer, once its worker is on its way to its next task.
 void sn_sched_start(void);
 int64_t sn_worker_index(void);
-int64_t sn_sched_workers(void);   // how many workers run tasks, settled before the first task runs
-int64_t sn_sched_preempted(void); // how many times a task was taken off its worker, for a test
-int64_t sn_sched_stepped(void);   // how many times a task stepped aside for the task it woke, for a test
-int64_t sn_sched_queued(void);    // how many tasks wait on the queues, for a test
-int64_t sn_sched_stacks(void);    // how many small stacks were cut from their blocks, for a test
+int64_t sn_sched_workers(void);            // how many workers run tasks, settled before the first task runs
+int64_t sn_sched_runners(void);            // how many threads run workers or wait to, for a test
+void sn_sched_set_worker_idle(int64_t ms); // how long a runner waits for a worker before it ends, for a test
+void sn_alloc_thread_end(void);            // gives the ending thread's cache of blocks back; see alloc.c
+int64_t sn_sched_preempted(void);          // how many times a task was taken off its worker, for a test
+int64_t sn_sched_stepped(void);            // how many times a task stepped aside for the task it woke, for a test
+int64_t sn_sched_queued(void);             // how many tasks wait on the queues, for a test
+int64_t sn_sched_stacks(void);             // how many small stacks were cut from their blocks, for a test
 bool sn_wake_claim(sn_task *t);
 void sn_wake_queue(sn_task *t);
 
@@ -847,6 +865,13 @@ enum {
 // SN_NET_TIMED_OUT for a deadline that passed, SN_NET_CANCELLED for a
 // cancel, and 0 while it has not; net.c's for lookup.c.
 int sn_net_cancelled(void);
+
+// sn_net_file_wait waits, parked, for a pipe, a FIFO, a socket or a
+// terminal read through os to hold something, and sn_net_file_forget
+// takes such a descriptor off the poller before it is closed; net.c's
+// for os.c, on Linux and macOS.
+int sn_net_file_wait(int fd);
+void sn_net_file_forget(int fd);
 
 // Addresses as text, lookup.c's, for the sockets of net.c: an IP
 // address read into a socket address with its port, returning the

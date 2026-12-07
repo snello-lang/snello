@@ -1,0 +1,111 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A server that reads a file for each request: over loopback, a task a
+// connection reads a request's byte, reads a file of 4 KB from the disk
+// with os.ReadFile, the file in the system's cache, and writes it back;
+// clients on 1, 16 and 64 connections at once make 20,000 requests
+// between them. Every read of the file is a call of the system the
+// scheduler is told of, with tasks queued behind it on every worker
+// but the first count's: the program measures what the announcement
+// costs a server whose calls return at once. It prints the cost of a
+// request at each count, in nanoseconds.
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
+
+const fileBytes = 4096
+const requests = 20000
+
+func serve(c net.Conn, path string) {
+	conn := c
+	request := []byte{0}
+	for {
+		got := conn.Read(mut request) ?? 0
+		if got == 0 {
+			return
+		}
+
+		data := os.ReadFile(ref path) ?? []byte{}
+		_ = conn.Write(ref data)
+	}
+}
+
+func listen(l net.Listener, path string) {
+	listener := l
+	for {
+		match listener.Accept() {
+			Ok(c) => spawn serve(c, path.Clone()),
+			Err(_) => return,
+		}
+	}
+}
+
+func client(port int, each int, received mut int) {
+	conn := net.Dial("127.0.0.1", port) ?? return
+	request := []byte{1}
+	reply := []byte{}
+	for i := 0; i < fileBytes; i++ {
+		reply.Push(0)
+	}
+
+	for i := 0; i < each; i++ {
+		_ = conn.Write(ref request)
+		got := 0
+		for got < fileBytes {
+			n := conn.Read(mut reply[got:]) ?? 0
+			if n == 0 {
+				return
+			}
+
+			got += n
+		}
+
+		*received += got
+	}
+}
+
+func run(port int, conns int) (time.Duration, int) {
+	wg := sync.NewWaitGroup()
+	total := sync.NewArc(sync.NewCounter(0))
+	start := time.Now()
+	for i := 0; i < conns; i++ {
+		wg.Spawn(func(t sync.Arc<sync.Counter>) {
+			received := 0
+			client(port, requests/conns, mut received)
+			t.Get().Add(received)
+		}, total.Clone())
+	}
+
+	wg.Wait()
+	return (time.Since(start), total.Get().Load())
+}
+
+func main() {
+	data := []byte{}
+	for i := 0; i < fileBytes; i++ {
+		data.Push(byte(i % 251))
+	}
+
+	path := os.TempDir() + "/snello-bench-files.dat"
+	_ = os.WriteFile(ref path, ref data, 0o644)
+	listener := net.Listen("127.0.0.1", 0) ?? return
+	port := listener.Port()
+	spawn listen(listener, path.Clone())
+	timings := []string{}
+	for _, conns := range []int{1, 16, 64} {
+		took, bytes := run(port, conns)
+		fmt.Println(conns, "connections:", bytes/fileBytes, "files of", fileBytes, "bytes")
+		timings.Push(fmt.Sprint(conns, " conns ", (took / time.Duration(requests)).Nanoseconds(), " ns/op"))
+	}
+
+	_ = os.Remove(ref path)
+	fmt.Println(timings[0], timings[1], timings[2])
+}

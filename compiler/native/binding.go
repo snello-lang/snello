@@ -51,6 +51,13 @@ func BindingSources(dir string, bindings []lower.Binding) ([]string, error) {
 			return nil, err
 		}
 
+		announcers := filepath.Join(sub, AnnouncersFile(b))
+		if err := os.WriteFile(announcers, Announcers(b), 0o644); err != nil {
+			return nil, err
+		}
+
+		srcs = append(srcs, announcers)
+
 		for _, file := range b.Files {
 			data, err := os.ReadFile(file)
 			if err != nil {
