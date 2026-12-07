@@ -191,6 +191,29 @@ func main() {}`))
 	}
 }
 
+// TestAnnouncedName writes the stub of a bound function, sn_announced_
+// and the function's symbol, which no package's symbol begins with.
+func TestAnnouncedName(t *testing.T) {
+	f, file, err := parser.ParseFile("t.snello", []byte("package tally\nfunc open() {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkg, err := (&types.Config{}).Check("tally", file, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fn := pkg.Scope().Lookup("open").(*types.Func)
+	if got, want := AnnouncedName(fn), "sn_announced_snm_tally_open"; got != want {
+		t.Errorf("AnnouncedName = %q, want %q", got, want)
+	}
+
+	if !strings.HasPrefix(FuncName(fn), PathPrefix("tally")) || strings.HasPrefix(FuncName(fn), "sn_") {
+		t.Errorf("a package's function %s begins as a stub's might, sn_", FuncName(fn))
+	}
+}
+
 // TestPathPrefix writes the symbol prefix of import paths, a package of
 // the program's own and a standard one, and refuses two paths that
 // would share one.

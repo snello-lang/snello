@@ -765,6 +765,7 @@ SN_HELD_STATIC static int watch_child(pid_t pid, child **out) {
 SN_HELD int64_t sn_os__exec_start(sn_string path, void *args_slice, sn_string dir, void *env_slice, bool has_env,
                                   int64_t in_mode, int64_t out_mode, int64_t err_mode, int64_t *pid, int64_t *handle,
                                   int64_t *in_fd, int64_t *out_fd, int64_t *err_fd) {
+    SN_BLOCKING;
     sn_slice args = *(const sn_slice *)args_slice, env = *(const sn_slice *)env_slice;
     int64_t modes[3] = { in_mode, out_mode, err_mode };
     int64_t *parents[3] = { in_fd, out_fd, err_fd };

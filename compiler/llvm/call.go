@@ -71,6 +71,10 @@ func (e *Emitter) callValues(name string, sig *types.Signature, wants []types.Ty
 			}
 		}
 
+		if stub, ok := e.announced[name]; ok {
+			name = stub
+		}
+
 		return e.rt(name, e.resultType(sig.Results(), pos), args...)
 	}
 

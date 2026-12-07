@@ -245,7 +245,8 @@ static bool point_stdout(int fd) {
 // what a bound C library printed lands where it was printed. It runs on
 // the runner's own task, between examples, so that no other test writes
 // meanwhile.
-int64_t sn_testing_captureStart(sn_string path) {
+SN_HELD int64_t sn_testing_captureStart(sn_string path) {
+    SN_BLOCKING;
     fflush(stdout);
     int64_t file = -1; // no file until the create gives one: gcc's link-time view cannot see it set on every success
     if (sn_os_create(path, &file) != 0) {
@@ -274,7 +275,8 @@ int64_t sn_testing_captureStart(sn_string path) {
 
 // sn_testing_captureEnd is testing.captureEnd: it points descriptor 1
 // back where saved points, as captureStart found it, and closes saved.
-void sn_testing_captureEnd(int64_t saved) {
+SN_HELD void sn_testing_captureEnd(int64_t saved) {
+    SN_BLOCKING;
     fflush(stdout);
     point_stdout((int)saved);
     stdout_moved();

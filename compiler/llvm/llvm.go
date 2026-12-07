@@ -204,6 +204,7 @@ type Emitter struct {
 	files         map[*ast.FuncDecl]*token.File   // the source file of each generic declaration, for the positions in an instance's errors
 	external      map[*types.Var]bool             // the library variables the runtime defines
 	runtime       map[string]bool                 // the library functions the runtime defines, by name, called under its convention
+	announced     map[string]string               // of those, the C functions a package binds, by name, and the stub each is called through
 	statics       []owned                         // the top-level variables the module defines owning something, dropped when main returns or by the package's exit function
 	lazy          map[*types.Var]bool             // the top-level variables made on first use, since their initializer is a call; reached through a getter
 	lazies        []owned                         // the lazy variables the module defines owning something, dropped as statics are if they were made
@@ -663,6 +664,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		files:         make(map[*ast.FuncDecl]*token.File),
 		external:      make(map[*types.Var]bool),
 		runtime:       make(map[string]bool),
+		announced:     make(map[string]string),
 		done:          make(map[string]bool),
 		globals:       make(map[*types.Var]bool),
 		lazy:          make(map[*types.Var]bool),
@@ -732,6 +734,9 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 				fn := info.Defs[d.Name].(*types.Func)
 				if d.Body == nil {
 					e.runtime[lower.FuncName(fn)] = true // the runtime's, called as C is called
+					if !u.Std {
+						e.announced[lower.FuncName(fn)] = lower.AnnouncedName(fn) // a package's C, which may wait, called through the stub that says so
+					}
 				}
 
 				e.generic(d, fn) // noted before any body can call it

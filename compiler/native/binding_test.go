@@ -17,7 +17,8 @@ import (
 )
 
 // TestBindingSources writes the C side of the bound example's bindings:
-// tally's directory holds the header Header writes and a copy of its C,
+// tally's directory holds the header Header writes, the stubs
+// Announcers writes and a copy of its C,
 // the paths returned are the .c files written, and a binding with no C
 // of its own writes nothing.
 func TestBindingSources(t *testing.T) {
@@ -36,6 +37,11 @@ func TestBindingSources(t *testing.T) {
 	written := filepath.Join(sub, "tally.c")
 	if !slices.Contains(srcs, written) {
 		t.Errorf("sources %v lack %s", srcs, written)
+	}
+
+	stubs := filepath.Join(sub, AnnouncersFile(tally))
+	if data, err := os.ReadFile(stubs); err != nil || !bytes.Equal(data, Announcers(tally)) || !slices.Contains(srcs, stubs) {
+		t.Errorf("the stubs %s are not Announcers' or not among the sources %v: %v", stubs, srcs, err)
 	}
 
 	for _, src := range srcs {

@@ -268,6 +268,15 @@ func qualified(space, path, name string) string {
 	return b.String()
 }
 
+// AnnouncedName writes the symbol of the stub through which the
+// program calls fn, a C function a package binds: the stub announces
+// the call to the scheduler, which may wait, and calls fn. It begins
+// sn_announced_, which no package's symbol does, a program's beginning
+// snm_ and a standard package's the standard package's path.
+func AnnouncedName(fn *types.Func) string {
+	return "sn_announced_" + FuncName(fn)
+}
+
 // FuncName writes the symbol of a declared function. A method may be
 // called main; it has no package of its own.
 func FuncName(fn *types.Func) string {

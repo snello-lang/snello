@@ -90,6 +90,7 @@ static uint8_t *span_class; // the class of each span, by its number
 typedef struct counts {
     _Atomic int64_t blocks, bytes;
     struct counts *next;
+    _Atomic bool retired; // its thread ended: the next thread to start counts on it
 } counts;
 
 static _Atomic(counts *) threads; // every thread's counts, newest first
@@ -431,11 +432,20 @@ ENTRY void *sn_heap_alloc(size_t n) { return heap_alloc(n); }
 
 ENTRY void sn_heap_free(void *p) { heap_free(p); }
 
-// enlist gives the thread its counts, a line of memory of their own
-// from the system, 128 bytes since the widest line of a processor
-// Snello runs on is that, and adds them to the list every thread's are
-// on.
+// enlist gives the thread its counts: the line of a thread that ended,
+// which the counts go on in, so that threads that come and go keep the
+// list as long as the most that ran at once; or a line of memory of
+// their own from the system, 128 bytes since the widest line of a
+// processor Snello runs on is that, added to the list every thread's
+// are on.
 SN_HELD_STATIC static __attribute__((noinline, cold)) counts *enlist(cache *k) {
+    for (counts *c = atomic_load(&threads); c != NULL; c = c->next) { // an ended thread's line, counted on still
+        bool was = true;
+        if (atomic_load(&c->retired) && atomic_compare_exchange_strong(&c->retired, &was, false)) {
+            return k->counts = c;
+        }
+    }
+
     void *line = NULL;
 #if defined(_WIN32)
     if ((line = sn_aligned_alloc(128, 128)) ==
@@ -484,6 +494,17 @@ HELPER void note(size_t n) {
 
 ENTRY void sn_alloc_note(size_t n) { note(n); }
 
+// sn_alloc_lines is how many lines of counts the threads have, those
+// of threads that ended among them, for a test.
+SN_HELD int64_t sn_alloc_lines(void) {
+    int64_t n = 0;
+    for (counts *c = atomic_load(&threads); c != NULL; c = c->next) {
+        n++;
+    }
+
+    return n;
+}
+
 // sn_alloc_counts adds up the blocks and the bytes every thread has
 // been given.
 void sn_alloc_counts(int64_t *blocks, int64_t *bytes) {
@@ -492,6 +513,39 @@ void sn_alloc_counts(int64_t *blocks, int64_t *bytes) {
     for (counts *c = atomic_load(&threads); c != NULL; c = c->next) {
         *blocks += atomic_load_explicit(&c->blocks, memory_order_relaxed);
         *bytes += atomic_load_explicit(&c->bytes, memory_order_relaxed);
+    }
+}
+
+// sn_alloc_thread_end gives the blocks of the ending thread's cache back
+// to the central lists, so that none is lost with the thread: a runner
+// that ends after it was left idle. A debug build's allocator keeps no
+// cache, and its lists are empty.
+ENTRY void sn_alloc_thread_end(void) {
+    cache *k = &local;
+    if (k->counts != NULL && k->counts != &shared) {
+        atomic_store(&k->counts->retired, true);
+        k->counts = NULL;
+    }
+
+    for (int c = 0; c < nclass; c++) {
+        int32_t n = k->count[c];
+        if (n == 0) {
+            continue;
+        }
+
+        void *first = k->head[c];
+        void *last = first;
+        for (int32_t i = 1; i < n; i++) {
+            last = *(void **)last;
+        }
+
+        k->head[c] = NULL;
+        k->count[c] = 0;
+        central *z = &centrals[c];
+        sn_mutex_lock(&z->mu);
+        *(void **)last = z->head;
+        z->head = first;
+        sn_mutex_unlock(&z->mu);
     }
 }
 

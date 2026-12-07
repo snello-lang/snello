@@ -233,6 +233,21 @@ static const int64_t held_limit = 10000000; // 10 ms
 
 enum { workers_per_core = 16 };
 
+// A call of the system with work queued behind it is acted on by the
+// monitor once it has lasted: the monitor looks every block_limit while
+// such calls are made, a hundred times a read the system answers from
+// its cache, and acts on a call it finds at two looks in a row, so that
+// such a read never pays a thread's wake. It looks so often until
+// quick_quiet looks in a row have found no call, a millisecond. A
+// runner left without a worker for worker_idle ends, as lookup.c's
+// threads do; a test sets it shorter.
+static const int64_t block_limit = 50000; // 50 µs
+enum { quick_quiet = 20 };
+
+// worker_idle_ms is worker_idle, ten seconds, which a test of the
+// runtime's sets shorter before any runner reads it.
+static _Atomic int64_t worker_idle_ms = 10000;
+
 // A task that has held its worker for held_limit while a task waits is
 // preempted: on Linux and macOS its thread is sent preempt_signal, whose
 // handler runs on a signal stack of signal_stack_bytes the worker keeps,
@@ -872,9 +887,38 @@ typedef struct sn_task task;
 // and the counts below.
 #define SN_OWN_LINE __attribute__((aligned(SN_CACHE_LINE)))
 
+// A runner is a thread of the runtime's that runs a worker: the
+// context its tasks switch back to, its scheduler's, and the task that
+// last switched to it, to settle. It is the thread's, not the worker's,
+// since a task switches back to the thread it left and the thread's
+// scheduler settles what left its own stack, whichever worker the
+// thread runs. It lives as long as its thread, on the thread's own
+// stack, the main thread's in main_runner.
+typedef struct runner {
+    void *sched_sp;    // the scheduler's context, which a task switches to when it leaves the thread
+    void *sched_stack; // the main thread's scheduler stack, taken at its first park; the others' is the thread's own
+    task *last;        // the task that switched to the scheduler, to settle
+    struct worker *worker;     // the worker it runs, NULL while it is a spare, under spare_mu then
+    struct runner *next_spare; // the spare that waited before it, under spare_mu
+    sn_cond given;             // signalled when the spare is given a worker
+    bool main_thread;          // the main thread's, which never ends
+    bool owes;      // its worker was handed on during its call: a promised wake, kept once its task is queued
+    int blocking;   // the calls announced and not yet ended on the thread, one inside another
+    bool announced; // the outermost of them marked its worker blocked
+#if defined(_WIN32)
+    HANDLE thread; // for the monitor to suspend, a handle of the thread's own
+    void *teb;     // the thread's information block
+#else
+    pthread_t thread;   // for the monitor to signal
+    void *signal_stack; // the stack the preemption's handler runs on, freed as the thread ends
+#endif
+} runner;
+
 typedef struct worker {
-    void *sched_sp;
-    void *sched_stack;
+    _Atomic(runner *) runner;     // the runner that runs it, for the monitor, which reads its task
+    _Atomic(runner *) blocked_by; // the runner whose call of the system holds it, NULL while none does
+    _Atomic uint64_t blocks;      // the calls of the system its runners made, counted by the runner: a look that
+                                  // finds the same count finds the same call
 #if defined(_WIN32)
     _Atomic(HANDLE) thread; // for the monitor to suspend, written by the thread as it starts and read by the monitor
     _Atomic(void *) teb;    // the thread's information block, whose stack bounds the monitor reads and writes
@@ -887,7 +931,6 @@ typedef struct worker {
     uint8_t *restoring_room; // room for a context of the thread's own, which a preempted task's registers are put
                              // back from, off its block
 #endif
-    task *last;                // the task that switched to the scheduler, to settle
     _Atomic(task *) runnext;   // the task its running task woke last, which it runs next: put with an exchange, taken
                                // with a compare-and-swap by the worker, a thief or the monitor
     _Atomic uint64_t switches; // the tasks it has switched to, counted by its own thread: a slot whose worker has
@@ -961,12 +1004,21 @@ static worker *workers;      // room for workers_most of them, so that no worker
 static int workers_most;     // what the monitor may grow the workers to
 static _Atomic int nworkers; // the workers started, the main thread's among them: only grows
 
+// The runners waiting to be given a worker, and the count of the
+// runners' threads, which the bound on threads, workers_most, holds.
+static sn_mutex spare_mu = SN_MUTEX_INIT;
+static runner *spares;
+static _Atomic int nrunners;
+static _Atomic bool main_spare; // the main thread's runner waits among the spares
+
 SN_HELD_STATIC static int workers_now(void) { return atomic_load_explicit(&nworkers, memory_order_relaxed); }
 static sn_mutex start_mu = SN_MUTEX_INIT;
 static bool started;
 
 static _Thread_local worker *self_worker;
 static _Thread_local task *current;
+static _Thread_local runner *self_runner;
+static runner main_runner; // the main thread's
 
 // A task may resume on another thread after any switch, and a compiler
 // may compute the address of a thread-local once and keep it across a
@@ -980,6 +1032,28 @@ SN_HELD_STATIC static __attribute__((noinline)) worker *my_worker(void) {
     __asm__ volatile("" ::: "memory");
     return self_worker;
 }
+
+SN_HELD_STATIC static __attribute__((noinline)) runner *my_runner(void) {
+    __asm__ volatile("" ::: "memory");
+    return self_runner;
+}
+
+// errno_put stores code in the running thread's errno: the C library
+// lets a compiler keep errno's address across a call, and a task that
+// switched may be on another thread, so it is reached afresh here.
+SN_HELD_STATIC static __attribute__((noinline)) void errno_put(int code) {
+    __asm__ volatile("" ::: "memory");
+    errno = code;
+}
+
+#if defined(_WIN32)
+// last_error_put stores code as the running thread's last error, read
+// afresh, as errno_put does errno.
+SN_HELD_STATIC static __attribute__((noinline)) void last_error_put(DWORD code) {
+    __asm__ volatile("" ::: "memory");
+    SetLastError(code);
+}
+#endif
 
 SN_HELD_STATIC static __attribute__((noinline)) task *my_task(void) {
     __asm__ volatile("" ::: "memory");
@@ -1104,7 +1178,9 @@ static void idle_wake(worker *taken);
 static void add_worker(void);
 static void task_entry(void);
 static void preempt_start(void);
-static void preempt_thread_start(worker *w);
+static void preempt_thread_start(runner *r);
+static bool hand_on(worker *w);
+static void start_thread(void *(*main)(void *), void *arg);
 static void preempt_worker(worker *w);
 static void preempt_land(task *t);
 
@@ -2296,13 +2372,14 @@ SN_HELD_STATIC static void stack_check(task *t) {
 // left behind: a task done is freed; a task parking is parked, or put
 // back on the queue if a wake reached it first. It runs on the
 // scheduler's stack, so a done task's stack is no longer in use.
-SN_HELD_STATIC static void settle(worker *w) {
-    task *t = w->last;
+SN_HELD_STATIC static void settle(runner *r) {
+    task *t = r->last;
     if (t == NULL) {
         return;
     }
 
-    w->last = NULL;
+    worker *w = r->worker;
+    r->last = NULL;
     switch (atomic_load(&t->state) & ~WOKEN) {
     case DONE:
 #ifdef SN_DEBUG
@@ -2432,9 +2509,10 @@ SN_HELD_STATIC static void task_start(worker *w, task *t) {
     task_context(t);
 }
 
-// run_task switches the worker to a task, and settles the task when it
-// switches back.
-SN_HELD_STATIC static void run_task(worker *w, task *t) {
+// run_task switches the runner's worker to a task, and settles the task
+// when it switches back.
+SN_HELD_STATIC static void run_task(runner *r, task *t) {
+    worker *w = r->worker;
     int s = atomic_load(&t->state);
     while (!atomic_compare_exchange_weak(&t->state, &s, RUNNING | (s & WOKEN))) { // a wake kept for its next park stays
     }
@@ -2445,12 +2523,12 @@ SN_HELD_STATIC static void run_task(worker *w, task *t) {
 
     current = t; // and the thread's block of thread-locals with it, before its first task: no task's access to one
                  // makes the block, which macOS does on a thread's first access, on the accessing stack
-    w->last = t;
+    r->last = t;
     atomic_store_explicit(&w->switches, atomic_load_explicit(&w->switches, memory_order_relaxed) + 1,
                           memory_order_relaxed); // its own thread alone writes it
-    sn_switch(&w->sched_sp, t->sp);
+    sn_switch(&r->sched_sp, t->sp);
     current = NULL;
-    settle(w);
+    settle(r);
 }
 
 // steal_next takes a task another worker's running task woke into its
@@ -2956,20 +3034,34 @@ SN_HELD_STATIC static CONTEXT *context_in(void *room) {
     return InitializeContext(room, context_flags, &c, &bytes) ? c : NULL;
 }
 
-SN_HELD_STATIC static void preempt_thread_start(worker *w) {
+SN_HELD_STATIC static void preempt_thread_start(runner *r) {
     HANDLE thread;
-    size_t size = ((size_t)context_bytes + SN_CACHE_LINE - 1) & ~(size_t)(SN_CACHE_LINE - 1); // what the aligned
-                                                                                              // allocation asks
-    w->restoring_room = sn_aligned_alloc(SN_CACHE_LINE, size);
-    if (w->restoring_room == NULL || context_in(w->restoring_room) == NULL ||
-        !DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &thread, 0, FALSE,
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &thread, 0, FALSE,
                          DUPLICATE_SAME_ACCESS)) {
         sn_panic(SN_STR("cannot start a thread", 21));
     }
 
-    atomic_store(&w->teb, NtCurrentTeb());
-    atomic_store(&w->thread, thread);
+    r->teb = NtCurrentTeb();
+    r->thread = thread;
 }
+
+// preempt_room gives the worker w its room for a context put back, the
+// first time a runner takes it.
+SN_HELD_STATIC static void preempt_room(worker *w) {
+    if (w->restoring_room != NULL) {
+        return;
+    }
+
+    size_t size = ((size_t)context_bytes + SN_CACHE_LINE - 1) & ~(size_t)(SN_CACHE_LINE - 1); // what the aligned
+                                                                                              // allocation asks
+    w->restoring_room = sn_aligned_alloc(SN_CACHE_LINE, size);
+    if (w->restoring_room == NULL || context_in(w->restoring_room) == NULL) {
+        sn_panic(SN_STR("cannot start a thread", 21));
+    }
+}
+
+// preempt_thread_end gives back what preempt_thread_start made.
+SN_HELD_STATIC static void preempt_thread_end(runner *r) { CloseHandle(r->thread); }
 
 // teb_bounds reads the bounds of the stack a thread is on from its
 // information block, and teb_set_bounds writes them.
@@ -3317,8 +3409,8 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
         return;
     }
 
-    if (w == NULL || t == NULL || w->sched_sp == NULL || !preempt_safe(context_pc(uc)) ||
-        (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
+    if (w == NULL || t == NULL || self_runner == NULL || self_runner->sched_sp == NULL ||
+        !preempt_safe(context_pc(uc)) || (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
         errno = saved;
         return;
     }
@@ -3353,12 +3445,24 @@ SN_HELD_STATIC static void preempt_start(void) {
     sigaction(preempt_signal, &action, NULL);
 }
 
-SN_HELD_STATIC static void preempt_thread_start(worker *w) {
-    atomic_store(&w->thread, pthread_self());
+SN_HELD_STATIC static void preempt_thread_start(runner *r) {
+    r->thread = pthread_self();
     stack_t ss = { .ss_sp = malloc(signal_stack_bytes), .ss_size = signal_stack_bytes, .ss_flags = 0 };
     if (ss.ss_sp == NULL || sigaltstack(&ss, NULL) != 0) {
         sn_panic(SN_STR("cannot start a thread", 21));
     }
+
+    r->signal_stack = ss.ss_sp;
+}
+
+SN_HELD_STATIC static void preempt_room(worker *w) { (void)w; }
+
+// preempt_thread_end gives back what preempt_thread_start made: the
+// signal stack, once the thread runs on it no more.
+SN_HELD_STATIC static void preempt_thread_end(runner *r) {
+    stack_t off = { .ss_flags = SS_DISABLE };
+    sigaltstack(&off, NULL);
+    free(r->signal_stack);
 }
 #endif
 
@@ -3466,9 +3570,9 @@ SN_HELD_STATIC static void leave_worker(task *t, int state) {
     while (!atomic_compare_exchange_weak(&t->state, &s, state | (s & WOKEN))) {
     }
 
-    worker *w = my_worker();
-    w->last = t;
-    sn_switch(&t->sp, w->sched_sp);
+    runner *r = my_runner();
+    r->last = t;
+    sn_switch(&t->sp, r->sched_sp);
 }
 
 // yield_spawner has the spawner t leave its worker, whose spawns have
@@ -3541,8 +3645,10 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
         got = wide_asked(c) && GetThreadContext(thread, c);
     }
 
-    task *t = w->last;
-    if (!got || t == NULL || w->sched_sp == NULL || (c->ContextFlags & CONTEXT_EXCEPTION_REPORTING) == 0 ||
+    runner *r = atomic_load(&w->runner);
+    task *t = r != NULL ? r->last : NULL;
+    if (!got || t == NULL || r->sched_sp == NULL || atomic_load(&w->thread) != thread || // handed on meanwhile
+        atomic_load(&w->runner) != r || (c->ContextFlags & CONTEXT_EXCEPTION_REPORTING) == 0 ||
         (c->ContextFlags & (CONTEXT_EXCEPTION_ACTIVE | CONTEXT_SERVICE_ACTIVE)) != 0 ||
 #if defined(__x86_64__)
         !preempt_safe((uintptr_t)c->Rip) ||
@@ -3643,6 +3749,102 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
 static sn_mutex monitor_mu = SN_MUTEX_INIT;
 static sn_cond monitor_cond = SN_COND_INIT;
 
+// The monitor waits between its looks in monitor_nap, which a call made
+// while the monitor looks seldom ends, so that it looks every
+// block_limit from then on: monitor_quick says it does.
+static _Atomic bool monitor_quick;
+static _Atomic int64_t hurried; // the times the monitor was put into its quick looks for a call, for a test
+
+#if defined(_WIN32)
+// On Windows the monitor naps on a completion port of its own, as the
+// keeper waits on the poller's: a high-resolution timer posts to it
+// through a wait completion packet, and a wake posts a packet itself. A
+// condition's wait there counts in milliseconds and is rounded to the
+// system's tick of 15.6 ms, and an event's wake, SetEvent, is a call the
+// analysis of a task's stack has no bound for, where the wake a task
+// makes here, PostQueuedCompletionStatus, has one. The timer and its
+// packet are the monitor's thread's alone.
+static HANDLE nap_port, nap_clock, nap_packet;
+
+SN_HELD_STATIC static bool monitor_nap_init(void) {
+    nap_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    nap_clock = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (nap_clock == NULL) { // a system older than the high-resolution timer: the nap is on its tick
+        nap_clock = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    }
+
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    wait_packet_create create = (wait_packet_create)(void *)GetProcAddress(ntdll, "NtCreateWaitCompletionPacket");
+    return nap_port != NULL && nap_clock != NULL && create != NULL && create(&nap_packet, GENERIC_ALL, NULL) >= 0;
+}
+
+SN_HELD_STATIC static void monitor_nap_wait(int64_t ns) {
+    DWORD wait = INFINITE;
+    LARGE_INTEGER due = { .QuadPart = -(ns + 99) / 100 }; // relative, in ticks of 100 ns
+    bool timed = SetWaitableTimer(nap_clock, &due, 0, NULL, NULL, FALSE) &&
+                 associate(nap_packet, nap_port, nap_clock, NULL, NULL, 0, 0, NULL) >= 0;
+    if (!timed) { // the timer could not be armed: the wait's own, to the millisecond
+        wait = (DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms);
+    }
+
+    OVERLAPPED_ENTRY got[4];
+    ULONG n = 0;
+    (void)GetQueuedCompletionStatusEx(nap_port, got, 4, &n, wait, FALSE);
+    if (timed) {
+        CancelWaitableTimer(nap_clock);
+        cancel(nap_packet, TRUE); // its packet, posted and not yet taken
+    }
+}
+
+SN_HELD_STATIC static void monitor_nap_wake(void) { PostQueuedCompletionStatus(nap_port, 0, 0, NULL); }
+#else
+static sn_nap monitor_nap;
+
+SN_HELD_STATIC static bool monitor_nap_init(void) { return sn_nap_init(&monitor_nap); }
+
+SN_HELD_STATIC static void monitor_nap_wait(int64_t ns) { sn_nap_wait(&monitor_nap, ns); }
+
+SN_HELD_STATIC static void monitor_nap_wake(void) { sn_nap_wake(&monitor_nap); }
+#endif
+
+// monitor_hurry has the monitor look every block_limit, waking it from
+// its pause if it did not already.
+SN_HELD_STATIC static void monitor_hurry(void) {
+    if (!atomic_exchange(&monitor_quick, true)) {
+        atomic_fetch_add_explicit(&hurried, 1, memory_order_relaxed);
+        monitor_nap_wake();
+    }
+}
+
+// behind reports whether the worker w holds tasks: one in its next slot
+// or on its ring.
+SN_HELD_STATIC static bool behind(worker *w) {
+    return atomic_load(&w->runnext) != NULL || atomic_load(&w->qtail) != atomic_load(&w->qhead);
+}
+
+// act_on_call acts on the worker w, blocked in a call that has lasted,
+// which held tasks, queued, when the look began: they go to an idle
+// worker, woken to steal them, the task in its next slot having been
+// moved to the inject queue by the look's move_next, since a worker in
+// a call switches to no task; with no worker idle, the worker itself is
+// handed on. When every worker is blocked while tasks wait to run or
+// timers or sockets to be kept, *alone, one of them is handed on, the
+// first the look reaches, so that its new runner runs and keeps them. It
+// reports whether it moved anything.
+SN_HELD_STATIC static bool act_on_call(worker *w, bool queued, bool *alone) {
+    if (queued && atomic_load(&hot.idle) > 0) {
+        wake_idle();
+        return true;
+    }
+
+    if ((queued || *alone) && hand_on(w)) {
+        *alone = false;
+        return true;
+    }
+
+    return false;
+}
+
 // move_next moves a task left stale in w's slot to the inject queue,
 // and reports whether there was one: stale when w has switched to no
 // task since the monitor's last look, which *seen keeps, so its running
@@ -3697,24 +3899,55 @@ SN_HELD_STATIC static bool monitor_poll(uint64_t seen) {
 
 SN_HELD_STATIC static void *monitor_main(void *arg) {
     (void)arg;
+#ifdef __linux__
+    prctl(PR_SET_TIMERSLACK, 1UL, 0UL, 0UL, 0UL); // a nap ends at its time, not the 50 µs after it a thread's timed
+                                                  // wait is given by default, which is a whole block_limit
+#endif
     int64_t pause = next_stale;
     uint64_t seen = 0;
+    int quiet = 0; // looks in a row that found no call new since the look before and none holding tasks
     // Each worker's count of switches at the monitor's last look, and
     // when a look last found each switched to a task.
     uint64_t *switches = calloc((size_t)workers_most, sizeof *switches);
     int64_t *moved_at = calloc((size_t)workers_most, sizeof *moved_at);
-    if (switches == NULL || moved_at == NULL) {
+    uint64_t *seen_blocks =
+        calloc((size_t)workers_most, sizeof *seen_blocks); // each worker's count of calls at the last look
+    bool *seen_blocked = calloc((size_t)workers_most, sizeof *seen_blocked); // and whether it was in one
+    if (switches == NULL || moved_at == NULL || seen_blocks == NULL || seen_blocked == NULL) {
         sn_panic(SN_STR("out of memory", 13));
     }
     for (;;) {
+        // While every worker waits, no worker is in a call, so the quick
+        // looks end there, and the next call hurries the monitor again,
+        // its looks timed from that call. A call announced before the
+        // store reads it as true, and the scan after the wait finds it, as
+        // at the end of the quick looks below, and counts it as a hurry:
+        // the scan is always reached, since the first worker busy again
+        // wakes the monitor, waiting on its lock until the monitor waits.
         sn_mutex_lock(&monitor_mu);
+        bool waited = false;
         while (atomic_load(&hot.idle) == workers_now()) {
+            atomic_store(&monitor_quick, false);
+            waited = true;
             sn_cond_wait(&monitor_cond, &monitor_mu);
             pause = next_stale;
         }
 
         sn_mutex_unlock(&monitor_mu);
-        sn_sleep_ns(pause);
+        if (waited) {
+            for (int i = 0; i < workers_now(); i++) {
+                if (atomic_load(&workers[i].blocked_by) != NULL) {
+                    if (!atomic_exchange(&monitor_quick, true)) {
+                        atomic_fetch_add_explicit(&hurried, 1, memory_order_relaxed);
+                    }
+
+                    pause = block_limit;
+                    break;
+                }
+            }
+        }
+
+        monitor_nap_wait(pause);
         int64_t now = sn_time_mono_here();
         bool moved = sn_timers_fire(now); // what came due with every worker busy
         if (moved) {
@@ -3727,7 +3960,17 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         bool tried = true;  // and every one asked preempt_tries times to leave its task, to no avail: blocked, not
                             // computing, which no signal frees
         bool stuck = false; // some worker held on one task, whose queue no push woke a sleeping worker for
+        int blocked_now = 0;
         for (int i = 0; i < n; i++) {
+            blocked_now += atomic_load(&workers[i].blocked_by) != NULL;
+        }
+
+        bool alone = atomic_load(&hot.idle) == 0 && blocked_now == n && // no worker runs or waits to keep the time,
+                     (queued > 0 || sn_timers_next() != INT64_MAX ||    // and there are tasks queued to run, which no
+                      sn_net_waiting() > 0);                            // worker takes, or time to keep
+        bool busy = false; // a call new since the look before, or one holding tasks: the monitor stays quick
+        for (int i = 0; i < n; i++) {
+            bool holds = behind(&workers[i]); // before move_next takes a blocked worker's slot to the inject queue
             uint64_t before = switches[i];
             moved = move_next(&workers[i], &switches[i]) || moved;
             if (switches[i] != before || moved_at[i] == 0) {
@@ -3736,14 +3979,29 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
             }
 
             bool on = now - moved_at[i] >= held_limit;
-            held = held && on;
+            bool blocked = atomic_load(&workers[i].blocked_by) != NULL; // in a call it announced: no signal frees it,
+                                                                        // and the call's own rule hands its tasks on
+            held = held && on && !blocked;
             stuck = stuck || on;
-            if (on && queued > 0 && workers[i].preempt_tries < preempt_tries) {
+            if (on && !blocked && queued > 0 && workers[i].preempt_tries < preempt_tries) {
                 preempt_worker(&workers[i]); // leaves its task at a safe point, or not: the next look sees which
                 moved = true;
             }
 
             tried = tried && workers[i].preempt_tries >= preempt_tries;
+            uint64_t calls = atomic_load_explicit(&workers[i].blocks, memory_order_relaxed);
+            if (blocked) {
+                bool fresh = calls != seen_blocks[i];
+                if (!fresh &&
+                    act_on_call(&workers[i], holds, &alone)) { // the same call as at the look before: it has lasted
+                    moved = true;
+                }
+
+                busy = busy || fresh || holds;
+            }
+
+            seen_blocks[i] = calls;
+            seen_blocked[i] = blocked;
         }
 
         if (held && tried && queued > 0) {
@@ -3759,15 +4017,69 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         moved = monitor_poll(seen) || moved;
         seen = atomic_load_explicit(&polls, memory_order_relaxed);
 
-        pause = moved ? next_stale : (pause * 2 < pause_most ? pause * 2 : pause_most);
+        quiet = busy ? 0 : quiet + 1;
+        if (atomic_load(&monitor_quick) && quiet >= quick_quiet) {
+            // A call announced after the store reads it as false and hurries
+            // the monitor; one announced before it is found here.
+            atomic_store(&monitor_quick, false);
+            for (int i = 0; i < workers_now(); i++) {
+                if (atomic_load(&workers[i].blocked_by) != NULL &&
+                    (!seen_blocked[i] ||
+                     atomic_load_explicit(&workers[i].blocks, memory_order_relaxed) != seen_blocks[i])) {
+                    atomic_store(&monitor_quick, true);
+                    break;
+                }
+            }
+        }
+
+        if (atomic_load(&monitor_quick)) {
+            pause = block_limit;
+        } else {
+            pause = moved ? next_stale : (pause * 2 < pause_most ? pause * 2 : pause_most);
+        }
     }
 
     return NULL; // never reached: a thread's function has a result to give
 }
 
-// sched_loop runs the worker: the next task, or the timers that are
+// spare_unlink takes the runner r off the list of spares, under spare_mu.
+SN_HELD_STATIC static void spare_unlink(runner *r) {
+    for (runner **p = &spares; *p != NULL; p = &(*p)->next_spare) {
+        if (*p == r) {
+            *p = r->next_spare;
+            return;
+        }
+    }
+}
+
+// give_main gives the worker w, about to wait for work, to the main
+// thread's runner if it waits among the spares, a call having left it
+// without a worker, and reports whether it did: the main thread never
+// ends, so the runner that gives it the worker becomes the spare
+// instead, which ends once left idle, and the threads return to a
+// worker each.
+SN_HELD_STATIC static bool give_main(worker *w) {
+    if (!atomic_load(&main_spare)) {
+        return false;
+    }
+
+    sn_mutex_lock(&spare_mu);
+    bool given = main_runner.worker == NULL && atomic_load(&main_spare);
+    if (given) {
+        spare_unlink(&main_runner);
+        main_runner.worker = w;
+        atomic_store(&main_spare, false);
+        sn_cond_signal(&main_runner.given);
+    }
+
+    sn_mutex_unlock(&spare_mu);
+    return given;
+}
+
+// sched_run runs the runner's worker: the next task, or the timers that are
 // due, a spin and then a wait for one.
-SN_HELD_STATIC static void sched_loop(worker *w) {
+SN_HELD_STATIC static void sched_run(runner *r) {
+    worker *w = r->worker;
 #ifdef __linux__
     prctl(
         PR_SET_TIMERSLACK, 1UL, 0UL, 0UL,
@@ -3828,7 +4140,11 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
                 }
             }
 
-            run_task(w, t);
+            run_task(r, t);
+            if (r->worker != w) {
+                return; // handed on while its task was in a call: the runner is a spare
+            }
+
             continue;
         }
 
@@ -3848,6 +4164,11 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
         }
 
         holding = false;
+        if (r != &main_runner && give_main(w)) {
+            r->worker = NULL;   // the main thread, left without a worker by a call, runs this one, and this runner is
+            self_worker = NULL; // the spare, which ends once left idle
+            return;
+        }
 
         bool events = false; // it left the keeper's wait because the poller held events
         sn_qlock_take(&idle_mu);
@@ -3934,11 +4255,133 @@ SN_HELD_STATIC static void sched_loop(worker *w) {
     }
 }
 
+// runner_takes makes the worker w the runner r's: the thread's own
+// variables, and the worker's pointers at the thread, for the monitor.
+SN_HELD_STATIC static void runner_takes(runner *r, worker *w) {
+    r->worker = w;
+    self_worker = w;
+    preempt_room(w);
+#if defined(_WIN32)
+    atomic_store(&w->teb, r->teb);
+#endif
+    atomic_store(&w->thread, r->thread);
+    atomic_store(&w->runner, r);
+}
+
+// spare_wait has the runner r, which runs no worker, wait to be given
+// one, and reports whether it was: a runner left waiting worker_idle
+// ends, all but the main thread's, which waits for as long as it takes,
+// since the program ends with it.
+SN_HELD_STATIC static bool spare_wait(runner *r) {
+    sn_mutex_lock(&spare_mu);
+    r->next_spare = spares;
+    spares = r;
+    if (r->main_thread) {
+        atomic_store(&main_spare, true);
+        sn_mutex_unlock(&spare_mu);
+        wake_idle(); // a worker asleep wakes, finds nothing, and gives the main thread its worker on its way back
+        sn_mutex_lock(&spare_mu);
+    }
+
+    while (r->worker == NULL) {
+        if (r->main_thread) {
+            sn_cond_wait(&r->given, &spare_mu);
+        } else if (!sn_cond_wait_ms(&r->given, &spare_mu, atomic_load(&worker_idle_ms)) && r->worker == NULL) {
+            spare_unlink(r);
+            sn_mutex_unlock(&spare_mu);
+            return false;
+        }
+    }
+
+    worker *w = r->worker;
+    sn_mutex_unlock(&spare_mu);
+    runner_takes(r, w);
+    return true;
+}
+
+// sched_loop runs the runner's workers in turn, each until it is handed
+// on, and returns when the runner, a spare, ends. A promise its handed
+// worker left it is kept once its task, which the settle before queued,
+// is on a queue.
+SN_HELD_STATIC static void sched_loop(runner *r) {
+    for (;;) {
+        if (r->owes) {
+            r->owes = false;
+            sn_outside(-1);
+        }
+
+        if (r->worker == NULL && !spare_wait(r)) {
+            return;
+        }
+
+        sched_run(r);
+    }
+}
+
 SN_HELD_STATIC static void *worker_main(void *arg) {
-    self_worker = arg;
-    preempt_thread_start(self_worker);
-    sched_loop(self_worker);
+    runner r = { .worker = NULL };
+    sn_cond_init(&r.given);
+    self_runner = &r;
+    preempt_thread_start(&r);
+    runner_takes(&r, arg);
+    sched_loop(&r);
+    self_runner = NULL;
+    self_worker = NULL;
+    sn_alloc_thread_end();
+    preempt_thread_end(&r);
+    atomic_fetch_sub(&nrunners, 1);
     return NULL;
+}
+
+// give gives the worker w, handed on, to a spare runner, or to one
+// started for it.
+SN_HELD_STATIC static void give(worker *w) {
+    sn_mutex_lock(&spare_mu);
+    runner *r = spares;
+    if (r != NULL) {
+        spares = r->next_spare;
+        r->worker = w;
+        if (r->main_thread) {
+            atomic_store(&main_spare, false);
+        }
+
+        sn_cond_signal(&r->given);
+        sn_mutex_unlock(&spare_mu);
+        return;
+    }
+
+    sn_mutex_unlock(&spare_mu);
+    atomic_fetch_add(&nrunners, 1);
+    start_thread(worker_main, w);
+}
+
+// hand_on takes the worker w from the runner whose call holds it and
+// gives it to another, when the runners are below their bound, and
+// reports whether it did. The call counts as a promised wake from
+// outside the workers from before the worker is taken until its task is
+// queued, so that the deadlock detector never finds the program's tasks
+// parked with the task that will wake them counted nowhere.
+SN_HELD_STATIC static bool hand_on(worker *w) {
+    runner *r = atomic_load(&w->blocked_by);
+    if (r == NULL || atomic_load(&nrunners) >= workers_most) {
+        return false;
+    }
+
+    sn_outside(1);
+    if (!atomic_compare_exchange_strong(&w->blocked_by, &r, NULL)) {
+        sn_outside(-1); // the call returned first
+        return false;
+    }
+
+    atomic_store(&w->runner, NULL); // no thread runs it until the next runner takes it: the monitor signals none
+#if defined(_WIN32)
+    atomic_store(&w->thread, NULL);
+    atomic_store(&w->teb, NULL);
+#else
+    atomic_store(&w->thread, (pthread_t)0);
+#endif
+    give(w);
+    return true;
 }
 
 // sched_entry is where the main thread's scheduler context begins,
@@ -3949,8 +4392,8 @@ SN_HELD_STATIC static void *worker_main(void *arg) {
 // running, preempted or being put back on another worker.
 SN_HELD_STATIC static void sched_entry(void) {
     current = NULL;
-    settle(self_worker);
-    sched_loop(self_worker);
+    settle(self_runner);
+    sched_loop(self_runner);
 }
 
 // start_thread starts a detached thread of the runtime's own.
@@ -4036,16 +4479,24 @@ SN_HELD_STATIC static void start(void) {
         sn_timers_start(n, workers_most);
 
         if (my_worker() == NULL) {
-            self_worker = &workers[0]; // the main thread
+            self_runner = &main_runner; // the main thread
+            main_runner.main_thread = true;
+            sn_cond_init(&main_runner.given);
+        }
+
+        if (!monitor_nap_init()) {
+            sn_panic(SN_STR("cannot start a thread", 21));
         }
 
         preempt_start();
-        preempt_thread_start(&workers[0]);
+        preempt_thread_start(&main_runner);
+        runner_takes(&main_runner, &workers[0]);
         for (int i = 0; i < n; i++) {
             workers[i].owes_at = INT64_MAX;
         }
 
         atomic_store(&nworkers, n);
+        atomic_store(&nrunners, n);
         started = true;
         for (int i = 1; i < n; i++) {
             start_thread(worker_main, &workers[i]);
@@ -4068,6 +4519,7 @@ SN_HELD_STATIC static void add_worker(void) {
     workers[i].owes_at = INT64_MAX;
     sn_timers_add();
     atomic_store(&nworkers, i + 1);
+    atomic_fetch_add(&nrunners, 1);
     start_thread(worker_main, &workers[i]);
 }
 
@@ -4086,13 +4538,13 @@ SN_HELD_STATIC static void *sched_prepare(void *arg) {
         start();
     }
 
-    worker *w = my_worker();
-    if (w->sched_sp == NULL) { // the main thread, before its first park
-        w->sched_stack = stack_take(NULL, guarded);
-        w->sched_sp = make_context((uint8_t *)w->sched_stack + stack_size, sched_entry);
+    runner *r = my_runner();
+    if (r->sched_sp == NULL) { // the main thread, before its first park
+        r->sched_stack = stack_take(NULL, guarded);
+        r->sched_sp = make_context((uint8_t *)r->sched_stack + stack_size, sched_entry);
 #if defined(_WIN32)
-        set_bounds(w->sched_sp, (uint8_t *)w->sched_stack + stack_size, (uint8_t *)w->sched_stack + sn_page_size(),
-                   w->sched_stack);
+        set_bounds(r->sched_sp, (uint8_t *)r->sched_stack + stack_size, (uint8_t *)r->sched_stack + sn_page_size(),
+                   r->sched_stack);
 #endif
     }
 
@@ -4100,8 +4552,8 @@ SN_HELD_STATIC static void *sched_prepare(void *arg) {
 }
 
 static inline void sched_ready(void) {
-    worker *w;
-    if (!started || (w = my_worker()) == NULL || w->sched_sp == NULL) {
+    runner *r;
+    if (!started || (r = my_runner()) == NULL || r->sched_sp == NULL) {
         uintptr_t sp = sn_stack_pointer();
         ON_STACK((void *)((sp - below_frame) & ~(uintptr_t)(stack_align - 1)), NULL, sched_prepare,
                  NULL); // the stack it is on
@@ -4141,6 +4593,9 @@ SN_HELD int64_t sn_sched_queued(void) { return queued_now(); }
 SN_HELD int64_t sn_sched_stacks(void) { return atomic_load_explicit(&stacks_cut, memory_order_relaxed); }
 
 SN_HELD int64_t sn_sched_workers(void) { return workers_now(); }
+SN_HELD int64_t sn_sched_runners(void) { return atomic_load(&nrunners); }
+SN_HELD int64_t sn_sched_hurried(void) { return atomic_load(&hurried); }
+SN_HELD void sn_sched_set_worker_idle(int64_t ms) { atomic_store(&worker_idle_ms, ms); }
 
 // sn_sched_timer_set has a worker keep time for a timer started at
 // when, if the keeper sleeps past it or there is none: the keeper reads
@@ -4190,7 +4645,7 @@ SN_HELD_STATIC static void task_entry(void) {
         sn_scope_end(t);     // before DONE: a cancel that finds it in its scope wakes a task that has not ended
     }
     atomic_store(&t->state, DONE);
-    sn_switch(&t->sp, my_worker()->sched_sp);
+    sn_switch(&t->sp, my_runner()->sched_sp);
     __builtin_trap(); // a done task is never resumed: a trap, which takes no stack, on every task's stack, whose bound
                       // is measured
 }
@@ -4384,7 +4839,7 @@ SN_HELD bool sn_tasks_settled(void) {
 SN_HELD void sn_park(void) {
     task *t = sn_self();
     sched_ready();
-    worker *w = my_worker();
+    runner *r = my_runner();
 
     for (;;) {
         int s = atomic_load(&t->state); // RUNNING, with WOKEN when a wake came first
@@ -4400,8 +4855,8 @@ SN_HELD void sn_park(void) {
             continue; // a wake came between the read and the swap
         }
 
-        w->last = t;
-        sn_switch(&t->sp, w->sched_sp);
+        r->last = t;
+        sn_switch(&t->sp, r->sched_sp);
         atomic_fetch_and(&t->state, ~WOKEN); // resumed by a wake, on whichever worker ran the queue: one that came
                                              // after it is the same wake, whose condition the caller reads again
         return;
@@ -4497,6 +4952,78 @@ SN_HELD void sn_handoff_wait(sn_handoff *h) {
             sn_spin_hint();
         }
     }
+}
+
+// A call of the system that may wait is announced: sn_block_begin before
+// it and sn_block_end after it, in one function of the held section that
+// parks nowhere between them, so the task stays on its thread from the
+// one to the other. sn_block_begin marks the worker blocked by its runner
+// and counts the call, and, when the worker holds tasks or there is time
+// to keep with no worker idle, has the monitor look every block_limit,
+// which acts on the call if it lasts (act_on_call). sn_block_end takes
+// the worker back, or finds it handed on and leaves it. A thread that
+// runs no worker, a resolver or the main thread before its first task,
+// has nothing to announce.
+SN_HELD void sn_block_begin(void) {
+    runner *r = my_runner();
+    if (r == NULL || r->blocking++ > 0) { // a thread that runs no worker, or a call inside one announced
+        return;
+    }
+
+    worker *w = r->worker;
+    if (w == NULL || r->sched_sp == NULL) { // the main task before its first park has no scheduler to leave to
+        return;
+    }
+
+    r->announced = true;
+
+    atomic_store_explicit(&w->blocks, atomic_load_explicit(&w->blocks, memory_order_relaxed) + 1,
+                          memory_order_relaxed); // its runner alone writes it
+    atomic_store(&w->blocked_by, r);             // before the reads below, as a thief's and the monitor's reads go
+    bool behind = atomic_load(&w->runnext) != NULL ||
+                  atomic_load_explicit(&w->qtail, memory_order_relaxed) != atomic_load(&w->qhead);
+    if (atomic_load(&monitor_quick)) {
+        return; // the monitor looks every block_limit already, and acts on the call if it lasts
+    }
+
+    if (!behind && (atomic_load(&hot.idle) > 0 || (sn_timers_next() == INT64_MAX && sn_net_waiting() == 0))) {
+        return; // nothing waits behind it, and another worker keeps the time or there is none to keep
+    }
+
+    monitor_hurry();
+}
+
+// sn_block_end ends the call sn_block_begin announced: the worker is its
+// runner's again.
+SN_HELD void sn_block_end(void) {
+    runner *r = my_runner();
+    if (r == NULL || --r->blocking > 0 || !r->announced) {
+        return;
+    }
+
+    r->announced = false;
+    worker *w = r->worker;
+
+    runner *expected = r;
+    if (atomic_compare_exchange_strong(&w->blocked_by, &expected, NULL)) {
+        return;
+    }
+
+    // The monitor handed the worker on: the runner is a spare, and the
+    // task goes on the queue behind the tasks that wait, to resume on
+    // whichever worker takes it, with the errno the call left.
+    int saved = errno;
+#if defined(_WIN32)
+    DWORD saved_error = GetLastError();
+#endif
+    r->worker = NULL;
+    self_worker = NULL;
+    r->owes = true;
+    leave_worker(my_task(), YIELDED);
+#if defined(_WIN32)
+    last_error_put(saved_error); // the thread's information block, as errno is the thread's
+#endif
+    errno_put(saved); // the thread the task resumed on, which an errno reached before the switch is not
 }
 
 // sn_wake makes a parked task runnable, or keeps the wake for a task
@@ -4820,7 +5347,7 @@ SN_HELD const uintptr_t *sn_task_trace(int *n) {
 // which is stopped until the task switches back, and the bounds of that
 // stack in on, which Windows keeps.
 SN_HELD_STATIC static void *scheduler_top(sn_stack_bounds *on) {
-    uintptr_t sched = (uintptr_t)my_worker()->sched_sp;
+    uintptr_t sched = (uintptr_t)my_runner()->sched_sp;
 #if defined(_WIN32)
     *on = frame_bounds((void *)sched);
 #else

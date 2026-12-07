@@ -67,6 +67,15 @@ const wakeRuns = 5
 // more. Three lies between the two on a ratio's scale.
 const allocScalesLimit = 3.0
 
+// waitLimit is how long, in microseconds, the tests of blocking calls
+// let a queued task or a timer wait: half the second they hold their
+// calls, so that a task left to wait out its call misses it. A machine
+// whose cores all run other programs holds a woken thread back: measured
+// at up to 3 ms in the Linux image and 10 ms under macOS on an Apple M1,
+// and 200 ms on CI's Windows Server runner, whose time slice is twelve
+// ticks of its clock, 187.5 ms.
+const waitLimit = 500000
+
 // The debuggers a hung probe's threads are read with: cdb on Windows,
 // from Windows' SDK, which installs it under its kit's directory for
 // each processor, lldb on macOS and gdb elsewhere, each attached to
@@ -2274,6 +2283,608 @@ int main(int argc, char **argv) {
 
 	if most > bound || ran != spawns {
 		t.Fatalf("spawning past busy workers: %s, want the queued tasks within two full rings per worker, an overflow, the workers' displaced tasks and the spawner, and every task run", out)
+	}
+}
+
+// TestBlockedCallHandsOnQueuedTask has a task wake another into its own
+// worker's next slot and then block in a read of a pipe it announces, as
+// the library's calls do, five times: each call has the monitor look
+// every 50 us, which the count of its hurries shows was asked for, and
+// the monitor, finding the call at two looks in a row, moves the woken
+// task to the inject queue and wakes an idle worker to run it, about
+// 100 us after the wake on an Apple M1, where unannounced every round
+// waited for the monitor's slower look at stale slots, 3.8 ms. The
+// times are logged and held to waitLimit, under the call, since a
+// machine with every core busy can keep a woken thread from a core for
+// milliseconds.
+func TestBlockedCallHandsOnQueuedTask(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include "probe.h"
+enum { rounds = 5 };
+static int fds[2];
+static sn_task *_Atomic waiter;
+static _Atomic int64_t woken_at, ran_at, round_done;
+static void wait_woken(void *arg) {
+    (void)arg;
+    atomic_store(&waiter, sn_self());
+    while (atomic_load(&woken_at) == 0) {
+        sn_park();
+    }
+    atomic_store(&ran_at, sn_time_mono());
+}
+static void read_blocked(void *arg) {
+    (void)arg;
+    while (atomic_load(&waiter) == NULL) {
+        sn_sleep(1000000);
+    }
+    sn_sleep(10000000); // the waiter parks
+    atomic_store(&woken_at, sn_time_mono());
+    sn_wake(atomic_load(&waiter)); // into this worker's next slot
+    char byte;
+    sn_block_begin();
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
+    sn_block_end();
+    (void)got;
+    atomic_store(&round_done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (probe_pipe(fds) != 0) {
+        return 1;
+    }
+    printf("waited");
+    for (int i = 0; i < rounds; i++) {
+        atomic_store(&waiter, NULL);
+        atomic_store(&woken_at, 0);
+        atomic_store(&ran_at, 0);
+        atomic_store(&round_done, 0);
+        sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
+        sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
+        sn_sleep(1000000000);
+        (void)!probe_write(fds[1], "x", 1);
+        while (atomic_load(&ran_at) == 0 || atomic_load(&round_done) == 0) {
+            sn_sleep(1000000);
+        }
+        printf(" %lld", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
+    }
+    printf(" us %lld\n", (long long)sn_sched_hurried());
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) != 8 || fields[0] != "waited" || fields[6] != "us" {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	hurried, err := strconv.Atoi(fields[7])
+	if err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	waits := make([]int, 0, 5)
+	for _, f := range fields[1:6] {
+		w, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatalf("unexpected output: %s", out)
+		}
+
+		waits = append(waits, w)
+	}
+
+	t.Logf("the queued task waited %v us; the calls hurried the monitor %d times", waits, hurried)
+	if hurried < len(waits) {
+		t.Errorf("the monitor was hurried %d times by %d calls with a task queued behind them, want once for each", hurried, len(waits))
+	}
+
+	slices.Sort(waits)
+	if longest := waits[len(waits)-1]; longest >= waitLimit {
+		t.Errorf("a task queued behind a worker blocked in an announced call waited %d us, want under %d us, well before the call ends", longest, waitLimit)
+	}
+}
+
+// TestQuickLooksEndWhenIdle has a task wake another into its own
+// worker's next slot and then block in an announced read of a pipe, as
+// TestBlockedCallHandsOnQueuedTask does, but the main task writes the
+// pipe as soon as the woken task has run, eight times, so that every
+// worker falls idle between rounds while the monitor is still in its
+// quick looks. The quick looks end while every worker waits, and each
+// round's call puts the monitor into them again. Where they once stayed
+// set, no call after the first hurried the monitor, and its first look
+// came a millisecond after its wake, 400 us late on an Apple M1. The
+// waits are logged; the count of hurries is held.
+func TestQuickLooksEndWhenIdle(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include "probe.h"
+enum { rounds = 8 };
+static int fds[2];
+static sn_task *_Atomic waiter;
+static _Atomic int64_t woken_at, ran_at, round_done;
+static void wait_woken(void *arg) {
+    (void)arg;
+    atomic_store(&waiter, sn_self());
+    while (atomic_load(&woken_at) == 0) {
+        sn_park();
+    }
+    atomic_store(&ran_at, sn_time_mono());
+}
+static void read_blocked(void *arg) {
+    (void)arg;
+    while (atomic_load(&waiter) == NULL) {
+        sn_sleep(1000000);
+    }
+    sn_sleep(10000000); // the waiter parks, and every worker waits
+    atomic_store(&woken_at, sn_time_mono());
+    sn_wake(atomic_load(&waiter)); // into this worker's next slot
+    char byte;
+    sn_block_begin();
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
+    sn_block_end();
+    (void)got;
+    atomic_store(&round_done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (probe_pipe(fds) != 0) {
+        return 1;
+    }
+    printf("waited");
+    for (int i = 0; i < rounds; i++) {
+        atomic_store(&waiter, NULL);
+        atomic_store(&woken_at, 0);
+        atomic_store(&ran_at, 0);
+        atomic_store(&round_done, 0);
+        sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
+        sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
+        while (atomic_load(&ran_at) == 0) {
+            sn_sleep(1000000);
+        }
+        (void)!probe_write(fds[1], "x", 1);
+        while (atomic_load(&round_done) == 0) {
+            sn_sleep(1000000);
+        }
+        printf(" %lld", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
+    }
+    printf(" us %lld\n", (long long)sn_sched_hurried());
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) < 4 || fields[0] != "waited" || fields[len(fields)-2] != "us" {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	hurried, err := strconv.Atoi(fields[len(fields)-1])
+	if err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	waits := make([]int, 0, len(fields)-3)
+	for _, f := range fields[1 : len(fields)-2] {
+		w, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatalf("unexpected output: %s", out)
+		}
+
+		waits = append(waits, w)
+	}
+
+	t.Logf("the woken tasks waited %v us; the calls hurried the monitor %d times", waits, hurried)
+	if hurried < len(waits) {
+		t.Errorf("%d calls, each after every worker had waited, hurried the monitor %d times, want once each", len(waits), hurried)
+	}
+}
+
+// TestBlockedWorkerHandedOn has every worker's task wake another into
+// its worker's next slot and then block in an announced read of a pipe,
+// all at once, so that no worker is idle to take the woken tasks: the
+// monitor hands each blocked worker on to a spare runner once its call
+// has lasted, the first call's hurry of the monitor counted, and each
+// woken task runs in about 150 us on an Apple M1, and under waitLimit
+// wherever a woken thread is slow to run, where the old rule started a
+// thread only after held_limit and three tries. Once the
+// reads return, the runners left without a worker end after the idle
+// time, set short here, and the threads running workers are one a core
+// again.
+func TestBlockedWorkerHandedOn(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include "probe.h"
+enum { most = 512 };
+static int fds[2];
+static int64_t n;
+static sn_task *_Atomic waiters[most];
+static _Atomic int64_t arrived, done, woken_at[most], ran_at[most];
+static void wait_woken(void *arg) {
+    int64_t i = *(int64_t *)arg;
+    atomic_store(&waiters[i], sn_self());
+    while (atomic_load(&woken_at[i]) == 0) {
+        sn_park();
+    }
+    atomic_store(&ran_at[i], sn_time_mono());
+}
+static void read_blocked(void *arg) {
+    int64_t i = *(int64_t *)arg;
+    while (atomic_load(&waiters[i]) == NULL) {
+        sn_sleep(1000000);
+    }
+    sn_sleep(10000000); // the waiters park
+    atomic_fetch_add(&arrived, 1);
+    while (atomic_load(&arrived) < n) { // every worker busy at once, so none is idle
+    }
+    atomic_store(&woken_at[i], sn_time_mono());
+    sn_wake(atomic_load(&waiters[i])); // into this worker's next slot
+    char byte;
+    sn_block_begin();
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
+    sn_block_end();
+    (void)got;
+    atomic_fetch_add(&done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    sn_sched_set_worker_idle(200);
+    if (probe_pipe(fds) != 0) {
+        return 1;
+    }
+    n = sn_cores() < most ? sn_cores() : most;
+    for (int64_t i = 0; i < n; i++) {
+        sn_spawn(wait_woken, &i, sizeof i, 8, SN_UNBOUNDED); // the index, copied into the task's block
+    }
+    for (int64_t i = 0; i < n; i++) {
+        sn_spawn(read_blocked, &i, sizeof i, 8, SN_UNBOUNDED);
+    }
+    sn_sleep(1000000000);
+    int64_t during = sn_sched_runners();
+    for (int64_t i = 0; i < n; i++) {
+        (void)!probe_write(fds[1], "x", 1);
+    }
+    while (atomic_load(&done) < n) {
+        sn_sleep(1000000);
+    }
+    int64_t longest = 0;
+    for (int64_t i = 0; i < n; i++) {
+        int64_t ran = atomic_load(&ran_at[i]);
+        int64_t waited = ran == 0 ? INT64_MAX / 2 : ran - atomic_load(&woken_at[i]);
+        longest = waited > longest ? waited : longest;
+    }
+    sn_sleep(800000000); // the idle time four times over
+    printf("waited at most %lld us, runners %lld during, %lld after, workers %lld, hurried %lld\n",
+           (long long)(longest / 1000), (long long)during, (long long)sn_sched_runners(), (long long)sn_sched_workers(),
+           (long long)sn_sched_hurried());
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	var waited, during, after, workers, hurried int
+	if _, err := fmt.Sscanf(string(out), "waited at most %d us, runners %d during, %d after, workers %d, hurried %d", &waited, &during, &after, &workers, &hurried); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	t.Logf("%s", strings.TrimSpace(string(out)))
+	if waited >= waitLimit {
+		t.Errorf("a task queued behind a worker blocked with none idle waited %d us, want under %d us, well before the calls end", waited, waitLimit)
+	}
+
+	if hurried < 1 {
+		t.Errorf("the calls with tasks woken behind them hurried the monitor %d times, want at least once", hurried)
+	}
+
+	if during <= workers {
+		t.Errorf("%d runners while every worker was blocked with tasks behind it, want more than its %d workers", during, workers)
+	}
+
+	if after != workers {
+		t.Errorf("%d runners once the calls returned and the spares were left idle, want one for each of its %d workers", after, workers)
+	}
+}
+
+// TestBlockedWorkersKeepTime has every worker's task block in an
+// announced read of a pipe, all at once, while a task sleeps 50 ms on
+// one of their wheels: no worker runs or waits to fire the timer, so the
+// last call to block hurries the monitor, which hands that worker on once
+// its call has lasted, and the spare runner keeps time, one runner more
+// than the workers; the sleeper wakes at its time, as late as the
+// system's own timer is, 48 us on an Apple M1 and a few milliseconds in a
+// virtual machine whose timers slip, and under waitLimit, where a timer
+// left to the calls' end would wake 950 ms late; a probe whose worker
+// is never handed on hangs, its main task's timer unfired, which the
+// probe's timeout fails.
+func TestBlockedWorkersKeepTime(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include "probe.h"
+static int fds[2];
+static int64_t n;
+static _Atomic int64_t arrived, done, late = -1;
+static void sleep_once(void *arg) {
+    (void)arg;
+    int64_t before = sn_time_mono();
+    sn_sleep(50000000);
+    atomic_store(&late, sn_time_mono() - before - 50000000);
+}
+static void read_blocked(void *arg) {
+    (void)arg;
+    atomic_fetch_add(&arrived, 1);
+    while (atomic_load(&arrived) < n) { // every worker busy at once, so none is idle
+    }
+    char byte;
+    sn_block_begin();
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
+    sn_block_end();
+    (void)got;
+    atomic_fetch_add(&done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (probe_pipe(fds) != 0) {
+        return 1;
+    }
+    n = sn_cores();
+    sn_spawn(sleep_once, NULL, 0, 8, SN_UNBOUNDED);
+    sn_sleep(5000000); // the sleeper's timer is on its wheel before the workers block
+    for (int64_t i = 0; i < n; i++) {
+        sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
+    }
+    sn_sleep(1000000000);
+    int64_t during = sn_sched_runners();
+    for (int64_t i = 0; i < n; i++) {
+        (void)!probe_write(fds[1], "x", 1);
+    }
+    while (atomic_load(&done) < n || atomic_load(&late) < 0) {
+        sn_sleep(1000000);
+    }
+    printf("late %lld us, runners %lld, workers %lld, hurried %lld\n", (long long)(atomic_load(&late) / 1000),
+           (long long)during, (long long)sn_sched_workers(), (long long)sn_sched_hurried());
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	var late, during, workers, hurried int
+	if _, err := fmt.Sscanf(string(out), "late %d us, runners %d, workers %d, hurried %d", &late, &during, &workers, &hurried); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	t.Logf("%s", strings.TrimSpace(string(out)))
+	if during <= workers {
+		t.Errorf("%d runners while every worker was blocked with a timer to keep, want one more than its %d workers: no worker was handed on", during, workers)
+	}
+
+	if hurried < 1 {
+		t.Errorf("the calls that left a timer with no worker to keep it hurried the monitor %d times, want at least once", hurried)
+	}
+
+	if late >= waitLimit {
+		t.Fatalf("a task asleep while every worker was blocked in a call woke %d us late, want under %d us, well before the calls end", late, waitLimit)
+	}
+}
+
+// TestPipeReadsHoldNoThread has twice as many tasks as cores read a pipe
+// each through os's read while nothing is written: each waits in the
+// poller, parked, so no thread is added for them, the one runner a
+// spare may take for the shared pipe's announced reader aside, and a
+// task asleep for 50 ms wakes at its time, under waitLimit; two tasks
+// read one pipe, the second with its read announced; and a pipe whose
+// writing end is closed reads its end. Once the pipes are written, every
+// read has its byte.
+func TestPipeReadsHoldNoThread(t *testing.T) {
+	if runtime.GOOS == windowsOS {
+		t.Skip("Windows reads a pipe announced: its anonymous pipes take no overlapped read")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <unistd.h>
+enum { most = 1024 };
+static int own[most][2];
+static int shared[2], ended[2];
+static int64_t n;
+static _Atomic int64_t done, bytes, at_end = -1, late = -1;
+static void read_from(int fd) {
+    uint8_t byte;
+    sn_slice_u8 buf = { &byte, 1, 1 };
+    int64_t got = 0;
+    if (sn_os_read(fd, &buf, &got) == 0) {
+        atomic_fetch_add(&bytes, got);
+    }
+    atomic_fetch_add(&done, 1);
+}
+static void read_own(void *arg) { read_from(own[*(int64_t *)arg][0]); }
+static void read_shared(void *arg) {
+    (void)arg;
+    read_from(shared[0]);
+}
+static void read_ended(void *arg) {
+    (void)arg;
+    uint8_t byte;
+    sn_slice_u8 buf = { &byte, 1, 1 };
+    int64_t got = -1;
+    if (sn_os_read(ended[0], &buf, &got) == 0) {
+        atomic_store(&at_end, got);
+    }
+}
+static void sleep_once(void *arg) {
+    (void)arg;
+    int64_t before = sn_time_mono();
+    sn_sleep(50000000);
+    atomic_store(&late, sn_time_mono() - before - 50000000);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    n = 2 * sn_cores() < most ? 2 * sn_cores() : most;
+    if (pipe(shared) != 0 || pipe(ended) != 0) {
+        return 1;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        if (pipe(own[i]) != 0) {
+            return 1;
+        }
+        sn_spawn(read_own, &i, sizeof i, 8, SN_UNBOUNDED);
+    }
+    sn_spawn(read_shared, NULL, 0, 8, SN_UNBOUNDED);
+    sn_spawn(read_shared, NULL, 0, 8, SN_UNBOUNDED);
+    sn_spawn(read_ended, NULL, 0, 8, SN_UNBOUNDED);
+    sn_spawn(sleep_once, NULL, 0, 8, SN_UNBOUNDED);
+    sn_sleep(1000000000);
+    int64_t during = sn_sched_runners();
+    close(ended[1]);
+    for (int64_t i = 0; i < n; i++) {
+        (void)!write(own[i][1], "x", 1);
+    }
+    (void)!write(shared[1], "xy", 2);
+    while (atomic_load(&done) < n + 2 || atomic_load(&at_end) < 0 || atomic_load(&late) < 0) {
+        sn_sleep(1000000);
+    }
+    printf("runners %lld while %lld reads waited, workers %lld, late %lld us, bytes %lld, at the end %lld\n",
+           (long long)during, (long long)(n + 3), (long long)sn_sched_workers(), (long long)(atomic_load(&late) / 1000),
+           (long long)atomic_load(&bytes), (long long)atomic_load(&at_end));
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	var during, reads, workers, late, bytes, atEnd int
+	if _, err := fmt.Sscanf(string(out), "runners %d while %d reads waited, workers %d, late %d us, bytes %d, at the end %d", &during, &reads, &workers, &late, &bytes, &atEnd); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	t.Logf("%s", strings.TrimSpace(string(out)))
+	if during > workers+1 {
+		t.Errorf("%d runners while %d tasks read empty pipes, want its %d workers and at most one more, for the shared pipe's second reader, which reads announced: a read waiting in the poller holds no thread", during, reads, workers)
+	}
+
+	if late >= waitLimit {
+		t.Errorf("a task asleep while the reads waited woke %d us late, want under %d us, well before the reads are written", late, waitLimit)
+	}
+
+	if want := reads - 3 + 2; bytes != want || atEnd != 0 {
+		t.Errorf("the reads had %d bytes and the ended pipe read %d, want %d and its end, 0", bytes, atEnd, want)
+	}
+}
+
+// TestPipeSharedByReaders has two tasks read one pipe, a byte at a time,
+// until its end, while the main task writes two thousand bytes in small
+// bursts and then closes it: one task at a time waits in the poller and
+// the other reads announced, so neither hangs on a wake the other took,
+// and between them they read every byte.
+func TestPipeSharedByReaders(t *testing.T) {
+	if runtime.GOOS == windowsOS {
+		t.Skip("Windows reads a pipe announced: its anonymous pipes take no overlapped read")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <unistd.h>
+enum { total = 2000, burst = 7 };
+static int fds[2];
+static _Atomic int64_t bytes, ended;
+static void read_all(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint8_t byte;
+        sn_slice_u8 buf = { &byte, 1, 1 };
+        int64_t got = 0;
+        if (sn_os_read(fds[0], &buf, &got) != 0 || got == 0) {
+            break;
+        }
+        atomic_fetch_add(&bytes, got);
+    }
+    atomic_fetch_add(&ended, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (pipe(fds) != 0) {
+        return 1;
+    }
+    sn_spawn(read_all, NULL, 0, 8, SN_UNBOUNDED);
+    sn_spawn(read_all, NULL, 0, 8, SN_UNBOUNDED);
+    for (int i = 0; i < total; i += burst) {
+        int n = total - i < burst ? total - i : burst;
+        (void)!write(fds[1], "xxxxxxx", (size_t)n);
+        sn_sleep((i / burst) % 3 == 0 ? 20000 : 0);
+    }
+    close(fds[1]);
+    while (atomic_load(&ended) < 2) {
+        sn_sleep(1000000);
+    }
+    printf("read %lld of %d\n", (long long)atomic_load(&bytes), total);
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if got := strings.TrimSpace(string(out)); got != "read 2000 of 2000" {
+		t.Fatalf("two tasks reading one pipe: %s, want every byte read and both at its end", got)
+	}
+}
+
+// TestAllocCountsReused starts forty threads one after another, each
+// allocating a block and then giving its cache back as a runner that
+// ends does: each thread counts on the line of counts the one before it
+// left, so the lines stay as many as the threads that ran at once,
+// however many come and go, and the blocks they counted are all there.
+func TestAllocCountsReused(t *testing.T) {
+	probe := `#include "internal.h"
+#include "probe.h"
+#include <stdio.h>
+enum { rounds = 40 };
+static void *allocate_and_end(void *arg) {
+    (void)arg;
+    void *p = sn_alloc(48);
+    sn_free(p);
+    sn_alloc_thread_end();
+    return NULL;
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    int64_t blocks = 0, bytes = 0;
+    sn_alloc_counts(&blocks, &bytes);
+    int64_t before = blocks;
+    for (int i = 0; i < rounds; i++) {
+        probe_thread_join(probe_thread_start(allocate_and_end, NULL));
+    }
+    sn_alloc_counts(&blocks, &bytes);
+    printf("lines %lld, blocks counted %lld of %d\n", (long long)sn_alloc_lines(), (long long)(blocks - before), rounds);
+    return 0;
+}
+`
+	out, err := runProbe(buildProbe(t, filepath.Join(t.TempDir(), "build"), probe))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	var lines, counted, rounds int
+	if _, err := fmt.Sscanf(string(out), "lines %d, blocks counted %d of %d", &lines, &counted, &rounds); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	if lines > 2 || counted < rounds {
+		t.Fatalf("%s: want the forty threads, one at a time, on the line the one before left, beside the main thread's, and every block counted", strings.TrimSpace(string(out)))
 	}
 }
 

@@ -46,7 +46,9 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -346,6 +348,16 @@ SN_HELD_STATIC static void promise(int64_t n) {
 // sees the other and no task waits past its deadline.
 enum { pd_none = 0, pd_ready = 1 };
 
+// What a read of os made of a descriptor, the low bits of its word: not
+// yet looked at; one the poller does not watch, a regular file, a device
+// that is no terminal, or a kind the poller refused, read announced; one
+// it watches, a pipe, a FIFO, a socket or a terminal, waited for while it
+// holds nothing; and one a task is looking at now. The bits above count
+// the descriptor's closes, so that a task that looked at a descriptor
+// closed since, and a number given to another, never takes the one for
+// the other.
+enum { file_unknown = 0, file_plain = 1, file_watched = 2, file_deciding = 3, file_kind_mask = 3, file_closed = 4 };
+
 typedef struct {
     _Atomic uintptr_t r;
     _Atomic uintptr_t w;
@@ -355,6 +367,8 @@ typedef struct {
     _Atomic int64_t wd;
     sn_deadline rt; // timer.c's, under its wheel's lock
     sn_deadline wt;
+    _Atomic uint32_t file;     // what a read of os made of the descriptor and its closes, file_unknown and the others
+    _Atomic bool file_waiting; // a task of os's waits on it in the poller, which one task at a time does
 #if defined(_WIN32)
     HANDLE base;           // the socket the AFD driver polls: the base provider's, under any layered one
     _Atomic(void *) rpoll; // the poll a read's wait armed and the poller has not yet taken, or NULL
@@ -807,10 +821,144 @@ SN_HELD_STATIC static const char *watch(int fd, int dirs) {
 }
 
 static void unwatch(int fd);
+static int wait_shared(poll_desc *pd, int fd, bool write, _Atomic uint32_t *still, uint32_t expect);
 
 SN_HELD int sn_net_watch(int fd, int dirs) { return watch(fd, dirs) == NULL ? 0 : last_error(); }
 
 SN_HELD void sn_net_unwatch(int fd) { unwatch(fd); }
+
+#if !defined(_WIN32)
+// file_unregister takes the descriptor fd off the poller, explicitly,
+// since a copy of the descriptor would keep it registered past its
+// close, and wakes a task waiting on it, which then reads.
+SN_HELD_STATIC static void file_unregister(int fd) {
+#if defined(__APPLE__)
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    (void)kevent(poller, &ev, 1, NULL, 0, NULL);
+#else
+    (void)epoll_ctl(poller, EPOLL_CTL_DEL, fd, NULL);
+#endif
+    unwatch(fd);
+}
+
+// pd_try is pd_of for a file a task reads, which works without the
+// poller: NULL for a number past its records, or when the records
+// cannot be made, where pd_of ends the program.
+SN_HELD_STATIC static poll_desc *pd_try(int fd) {
+    if (fd < 0 || fd >= pd_chunk * pd_chunks) {
+        return NULL;
+    }
+
+    _Atomic(poll_desc *) *slot = &pds[fd / pd_chunk];
+    poll_desc *c = atomic_load_explicit(slot, memory_order_acquire);
+    if (c == NULL) {
+        poll_desc *made = sn_c_calloc(pd_chunk, sizeof *made);
+        if (made == NULL) {
+            return NULL;
+        }
+
+        if (atomic_compare_exchange_strong_explicit(slot, &c, made, memory_order_acq_rel, memory_order_acquire)) {
+            c = made;
+        } else {
+            sn_c_free(made); // another thread made the chunk first
+        }
+    }
+
+    return &c[fd % pd_chunk];
+}
+
+// file_decide looks at the descriptor fd, a file of os's, the first time
+// a task reads it, for what file_wait does with it: a pipe, a FIFO, a
+// socket or a terminal is registered with the poller, its mode left as
+// it is, since standard input is shared with the program that started
+// this one; any other kind, and one the poller refuses, /dev/null among
+// them, is read as a regular file is. A task that finds another deciding
+// reads this once as a regular file.
+SN_HELD_STATIC static uint32_t file_decide(int fd, poll_desc *pd, uint32_t seen) {
+    uint32_t deciding = (seen & ~(uint32_t)file_kind_mask) | file_deciding;
+    if (!atomic_compare_exchange_strong(&pd->file, &seen, deciding)) {
+        return file_plain; // another task decides it, or a close came: this read is announced
+    }
+
+    struct stat st;
+    bool other =
+        fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || (S_ISCHR(st.st_mode) && isatty(fd)));
+    uint32_t kind = other && watch(fd, SN_WATCH_READ) == NULL ? file_watched : file_plain;
+    uint32_t decided = (deciding & ~(uint32_t)file_kind_mask) | kind;
+    if (!atomic_compare_exchange_strong(&pd->file, &deciding, decided)) { // closed meanwhile, by sn_net_file_forget
+        if (kind == file_watched) {
+            file_unregister(fd);
+        }
+
+        return file_plain;
+    }
+
+    return decided;
+}
+
+// sn_net_file_wait waits, parked, for the descriptor fd, which a task
+// reads through os, to have something to read, when it is a pipe, a
+// FIFO, a socket or a terminal, another program's to fill: it asks the
+// system first whether a read would return at once, for bytes held, for
+// the end of the input or for an error alike, and otherwise waits in the
+// poller and asks again, since a report may be of bytes already read. It
+// returns 0 when the read is to be made, or the code of a wait the
+// task's scope ended: it returns 0 at once for a regular file, and where
+// another task waits on fd, whose read then blocks its thread, announced.
+SN_HELD int sn_net_file_wait(int fd) {
+    poll_desc *pd = pd_try(fd);
+    if (pd == NULL) {
+        return 0; // a number past the poller's records, or no memory for them: read as a regular file
+    }
+
+    uint32_t file = atomic_load(&pd->file);
+    if ((file & file_kind_mask) == file_unknown) {
+        file = file_decide(fd, pd, file);
+    }
+
+    bool none = false;
+    if ((file & file_kind_mask) != file_watched || !atomic_compare_exchange_strong(&pd->file_waiting, &none, true)) {
+        return 0; // read announced: a regular file, or another task waiting on this one
+    }
+
+    int cut = 0;
+    for (;;) {
+        struct pollfd ask = { .fd = fd, .events = POLLIN };
+        if (poll(&ask, 1, 0) != 0 || atomic_load(&pd->file) != file) {
+            break; // something to read, the end or an error, or a close, which the read reports
+        }
+
+        cut = wait_shared(pd, fd, false, &pd->file, file);
+        if (cut != 0) {
+            break;
+        }
+    }
+
+    atomic_store(&pd->file_waiting, false);
+    return cut;
+}
+
+// sn_net_file_forget takes the descriptor fd, a file of os's about to be
+// closed, off the poller, and forgets its kind, so that a file opened
+// later with its number is looked at afresh. A descriptor no read looked
+// at has no record, and none is made for it.
+SN_HELD void sn_net_file_forget(int fd) {
+    if (fd < 0 || fd >= pd_chunk * pd_chunks || atomic_load(&pds[fd / pd_chunk]) == NULL) {
+        return;
+    }
+
+    poll_desc *pd = pd_of(fd);
+    uint32_t old = atomic_load(&pd->file);
+    while (!atomic_compare_exchange_weak(&pd->file, &old,
+                                         ((old & ~(uint32_t)file_kind_mask) + file_closed) | file_unknown)) {
+    }
+
+    if ((old & file_kind_mask) == file_watched) { // one being decided undoes its own registration
+        file_unregister(fd);
+    }
+}
+#endif
 
 #if defined(__APPLE__) || defined(_WIN32)
 // A child's exit record is never returned to the allocator, as a
@@ -968,7 +1116,15 @@ SN_HELD int sn_net_wait_fd(int fd, bool write) { return wait_fd(fd, write); }
 // wait_pd is wait_fd on the descriptor's record, which a child's exit
 // event on macOS has without a descriptor number; fd is the number the
 // poll on Windows needs.
-SN_HELD_STATIC static int wait_pd(poll_desc *pd, int fd, bool write) {
+SN_HELD_STATIC static int wait_pd(poll_desc *pd, int fd, bool write) { return wait_shared(pd, fd, write, NULL, 0); }
+
+// wait_shared is wait_pd, and for a file of os, whose word still holds
+// expect while the file is open: a file closed before the task is in its
+// word takes it out again, and returns 0, for the read to report the
+// close. The close changes the word before it takes any task out of the
+// direction, and the task is put in the direction before it reads the
+// word, both sequentially consistent, so one of the two sees the other.
+SN_HELD_STATIC static int wait_shared(poll_desc *pd, int fd, bool write, _Atomic uint32_t *still, uint32_t expect) {
 #if !defined(_WIN32)
     (void)fd;
 #endif
@@ -1005,8 +1161,23 @@ SN_HELD_STATIC static int wait_pd(poll_desc *pd, int fd, bool write) {
 
         promise(-1);
         if (old != pd_ready) {
+            if (still != NULL) {
+                return 0; // another task of os's waits on the file: this one reads it announced
+            }
+
             sn_panic(SN_STR("net: two tasks wait on one socket", 33));
         }
+    }
+
+    if (still != NULL && atomic_load(still) != expect) { // closed before the task was in its word
+        uintptr_t me = self;
+        if (atomic_compare_exchange_strong(word, &me, pd_none)) {
+            promise(-1);
+        } else {
+            sn_handoff_wait(woken);
+        }
+
+        return 0;
     }
 
 #if defined(_WIN32)
@@ -1486,6 +1657,7 @@ SN_HELD int64_t sn_net_socketOpen(int64_t family, int64_t kind, int64_t *fd) {
 
 // sn_net_bindTo binds the socket to the address.
 SN_HELD int64_t sn_net_bindTo(int64_t fd, sn_slice_u8 addr) {
+    SN_BLOCKING;
     return bind((int)fd, (const struct sockaddr *)addr.ptr, (socklen_t)addr.len) == 0 ? 0 : last_error();
 }
 
@@ -1497,6 +1669,7 @@ SN_HELD int64_t sn_net_listenOn(int64_t fd) { return listen((int)fd, backlog()) 
 // connection still being made is the system's EINPROGRESS, or Windows'
 // would-block, for the Snello code to wait on.
 SN_HELD int64_t sn_net_connectTo(int64_t fd, sn_slice_u8 addr) {
+    SN_BLOCKING;
     return connect((int)fd, (const struct sockaddr *)addr.ptr, (socklen_t)addr.len) == 0 ? 0 : last_error();
 }
 

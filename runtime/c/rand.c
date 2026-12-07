@@ -264,6 +264,7 @@ SN_HELD uint64_t sn_math__rand_random(void) {
 // give fewer bytes than a large buffer asks, or stop for a signal,
 // which crypto/rand's Read asks again.
 SN_HELD int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got) {
+    SN_BLOCKING;
     sn_check_slice((sn_slice *)buf);
 #if defined(_WIN32)
     if (!sn_system_random(buf->ptr, (size_t)buf->len)) {

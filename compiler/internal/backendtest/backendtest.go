@@ -290,13 +290,16 @@ func Programs(short bool) []Program {
 			Interrupts: 2,
 		},
 		{
-			// A read of the standard input blocks the worker and is reached
-			// by no cancel either: the second interrupt ends the program.
-			Name:       "interrupted-reading",
-			Src:        "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Println(\"ready\")\n\tbuf := make([]byte, 16)\n\tn := os.Stdin().Read(mut buf).Expect(\"read\")\n\tfmt.Println(\"read\", n)\n}\n",
-			Out:        "ready\n",
+			// A read of the standard input, a pipe here, waits in the poller
+			// as a socket's read does, holding no thread, and the
+			// interrupt's cancel reaches it: the read gives Cancelled and
+			// main returns.
+			Name: "interrupted-reading",
+			Src: "package main\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n\t\"task\"\n)\nfunc main() {\n\tfmt.Println(\"ready\")\n\tbuf := make([]byte, 16)\n" +
+				"\tmatch os.Stdin().Read(mut buf) {\n\t\tOk(n) => fmt.Println(\"read\", n),\n\t\tErr(e) => fmt.Println(\"read cancelled\", e.Kind() == io.Cancelled, task.Cancelled()),\n\t}\n}\n",
+			Out:        "ready\nread cancelled true true\n",
 			Code:       signalExitBase + int(syscall.SIGINT),
-			Interrupts: 2,
+			Interrupts: 1,
 		},
 		{
 			// Tasks that compute, joined by main, which a cancel does not
