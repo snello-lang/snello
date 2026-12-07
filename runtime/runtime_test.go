@@ -2388,6 +2388,104 @@ int main(int argc, char **argv) {
 	}
 }
 
+// TestQuickLooksEndWhenIdle has a task wake another into its own
+// worker's next slot and then block in an announced read of a pipe, as
+// TestBlockedCallHandsOnQueuedTask does, but the main task writes the
+// pipe as soon as the woken task has run, eight times, so that every
+// worker falls idle between rounds while the monitor is still in its
+// quick looks. The quick looks end while every worker waits, and each
+// round's call puts the monitor into them again. Where they once stayed
+// set, no call after the first hurried the monitor, and its first look
+// came a millisecond after its wake, 400 us late on an Apple M1. The
+// waits are logged; the count of hurries is held.
+func TestQuickLooksEndWhenIdle(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include "probe.h"
+enum { rounds = 8 };
+static int fds[2];
+static sn_task *_Atomic waiter;
+static _Atomic int64_t woken_at, ran_at, round_done;
+static void wait_woken(void *arg) {
+    (void)arg;
+    atomic_store(&waiter, sn_self());
+    while (atomic_load(&woken_at) == 0) {
+        sn_park();
+    }
+    atomic_store(&ran_at, sn_time_mono());
+}
+static void read_blocked(void *arg) {
+    (void)arg;
+    while (atomic_load(&waiter) == NULL) {
+        sn_sleep(1000000);
+    }
+    sn_sleep(10000000); // the waiter parks, and every worker waits
+    atomic_store(&woken_at, sn_time_mono());
+    sn_wake(atomic_load(&waiter)); // into this worker's next slot
+    char byte;
+    sn_block_begin();
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
+    sn_block_end();
+    (void)got;
+    atomic_store(&round_done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (probe_pipe(fds) != 0) {
+        return 1;
+    }
+    printf("waited");
+    for (int i = 0; i < rounds; i++) {
+        atomic_store(&waiter, NULL);
+        atomic_store(&woken_at, 0);
+        atomic_store(&ran_at, 0);
+        atomic_store(&round_done, 0);
+        sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
+        sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
+        while (atomic_load(&ran_at) == 0) {
+            sn_sleep(1000000);
+        }
+        (void)!probe_write(fds[1], "x", 1);
+        while (atomic_load(&round_done) == 0) {
+            sn_sleep(1000000);
+        }
+        printf(" %lld", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
+    }
+    printf(" us %lld\n", (long long)sn_sched_hurried());
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) < 4 || fields[0] != "waited" || fields[len(fields)-2] != "us" {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	hurried, err := strconv.Atoi(fields[len(fields)-1])
+	if err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	waits := make([]int, 0, len(fields)-3)
+	for _, f := range fields[1 : len(fields)-2] {
+		w, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatalf("unexpected output: %s", out)
+		}
+
+		waits = append(waits, w)
+	}
+
+	t.Logf("the woken tasks waited %v us; the calls hurried the monitor %d times", waits, hurried)
+	if hurried < len(waits) {
+		t.Errorf("%d calls, each after every worker had waited, hurried the monitor %d times, want once each", len(waits), hurried)
+	}
+}
+
 // TestBlockedWorkerHandedOn has every worker's task wake another into
 // its worker's next slot and then block in an announced read of a pipe,
 // all at once, so that no worker is idle to take the woken tasks: the

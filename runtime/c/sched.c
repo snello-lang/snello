@@ -3753,7 +3753,7 @@ static sn_cond monitor_cond = SN_COND_INIT;
 // while the monitor looks seldom ends, so that it looks every
 // block_limit from then on: monitor_quick says it does.
 static _Atomic bool monitor_quick;
-static _Atomic int64_t hurried; // the times a call put the monitor into its quick looks, for a test
+static _Atomic int64_t hurried; // the times the monitor was put into its quick looks for a call, for a test
 
 #if defined(_WIN32)
 // On Windows the monitor naps on a completion port of its own, as the
@@ -3917,13 +3917,36 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         sn_panic(SN_STR("out of memory", 13));
     }
     for (;;) {
+        // While every worker waits, no worker is in a call, so the quick
+        // looks end there, and the next call hurries the monitor again,
+        // its looks timed from that call. A call announced before the
+        // store reads it as true, and the scan after the wait finds it, as
+        // at the end of the quick looks below, and counts it as a hurry:
+        // the scan is always reached, since the first worker busy again
+        // wakes the monitor, waiting on its lock until the monitor waits.
         sn_mutex_lock(&monitor_mu);
+        bool waited = false;
         while (atomic_load(&hot.idle) == workers_now()) {
+            atomic_store(&monitor_quick, false);
+            waited = true;
             sn_cond_wait(&monitor_cond, &monitor_mu);
             pause = next_stale;
         }
 
         sn_mutex_unlock(&monitor_mu);
+        if (waited) {
+            for (int i = 0; i < workers_now(); i++) {
+                if (atomic_load(&workers[i].blocked_by) != NULL) {
+                    if (!atomic_exchange(&monitor_quick, true)) {
+                        atomic_fetch_add_explicit(&hurried, 1, memory_order_relaxed);
+                    }
+
+                    pause = block_limit;
+                    break;
+                }
+            }
+        }
+
         monitor_nap_wait(pause);
         int64_t now = sn_time_mono_here();
         bool moved = sn_timers_fire(now); // what came due with every worker busy
