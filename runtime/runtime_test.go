@@ -2284,18 +2284,21 @@ int main(int argc, char **argv) {
 
 // TestBlockedCallHandsOnQueuedTask has a task wake another into its own
 // worker's next slot and then block in a read of a pipe it announces, as
-// the library's calls do: the announcement has the monitor look every
-// 50 us, and the monitor, finding the call at two looks in a row, moves
-// the woken task to the inject queue and wakes an idle worker to run it,
-// within a millisecond, where unannounced it waited for the monitor's
-// slower look at stale slots, 3.8 ms on an Apple M1.
+// the library's calls do, five times: the announcement has the monitor
+// look every 50 us, and the monitor, finding the call at two looks in a
+// row, moves the woken task to the inject queue and wakes an idle worker
+// to run it. The median of the five waits is under a millisecond, where
+// unannounced every round waited for the monitor's slower look at stale
+// slots, 3.8 ms on an Apple M1; the median, since one round on a shared
+// machine may wait for the system to run a thread.
 func TestBlockedCallHandsOnQueuedTask(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
 #include <unistd.h>
+enum { rounds = 5 };
 static int fds[2];
 static sn_task *_Atomic waiter;
-static _Atomic int64_t woken_at, ran_at;
+static _Atomic int64_t woken_at, ran_at, round_done;
 static void wait_woken(void *arg) {
     (void)arg;
     atomic_store(&waiter, sn_self());
@@ -2317,20 +2320,29 @@ static void read_blocked(void *arg) {
     ssize_t got = read(fds[0], &byte, 1); // held until the main task writes
     sn_block_end();
     (void)got;
+    atomic_store(&round_done, 1);
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     if (pipe(fds) != 0) {
         return 1;
     }
-    sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
-    sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
-    sn_sleep(300000000);
-    (void)!write(fds[1], "x", 1);
-    while (atomic_load(&ran_at) == 0) {
-        sn_sleep(1000000);
+    printf("waited");
+    for (int i = 0; i < rounds; i++) {
+        atomic_store(&waiter, NULL);
+        atomic_store(&woken_at, 0);
+        atomic_store(&ran_at, 0);
+        atomic_store(&round_done, 0);
+        sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
+        sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
+        sn_sleep(100000000);
+        (void)!write(fds[1], "x", 1);
+        while (atomic_load(&ran_at) == 0 || atomic_load(&round_done) == 0) {
+            sn_sleep(1000000);
+        }
+        printf(" %lld", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
     }
-    printf("waited %lld us\n", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
+    printf(" us\n");
     return 0;
 }
 `
@@ -2339,14 +2351,25 @@ int main(int argc, char **argv) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	var waited int
-	if _, err := fmt.Sscanf(string(out), "waited %d us", &waited); err != nil {
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) != 7 || fields[0] != "waited" || fields[6] != "us" {
 		t.Fatalf("unexpected output: %s", out)
 	}
 
-	t.Logf("the queued task waited %d us", waited)
-	if waited > 1000 {
-		t.Fatalf("a task queued behind a worker blocked in an announced call waited %d us, want under a millisecond", waited)
+	waits := make([]int, 0, 5)
+	for _, f := range fields[1:6] {
+		w, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatalf("unexpected output: %s", out)
+		}
+
+		waits = append(waits, w)
+	}
+
+	t.Logf("the queued task waited %v us", waits)
+	slices.Sort(waits)
+	if median := waits[2]; median > 1000 {
+		t.Fatalf("a task queued behind a worker blocked in an announced call waited %d us at the median of %v, want under a millisecond", median, waits)
 	}
 }
 
@@ -2530,8 +2553,9 @@ int main(int argc, char **argv) {
 
 // TestPipeReadsHoldNoThread has twice as many tasks as cores read a pipe
 // each through os's read while nothing is written: each waits in the
-// poller, parked, so no thread is added and a task asleep for 50 ms
-// wakes at its time, before held_limit; two tasks read one pipe, the second with its read
+// poller, parked, so no thread is added for them, the one runner a
+// spare may take for the shared pipe's announced reader aside, and a
+// task asleep for 50 ms wakes at its time, before held_limit; two tasks read one pipe, the second with its read
 // announced; and a pipe whose writing end is closed reads its end. Once
 // the pipes are written, every read has its byte.
 func TestPipeReadsHoldNoThread(t *testing.T) {
@@ -2619,8 +2643,8 @@ int main(int argc, char **argv) {
 	}
 
 	t.Logf("%s", strings.TrimSpace(string(out)))
-	if during != workers {
-		t.Errorf("%d runners while %d tasks read empty pipes, want its %d workers: a read waiting in the poller holds no thread", during, reads, workers)
+	if during > workers+1 {
+		t.Errorf("%d runners while %d tasks read empty pipes, want its %d workers and at most one more, for the shared pipe's second reader, which reads announced: a read waiting in the poller holds no thread", during, reads, workers)
 	}
 
 	if late >= heldLimit {

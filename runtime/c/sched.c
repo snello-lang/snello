@@ -3752,14 +3752,65 @@ static sn_cond monitor_cond = SN_COND_INIT;
 // The monitor waits between its looks in monitor_nap, which a call made
 // while the monitor looks seldom ends, so that it looks every
 // block_limit from then on: monitor_quick says it does.
-static sn_nap monitor_nap;
 static _Atomic bool monitor_quick;
+
+#if defined(_WIN32)
+// On Windows the monitor naps on a completion port of its own, as the
+// keeper waits on the poller's: a high-resolution timer posts to it
+// through a wait completion packet, and a wake posts a packet itself. A
+// condition's wait there counts in milliseconds and is rounded to the
+// system's tick of 15.6 ms, and an event's wake, SetEvent, is a call the
+// analysis of a task's stack has no bound for, where the wake a task
+// makes here, PostQueuedCompletionStatus, has one. The timer and its
+// packet are the monitor's thread's alone.
+static HANDLE nap_port, nap_clock, nap_packet;
+
+SN_HELD_STATIC static bool monitor_nap_init(void) {
+    nap_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    nap_clock = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (nap_clock == NULL) { // a system older than the high-resolution timer: the nap is on its tick
+        nap_clock = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    }
+
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    wait_packet_create create = (wait_packet_create)(void *)GetProcAddress(ntdll, "NtCreateWaitCompletionPacket");
+    return nap_port != NULL && nap_clock != NULL && create != NULL && create(&nap_packet, GENERIC_ALL, NULL) >= 0;
+}
+
+SN_HELD_STATIC static void monitor_nap_wait(int64_t ns) {
+    DWORD wait = INFINITE;
+    LARGE_INTEGER due = { .QuadPart = -(ns + 99) / 100 }; // relative, in ticks of 100 ns
+    bool timed = SetWaitableTimer(nap_clock, &due, 0, NULL, NULL, FALSE) &&
+                 associate(nap_packet, nap_port, nap_clock, NULL, NULL, 0, 0, NULL) >= 0;
+    if (!timed) { // the timer could not be armed: the wait's own, to the millisecond
+        wait = (DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms);
+    }
+
+    OVERLAPPED_ENTRY got[4];
+    ULONG n = 0;
+    (void)GetQueuedCompletionStatusEx(nap_port, got, 4, &n, wait, FALSE);
+    if (timed) {
+        CancelWaitableTimer(nap_clock);
+        cancel(nap_packet, TRUE); // its packet, posted and not yet taken
+    }
+}
+
+SN_HELD_STATIC static void monitor_nap_wake(void) { PostQueuedCompletionStatus(nap_port, 0, 0, NULL); }
+#else
+static sn_nap monitor_nap;
+
+SN_HELD_STATIC static bool monitor_nap_init(void) { return sn_nap_init(&monitor_nap); }
+
+SN_HELD_STATIC static void monitor_nap_wait(int64_t ns) { sn_nap_wait(&monitor_nap, ns); }
+
+SN_HELD_STATIC static void monitor_nap_wake(void) { sn_nap_wake(&monitor_nap); }
+#endif
 
 // monitor_hurry has the monitor look every block_limit, waking it from
 // its pause if it did not already.
 SN_HELD_STATIC static void monitor_hurry(void) {
     if (!atomic_exchange(&monitor_quick, true)) {
-        sn_nap_wake(&monitor_nap);
+        monitor_nap_wake();
     }
 }
 
@@ -3871,7 +3922,7 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         }
 
         sn_mutex_unlock(&monitor_mu);
-        sn_nap_wait(&monitor_nap, pause);
+        monitor_nap_wait(pause);
         int64_t now = sn_time_mono_here();
         bool moved = sn_timers_fire(now); // what came due with every worker busy
         if (moved) {
@@ -4405,7 +4456,7 @@ SN_HELD_STATIC static void start(void) {
             sn_cond_init(&main_runner.given);
         }
 
-        if (!sn_nap_init(&monitor_nap)) {
+        if (!monitor_nap_init()) {
             sn_panic(SN_STR("cannot start a thread", 21));
         }
 

@@ -122,11 +122,19 @@ func main() {
 		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n",
 		"nap/nap.c": `#include "nap.snello.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 
 void snm_nap_Sleep(sn_int ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
     struct timespec span = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
     nanosleep(&span, NULL);
+#endif
 }
 `,
 	}

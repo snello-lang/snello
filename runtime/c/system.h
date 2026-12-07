@@ -146,34 +146,6 @@ SN_SYSTEM_CALL void sn_sleep_ns(int64_t ns) {
     Sleep((DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms));
 }
 
-// An sn_nap is a wait of nanoseconds that a wake from another thread
-// ends early. A wait on a condition counts in milliseconds and is
-// rounded to the system's tick of 15.6 ms, so it is a high-resolution
-// waitable timer and an event, waited for together; on a system without
-// the timer, the event is waited for the milliseconds rounded up.
-typedef struct {
-    HANDLE timer, event;
-} sn_nap;
-
-SN_SYSTEM_CALL bool sn_nap_init(sn_nap *n) {
-    n->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    n->event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    return n->event != NULL;
-}
-
-SN_SYSTEM_CALL void sn_nap_wait(sn_nap *n, int64_t ns) {
-    LARGE_INTEGER due = { .QuadPart = -(ns + 99) / 100 }; // relative, in ticks of 100 ns
-    if (n->timer != NULL && SetWaitableTimer(n->timer, &due, 0, NULL, NULL, FALSE)) {
-        HANDLE both[2] = { n->event, n->timer };
-        WaitForMultipleObjects(2, both, FALSE, INFINITE);
-        return;
-    }
-
-    WaitForSingleObject(n->event, (DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms));
-}
-
-SN_SYSTEM_CALL void sn_nap_wake(sn_nap *n) { SetEvent(n->event); }
-
 // A sn_jmp_buf is where a panic's mark keeps the context it jumps back
 // to: the runtime's own setjmp, a pair of functions of sched.c's that
 // save the registers the system's convention has a callee keep and
