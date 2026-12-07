@@ -17,12 +17,13 @@ import (
 )
 
 // boundCallWaitLimit is how long, in microseconds, a task woken before
-// a bound C function blocks its worker may wait to run: a third of the
-// 300 ms the function sleeps, so that a task left to wait out the call
-// misses it, and five times the longest such a task was measured to
-// wait, up to 10 ms on macOS and 3 ms in the Linux image with every core
-// kept busy, and 20 ms on CI's Windows runner under its build's load.
-const boundCallWaitLimit = 100000
+// a bound C function blocks its worker may wait to run: half the second
+// the function sleeps, so that a task left to wait out the call misses
+// it. A machine whose cores all run other programs holds a woken thread
+// back: measured at up to 3 ms in the Linux image and 10 ms under macOS
+// on an Apple M1, and 200 ms on CI's Windows Server runner, whose time
+// slice is twelve ticks of its clock, 187.5 ms.
+const boundCallWaitLimit = 500000
 
 // conversion writes string(r) and string(rs) as calls of the runtime's
 // sn_string_from_rune and sn_string_from_runes.
@@ -139,7 +140,7 @@ func main() {
 			}
 
 			w <- time.Now()
-			nap.Sleep(300)
+			nap.Sleep(1000)
 		}()
 	}
 
@@ -157,6 +158,7 @@ func main() {
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <errno.h>
 #include <time.h>
 #endif
 
@@ -169,7 +171,8 @@ void snm_nap_Sleep(sn_int ms) {
     Sleep((DWORD)ms);
 #else
     struct timespec span = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
-    nanosleep(&span, NULL);
+    while (nanosleep(&span, &span) != 0 && errno == EINTR) { // a preemption's signal ends the sleep early
+    }
 #endif
 }
 `,

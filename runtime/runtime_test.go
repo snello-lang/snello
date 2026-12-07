@@ -68,12 +68,13 @@ const wakeRuns = 5
 const allocScalesLimit = 3.0
 
 // waitLimit is how long, in microseconds, the tests of blocking calls
-// let a queued task or a timer wait: a half to a third of the 150 to
-// 300 ms a task left to its calls' end would wait, and five times the
-// longest a woken task was measured to wait, up to 10 ms on macOS and
-// 3 ms in the Linux image with every core kept busy, and 20 ms on CI's
-// Windows runner under its build's load.
-const waitLimit = 100000
+// let a queued task or a timer wait: half the second they hold their
+// calls, so that a task left to wait out its call misses it. A machine
+// whose cores all run other programs holds a woken thread back: measured
+// at up to 3 ms in the Linux image and 10 ms under macOS on an Apple M1,
+// and 200 ms on CI's Windows Server runner, whose time slice is twelve
+// ticks of its clock, 187.5 ms.
+const waitLimit = 500000
 
 // The debuggers a hung probe's threads are read with: cdb on Windows,
 // from Windows' SDK, which installs it under its kit's directory for
@@ -2288,13 +2289,14 @@ int main(int argc, char **argv) {
 // TestBlockedCallHandsOnQueuedTask has a task wake another into its own
 // worker's next slot and then block in a read of a pipe it announces, as
 // the library's calls do, five times: each call has the monitor look
-// every 50 us, which the count of its hurries shows, and the monitor,
-// finding the call at two looks in a row, moves the woken task to the
-// inject queue and wakes an idle worker to run it, about 100 us after
-// the wake on an Apple M1, where unannounced every round waited for the
-// monitor's slower look at stale slots, 3.8 ms. The times are logged and
-// held to waitLimit, under the call, since a machine with every core
-// busy can keep a woken thread from a core for milliseconds.
+// every 50 us, which the count of its hurries shows was asked for, and
+// the monitor, finding the call at two looks in a row, moves the woken
+// task to the inject queue and wakes an idle worker to run it, about
+// 100 us after the wake on an Apple M1, where unannounced every round
+// waited for the monitor's slower look at stale slots, 3.8 ms. The
+// times are logged and held to waitLimit, under the call, since a
+// machine with every core busy can keep a woken thread from a core for
+// milliseconds.
 func TestBlockedCallHandsOnQueuedTask(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
@@ -2339,7 +2341,7 @@ int main(int argc, char **argv) {
         atomic_store(&round_done, 0);
         sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
         sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
-        sn_sleep(300000000);
+        sn_sleep(1000000000);
         (void)!probe_write(fds[1], "x", 1);
         while (atomic_load(&ran_at) == 0 || atomic_load(&round_done) == 0) {
             sn_sleep(1000000);
@@ -2445,7 +2447,7 @@ int main(int argc, char **argv) {
     for (int64_t i = 0; i < n; i++) {
         sn_spawn(read_blocked, &i, sizeof i, 8, SN_UNBOUNDED);
     }
-    sn_sleep(300000000);
+    sn_sleep(1000000000);
     int64_t during = sn_sched_runners();
     for (int64_t i = 0; i < n; i++) {
         (void)!probe_write(fds[1], "x", 1);
@@ -2502,7 +2504,9 @@ int main(int argc, char **argv) {
 // than the workers; the sleeper wakes at its time, as late as the
 // system's own timer is, 48 us on an Apple M1 and a few milliseconds in a
 // virtual machine whose timers slip, and under waitLimit, where a timer
-// left to the calls' end would wake 250 ms late.
+// left to the calls' end would wake 950 ms late; a probe whose worker
+// is never handed on hangs, its main task's timer unfired, which the
+// probe's timeout fails.
 func TestBlockedWorkersKeepTime(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
@@ -2539,7 +2543,7 @@ int main(int argc, char **argv) {
     for (int64_t i = 0; i < n; i++) {
         sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
     }
-    sn_sleep(300000000);
+    sn_sleep(1000000000);
     int64_t during = sn_sched_runners();
     for (int64_t i = 0; i < n; i++) {
         (void)!probe_write(fds[1], "x", 1);
@@ -2642,7 +2646,7 @@ int main(int argc, char **argv) {
     sn_spawn(read_shared, NULL, 0, 8, SN_UNBOUNDED);
     sn_spawn(read_ended, NULL, 0, 8, SN_UNBOUNDED);
     sn_spawn(sleep_once, NULL, 0, 8, SN_UNBOUNDED);
-    sn_sleep(200000000);
+    sn_sleep(1000000000);
     int64_t during = sn_sched_runners();
     close(ended[1]);
     for (int64_t i = 0; i < n; i++) {
