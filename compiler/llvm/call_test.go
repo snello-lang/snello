@@ -84,11 +84,13 @@ func TestBoundCallsAnnounced(t *testing.T) {
 }
 
 // TestBoundCallHandsOnQueuedTask builds a module whose package binds a
-// C function that sleeps, and has a task wake another, which waits on a
-// channel, and then call it: the call goes through the stub that
-// announces it, so the woken task goes to an idle worker and runs at
-// once, where called directly it waited for the monitor to find it, a
-// few milliseconds.
+// C function that sleeps, and has a task on every worker wake another,
+// waiting on a channel, and then call it, all at once, so that no worker
+// is idle: each call goes through the stub that announces it, so the
+// monitor hands each worker on to a spare runner and the woken tasks run
+// in microseconds on an Apple M1, and before held_limit, ten
+// milliseconds, on any machine, where called directly they waited for
+// the monitor to start a thread, after held_limit and three tries.
 func TestBoundCallHandsOnQueuedTask(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
@@ -98,25 +100,44 @@ func TestBoundCallHandsOnQueuedTask(t *testing.T) {
 import (
 	"fmt"
 	"nap"
+	"os"
+	"sync"
 	"time"
 )
 
 func main() {
-	wake := make(chan time.Time)
+	n := os.Cores()
+	arrived := sync.NewArc(sync.NewCounter(0))
 	waited := make(chan i64)
-	rx := wake.Clone()
-	tx := waited.Clone()
-	spawn func() {
-		for t := range rx {
-			tx <- time.Since(t).Microseconds()
-		}
-	}()
+	for i := 0; i < n; i++ {
+		wake := make(chan time.Time)
+		rx := wake.Clone()
+		tx := waited.Clone()
+		spawn func() {
+			for t := range rx {
+				tx <- time.Since(t).Microseconds()
+			}
+		}()
 
-	time.Sleep(20 * time.Millisecond)
-	wake <- time.Now()
-	nap.Sleep(200)
-	us := <-waited ?? -1
-	fmt.Println(us < 1000, us)
+		a := arrived.Clone()
+		w := wake.Clone()
+		spawn func() {
+			time.Sleep(20 * time.Millisecond)
+			a.Get().Add(1)
+			for a.Get().Load() < n {
+			}
+
+			w <- time.Now()
+			nap.Sleep(300)
+		}()
+	}
+
+	longest := i64(0)
+	for i := 0; i < n; i++ {
+		longest = max(longest, <-waited ?? -1)
+	}
+
+	fmt.Println(longest < 10000, longest)
 }
 `,
 		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n",
@@ -151,8 +172,8 @@ void snm_nap_Sleep(sn_int ms) {
 
 	out, _, code := runDir(t, dir, false)
 	if code != 0 || !strings.HasPrefix(out, "true ") {
-		t.Fatalf("the task woken before a bound call that sleeps: %q, exit %d; want it run within a millisecond", out, code)
+		t.Fatalf("the tasks woken before bound calls that sleep, on every worker: %q, exit %d; want each run before held_limit, 10,000 us", out, code)
 	}
 
-	t.Logf("the woken task waited %s us", strings.TrimSpace(strings.TrimPrefix(out, "true ")))
+	t.Logf("the longest a woken task waited: %s us", strings.TrimSpace(strings.TrimPrefix(out, "true ")))
 }

@@ -2284,17 +2284,18 @@ int main(int argc, char **argv) {
 
 // TestBlockedCallHandsOnQueuedTask has a task wake another into its own
 // worker's next slot and then block in a read of a pipe it announces, as
-// the library's calls do, five times: the announcement has the monitor
-// look every 50 us, and the monitor, finding the call at two looks in a
-// row, moves the woken task to the inject queue and wakes an idle worker
-// to run it. The median of the five waits is under a millisecond, where
-// unannounced every round waited for the monitor's slower look at stale
-// slots, 3.8 ms on an Apple M1; the median, since one round on a shared
-// machine may wait for the system to run a thread.
+// the library's calls do, five times: each call has the monitor look
+// every 50 us, which the count of its hurries shows, and the monitor,
+// finding the call at two looks in a row, moves the woken task to the
+// inject queue and wakes an idle worker to run it, about 100 us after
+// the wake on an Apple M1, where unannounced every round waited for the
+// monitor's slower look at stale slots, 3.8 ms. The times are logged and
+// held to held_limit alone: a shared machine may take milliseconds to
+// run a woken thread, as long as the old rule did.
 func TestBlockedCallHandsOnQueuedTask(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
-#include <unistd.h>
+#include "probe.h"
 enum { rounds = 5 };
 static int fds[2];
 static sn_task *_Atomic waiter;
@@ -2317,14 +2318,14 @@ static void read_blocked(void *arg) {
     sn_wake(atomic_load(&waiter)); // into this worker's next slot
     char byte;
     sn_block_begin();
-    ssize_t got = read(fds[0], &byte, 1); // held until the main task writes
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
     sn_block_end();
     (void)got;
     atomic_store(&round_done, 1);
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    if (pipe(fds) != 0) {
+    if (probe_pipe(fds) != 0) {
         return 1;
     }
     printf("waited");
@@ -2336,13 +2337,13 @@ int main(int argc, char **argv) {
         sn_spawn(wait_woken, NULL, 0, 8, SN_UNBOUNDED);
         sn_spawn(read_blocked, NULL, 0, 8, SN_UNBOUNDED);
         sn_sleep(100000000);
-        (void)!write(fds[1], "x", 1);
+        (void)!probe_write(fds[1], "x", 1);
         while (atomic_load(&ran_at) == 0 || atomic_load(&round_done) == 0) {
             sn_sleep(1000000);
         }
         printf(" %lld", (long long)((atomic_load(&ran_at) - atomic_load(&woken_at)) / 1000));
     }
-    printf(" us\n");
+    printf(" us %lld\n", (long long)sn_sched_hurried());
     return 0;
 }
 `
@@ -2352,7 +2353,12 @@ int main(int argc, char **argv) {
 	}
 
 	fields := strings.Fields(strings.TrimSpace(string(out)))
-	if len(fields) != 7 || fields[0] != "waited" || fields[6] != "us" {
+	if len(fields) != 8 || fields[0] != "waited" || fields[6] != "us" {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	hurried, err := strconv.Atoi(fields[7])
+	if err != nil {
 		t.Fatalf("unexpected output: %s", out)
 	}
 
@@ -2366,10 +2372,14 @@ int main(int argc, char **argv) {
 		waits = append(waits, w)
 	}
 
-	t.Logf("the queued task waited %v us", waits)
+	t.Logf("the queued task waited %v us; the calls hurried the monitor %d times", waits, hurried)
+	if hurried < len(waits) {
+		t.Errorf("the monitor was hurried %d times by %d calls with a task queued behind them, want once for each", hurried, len(waits))
+	}
+
 	slices.Sort(waits)
-	if median := waits[2]; median > 1000 {
-		t.Fatalf("a task queued behind a worker blocked in an announced call waited %d us at the median of %v, want under a millisecond", median, waits)
+	if longest := waits[len(waits)-1]; longest >= heldLimit {
+		t.Errorf("a task queued behind a worker blocked in an announced call waited %d us, want before held_limit, %d us", longest, heldLimit)
 	}
 }
 
@@ -2377,14 +2387,16 @@ int main(int argc, char **argv) {
 // its worker's next slot and then block in an announced read of a pipe,
 // all at once, so that no worker is idle to take the woken tasks: the
 // monitor hands each blocked worker on to a spare runner once its call
-// has lasted, and each woken task runs within a millisecond. Once the
+// has lasted, and each woken task runs in about 150 us on an Apple M1,
+// before held_limit wherever a woken thread is slow to run, where the
+// old rule started a thread only after held_limit and three tries. Once the
 // reads return, the runners left without a worker end after the idle
 // time, set short here, and the threads running workers are one a core
 // again.
 func TestBlockedWorkerHandedOn(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
-#include <unistd.h>
+#include "probe.h"
 enum { most = 512 };
 static int fds[2];
 static int64_t n;
@@ -2411,7 +2423,7 @@ static void read_blocked(void *arg) {
     sn_wake(atomic_load(&waiters[i])); // into this worker's next slot
     char byte;
     sn_block_begin();
-    ssize_t got = read(fds[0], &byte, 1); // held until the main task writes
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
     sn_block_end();
     (void)got;
     atomic_fetch_add(&done, 1);
@@ -2419,7 +2431,7 @@ static void read_blocked(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     sn_sched_set_worker_idle(200);
-    if (pipe(fds) != 0) {
+    if (probe_pipe(fds) != 0) {
         return 1;
     }
     n = sn_cores() < most ? sn_cores() : most;
@@ -2432,7 +2444,7 @@ int main(int argc, char **argv) {
     sn_sleep(300000000);
     int64_t during = sn_sched_runners();
     for (int64_t i = 0; i < n; i++) {
-        (void)!write(fds[1], "x", 1);
+        (void)!probe_write(fds[1], "x", 1);
     }
     while (atomic_load(&done) < n) {
         sn_sleep(1000000);
@@ -2460,8 +2472,8 @@ int main(int argc, char **argv) {
 	}
 
 	t.Logf("%s", strings.TrimSpace(string(out)))
-	if waited > 1000 {
-		t.Errorf("a task queued behind a worker blocked with none idle waited %d us, want under a millisecond", waited)
+	if waited >= heldLimit {
+		t.Errorf("a task queued behind a worker blocked with none idle waited %d us, want before held_limit, %d us", waited, heldLimit)
 	}
 
 	if during <= workers {
@@ -2485,7 +2497,7 @@ int main(int argc, char **argv) {
 func TestBlockedWorkersKeepTime(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
-#include <unistd.h>
+#include "probe.h"
 static int fds[2];
 static int64_t n;
 static _Atomic int64_t arrived, done, late = -1;
@@ -2502,14 +2514,14 @@ static void read_blocked(void *arg) {
     }
     char byte;
     sn_block_begin();
-    ssize_t got = read(fds[0], &byte, 1); // held until the main task writes
+    int got = probe_read(fds[0], &byte, 1); // held until the main task writes
     sn_block_end();
     (void)got;
     atomic_fetch_add(&done, 1);
 }
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    if (pipe(fds) != 0) {
+    if (probe_pipe(fds) != 0) {
         return 1;
     }
     n = sn_cores();
@@ -2521,7 +2533,7 @@ int main(int argc, char **argv) {
     sn_sleep(300000000);
     int64_t during = sn_sched_runners();
     for (int64_t i = 0; i < n; i++) {
-        (void)!write(fds[1], "x", 1);
+        (void)!probe_write(fds[1], "x", 1);
     }
     while (atomic_load(&done) < n || atomic_load(&late) < 0) {
         sn_sleep(1000000);

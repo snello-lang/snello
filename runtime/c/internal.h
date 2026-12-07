@@ -364,6 +364,7 @@ void sn_sched_start(void);
 int64_t sn_worker_index(void);
 int64_t sn_sched_workers(void);            // how many workers run tasks, settled before the first task runs
 int64_t sn_sched_runners(void);            // how many threads run workers or wait to, for a test
+int64_t sn_sched_hurried(void);            // how many times a call put the monitor into its quick looks, for a test
 void sn_sched_set_worker_idle(int64_t ms); // how long a runner waits for a worker before it ends, for a test
 void sn_alloc_thread_end(void);            // gives the ending thread's cache of blocks back; see alloc.c
 int64_t sn_sched_preempted(void);          // how many times a task was taken off its worker, for a test

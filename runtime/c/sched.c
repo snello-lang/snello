@@ -3753,6 +3753,7 @@ static sn_cond monitor_cond = SN_COND_INIT;
 // while the monitor looks seldom ends, so that it looks every
 // block_limit from then on: monitor_quick says it does.
 static _Atomic bool monitor_quick;
+static _Atomic int64_t hurried; // the times a call put the monitor into its quick looks, for a test
 
 #if defined(_WIN32)
 // On Windows the monitor naps on a completion port of its own, as the
@@ -3810,6 +3811,7 @@ SN_HELD_STATIC static void monitor_nap_wake(void) { sn_nap_wake(&monitor_nap); }
 // its pause if it did not already.
 SN_HELD_STATIC static void monitor_hurry(void) {
     if (!atomic_exchange(&monitor_quick, true)) {
+        atomic_fetch_add_explicit(&hurried, 1, memory_order_relaxed);
         monitor_nap_wake();
     }
 }
@@ -3820,16 +3822,16 @@ SN_HELD_STATIC static bool behind(worker *w) {
     return atomic_load(&w->runnext) != NULL || atomic_load(&w->qtail) != atomic_load(&w->qhead);
 }
 
-// act_on_call acts on the worker w, blocked in a call that has lasted:
-// its queued tasks go to an idle worker, woken to steal them, the task
-// in its next slot having been moved to the inject queue by the look's
-// move_next, since a worker in a call switches to no task; with no
-// worker idle, the worker itself is handed on. When every worker is
-// blocked with timers to fire or sockets to watch, *alone, one of them
-// is handed on, the first the look reaches, so that its new runner keeps
-// them. It reports whether it moved anything.
-SN_HELD_STATIC static bool act_on_call(worker *w, bool *alone) {
-    bool queued = behind(w);
+// act_on_call acts on the worker w, blocked in a call that has lasted,
+// which held tasks, queued, when the look began: they go to an idle
+// worker, woken to steal them, the task in its next slot having been
+// moved to the inject queue by the look's move_next, since a worker in
+// a call switches to no task; with no worker idle, the worker itself is
+// handed on. When every worker is blocked while tasks wait to run or
+// timers or sockets to be kept, *alone, one of them is handed on, the
+// first the look reaches, so that its new runner runs and keeps them. It
+// reports whether it moved anything.
+SN_HELD_STATIC static bool act_on_call(worker *w, bool queued, bool *alone) {
     if (queued && atomic_load(&hot.idle) > 0) {
         wake_idle();
         return true;
@@ -3941,9 +3943,11 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         }
 
         bool alone = atomic_load(&hot.idle) == 0 && blocked_now == n && // no worker runs or waits to keep the time,
-                     (sn_timers_next() != INT64_MAX || sn_net_waiting() > 0); // and there is time to keep
+                     (queued > 0 || sn_timers_next() != INT64_MAX ||    // and there are tasks queued to run, which no
+                      sn_net_waiting() > 0);                            // worker takes, or time to keep
         bool busy = false; // a call new since the look before, or one holding tasks: the monitor stays quick
         for (int i = 0; i < n; i++) {
+            bool holds = behind(&workers[i]); // before move_next takes a blocked worker's slot to the inject queue
             uint64_t before = switches[i];
             moved = move_next(&workers[i], &switches[i]) || moved;
             if (switches[i] != before || moved_at[i] == 0) {
@@ -3965,11 +3969,12 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
             uint64_t calls = atomic_load_explicit(&workers[i].blocks, memory_order_relaxed);
             if (blocked) {
                 bool fresh = calls != seen_blocks[i];
-                if (!fresh && act_on_call(&workers[i], &alone)) { // the same call as at the look before: it has lasted
+                if (!fresh &&
+                    act_on_call(&workers[i], holds, &alone)) { // the same call as at the look before: it has lasted
                     moved = true;
                 }
 
-                busy = busy || fresh || behind(&workers[i]);
+                busy = busy || fresh || holds;
             }
 
             seen_blocks[i] = calls;
@@ -4566,6 +4571,7 @@ SN_HELD int64_t sn_sched_stacks(void) { return atomic_load_explicit(&stacks_cut,
 
 SN_HELD int64_t sn_sched_workers(void) { return workers_now(); }
 SN_HELD int64_t sn_sched_runners(void) { return atomic_load(&nrunners); }
+SN_HELD int64_t sn_sched_hurried(void) { return atomic_load(&hurried); }
 SN_HELD void sn_sched_set_worker_idle(int64_t ms) { atomic_store(&worker_idle_ms, ms); }
 
 // sn_sched_timer_set has a worker keep time for a timer started at
