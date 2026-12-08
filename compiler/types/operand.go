@@ -37,17 +37,19 @@ var invalidOperand = operand{invalid, Typ[Invalid], nil, nil}
 
 // deref strips the borrows and owned pointers in front of a type, for
 // a field access, method call or index through them, and says what
-// kind of place the result is: through a ref it is borrowed, through a
-// mut it is mutably borrowed, through an owned pointer it is the
-// owner's place.
+// kind of place the result is: through a ref it is borrowed, and stays
+// so past a mut borrow reached through the ref, which lends only reads
+// there; through a mut it is mutably borrowed; through an owned pointer
+// it is the owner's place.
 func deref(x operand) (Type, mode) {
 	t, m := x.typ, x.mode
 	for {
 		switch u := t.(type) {
 		case *Ref:
 			t = u.elem
-			m = borrowed
-			if u.mut {
+			if !u.mut || m == borrowed {
+				m = borrowed // a value reached through a ref is read, a mut borrow held there among it: r.m.s with r a ref borrow is not written through r.m
+			} else {
 				m = mutBorrowed
 			}
 		case *Pointer:
@@ -235,9 +237,13 @@ func readType(op operand) Type {
 }
 
 // describe names an operand for a message: its type, and for a named
-// thing its name.
+// thing its name, as the program wrote it, h.m for the field m of h.
 func describe(op operand) string {
 	if op.obj != nil && op.obj.Name() != "" {
+		if sel, ok := unparen(op.expr).(*ast.SelectorExpr); ok && sel.Sel.Name == op.obj.Name() {
+			return exprText(sel) + " (" + op.typ.String() + ")"
+		}
+
 		return op.obj.Name() + " (" + op.typ.String() + ")"
 	}
 

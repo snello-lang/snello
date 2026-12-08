@@ -383,9 +383,7 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 		return
 	}
 
-	if r.mut && x.mode == borrowed {
-		c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut through a ref "+c.throughWhat(e.X))
-	} else if r.mut && c.unchangeable(e.X, x) {
+	if r.mut && c.unchangeable(e.X, x) {
 		c.errorf(e.X.Pos(), e.Sel.Name+" lends its receiver mut, which "+needsPlace(e.X))
 	} else if r.mut && isBorrow(x.typ) && !isMut(x.typ) { // the receiver is itself a ref borrow
 		c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X))
@@ -901,11 +899,6 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 			return invalidOperand
 		}
 
-		if e.Op == token.MUT && x.mode == borrowed {
-			c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut through a ref "+c.throughWhat(e.X))
-			return invalidOperand
-		}
-
 		if ix := c.optionIndex(e.X); ix != nil {
 			return c.lendIndex(e, ix, x, forBuiltin)
 		}
@@ -958,16 +951,21 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 			return invalidOperand
 		}
 
-		switch t := x.typ.(type) {
+		switch t := x.typ.(type) { // what a ref reaches stays read only, through a mut borrow or an owned pointer held there: *r.m with r a ref
 		case *Ref:
 			m := borrowed
-			if t.mut {
+			if t.mut && x.mode != borrowed {
 				m = mutBorrowed
 			}
 
 			return operand{m, t.elem, nil, nil}
 		case *Pointer:
-			return operand{variable, t.elem, nil, nil}
+			m := variable
+			if x.mode == borrowed {
+				m = borrowed
+			}
+
+			return operand{m, t.elem, nil, nil}
 		}
 
 		if inner, ok := unparen(e.X).(*ast.UnaryExpr); ok && inner.Op == token.MUL && isBorrow(c.info.Types[inner.X]) { // **x where x is a borrow of a value: the program was written for a borrow of a borrow, which is the borrow itself

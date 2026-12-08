@@ -1,0 +1,32 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: Push, Insert, Extend and Copy keep no borrow in a slice reached
+// through a borrow, where the checker cannot follow it. Fix: push into
+// names itself.
+
+package main
+
+import "fmt"
+
+struct Bag<T> {
+	items []T
+}
+
+struct Names {
+	r mut Bag<ref string>
+}
+
+func oneOf<T>(a T) Bag<T> {
+	return Bag<T>{items: []T{a}}
+}
+
+func main() {
+	t := "t".Clone()
+	names := oneOf<ref string>(ref t)
+	n := Names{r: mut names}
+	u := "u".Clone()
+	n.r.items.Push(ref u) // ERROR "cannot keep a borrow in n.r.items: Push stores it where the checker cannot follow it"
+	fmt.Println(len(names.items))
+}

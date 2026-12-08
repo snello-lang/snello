@@ -1,0 +1,20 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: nothing is written through a ref borrow, a mut borrow it reaches
+// included. Fix: take h as mut.
+
+package p
+
+struct Holder {
+	m mut []int
+}
+
+func grow(xs mut []int) {
+	xs.Push(1)
+}
+
+func add(h ref Holder) {
+	grow(h.m) // ERROR "cannot borrow h.m as mut through a ref borrow"
+}

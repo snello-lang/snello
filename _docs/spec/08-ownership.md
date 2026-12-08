@@ -289,7 +289,7 @@ func lend() int {
 
 A field or a method is reached through a borrow as through the value, with no `*`: `n.value`. The value a borrow points at is written `*r`, read as `*r` and given a whole new value as `*r = v` through a `mut` borrow.
 
-Nothing is changed through a `ref` borrow: an assignment through one is refused, `cannot assign to n.value through a ref borrow`, and so is a `mut` borrow of a part of one, `cannot borrow t.nodes as mut through a ref receiver`, which a call of a method with a `mut` receiver makes.
+Nothing is changed through a `ref` borrow: an assignment through one is refused, `cannot assign to n.value through a ref borrow`, and so is a `mut` borrow of a part of one, `cannot borrow t.nodes as mut through a ref receiver`, which a call of a method with a `mut` receiver makes. It holds past a `mut` borrow or an owned pointer held in a field the `ref` reaches, whichever way the write goes: `k.m.value` and `*k.m` with `k` a `ref` and `m` a `mut` borrow are reached through `k`, which shares them with every other reader, and `k.m` is not passed as itself where a `mut` borrow is wanted, to a generic function's `mut T` as to any other, `cannot borrow k.m as mut through a ref borrow`. A range over a slice or an array of `mut` borrows reached through a `ref` gives each as a `ref`, since the collection still holds the `mut` borrow: `for x := range ref xs { *x = v }` is refused, `cannot assign to *x through a ref borrow`. A range that binds a `mut` borrow of each element, over a collection the function owns or reaches through `mut` borrows alone, lends the collection `mut` for the loop; one that binds only indexes or reads lends it `ref`.
 
 <!-- spec: declarations -->
 ```go
@@ -299,6 +299,18 @@ struct Tree { nodes []int }
 
 func rename(n ref Node) {
 	n.value = "x".Clone() // ERROR "cannot assign to n.value through a ref borrow"
+}
+
+struct Keeper { m mut Node }
+
+func reset(k ref Keeper) {
+	k.m.value = "y".Clone() // ERROR "cannot assign to k.m.value through a ref borrow"
+}
+
+func relabel(n mut Node) { n.value = "z".Clone() }
+
+func pass(k ref Keeper) {
+	relabel(k.m) // ERROR "cannot borrow k.m as mut through a ref borrow"
 }
 
 func (t ref Tree) Add(n int) {

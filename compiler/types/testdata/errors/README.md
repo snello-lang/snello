@@ -23,7 +23,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | An array is sliced only where a place holds it | array-slice-temporary |
 | A constant bound of a slice of an array is within its length | array-slice-bounds |
 | A value holding a `mut` borrow carries it wherever it moves, so what it borrows is frozen until the move | holder-moved |
-| 5. A borrow passes on narrower or equal | ref-as-mut (a type mismatch), assign-through-ref, mut-through-ref-receiver |
+| 5. A borrow passes on narrower or equal | ref-as-mut (a type mismatch), assign-through-ref, mut-through-ref-receiver, mut-through-ref-argument |
 | `mut` lends something that can change: not a constant, a literal or a byte of a string | mut-of-constant |
 | A slice method that compares, orders or copies the elements asks it of their type | element-not-eq |
 | Copy and CopyWithin copy elements as their bytes, so the element type is Copy; Copy's source is lent apart from the slice; Text's string borrows the slice while it is used | copy-not-copy, copy-into-itself, text-across-push |
@@ -51,6 +51,8 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A deferred print or built-in saves a view of each argument, so what it sees is held until the call runs, a Copy value aside | defer-printed |
 | A closure that captures a view cannot change the place it views | closure-writes-viewed |
 | 2. A borrow cannot be stored | borrow-in-slice, borrow-struct-in-slice, closure-stored, callback-kept |
+| A slice reached through a borrow is given no borrow by `Push`, `Insert`, `Extend` or `Copy`, where the checker cannot follow it | push-through-borrow |
+| A loan is followed through at most sixteen borrows of its holder | borrow-held-too-deep |
 | 2. A borrow cannot cross a task boundary | borrow-across-spawn, borrow-on-channel |
 | A spawn moves what its closure mentions | use-after-spawn, spawn-twice |
 | What crosses a task boundary is `Send` | spawn-not-send, channel-not-send |

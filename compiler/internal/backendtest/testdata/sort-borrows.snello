@@ -1,0 +1,54 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+struct Person {
+	name string
+	age  int
+}
+
+struct Bag<T> {
+	items []T
+}
+
+func bagOf<T>(a T, b T, c T) Bag<T> {
+	return Bag<T>{items: []T{a, b, c}}
+}
+
+func main() {
+	words := "pear apple fig".Clone()
+	views := strings.Fields(ref words)
+	views.SortBy(func(a ref string, b ref string) bool { return *a < *b })
+	fmt.Println(views)
+
+	ann := Person{name: "ann".Clone(), age: 41}
+	bob := Person{name: "bob".Clone(), age: 7}
+	cat := Person{name: "cat".Clone(), age: 23}
+	people := bagOf<ref Person>(ref ann, ref bob, ref cat)
+	people.items.SortBy(func(a ref Person, b ref Person) bool { return a.age < b.age })
+	for p := range people.items {
+		fmt.Println(p.name, p.age)
+	}
+
+	x, y, z := 3, 1, 2
+	numbers := bagOf<ref int>(ref x, ref y, ref z)
+	numbers.items.SortBy(func(a ref int, b ref int) bool { return *a > *b })
+	for n := range numbers.items {
+		fmt.Println(*n)
+	}
+
+	owned := []string{"pear".Clone(), "apple".Clone(), "fig".Clone()}
+	owned.SortBy(func(a ref string, b ref string) bool { return *a < *b })
+	fmt.Println(owned)
+
+	structs := []Person{Person{name: "dan".Clone(), age: 50}, Person{name: "eve".Clone(), age: 12}}
+	structs.SortBy(func(a ref Person, b ref Person) bool { return a.age < b.age })
+	fmt.Println(structs[0].name, structs[1].name)
+}

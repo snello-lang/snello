@@ -8,6 +8,7 @@ import (
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 	"slices"
+	"strings"
 )
 
 // The rules of borrowing, which the borrow pass over the form
@@ -58,6 +59,15 @@ type borrow struct {
 	// place the owner may have dropped or that escapes, as for the loans
 	// lent for one call today.
 	call bool
+	// own says the borrow is the holder's own borrow of the place, held
+	// where the holder's part is that borrow, r := ref h with r holding h
+	// at its root, or a copy of one that kept its path: a copy of what
+	// the borrow points at, x := *r, holds what the place holds and not
+	// the place. A borrow read out of a field through it, y := r.s, is
+	// still held as a borrow of the place, which is more than it needs. A
+	// borrow copied into a whole part, which a part of a generic call's
+	// result or a nested literal is, is not known to be one.
+	own bool
 }
 
 // An access says what an expression does to a place, which decides the
@@ -233,14 +243,19 @@ func (c *Checker) deriveFrom(v *Var, path string, mut bool, src ast.Expr, read, 
 func (c *Checker) derivePlace(v *Var, path string, mut bool, p place, kind placeKind, read, deref bool, pos token.Pos) {
 	if kind == placeOwned && read && holdsBorrow(placeType(p)) {
 		if mut, _ := borrowIn(placeType(p)); !mut {
-			from := p.path
+			from := holderPath(p) // h.r.s with h.r a borrow: what h holds behind h.r, where h.r's place's borrows are
+
 			if deref && isBorrow(placeType(p)) {
-				from = joinPath(p.path, "*") // x := *r holds what r points at holds, as a copy of it would, and not r's own borrow of it
+				from = joinPath(from, "*") // x := *r holds what r points at holds, as a copy of it would, and not r's own borrow of it
 			}
 
-			c.flowCopy(v, p.v, from, path, pos) // a ref borrow is copied: v holds what p holds, and p is free
+			c.flowCopyOf(flowCopy{to: v, from: p.v, path: from, toPath: path, flat: !samePart(p.v, from, v, path), pos: pos}) // a ref borrow is copied: v holds what p holds, and p is free
 			return
 		}
+	}
+
+	if kind == placeIndexed && read && c.copyElement(v, path, p, pos) {
+		return
 	}
 
 	if p, kind := through(p, kind); kind != notPlace {
@@ -250,7 +265,138 @@ func (c *Checker) derivePlace(v *Var, path string, mut bool, p place, kind place
 		}
 
 		c.flowLoan(borrow{holder: v, place: p, mut: mut, pos: pos, hpath: path, read: read && isBorrow(at)})
+		if read && mut && holdsBorrow(at) {
+			c.flowCopyOf(flowCopy{to: v, from: p.v, path: holderPath(p), toPath: path, flat: true, pos: pos}) // a mut borrow read out of the place, bound out of a variant, a Result, a tuple or an option, is that borrow: it holds what the place holds, so that a store through it reaches the target
+		}
 	}
+}
+
+// holderPath returns the path of the place p as its holder holds what
+// the path reaches (starredPath).
+func holderPath(p place) string {
+	return starredPath(p.v, p.path)
+}
+
+// starredPath returns path, a path of v, as v holds what it reaches: a
+// "*" for each borrow the path goes through without one, v itself when
+// it is one, x.items with x := ref bag being *.items, and each part but
+// the last that is a borrow, h.r.s with h.r a borrow being r.*.s and
+// b.items.[].m.s with the elements' m a borrow b.items.[].m.*.s, behind
+// which the holder holds what the borrow's place holds. A field after
+// an option is its value's, oh.o.m with o an option, and after a slice
+// its elements', a place being named up to its first element. A part
+// whose type is not known, a pattern's part a place's name leaves out
+// among them, may be behind a borrow: a "*" is written before it, so
+// that a store goes through whatever is there.
+func starredPath(v *Var, path string) string {
+	if path == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	t := v.typ
+	for rest := path; rest != ""; {
+		part, next, more := strings.Cut(rest, ".")
+		rest = next
+		field := part != "*" && part != "[]" && part[0] != '?'
+		for t != nil {
+			if r, ok := t.(*Ref); ok && part != "*" {
+				b.WriteString("*.") // the borrow the rest of the path goes through
+				t = r.elem
+				continue
+			}
+
+			if o, ok := t.(*Option); ok && field {
+				t = o.elem
+				continue
+			}
+
+			if s, ok := t.Underlying().(*Slice); ok && field {
+				t = s.elem
+				continue
+			}
+
+			break
+		}
+
+		if t == nil {
+			b.WriteString("*.") // the part before was not known: what follows may be behind a borrow
+			b.WriteString(part)
+			if more {
+				b.WriteString(".")
+				b.WriteString(rest)
+			}
+
+			return b.String()
+		}
+
+		step := part
+		if part[0] == '?' && len(part) > 1 && (part[1] < '0' || part[1] > '9') && more { // a variant's name and its field's index, one step
+			index, after, again := strings.Cut(rest, ".")
+			step, rest, more = part+"."+index, after, again
+		}
+
+		stepped := partType(t, step)
+		if stepped == nil {
+			b.WriteString("*.") // a part not known: it, and what follows, may be behind a borrow
+			b.WriteString(step)
+			if more {
+				b.WriteString(".")
+				b.WriteString(rest)
+			}
+
+			return b.String()
+		}
+
+		b.WriteString(step)
+		t = stepped
+		if !more {
+			break
+		}
+
+		b.WriteString(".")
+	}
+
+	return b.String()
+}
+
+// copyElement records that the part path of v holds what an element of
+// the slice at p, read out as a value, holds, and reports whether it
+// did: an element that is a ref borrow, or holds ref borrows, read out
+// is a copy of its words, a view's or a borrow's address, pointing into
+// what it borrows, as a ref field read out of a struct is, so v holds
+// what the slice holds and the slice stays free, to be grown, changed or
+// given a new value while v lives. What a slice reached through a
+// borrow holds is what the borrow points at holds, read where the
+// holder holds it (holderPath).
+func (c *Checker) copyElement(v *Var, path string, p place, pos token.Pos) bool {
+	container, from := placeType(p), holderPath(p)
+	if r, ok := container.(*Ref); ok {
+		container, from = r.elem, joinPath(from, "*")
+	}
+
+	if _, ok := container.Underlying().(*Slice); !ok {
+		return false
+	}
+
+	elem := stepType(container, "[]")
+	if mut, ok := borrowIn(elem); !ok || mut {
+		return false
+	}
+
+	c.flowCopyOf(flowCopy{to: v, from: p.v, path: from, toPath: path, flat: !samePart(p.v, from, v, path), pos: pos})
+	return true
+}
+
+// samePart reports whether the part path of v and the part toPath of
+// to are of one type, so that a copy from the one to the other keeps
+// each loan at its own path: a path of v's part is then one of to's.
+// A copy between parts of different types, an element out of a slice,
+// a field out of a struct, holds every loan in the whole of to's part,
+// where any part of it a read reaches finds it.
+func samePart(v *Var, path string, to *Var, toPath string) bool {
+	a, b := partType(v.typ, path), partType(to.typ, toPath)
+	return a != nil && b != nil && Identical(a, b)
 }
 
 // accessPos is the position an access to the place e is reported at:

@@ -40,7 +40,7 @@ func set(b mut Bag) {
 }
 
 func read(b ref Bag) {
-	if v := mut b[0] { // ERROR "cannot borrow b[0] as mut through a ref"
+	if v := mut b[0] { // ERROR "cannot borrow b as mut through a ref"
 		*v = 1
 	}
 }

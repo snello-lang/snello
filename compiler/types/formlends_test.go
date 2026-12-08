@@ -185,3 +185,22 @@ func TestPartType(t *testing.T) {
 		}
 	}
 }
+
+// TestCutStep cuts a path a step at a time, a variant's name and its
+// field's index as one step, and every other part alone.
+func TestCutStep(t *testing.T) {
+	tests := []struct{ path, step, rest string }{
+		{"m.*.n", "m", "*.n"},
+		{"*", "*", ""},
+		{"?Some.?0.*.s", "?Some.?0", "*.s"},
+		{"?A.?1", "?A.?1", ""},
+		{"?0.n", "?0", "n"},
+		{"[].?Ok.?0", "[]", "?Ok.?0"},
+		{"?A", "?A", ""},
+	}
+	for _, tt := range tests {
+		if step, rest := cutStep(tt.path); step != tt.step || rest != tt.rest {
+			t.Errorf("cutStep(%q) = %q, %q, want %q, %q", tt.path, step, rest, tt.step, tt.rest)
+		}
+	}
+}

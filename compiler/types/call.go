@@ -799,7 +799,7 @@ func (c *Checker) replaceCall(e *ast.CallExpr) operand {
 // constant or a byte of a string is a value made for the borrow, and a
 // value moved out of it would be lost with it.
 func (c *Checker) lentPlace(u *ast.UnaryExpr, builtin string) bool {
-	if c.lentMode == variable || c.lentMode == mutBorrowed {
+	if c.lentMode == variable || c.lentMode == mutBorrowed || c.lentMode == borrowed { // a place a ref reaches is a place: the borrow pass refuses the mut borrow of it
 		return true
 	}
 

@@ -323,8 +323,14 @@ func captureModeOf(v *Var, mode captureMode) captureMode {
 
 // capturesOf returns what a closure literal borrows, nil for one that
 // stands on its own: a Copy value it only reads is copied in and is no
-// borrow.
+// borrow. A method taken as a value, xs.Push, is a closure that borrows
+// its receiver as the method takes it, and goes only where such a
+// closure may.
 func (c *Checker) capturesOf(e ast.Expr) []capture {
+	if cap, ok := c.receiverCaptured(e); ok {
+		return []capture{cap}
+	}
+
 	lit, ok := unparen(e).(*ast.FuncLit)
 	if !ok {
 		return nil
@@ -338,6 +344,38 @@ func (c *Checker) capturesOf(e ast.Expr) []capture {
 	}
 
 	return borrowed
+}
+
+// receiverCaptured returns the variable a method value e borrows, its
+// receiver's, when the method takes the receiver as a borrow and the
+// receiver is a variable's place.
+func (c *Checker) receiverCaptured(e ast.Expr) (capture, bool) {
+	sel, ok := unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return capture{}, false
+	}
+
+	sig, ok := c.info.Types[e].(*Signature)
+	if !ok || sig.recv == nil {
+		return capture{}, false
+	}
+
+	r, lent := sig.recv.typ.(*Ref)
+	if !lent {
+		return capture{}, false
+	}
+
+	p, kind := c.placeOf(sel.X)
+	if kind == notPlace {
+		return capture{}, false
+	}
+
+	mode := byRef
+	if r.mut {
+		mode = byMut
+	}
+
+	return capture{v: p.v, mode: mode, reads: true}, true
 }
 
 // kept records what a value put into owned data, sent, spawned or

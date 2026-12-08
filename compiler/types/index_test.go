@@ -148,8 +148,8 @@ const lo = Lo{a: 1}
 		{"func f(v mut Vec<int>) mut int? { return mut v[0] }", nil},
 		{"func first<T, C: Lookup<int, T>>(c ref C) ref T? { return c[0] }", nil},
 		// What the place form refuses.
-		{"func f(g ref Grid) { g[0] = []f64{} }", []string{"cannot assign to g[0] through a ref"}},
-		{"func f(g ref Grid) { g[0].Push(1.0) }", []string{"cannot borrow g[0] as mut through a ref"}},
+		{"func f(g ref Grid) { g[0] = []f64{} }", []string{"cannot borrow g as mut through a ref"}},
+		{"func f(g ref Grid) { g[0].Push(1.0) }", []string{"cannot borrow g as mut through a ref"}},
 		{readOnly + "func f(r mut R) { r[0] = 1.0 }", []string{"cannot assign to r[0]: R implements Index and not IndexMut"}},
 		{readOnly + "func f(r mut R) { r[0] += 1.0 }", []string{"cannot assign to r[0]: R implements Index and not IndexMut"}},
 		{readOnly + "func f(r mut R) { p := mut r[0]\n*p = 1.0 }", []string{"cannot borrow r[0] as mut: R implements Index and not IndexMut"}},
@@ -161,7 +161,7 @@ const lo = Lo{a: 1}
 		// What the option form refuses.
 		{"func f(v mut Vec<int>) { v[0] = 1 }", []string{"cannot assign to v[0]: Vec<int> lends an option; write if v := mut v[0] { *v = x }"}},
 		{"func f(v mut Vec<int>) { v[0] += 1 }", []string{"cannot assign to v[0]: Vec<int> lends an option"}},
-		{"func f(v ref Vec<int>) { if x := mut v[0] { *x = 1 } }", []string{"cannot borrow v[0] as mut through a ref"}},
+		{"func f(v ref Vec<int>) { if x := mut v[0] { *x = 1 } }", []string{"cannot borrow v as mut through a ref"}},
 		{lookupOnly + "func f(l mut L) { if x := mut l[0] { *x = 1 } }", []string{"cannot borrow l[0] as mut: L implements Lookup and not LookupMut"}},
 		{"func f(v mut Vec<int>) int { return take(mut v[0]) }", []string{"cannot lend v[0] as a place"}},
 		{"func f(v ref Vec<int>) ref int? { return ref (v[0]) }", nil},
@@ -196,7 +196,7 @@ func TestIndexRewrite(t *testing.T) {
 		{"func f(g mut Grid) { g[0][1] += g[1][0] }", []string{"IndexMut mut []f64", "Index ref []f64"}},
 		{"func f(g mut Grid) { g[0].Push(1.0) }", []string{"IndexMut mut []f64"}},
 		{counters + "func f(c mut Cs) { for n := range c[0] { print(n) } }", []string{"IndexMut mut Count"}},
-		{"struct H { m mut Grid }\nstruct O impl Index<int, H> { h H }\nfunc (o ref O) Index(i int) ref H { return ref o.h }\nfunc f(o mut O) { o[0].m.rows[1] = []f64{} }", []string{"Index ref H"}}, // the write goes through the borrow the element holds, which reading it reaches
+		{"struct H { m mut Grid }\nstruct O impl Index<int, H> { h H }\nfunc (o ref O) Index(i int) ref H { return ref o.h }\nfunc f(o mut O) int { return len(o[0].m.rows) }", []string{"Index ref H"}}, // a read through the borrow the element holds
 		{"func f(g mut Grid) int { return len(g[0]) }", []string{"Index ref []f64"}},
 		{"func f(v ref Vec<int>) int { return v[0] ?? 0 }", []string{"Get ref int?"}},
 		{"func f(v mut Vec<int>) { if x := mut v[0] { *x += 1 } }", []string{"GetMut mut int?"}},

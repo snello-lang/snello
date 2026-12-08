@@ -260,7 +260,12 @@ func (c *Checker) borrowsWhat(op operand, pos token.Pos) string {
 		}
 
 		if caps := c.capturesOf(e); caps != nil {
-			what = "closure captures " + caps[0].v.name + " by borrow"
+			if _, method := c.receiverCaptured(e); method {
+				what = exprText(e) + " borrows its receiver " + caps[0].v.name // a method value
+			} else {
+				what = "closure captures " + caps[0].v.name + " by borrow"
+			}
+
 			return
 		}
 

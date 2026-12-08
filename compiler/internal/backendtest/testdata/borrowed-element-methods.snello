@@ -1,0 +1,138 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+struct Person {
+	name string
+	age  int
+}
+
+struct Bag<T> {
+	items []T
+}
+
+func bagOf<T>(a T, b T, c T) Bag<T> {
+	return Bag<T>{items: []T{a, b, c}}
+}
+
+func oneOf<T>(a T) Bag<T> {
+	return Bag<T>{items: []T{a}}
+}
+
+func indexSum<T>(xs ref []T) int {
+	sum := 0
+	for i, x := range xs {
+		sum += i
+		_ = x
+	}
+
+	return sum
+}
+
+// indexes ranges by index with its one variable, whatever T stands for.
+func indexes<T>(xs ref []T) int {
+	sum := 0
+	for i := range xs {
+		sum += i
+	}
+
+	return sum
+}
+
+// show reads each piece through the ref the range gives, T a mut borrow
+// here.
+func show<T>(xs ref []T) {
+	for _, x := range xs {
+		fmt.Println(x)
+	}
+}
+
+func main() {
+	// A slice of borrows of a string: each element is a view.
+	text := "pear apple fig".Clone()
+	words := strings.Fields(ref text)
+	first := words.First() ?? return
+	last := words.Last() ?? return
+	apple := "apple".Clone()
+	fmt.Println(*first, *last, words.Contains(ref apple), words.Index(ref apple) ?? 9)
+	words.RemoveValue(ref apple)
+	fmt.Println(words)
+
+	// A slice of borrows of a struct: each element is an address, which
+	// First and Last give as it is.
+	ann := Person{name: "ann".Clone(), age: 41}
+	bob := Person{name: "bob".Clone(), age: 7}
+	cat := Person{name: "cat".Clone(), age: 23}
+	people := bagOf<ref Person>(ref ann, ref bob, ref cat)
+	front := people.items.First() ?? return
+	back := people.items.Last() ?? return
+	fmt.Println(front.name, front.age, back.name, back.age)
+
+	// A slice of borrows of an int: compared by what each points at, as
+	// == on two borrows compares.
+	x, y, z := 3, 4, 5
+	numbers := bagOf<ref int>(ref x, ref y, ref z)
+	head := numbers.items.First() ?? return
+	tail := numbers.items.Last() ?? return
+	four := 4
+	ten := 10
+	fmt.Println(*head, *tail, numbers.items.Contains(ref four), numbers.items.Contains(ref ten), numbers.items.Index(ref four) ?? 9)
+	numbers.items.RemoveValue(ref four)
+	fmt.Println(len(numbers.items), *numbers.items[0], *numbers.items[1])
+
+	// A generic body ranges over a slice of T with an index and each
+	// piece, T a borrow here.
+	fmt.Println(slices.IndexBy(ref numbers.items, func(v ref int) bool { return *v == 5 }) ?? 9, indexSum(ref numbers.items))
+
+	// A slice of mut borrows of a string: each element is an address,
+	// whose ref is the string's view it points at.
+	pear := "pear".Clone()
+	plum := "plum".Clone()
+	fruit := oneOf<mut string>(mut pear)
+	fruit.items.Push(mut plum)
+	fruit.items.SortBy(func(a ref string, b ref string) bool { return *a > *b })
+	top := fruit.items.First() ?? return
+	bottom := fruit.items.Last() ?? return
+	probe := "pear".Clone()
+	fmt.Println(*top, *bottom, fruit.items.Contains(ref probe), fruit.items.Index(ref probe) ?? 9)
+	show(ref fruit.items)
+	fmt.Println(indexes(ref fruit.items), indexes(ref numbers.items), indexSum(ref fruit.items))
+
+	// A slice of mut borrows of a slice, read by a generic body.
+	odds := []int{1, 3}
+	evens := []int{2}
+	lists := oneOf<mut []int>(mut odds)
+	lists.items.Push(mut evens)
+	show(ref lists.items)
+
+	// A range that assigns each piece to a borrow declared before it.
+	someone := ref ann
+	group := []Person{Person{name: "dan".Clone(), age: 9}, Person{name: "eve".Clone(), age: 30}}
+	for _, someone = range ref group {
+		fmt.Println(someone.name, someone.age)
+	}
+
+	piece := ref text
+	for piece = range strings.Fields(ref text) {
+		fmt.Println(*piece)
+	}
+
+	// A range over an owned pointer to a slice of borrows names each
+	// piece, as over the slice.
+	pointed := &strings.Fields(ref text)
+	for word := range ref pointed {
+		fmt.Println(*word)
+	}
+
+	for word := range pointed {
+		fmt.Println(*word)
+	}
+}

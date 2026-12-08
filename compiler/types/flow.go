@@ -7,12 +7,37 @@ package types
 import (
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
+
+// pathLimit is the most steps through a borrow, the "*" parts, a loan's
+// path in its holder has, and partsLimit the most parts of any kind: a
+// copy that would make a longer one is refused, the borrow held too
+// deep in its holder to follow. A path grows without end only through
+// borrows, values nesting by value as deep as their types, which
+// partsLimit stands far above. Every function then has finitely many
+// loans, its variables and places being finite and their paths bounded,
+// so the copies reach their fixed point whatever the program, a place
+// given a borrow of itself included: the access paths of pointer
+// analysis are bounded the same way, k-limited after Jones and Muchnick,
+// "Flow analysis and optimization of LISP-like structures". A refusal,
+// rather than a path cut to its prefix, keeps every "*" a read through a
+// borrow goes by. No place in the repository's programs comes near
+// either.
+const (
+	pathLimit  = 16
+	partsLimit = 256
+)
+
+// pairsIndexed is how many pairs a copy makes before its pairs and the
+// loans they make are found through maps rather than by a scan: a copy
+// of a few pairs, as most are, allocates nothing for them.
+const pairsIndexed = 16
 
 // The borrow pass decides where a borrow is live along the paths a
 // function can take, not by the order of its lines. The pass over a
@@ -123,9 +148,54 @@ type flowCopy struct {
 	flat         bool // the loans copied all go in the part toPath: a borrow of what a borrow variable points to reaches whatever it holds, in parts its own type does not name
 	lent         bool // a place behind the borrow variable from was lent, which is why to takes what from holds (borrow.lent)
 	selfStored   bool // reported storing a borrow of a borrowed parameter's own place behind it (copyPair)
+	tooDeep      bool // reported a borrow it would hold through more than pathLimit parts (copyPair)
 	call         bool // the loans it gives are lent for a call or a statement, as the loan it is made beside (borrow.call)
 	pos          token.Pos
 	pairs        [][3]int
+	reached      []int           // the loans a store through a borrow made behind a further borrow, which it goes on through (throughOn)
+	pairAt       map[[2]int]int  // the pair of each two loans, by index into pairs, once there are many (indexed)
+	loanAt       map[loanKey]int // the loan each new pair made, by what it is, once there are many
+}
+
+// A loanKey is what makes two loans one: the same in every way but the
+// position they were made at.
+type loanKey struct {
+	holder   *Var
+	place    place
+	hpath    string
+	mut      bool
+	own      bool
+	lent     bool
+	read     bool
+	call     bool
+	loop     bool
+	variable bool
+	atExit   bool
+}
+
+func keyOf(b borrow) loanKey {
+	return loanKey{b.holder, b.place, b.hpath, b.mut, b.own, b.lent, b.read, b.call, b.loop, b.variable, b.atExit}
+}
+
+// pairOf returns the loan the copy cp made of the loans a and b, and
+// whether it made one.
+func (cp *flowCopy) pairOf(a, b int) (int, bool) {
+	if cp.pairAt != nil {
+		i, ok := cp.pairAt[[2]int{a, b}]
+		if !ok {
+			return -1, false
+		}
+
+		return cp.pairs[i][2], true
+	}
+
+	for _, p := range cp.pairs {
+		if p[0] == a && p[1] == b {
+			return p[2], true
+		}
+	}
+
+	return -1, false
 }
 
 // A flowReturn is a borrow returned out of v, to be followed through
@@ -303,6 +373,8 @@ func (c *Checker) flowLoan(b borrow) {
 		return // a value reached through itself, v.r = ref v.own, holds nothing of itself
 	}
 
+	b.own = !b.read && !b.call && isBorrow(partType(b.holder.typ, b.hpath)) // the holder's part is this borrow
+
 	f.loans = append(f.loans, b)
 	c.flowAdd(flowEvent{kind: evLoan, i: len(f.loans) - 1})
 	if b.call {
@@ -313,9 +385,10 @@ func (c *Checker) flowLoan(b borrow) {
 	case isBorrow(b.v.typ):
 		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, toPath: b.hpath, flat: true, lent: true, pos: b.pos})
 	case holdsBorrow(placeType(b.place)) && isBorrow(placeType(place{b.holder, b.hpath})):
-		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: b.place.path, toPath: joinPath(b.hpath, "*"), pos: b.pos}) // m := mut h reaches what h holds through m: m.src = ... lets go of it
+		behind, from := joinPath(b.hpath, "*"), holderPath(b.place)
+		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: from, toPath: behind, flat: !samePart(b.v, from, b.holder, behind), pos: b.pos}) // m := mut h reaches what h holds through m: m.src = ... lets go of it
 	case holdsBorrow(placeType(b.place)):
-		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: b.place.path, toPath: b.hpath, pos: b.pos})
+		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: holderPath(b.place), toPath: b.hpath, flat: true, pos: b.pos}) // the borrow is somewhere in the part, which is no borrow: what the place holds is held in the whole part, behind wherever the borrow is
 	}
 }
 
@@ -333,7 +406,8 @@ func (c *Checker) flowCopyOf(cp flowCopy) {
 	}
 
 	if n := len(f.copies); n < cap(f.copies) {
-		cp.pairs = f.copies[:n+1][n].pairs[:0] // the pairs of a copy of a graph freed before, kept for reuse as the graph's lists are
+		old := f.copies[:n+1][n]
+		cp.pairs, cp.reached = old.pairs[:0], old.reached[:0] // the lists of a copy of a graph freed before, kept for reuse as the graph's lists are
 	}
 
 	f.copies = append(f.copies, cp)
@@ -677,19 +751,28 @@ func (c *Checker) copyLoans() {
 			for a := srcs; a >= 0; a = f.next[a] {
 				la := f.loans[a]
 				if cp.through {
-					if strings.Contains(la.hpath, "*") || la.hpath != cp.toPath && la.hpath != "" { // a loan of where the borrow points, not one stored through it
+					if strings.Contains(la.hpath, "*") || !la.mut || !pathWithin(cp.toPath, la.hpath) { // a mut loan of where the borrow points, held at it or in a part that holds it, which is all a store can go through, among them a mut borrow held as what a place behind the borrow holds, which may be where it points; not one stored through it
 						continue
 					}
 
 					for b := srcs; b >= 0; b = f.next[b] {
 						lb := f.loans[b]
 						star := strings.Index(lb.hpath, "*")
-						if star < 0 || !pathWithin(lb.hpath, cp.path) || lb.v == cp.from || f.outside[lb.v] == cp.from {
-							continue // what the variable held of itself already, l.text = l.title, stays where it was
+						if star < 0 || lb.pos != cp.pos || !pathWithin(lb.hpath, cp.path) || lb.v == cp.from || f.outside[lb.v] == cp.from || lb.v == la.v {
+							continue // only what this store put there, every other store having its copy of its own; what the variable held of itself already, l.text = l.title, stays where it was; and a loan of the target itself, which says where the borrow points, is nothing stored in it
+						}
+
+						if _, ok := cp.pairOf(a, b); ok {
+							continue // made on an earlier round
 						}
 
 						rest := strings.TrimPrefix(lb.hpath[star+1:], ".")
-						grew = c.copyPair(cp, a, b, borrow{holder: la.v, place: lb.place, mut: lb.mut, pos: lb.pos, hpath: joinPath(la.path, rest), lent: lb.lent, read: lb.read}) || grew
+						nb := borrow{holder: la.v, place: lb.place, mut: lb.mut, pos: lb.pos, hpath: starredPath(la.v, joinPath(la.path, rest)), lent: lb.lent, read: lb.read}
+						dst, made := c.copyPair(cp, a, b, nb)
+						grew = made || grew
+						if made && strings.Contains(nb.hpath, "*") && !slices.Contains(cp.reached, dst) {
+							cp.reached = append(cp.reached, dst) // what the store reached is behind another borrow: it goes on through it, once for each loan it reached
+						}
 					}
 
 					continue
@@ -702,38 +785,105 @@ func (c *Checker) copyLoans() {
 						hpath = joinPath(cp.toPath, strings.TrimPrefix(strings.TrimPrefix(la.hpath, cp.path), "."))
 					}
 				case pathWithin(cp.path, la.hpath): // a part of what the loan covers is copied
-					if strings.HasSuffix(cp.path, "*") && !strings.Contains(la.hpath, "*") && isBorrow(placeType(place{cp.from, withoutDeref(cp.path)})) {
-						continue // what a borrow points at is copied, x := *r: r's own borrow of the place is not what x holds
+					if la.own && pathWithin(cp.path, joinPath(la.hpath, "*")) {
+						continue // what a borrow points at is copied, x := *r or y := r.s: r's own borrow of the place is not what x holds; any other loan held there may be what r points at holds, and is copied
 					}
 				default:
 					continue
 				}
 
-				grew = c.copyPair(cp, a, -1, borrow{holder: cp.to, place: la.place, mut: la.mut, pos: cp.pos, hpath: hpath, loop: la.loop, variable: la.variable, lent: cp.lent || la.lent, read: la.read, call: cp.call}) || grew
+				_, made := c.copyPair(cp, a, -1, borrow{holder: cp.to, place: la.place, mut: la.mut, pos: cp.pos, hpath: hpath, loop: la.loop, variable: la.variable, lent: cp.lent || la.lent, read: la.read, call: cp.call, own: la.own && !cp.flat})
+				grew = made || grew
+			}
+
+			for i := 0; i < len(cp.reached); i++ { // the list grows as each step reaches further
+				grew = c.throughOn(cp, cp.reached[i]) || grew
 			}
 		}
 	}
 }
 
-// copyPair records that the copy cp makes the loan nb from the loans a
-// and b, making nb unless the copy made it already, and reports whether
-// the pair is new.
-func (c *Checker) copyPair(cp *flowCopy, a, b int, nb borrow) bool {
+// throughOn takes the store of the copy cp one step through the borrow
+// the loan d, which the store made, is held behind: d is held in its
+// holder's part behind a borrow there, b.items[0].name with the element
+// a mut borrow, so each mut loan of the holder where that borrow is, or
+// in a part that holds it, gives the place it is of a loan of what d is
+// of, as the store through the first borrow gave d. A loan it makes
+// behind a further borrow joins cp.reached, and copyLoans takes it the
+// next step, each pair made once, so that the steps are part of the
+// fixed point and cost what the pairs they make cost. Each pair is of
+// cp, made in order, so that it is in effect where the store is.
+func (c *Checker) throughOn(cp *flowCopy, d int) bool {
 	f := c.flow
-	if slices.ContainsFunc(cp.pairs, func(p [3]int) bool { return p[0] == a && p[1] == b }) {
-		return false
+	ld := f.loans[d]
+	star := strings.Index(ld.hpath, "*")
+	prefix, rest := strings.TrimSuffix(ld.hpath[:star], "."), strings.TrimPrefix(ld.hpath[star+1:], ".")
+	grew := false
+	for a := f.heldFirst(ld.holder); a >= 0; a = f.next[a] {
+		la := f.loans[a]
+		if strings.Contains(la.hpath, "*") || !la.mut || !pathWithin(prefix, la.hpath) {
+			continue // as at the first borrow: a mut loan of where the borrow points, held at it or in a part that holds it
+		}
+
+		if ld.v == la.v {
+			continue // a loan of the target itself, which says where the borrow points, is nothing stored in it
+		}
+
+		if _, ok := cp.pairOf(a, d); ok {
+			continue // made on an earlier round
+		}
+
+		nb := borrow{holder: la.v, place: ld.place, mut: ld.mut, pos: ld.pos, hpath: starredPath(la.v, joinPath(la.path, rest)), lent: ld.lent, read: ld.read}
+		dst, made := c.copyPair(cp, a, d, nb)
+		grew = made || grew
+		if made && strings.Contains(nb.hpath, "*") && !slices.Contains(cp.reached, dst) {
+			cp.reached = append(cp.reached, dst)
+		}
+	}
+
+	return grew
+}
+
+// copyPair records that the copy cp makes the loan nb from the loans a
+// and b, making nb unless the copy made it already, and returns the
+// loan, -1 when none is made, and whether the pair is new.
+func (c *Checker) copyPair(cp *flowCopy, a, b int, nb borrow) (int, bool) {
+	f := c.flow
+	if dst, ok := cp.pairOf(a, b); ok {
+		return dst, false
 	}
 
 	if nb.holder == nb.v {
 		c.refuseSelfBorrow(cp, nb)
-		return false // a variable reached through itself, cur = mut m.next where m borrowed cur, holds nothing of itself
+		return -1, false // a variable reached through itself, cur = mut m.next where m borrowed cur, holds nothing of itself
 	}
 
+	if through, parts := strings.Count(nb.hpath, "*"), pathParts(nb.hpath); through > pathLimit || parts > partsLimit {
+		if !cp.tooDeep {
+			cp.tooDeep = true
+			deep := strconv.Itoa(pathLimit) + " borrows"
+			if through <= pathLimit {
+				deep = strconv.Itoa(partsLimit) + " parts"
+			}
+
+			c.flow.errs = append(c.flow.errs, flowError{seq: c.flow.seq, pos: cp.pos, msg: "cannot follow a borrow of " + nb.v.name + " in " + nb.holder.name + ": it would be held through more than " + deep + " of " + nb.holder.name + "; keep a borrow of a part nearer its top"})
+		}
+
+		return -1, false
+	}
+
+	key := keyOf(nb) // the same loan in every way, its flags among them, or none is merged
 	dst := -1
-	for _, p := range cp.pairs {
-		if d := f.loans[p[2]]; d.holder == nb.holder && d.place == nb.place && d.mut == nb.mut && d.hpath == nb.hpath {
-			dst = p[2]
-			break
+	if cp.loanAt != nil {
+		if d, ok := cp.loanAt[key]; ok {
+			dst = d
+		}
+	} else {
+		for _, p := range cp.pairs {
+			if keyOf(f.loans[p[2]]) == key {
+				dst = p[2]
+				break
+			}
 		}
 	}
 
@@ -745,7 +895,20 @@ func (c *Checker) copyPair(cp *flowCopy, a, b int, nb borrow) bool {
 	}
 
 	cp.pairs = append(cp.pairs, [3]int{a, b, dst})
-	return true
+	switch {
+	case cp.pairAt != nil:
+		cp.pairAt[[2]int{a, b}] = len(cp.pairs) - 1
+		cp.loanAt[key] = dst
+	case len(cp.pairs) >= pairsIndexed: // many: index them all from here on
+		cp.pairAt = make(map[[2]int]int, 2*len(cp.pairs))
+		cp.loanAt = make(map[loanKey]int, 2*len(cp.pairs))
+		for i, p := range cp.pairs {
+			cp.pairAt[[2]int{p[0], p[1]}] = i
+			cp.loanAt[keyOf(f.loans[p[2]])] = p[2]
+		}
+	}
+
+	return dst, true
 }
 
 // liveness finds, backwards, the variables live where each block
@@ -917,6 +1080,15 @@ func joinPath(p, q string) string {
 	}
 
 	return p + "." + q
+}
+
+// pathParts returns the number of parts of the path p, 0 for the whole.
+func pathParts(p string) int {
+	if p == "" {
+		return 0
+	}
+
+	return strings.Count(p, ".") + 1
 }
 
 // checkFlow walks each block with what the passes found and checks

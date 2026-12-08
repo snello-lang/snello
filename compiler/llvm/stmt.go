@@ -801,11 +801,9 @@ func (e *Emitter) rangeIndexed(s *ast.RangeStmt, p string, t types.Type, consume
 	var elemType types.Type = types.Typ[types.Uint8]
 	var base value
 	var n value
-	iterator := false
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
 		elemType = u.Elem()
-		_, iterator = elemType.(*types.Ref)
 		base = e.load("ptr", e.gep("%sn_slice", p, 0))
 		n = e.load("i64", e.gep("%sn_slice", p, 1))
 	case *types.Array:
@@ -832,7 +830,7 @@ func (e *Emitter) rangeIndexed(s *ast.RangeStmt, p string, t types.Type, consume
 	e.fn.loops = append(e.fn.loops, loop{next: post, end: end, frame: len(e.fn.frames)})
 	e.push(true)
 	item := e.elem(e.irType(elemType, s.Pos()), base.s, cur.s)
-	if iterator {
+	if types.RangesPieces(e.info.Types[s.X]) {
 		e.rangeVar(s.Key, s.Tok, item, elemType, consume)
 	} else {
 		e.rangeVar(s.Key, s.Tok, e.spill(cur), types.Typ[types.Int], false)
@@ -891,32 +889,45 @@ func (e *Emitter) rangeMap(s *ast.RangeStmt, p string, m *types.Map, consume boo
 
 // rangeVar binds one range variable to the item at the address p, of
 // Snello type itemType: a new name for :=, an assignment for =, nothing
-// for _. A mut binding of the item is its address. When the loop
-// consumes its collection, an item bound by value leaves it.
+// for _. When the loop consumes its collection, an item bound by value
+// leaves it.
 func (e *Emitter) rangeVar(x ast.Expr, tok token.Kind, p string, itemType types.Type, consume bool) {
 	if x == nil || isBlank(x) {
 		return
 	}
 
+	var vt types.Type
 	if tok != token.DEFINE {
-		e.storeTo(x, tok, e.load(e.irType(itemType, x.Pos()), p), itemType)
-		return
-	}
-
-	name := x.(*ast.Ident)
-	v := e.info.Defs[name].(*types.Var)
-	vt := e.sub(v.Type())
-	slot := e.local(v)
-	if depth(vt) > depth(itemType) {
-		e.store(value{"ptr", p}, slot)
+		vt = e.typeOf(x)
+		e.storeTo(x, tok, e.boundItem(p, itemType, vt, x.Pos()), vt)
 	} else {
-		e.store(e.load(e.irType(vt, name.Pos()), p), slot)
+		name := x.(*ast.Ident)
+		v := e.info.Defs[name].(*types.Var)
+		vt = e.sub(v.Type())
+		slot := e.local(v)
+		e.store(e.boundItem(p, itemType, vt, name.Pos()), slot)
+		e.own(slot, vt)
 	}
 
-	e.own(slot, vt)
 	if _, borrow := vt.(*types.Ref); consume && !borrow && needsDrop(vt) {
-		e.zero(p, itemType, name.Pos())
+		e.zero(p, itemType, x.Pos())
 	}
+}
+
+// boundItem returns the item of type itemType at the address p as a
+// range variable of type to holds it: the address when the variable
+// borrows the item, the item's ref when the item is a borrow the
+// variable reads through, a mut borrow of a string being the string's
+// view, and the item itself otherwise.
+func (e *Emitter) boundItem(p string, itemType, to types.Type, pos token.Pos) value {
+	switch {
+	case depth(to) > depth(itemType):
+		return value{"ptr", p}
+	case depth(to) < depth(itemType):
+		return e.elementRef(p, itemType, pos)
+	}
+
+	return e.load(e.irType(to, pos), p)
 }
 
 // A deferred call runs on every exit of its function, a return or a
