@@ -704,24 +704,32 @@ func (e *Emitter) equal(a, b string, t types.Type, pos token.Pos) value {
 	return e.op("call i1 @"+e.comparer(t, pos)+"(ptr "+a+", ptr "+b+")", "i1")
 }
 
-// keyTarget reads a value of a pointer type at the address p down to
-// what it points at, and returns its address and type: a pointer
-// compares and hashes as its target, which is what equal pointers
-// share, so its type is read through before it is stripped to the
-// value's. A declared type that wrote the method, named by method, says
-// how itself, and is returned as it is, as is any other value.
+// keyTarget reads a value of a pointer type, or of a borrow that is an
+// address, at the address p down to what it points at, and returns its
+// address and type: a pointer and a borrow compare and hash as their
+// target, as a == b on two borrows compares what they point at, so the
+// type is read through before it is stripped to the value's. A borrow
+// that is a view holds the string's or the slice's words itself. A
+// declared type that wrote the method, named by method, says how
+// itself, and is returned as it is, as is any other value.
 func (e *Emitter) keyTarget(p string, t types.Type, method string) (string, types.Type) {
 	for {
 		if n, ok := t.(*types.Named); ok && written(n, method) {
 			return p, t
 		}
 
-		u, ok := t.Underlying().(*types.Pointer)
-		if !ok {
+		switch u := t.Underlying().(type) {
+		case *types.Pointer:
+			p, t = e.deref(e.load("ptr", p)).s, u.Elem()
+		case *types.Ref:
+			if view(u) {
+				return p, t
+			}
+
+			p, t = e.load("ptr", p).s, u.Elem()
+		default:
 			return p, t
 		}
-
-		p, t = e.deref(e.load("ptr", p)).s, u.Elem()
 	}
 }
 

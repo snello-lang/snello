@@ -255,12 +255,17 @@ func derefsBorrow(t Type, path string) bool {
 
 // madeOf follows a value made from parts: a borrow of a value made here,
 // ref f(), is a borrow of it; a closure lends what it captures, which
-// the closure's own checks decide; any other value holding a borrow
-// lends what each part lends.
+// the closure's own checks decide; a method value, h.m.Push, lends what
+// its receiver, its one part, is lent as, which every call of it uses;
+// any other value holding a borrow lends what each part lends.
 func (m *formBorrows) madeOf(in *Instr) int {
 	switch x := unparen(in.Expr).(type) {
 	case *ast.FuncLit:
 		return NoTemp
+	case *ast.SelectorExpr:
+		if len(in.Args) == 1 { // the receiver the lowering lent for the method value
+			return m.followEach(in.Args)
+		}
 	case *ast.UnaryExpr:
 		if (x.Op == token.REF || x.Op == token.MUT) && len(in.Args) == 1 {
 			a := in.Args[0]
@@ -313,7 +318,11 @@ func (m *formBorrows) called(in *Instr) int {
 	passed, generic := c.passed[call]
 	if !generic || !passed.only {
 		if recv && k.obj == nil { // a method the language declares: its result borrows its receiver
-			tmp = m.follow(in.Args[0])
+			if m.readsElement(in.Args[0], m.form.Temps[in.To.Temp].Type) {
+				tmp = m.followHeld(in.Args[0]) // an element of a slice of borrows read out, by First, Last, Pop or Remove: what the slice holds, not the slice
+			} else {
+				tmp = m.follow(in.Args[0])
+			}
 		} else if f, ok := k.obj.(*Func); recv && ok && f.wordKept() {
 			tmp = m.followHeld(in.Args[0])  // a method keeping its trait's word: its result holds what the receiver holds, never the receiver
 			for _, a := range in.Args[1:] { // and what each argument holds, a lent value's by what it holds, as a generic call's result does
@@ -348,6 +357,50 @@ func (m *formBorrows) called(in *Instr) int {
 	}
 
 	return tmp
+}
+
+// readsElement reports whether a method the language declares, called
+// on the receiver o, gives one of its elements itself as result: First,
+// Last, Pop and Remove on a slice whose elements are ref borrows, whose
+// ref is the borrow, and Pop and Remove on one whose elements are mut
+// borrows, which take the element out; a copy of a view's or a borrow's
+// address into what the slice borrows, as an element read by index is,
+// and not a borrow of the slice's slot. First and Last on mut borrows
+// give a ref of the element in its slot, which keeps the slice
+// borrowed, so that the slot is not given another borrow while it is
+// read.
+func (m *formBorrows) readsElement(o Operand, result Type) bool {
+	var recv Type
+	if o.IsTemp() {
+		if o.Temp != NoTemp {
+			recv = m.form.Temps[o.Temp].Type
+		}
+	} else {
+		_, _, recv = m.placeOf(o)
+	}
+
+	if r, ok := recv.(*Ref); ok {
+		recv = r.elem
+	}
+
+	if recv == nil {
+		return false
+	}
+
+	s, ok := recv.Underlying().(*Slice)
+	if !ok {
+		return false
+	}
+
+	if _, ok := s.elem.(*Ref); !ok {
+		return false
+	}
+
+	if opt, ok := result.(*Option); ok {
+		result = opt.elem
+	}
+
+	return Identical(result, s.elem) // the element itself: a ref borrow's First, Last, Pop and Remove, a mut borrow's Pop and Remove
 }
 
 // followSource follows the operand o a call's result of type result
@@ -634,6 +687,36 @@ func (m *formBorrows) borrowedOf(t int) (Operand, bool) {
 	}
 
 	return Operand{}, false
+}
+
+// cutStep cuts the first step off path: a part, or a variant's name and
+// its field's index together, "?Some.?0", which partType reads as one
+// step.
+func cutStep(path string) (step, rest string) {
+	step, rest, _ = strings.Cut(path, ".")
+	if rest != "" && len(step) > 1 && step[0] == '?' && (step[1] < '0' || step[1] > '9') {
+		index, after, _ := strings.Cut(rest, ".")
+		return path[:len(step)+1+len(index)], after
+	}
+
+	return step, rest
+}
+
+// reachedThrough walks path from a value of type t and reports whether
+// it steps into what a ref points at: a place a ref reaches is read
+// only, all the way down.
+func reachedThrough(t Type, path string) bool {
+	for path != "" && t != nil {
+		var step string
+		step, path = cutStep(path)
+		if r, ok := t.(*Ref); ok && !r.mut {
+			return true // a field, an element or a pattern's part of what a ref reaches, or the value itself
+		}
+
+		t = partType(t, step)
+	}
+
+	return false
 }
 
 // partType is the type of the part path of a value of type t: through

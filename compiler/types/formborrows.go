@@ -68,6 +68,8 @@ var formGraphs func(*formBorrows)
 type formBorrows struct {
 	checker *Checker
 	form    *Form
+	refused int               // the temporary of a mut borrow the ref rule refused, which the call it is given to says nothing more of
+	moved   Operand           // the place the step before moved, which the move pass refuses when a borrow reaches it
 	holders []*Var            // per temporary, the holder standing for it in the graph when it is or holds a borrow, or is bound from; nil otherwise
 	marked  []bool            // per temporary, whether its holder is marked as a temporary's
 	name    []byte            // scratch for the fields a place is named by
@@ -106,6 +108,7 @@ func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 	}
 
 	m.form, m.defsFor = f, nil // a form's scratch is reused for the next body: its index is built again
+	m.moved, m.refused = Temp(NoTemp), NoTemp
 	m.holders = slices.Grow(m.holders[:0], len(f.Temps))[:len(f.Temps)]
 	clear(m.holders)
 	m.marked = slices.Grow(m.marked[:0], len(f.Temps))[:len(f.Temps)]
@@ -153,6 +156,10 @@ func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 // step records the events of one instruction.
 func (m *formBorrows) step(in *Instr) {
 	c, f := m.checker, m.form
+	if m.writesThroughRef(in) {
+		return
+	}
+
 	switch in.Op {
 	case OpRead:
 		if in.Capture {
@@ -198,7 +205,7 @@ func (m *formBorrows) step(in *Instr) {
 
 		m.uses(in.Args, in.Pos)
 		m.made(in.To, in.Pos)
-		if call, ok := in.Expr.(*ast.CallExpr); ok && in.Op == OpCall {
+		if call, ok := in.Expr.(*ast.CallExpr); ok && in.Op == OpCall && (m.refused == NoTemp || !slices.Contains(in.Args, Temp(m.refused))) {
 			m.stores(call, in.Args)
 		}
 	case OpStore:
@@ -367,6 +374,99 @@ func (m *formBorrows) borrowed(in *Instr) {
 	}
 
 	c.flowLoan(borrow{holder: h, place: p, mut: in.Mut, pos: in.Pos, call: t.Named == ""}) // a construct's holder is named in a message; a borrow lent for a call is not
+}
+
+// writesThroughRef refuses a step that would change what a ref borrow
+// reaches, all the way down, a mut borrow or an owned pointer held among
+// it included: a store to a place reached through a ref, a mut borrow of
+// one, and a mut borrow of one stored into a place that holds it mut, a
+// pattern's binding or a range's piece. Every construct that writes or
+// lends mut, an assignment, a method or a call that takes mut, a range or
+// a pattern that binds mut, is one of these steps, so the rule is kept
+// here once, whatever form the program writes it in; a move out of such
+// a place, the last way to take a mut borrow from behind a ref, is the
+// move pass's, which refuses every move out through a borrow. It reports
+// whether it refused the step.
+func (m *formBorrows) writesThroughRef(in *Instr) bool {
+	moved := m.moved
+	m.moved = Temp(NoTemp)
+	if in.Op == OpMove {
+		m.moved = in.Place
+	}
+
+	var message string
+	switch {
+	case in.Op == OpStore && m.throughRef(in.Place):
+		message = "cannot assign to " + m.textOf(in, in.Place) + " through a ref " + m.throughWhat(in)
+	case in.Op == OpBorrow && in.Mut && (m.throughRef(in.Place) || !in.Capture && m.isRef(in.Place)): // a place a ref reaches, or a ref variable lent again as mut, which is a borrow of what it points at
+		message = "cannot borrow " + m.textOf(in, in.Place) + " as mut through a ref " + m.throughWhat(in)
+	case in.Op == OpStore && in.To != moved && (!in.To.IsTemp() || in.To.Path != "") && m.throughRef(in.To) && isMut(m.operandType(in.Place)): // a place, a variable or a part of a temporary, given by value and not moved, which the move pass refuses
+		message = "cannot give " + m.textOf(in, in.Place) + " a mut borrow reached through a ref borrow"
+	default:
+		return false
+	}
+
+	if in.Op == OpBorrow {
+		m.refused = in.To.Temp
+	}
+
+	m.checker.errorf(in.Pos, message)
+	return true
+}
+
+// throughRef reports whether the place o is reached through a ref
+// borrow: some part of its path steps into what a ref points at.
+func (m *formBorrows) throughRef(o Operand) bool {
+	return reachedThrough(m.rootType(o), o.Path)
+}
+
+// isRef reports whether the place o holds a ref borrow.
+func (m *formBorrows) isRef(o Operand) bool {
+	r, ok := m.operandType(o).(*Ref)
+	return ok && !r.mut
+}
+
+// operandType is the type of the place or temporary o; nil when it is
+// not known.
+func (m *formBorrows) operandType(o Operand) Type {
+	return partType(m.rootType(o), o.Path)
+}
+
+// rootType is the type of the variable or temporary o names, before its
+// path.
+func (m *formBorrows) rootType(o Operand) Type {
+	switch {
+	case !o.IsTemp():
+		return m.form.Vars[o.Var].typ
+	case o.Temp != NoTemp && o.Temp < len(m.form.Temps):
+		return m.form.Temps[o.Temp].Type
+	}
+
+	return nil
+}
+
+// throughWhat names what the step's place is reached through, for a
+// message: the method's receiver, or a borrow.
+func (m *formBorrows) throughWhat(in *Instr) string {
+	if in.Expr == nil {
+		return "borrow"
+	}
+
+	return m.checker.throughWhat(in.Expr)
+}
+
+// textOf is what a message calls the place o of the step in: the
+// expression the step comes from, or the place's variable and path.
+func (m *formBorrows) textOf(in *Instr, o Operand) string {
+	if in.Expr != nil {
+		return exprText(in.Expr)
+	}
+
+	if o.IsTemp() {
+		return "a value"
+	}
+
+	return joinPath(m.form.Vars[o.Var].name, o.Path)
 }
 
 // placeOf is the place an operand names as the graph names one, the
@@ -663,7 +763,7 @@ func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig 
 	}
 
 	p, kind := through(c.placeOf(sel.X))
-	if kind != placeOwned { // through a mut borrow of the slice, r := mut parts, the borrow variable is not what holds the pieces
+	if kind != placeOwned || isBorrow(placeType(p)) || refPrefix(p) != "" { // through a mut borrow of the slice, r := mut parts, or one held in a field, h.r with h.r := mut parts, the variable is not what holds the pieces
 		c.errorf(x.Pos(), "cannot keep a borrow in "+exprText(sel.X)+": "+sel.Sel.Name+" stores it where the checker cannot follow it")
 		return
 	}
@@ -733,13 +833,45 @@ func (m *formBorrows) store(in *Instr) {
 	}
 
 	c.access(in.Expr, p, writeAccess, accessPos(in.Expr))
+	starred := ""
+	if t != nil && holdsBorrow(t) {
+		starred = starredPath(p.v, in.Place.Path) // the store's path as the variable holds it, each borrow it goes through marked
+	}
+
 	switch {
 	case kind == placeOwned && p.path == "" && isSignature(t):
 		m.usedWhereMade(in.To, "assigned with =", pos)
 		c.flowAssign(p.v, "")
+	case kind == placeIndexed && strings.Contains(starred, "*"):
+		part, borrow := elementThrough(starred) // mv[0] = ref t with mv := mut parts, mb.items[0] = ref t with mb := mut bag, b.items[0].name = ref t with the element a mut borrow, h.items[0].m.s = ref t with the elements' m one
+		m.holdStored(from, p.v, part, t, in, whole, pos)
+		c.flowThrough(p.v, borrow, part, pos) // what the borrow points to takes it, and lets go of nothing: an element of an index not known here
+	case strings.Contains(starred, "*"):
+		borrow := strings.TrimSuffix(starred[:strings.Index(starred, "*")], ".") // m.src = ref t through m := mut h, mk.m.s = ref u through mk and then k.m, *mk.m = v
+		c.flowAssign(p.v, starred)                                               // the part given a value lets go of what it held
+		m.holdStored(from, p.v, starred, t, in, whole, pos)
+		c.flowThrough(p.v, borrow, starred, pos) // each place the borrows point to takes it, through every borrow on the path
 	case t != nil && holdsBorrow(t):
 		c.storeHolds(p, kind, through, t, func(part string) { m.holdStored(from, p.v, part, t, in, whole, pos) }, pos)
 	}
+}
+
+// elementThrough returns, for the path of a store into an element that
+// goes through a borrow, the part of the variable that holds what is
+// stored and the borrow the store first goes through, whose target
+// takes it and passes it on through any further borrow (throughOn):
+// "*.items" and "" for mv.items[0] = r with mv a borrow, the slice
+// standing for the element, whose index is not known; and the whole
+// path and "items.[]" for b.items[0].name = r with the element itself a
+// borrow, which the store reaches through.
+func elementThrough(path string) (part, borrow string) {
+	star := strings.Index(path, "*")
+	borrow = strings.TrimSuffix(path[:star], ".")
+	if i := strings.Index(path, "[]"); i > strings.LastIndex(path, "*") {
+		return strings.TrimSuffix(path[:i], "."), borrow
+	}
+
+	return path, borrow
 }
 
 // storedThrough returns the part of the place p, the variable's own

@@ -96,7 +96,6 @@ type indexCall struct {
 	read, write *Func         // the methods; write is nil when the type implements only the read trait
 	container   Type          // the type of c, for the messages
 	option      bool          // the option form: c[k] is what Get lends, not a place
-	shared      bool          // c is reached through a ref, which lends it for reading
 	constant    bool          // c is a constant, which the write method's mut receiver cannot be
 	mut         bool          // a use changes the element or lends it mut, which the write method serves
 }
@@ -181,7 +180,7 @@ func (c *Checker) traitIndex(e *ast.IndexExpr, x operand) (operand, bool) {
 		c.indexed = make(map[*ast.IndexExpr]*indexCall)
 	}
 
-	c.indexed[e] = &indexCall{call: call, read: read, write: write, container: base, option: option, shared: m == borrowed, constant: c.unchangeable(e.X, x)}
+	c.indexed[e] = &indexCall{call: call, read: read, write: write, container: base, option: option, constant: c.unchangeable(e.X, x)}
 	if option {
 		return operand{value, sig.results, nil, nil}, true
 	}
@@ -293,9 +292,6 @@ func (c *Checker) lendIndex(e *ast.UnaryExpr, ix *indexCall, x operand, forBuilt
 		return invalidOperand
 	case ix.write == nil:
 		c.errorf(e.X.Pos(), "cannot borrow "+text+" as mut: "+ix.container.String()+" implements Lookup and not LookupMut")
-		return invalidOperand
-	case ix.shared:
-		c.errorf(e.X.Pos(), "cannot borrow "+text+" as mut through a ref "+c.throughWhat(container))
 		return invalidOperand
 	case ix.constant:
 		c.errorf(e.X.Pos(), ix.write.name+" lends its receiver mut, which "+needsPlace(container))

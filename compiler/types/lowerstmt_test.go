@@ -170,6 +170,37 @@ b6:
   drop r
   -> b4
 `},
+		// A range over a place reached through a mut borrow gives a mut borrow of each element, so it lends the place mut; through a ref, ref.
+		{"struct Bag { items []int }\nfunc f(b mut Bag, r ref Bag) { for _, v := range b.items { *v += 1 }; for _, w := range r.items { print(*w) } }", `b0:
+  t0 = borrow mut b.*.items
+  -> b1
+b1 (head):
+  -> b2 b3
+b2:
+  drop t0
+  t3 = borrow ref r.*.items
+  -> b4
+b3:
+  store v <- t0.[]
+  read v.*
+  t1 = make()
+  t2 = make(v.*, t1)
+  store v.* <- t2
+  drop v
+  -> b1
+b4 (head):
+  -> b5 b6
+b5:
+  drop t3
+  leave(r)
+  ->
+b6:
+  store w <- t3.[]
+  read w.*
+  t4 = call(w.*)
+  drop w
+  -> b4
+`},
 	}
 	for _, tt := range tests {
 		if got := lowered(t, "package p\n"+decls+tt.src); got != tt.want {

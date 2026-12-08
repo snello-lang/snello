@@ -504,7 +504,7 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 		return
 	}
 
-	x := l.rangeSource(s.X, s.For) // before the loop's scope: a break or a continue leaves it be, the loop's end drops it
+	x := l.rangeSource(s.X, l.bindsMut(s), s.For) // before the loop's scope: a break or a continue leaves it be, the loop's end drops it
 	l.openScope()
 	head, exit := l.openLoop(s.For)
 	body := l.newBlock()
@@ -535,20 +535,27 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 // rangeSource evaluates what a range loop walks, once: an owned place
 // of a non-Copy type ranged by value is moved, an iterator or a channel
 // is lent mut, any other place is lent, and a value made here is held
-// for the loop.
-func (l *lowering) rangeSource(x ast.Expr, pos token.Pos) Operand {
+// for the loop. It states what the loop needs and decides nothing: a
+// place is lent mut when the loop changes it, through a mut borrow of
+// each element it binds, bindsMut, or by walking an iterator, whose
+// Next changes it, whatever the way to the place, and the borrow pass
+// refuses the lend where a ref is on that way. A channel is received
+// from through any borrow of it, so one reached through a ref is lent
+// ref. A loop of indexes or of copies lends ref.
+func (l *lowering) rangeSource(x ast.Expr, bindsMut bool, pos token.Pos) Operand {
 	t := l.typeOf(x)
+	changes := bindsMut || walksIterator(t)
 	if p, ok := l.placeOrPart(x); ok && t != nil {
 		switch {
 		case isBorrow(t): // a borrow variable is lent again, for the loop
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x, Pos: x.Pos()})
-			return l.lendLoop(p, x, isMut(t), pos)
+			return l.lendLoop(p, x, changes || isMut(t) && isChan(pointee(t)) && !l.throughRef(p), pos)
 		case l.kindOf(p) != placeOwned: // reached through a borrow or an element: lent for the loop, since it cannot be moved out
-			return l.lendLoop(p, x, false, pos)
+			return l.lendLoop(p, x, changes || isChan(t) && !l.throughRef(p), pos)
 		case isChan(t), IteratorNext(t) != nil:
 			return l.lendLoop(p, x, true, pos)
 		case isString(t), holdsBorrow(t): // a string's runes are copies, and a collection of borrows lends what they borrow: neither is consumed
-			return l.lendLoop(p, x, false, pos)
+			return l.lendLoop(p, x, bindsMut, pos) // mut when it gives a mut borrow of each element it holds
 		case IsCopy(t):
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x, Pos: x.Pos()})
 			return p
@@ -562,10 +569,53 @@ func (l *lowering) rangeSource(x ast.Expr, pos token.Pos) Operand {
 	if t != nil && (isBorrow(t) || holdsBorrow(t)) { // what it lends is lent to the loop, for every pass, and the loop holds the value
 		l.take(v)
 		mut, _ := borrowIn(t)
-		return l.lendLoop(v, x, mut, pos)
+		return l.lendLoop(v, x, mut && (changes || isChan(pointee(t))), pos)
 	}
 
 	return v
+}
+
+// throughRef reports whether the place p is reached through a ref,
+// which lends only reads.
+func (l *lowering) throughRef(p Operand) bool {
+	t := Type(nil)
+	if p.IsTemp() {
+		t = l.f.Temps[p.Temp].Type
+	} else {
+		t = l.f.Vars[p.Var].typ
+	}
+
+	return reachedThrough(t, p.Path)
+}
+
+// bindsMut reports whether the range loop s binds a mut borrow, of an
+// element or a value, which it changes the collection through.
+func (l *lowering) bindsMut(s *ast.RangeStmt) bool {
+	for _, e := range []ast.Expr{s.Key, s.Value} {
+		if e == nil || isBlank(e) {
+			continue
+		}
+
+		t := l.typeOf(e)
+		if id, ok := e.(*ast.Ident); ok && s.Tok == token.DEFINE {
+			if v, ok := l.c.info.Defs[id].(*Var); ok {
+				t = v.typ
+			}
+		}
+
+		if isMut(t) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// walksIterator reports whether a range over a value of type t, or of
+// what a borrow of it points at, walks an iterator, whose Next takes it
+// mut.
+func walksIterator(t Type) bool {
+	return t != nil && IteratorNext(pointee(t)) != nil
 }
 
 // lendLoop lends the place p, or what the value p lends, to the range
@@ -627,8 +677,14 @@ func (l *lowering) selectStmt(s *ast.SelectStmt) {
 			}
 		case *ast.AssignStmt:
 			for _, lhs := range comm.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && !isBlank(id) {
+				if isBlank(lhs) {
+					continue
+				}
+
+				if id, ok := lhs.(*ast.Ident); ok {
 					l.storeName(id, comm.Tok == token.DEFINE, values[i])
+				} else {
+					l.store(l.place(lhs, false), values[i], lhs) // a field or an element given what the case received, a store as any other
 				}
 			}
 		}

@@ -79,7 +79,48 @@ func (l *lowering) valueOf(e ast.Expr, want Type) Operand {
 		return l.use(p, e, want)
 	}
 
+	if sel, recv := l.methodValue(e); sel != nil {
+		return l.made(e, l.args(l.receiverOf(sel, recv)), false)
+	}
+
 	return l.made(e, nil, false)
+}
+
+// methodValue returns the selector e is and the method's receiver when e
+// is a method taken as a value, h.m.Push, not called; nil otherwise.
+func (l *lowering) methodValue(e ast.Expr) (*ast.SelectorExpr, *Var) {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || l.isPkgSelector(sel) {
+		return nil, nil
+	}
+
+	if id, ok := sel.X.(*ast.Ident); ok {
+		if _, isType := l.c.info.Uses[id].(*TypeName); isType {
+			return nil, nil
+		}
+	}
+
+	sig, ok := l.typeOf(e).(*Signature)
+	if !ok || sig.recv == nil {
+		return nil, nil
+	}
+
+	return sel, sig.recv
+}
+
+// receiverOf evaluates the receiver of the method value sel as the
+// method takes it, recv: lent ref or mut from its place, as a call lends
+// it, or by value.
+func (l *lowering) receiverOf(sel *ast.SelectorExpr, recv *Var) Operand {
+	r, lent := recv.typ.(*Ref)
+	if p, ok := l.placeOf(sel.X); ok && lent {
+		l.emit(Instr{Op: OpRead, Place: p, Expr: sel.X, Pos: sel.X.Pos()})
+		return l.lendAs(p, sel.X, l.refOf(l.typeOf(sel.X), r), sel.X.Pos())
+	}
+
+	v := l.value(sel.X, recv.typ)
+	l.take(v)
+	return v
 }
 
 // view lowers the slice expression x, left to right: what it slices,
@@ -177,6 +218,11 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 	t := l.typeOf(e)
 	if r, ok := want.(*Ref); ok && !isBorrow(t) {
 		return l.lendAs(p, e, l.refOf(t, r), e.Pos())
+	}
+
+	if r, ok := want.(*Ref); ok && !r.mut && isMut(t) { // a mut borrow given where a ref is wanted is read and lent again, narrowed, as an argument is: nothing leaves it
+		l.emit(Instr{Op: OpRead, Place: p, Expr: e, Pos: e.Pos()})
+		return l.lendAs(p, e, l.ref(t, false), e.Pos())
 	}
 
 	if r, ok := t.(*Ref); ok && want != nil && !isBorrow(want) && !isAny(want) && !IsCopy(r.elem) { // a borrow given where the value is wanted: a move out of what it points to, which is refused

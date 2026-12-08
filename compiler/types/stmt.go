@@ -223,11 +223,6 @@ func (c *Checker) operatorAssign(s *ast.AssignStmt, x operand, fn *Func) {
 // stored in it, and a byte of a string, which is never changed. A map's
 // entry, a pointer's target and the blank name are places.
 func (c *Checker) writable(e ast.Expr, x operand) {
-	if x.mode == borrowed {
-		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+" through a ref "+c.throughWhat(e))
-		return
-	}
-
 	if !c.indexWrite(e, "cannot assign to %s", e) {
 		return
 	}
@@ -888,12 +883,12 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 	switch t := base.Underlying().(type) {
 	case *Slice:
 		if isIterator(t) {
-			return t.elem, Typ[Invalid], true // one variable: the item, as for a channel
+			return lentPiece(t.elem, b), Typ[Invalid], true // one variable: the item, as for a channel
 		}
 
 		return Typ[Int], wrap(t.elem, b), true
 	case *Array:
-		return Typ[Int], wrap(t.elem, b), true
+		return Typ[Int], wrap(lentPiece(t.elem, b), b), true
 	case *Map:
 		key := b
 		if b != nil && b.mut {
@@ -1041,6 +1036,32 @@ func iteratorItem(x operand) (item Type, ok, shared bool) {
 func isIterator(t *Slice) bool {
 	_, ok := t.elem.(*Ref)
 	return ok
+}
+
+// lentPiece gives the element of type elem of a collection a range lends
+// as b, nil when it lends nothing: a mut borrow the collection holds is
+// lent on as a ref when the range reaches the collection through a ref,
+// since the collection still holds it and a second mut borrow of its
+// target would change what every reader of the collection sees. A range
+// over a place of its own that binds the mut borrows lends it mut, as
+// the lowering of the loop says.
+func lentPiece(elem Type, b *Ref) Type {
+	if r, ok := elem.(*Ref); ok && r.mut && b != nil && !b.mut {
+		return NewRef(r.elem, false)
+	}
+
+	return elem
+}
+
+// RangesPieces reports whether a range over a value of type t names each
+// piece with its one variable rather than each index: past its borrows
+// and pointers, t is a slice of borrows, the iterator Fields and Split
+// give. The backend asks it of the type as the program writes it, so a
+// generic body over a slice of T ranges by index whatever T stands for.
+func RangesPieces(t Type) bool {
+	base, _ := deref(operand{typ: t})
+	s, ok := base.Underlying().(*Slice)
+	return ok && isIterator(s)
 }
 
 // wrap gives an element the borrow of the collection it came from.

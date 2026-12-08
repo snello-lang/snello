@@ -1,0 +1,58 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+struct Bag<T> {
+	items []T
+}
+
+func bagOf<T>(a T, b T) Bag<T> {
+	return Bag<T>{items: []T{a, b}}
+}
+
+func main() {
+	text := "one two three".Clone()
+	other := "four five".Clone()
+
+	// An element read out is what it borrows, not a borrow of the slice:
+	// the slice is grown, given the element back and given a new value
+	// while the element lives.
+	parts := strings.Fields(ref text)
+	first := parts[0]
+	parts.Push(first)
+	last := parts.Last() ?? return
+	head := parts.First() ?? return
+	parts = strings.Fields(ref other)
+	fmt.Println(*first, *last, *head, parts)
+
+	// Through a borrow of the slice, an element read holds what the
+	// slice it points at holds.
+	view := ref parts
+	second := view[1]
+	parts.Push(second)
+	fmt.Println(*second, parts)
+
+	// A store into an element through a borrow of the slice is a store
+	// into the slice, which then holds what was stored.
+	longer := "kept".Clone()
+	through := mut parts
+	through[0] = ref longer
+	fmt.Println(parts)
+
+	// The same through a borrow of a value holding the slice.
+	a := "alpha".Clone()
+	b := "beta".Clone()
+	bag := bagOf<ref string>(ref a, ref a)
+	held := mut bag
+	held.items[1] = ref b
+	picked := bag.items[1]
+	bag = bagOf<ref string>(ref b, ref b)
+	fmt.Println(*picked, bag.items)
+}

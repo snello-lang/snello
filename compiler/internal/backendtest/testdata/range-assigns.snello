@@ -1,0 +1,39 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A range that assigns each item to variables declared before it, with
+// =, over a collection it consumes: each owned item moves out of the
+// collection into the variable, which drops the value it held, and the
+// last one stays the variable's after the loop, dropped once.
+
+package main
+
+import "fmt"
+
+func main() {
+	var word string
+	owned := []string{"a".Clone(), "b".Clone()}
+	for _, word = range owned {
+		fmt.Println(word)
+	}
+
+	fmt.Println(word)
+
+	name := "start".Clone()
+	names := []string{"c".Clone(), "d".Clone()}
+	for _, name = range names {
+		fmt.Println(name)
+	}
+
+	fmt.Println(name)
+
+	key := "k".Clone()
+	value := "v".Clone()
+	pairs := map[string]string{"x".Clone(): "1".Clone(), "y".Clone(): "2".Clone()}
+	for key, value = range pairs {
+		fmt.Println(key, value)
+	}
+
+	fmt.Println(key, value)
+}

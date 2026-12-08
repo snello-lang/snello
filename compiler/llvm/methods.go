@@ -268,12 +268,7 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 
 		at := e.elem(e.irType(elem, x.Pos()), e.load("ptr", e.gep("%sn_slice", p, 0)).s, i)
 		opt := lower.ValueType(rt).Underlying().(*types.Option)
-		got := value{"ptr", at}
-		if depth(opt.Elem()) == 0 { // the element itself, not a borrow of it
-			got = e.load(e.irType(elem, x.Pos()), at)
-		}
-
-		e.storeOption(out, opt, got, x.Pos())
+		e.storeOption(out, opt, e.elementRef(at, elem, x.Pos()), x.Pos())
 		e.jump(done)
 		e.label(done)
 		return e.load(e.irType(rt, x.Pos()), out)
@@ -449,8 +444,8 @@ func (e *Emitter) byteSliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *typ
 
 // lessAdapter returns the name of the function that lets the runtime
 // sort call a Snello less function held in the context, written once per
-// element type: the runtime hands it the addresses of two elements,
-// which are the ref borrows the function takes.
+// element type: the runtime hands it the addresses of two elements, and
+// the function takes the ref borrows of them (elementRef).
 func (e *Emitter) lessAdapter(elem types.Type, pos token.Pos) string {
 	name := "sn_lessfn_" + lower.Mangle(elem)
 	if e.state[name] {
@@ -463,10 +458,7 @@ func (e *Emitter) lessAdapter(elem types.Type, pos token.Pos) string {
 	e.helper(name, "zeroext i1", []string{"ptr %ctx", "ptr %a", "ptr %b"}, func() {
 		fn := e.load("ptr", e.gep(pair, "%ctx", 0))
 		box := e.gep(pair, "%ctx", 1)
-		a, b := value{"ptr", "%a"}, value{"ptr", "%b"}
-		if viewed(elem) { // the function takes the elements as views
-			a, b = e.load(e.irType(elem, pos), "%a"), e.load(e.irType(elem, pos), "%b")
-		}
+		a, b := e.elementRef("%a", elem, pos), e.elementRef("%b", elem, pos)
 
 		r := e.op("call i1 "+fn.s+"(ptr "+box+", "+a.typed()+", "+b.typed()+")", "i1")
 		e.inst("ret " + r.typed())
@@ -857,10 +849,16 @@ func (e *Emitter) key(x ast.Expr, t types.Type) string {
 // is the value's words themselves, not an address, when t is a view, a
 // string or a slice, or a borrow, a ref of a borrow being a borrow of
 // its target; then a slot holds the words and the slot is the address.
+// A mut borrow of a string or a slice is an address, whose ref is the
+// view it points at: a slot holds the view and another its address,
+// which is then a value of t held where an element of t would be.
 func (e *Emitter) lookedAt(x ast.Expr, t types.Type) string {
 	v := e.operands([]ast.Expr{x}, []types.Type{types.NewRef(t, false)})[0]
-	if byWords(t) {
+	switch {
+	case byWords(t):
 		return e.spill(v)
+	case byTarget(t):
+		return e.spill(value{"ptr", e.spill(v)})
 	}
 
 	return v.s
@@ -869,8 +867,11 @@ func (e *Emitter) lookedAt(x ast.Expr, t types.Type) string {
 // looked is lookedAt with the value read.
 func (e *Emitter) looked(x ast.Expr, t types.Type) value {
 	v := e.operands([]ast.Expr{x}, []types.Type{types.NewRef(t, false)})[0]
-	if byWords(t) {
+	switch {
+	case byWords(t):
 		return v
+	case byTarget(t):
+		return value{"ptr", e.spill(v)} // a mut borrow of a string or a slice: the address of the view it points at
 	}
 
 	return e.load(e.irType(t, x.Pos()), v.s)
@@ -881,6 +882,30 @@ func (e *Emitter) looked(x ast.Expr, t types.Type) value {
 // whose ref is the borrow itself.
 func byWords(t types.Type) bool {
 	return depth(types.NewRef(t, false)) == depth(t)
+}
+
+// byTarget reports whether a ref of t is what a value of t points at,
+// read one borrow down: a mut borrow of a string or a slice, an address
+// whose ref is the view at it.
+func byTarget(t types.Type) bool {
+	return depth(types.NewRef(t, false)) < depth(t)
+}
+
+// elementRef returns the ref of the element of type elem held at the
+// address at, as a parameter of type ref elem takes it: the element's
+// own words when they are its ref (byWords), what an element that is a
+// borrow points at, read down to the form of its ref, a mut borrow of a
+// string being the string's view, and the address otherwise.
+func (e *Emitter) elementRef(at string, elem types.Type, pos token.Pos) value {
+	want := types.NewRef(elem, false)
+	switch {
+	case byWords(elem):
+		return e.load(e.irType(elem, pos), at)
+	case byTarget(elem):
+		return e.derefTo(e.load(e.irType(elem, pos), at), elem, want)
+	}
+
+	return value{"ptr", at}
 }
 
 // mapSlotter returns the name of the function giving the address of
