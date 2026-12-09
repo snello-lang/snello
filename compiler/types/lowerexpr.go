@@ -336,7 +336,7 @@ func (l *lowering) unary(x *ast.UnaryExpr, want Type) Operand {
 		p, _ := l.placeOrPart(x)
 		return l.use(p, x, want)
 	case token.AND:
-		v := l.value(x.X, nil) // &x moves x to the heap
+		v := l.keptValue(x.X, "stored", nil) // &x moves x to the heap, which holds it as a field holds its value: a closure that borrows cannot be put there
 		return l.made(x, l.args(v), true)
 	case token.ARROW:
 		ch := l.channel(x.X) // a receive reads its channel, as every operation on one does

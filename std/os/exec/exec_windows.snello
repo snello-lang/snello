@@ -33,7 +33,7 @@ func LookPath(name ref string) Result<string, io.Error> {
 	}
 
 	path := os.Getenv("PATH")
-	for dir := range path.Split(pathListSeparator) {
+	for _, dir := range path.Split(pathListSeparator) {
 		d := dir
 		if len(d) == 0 {
 			d = "."
@@ -67,7 +67,7 @@ func found(candidate string, name ref string) Result<string, io.Error> {
 		return Ok(candidate)
 	}
 
-	for e := range exts.Split(pathListSeparator) {
+	for _, e := range exts.Split(pathListSeparator) {
 		p := candidate.Clone() + strings.ToLower(e) // PATHEXT names them in capitals; the file is found either way
 		if len(e) > 0 && runs(ref p) {
 			return Ok(p)
@@ -85,7 +85,7 @@ func hasExt(path ref string, exts ref string) bool {
 		return false
 	}
 
-	for e := range exts.Split(pathListSeparator) {
+	for _, e := range exts.Split(pathListSeparator) {
 		if strings.ToLower(e) == ext {
 			return true
 		}

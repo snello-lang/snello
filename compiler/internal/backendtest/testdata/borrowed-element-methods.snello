@@ -121,18 +121,7 @@ func main() {
 	}
 
 	piece := ref text
-	for piece = range strings.Fields(ref text) {
+	for _, piece = range strings.Fields(ref text) {
 		fmt.Println(*piece)
-	}
-
-	// A range over an owned pointer to a slice of borrows names each
-	// piece, as over the slice.
-	pointed := &strings.Fields(ref text)
-	for word := range ref pointed {
-		fmt.Println(*word)
-	}
-
-	for word := range pointed {
-		fmt.Println(*word)
 	}
 }

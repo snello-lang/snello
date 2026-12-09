@@ -308,8 +308,16 @@ func (c *Checker) containerName(e ast.Expr) string {
 	for {
 		switch x := e.(type) {
 		case *ast.IndexExpr:
-			if _, isMap := c.placeType(x.X).Underlying().(*Map); isMap {
+			t := c.info.Types[x.X] // as the typing recorded it: the scopes are closed where the move pass asks
+			if t == nil {
+				t = c.placeType(x.X)
+			}
+
+			switch pointee(t).Underlying().(type) {
+			case *Map:
 				return "map"
+			case *Array:
+				return "array"
 			}
 
 			return "slice"

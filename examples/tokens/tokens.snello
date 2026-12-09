@@ -1,0 +1,79 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A tokenizer that returns views of its input.
+//
+// Tests a slice of borrows a program writes, []ref string: each token is
+// a pointer and a length into the source, no token is copied, and the
+// slice borrows the source for as long as it is used.
+
+package tokens
+
+import "fmt"
+
+// isWord reports whether c is part of a name or a number.
+func isWord(c byte) bool {
+	return c.IsLetter() || c.IsDigit() || c == '_'
+}
+
+// tokens returns the tokens of src, each a view of it: a run of letters,
+// digits and underscores, or one other byte that is not a space.
+func tokens(src ref string) []ref string {
+	out := []ref string{}
+	pos := 0
+	for pos < len(src) {
+		start := pos
+		match {
+			src[pos].IsSpace() => {
+				pos += 1
+				continue
+			},
+			isWord(src[pos]) => {
+				for pos < len(src) && isWord(src[pos]) {
+					pos += 1
+				}
+			},
+			_ => pos += 1,
+		}
+
+		out.Push(src[start:pos])
+	}
+
+	return out
+}
+
+// names returns the tokens that begin with a letter, views of what toks
+// views.
+func names(toks ref []ref string) []ref string {
+	out := []ref string{}
+	for _, t := range toks {
+		if t[0].IsLetter() {
+			out.Push(t)
+		}
+	}
+
+	return out
+}
+
+func main() {
+	src := "total = price * (count + 2) - discount_1".Clone()
+	toks := tokens(ref src)
+	fmt.Println(len(toks), "tokens")
+	for i, t := range toks {
+		fmt.Printf("%2d %s\n", i, t)
+	}
+
+	ids := names(ref toks)
+	ids.SortBy(func(a ref string, b ref string) bool { return *a < *b })
+	fmt.Println(ids)
+
+	longest := toks[0]
+	for _, t := range toks {
+		if len(t) > len(longest) {
+			longest = t
+		}
+	}
+
+	fmt.Println("longest:", *longest)
+}

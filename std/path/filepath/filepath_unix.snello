@@ -47,7 +47,7 @@ func splitList(list ref string) []string {
 	}
 
 	out := []string{}
-	for dir := range list.Split(":") {
+	for _, dir := range list.Split(":") {
 		out.Push(dir.Clone())
 	}
 

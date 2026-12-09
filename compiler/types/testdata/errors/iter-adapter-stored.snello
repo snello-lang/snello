@@ -15,6 +15,6 @@ import (
 
 func main() {
 	d := deque.New<int>()
-	its := []iter.Take<deque.Iter<int>, ref int>{} // ERROR "a slice cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow"
-	its.Push(d.Iter().Take(1))
+	its := map[int]iter.Take<deque.Iter<int>, ref int>{} // ERROR "a map cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow"
+	its.Insert(0, d.Iter().Take(1))
 }

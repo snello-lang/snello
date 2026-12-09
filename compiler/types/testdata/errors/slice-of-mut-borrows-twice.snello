@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a slice of mut borrows holds one mut borrow of a place, as
+// anything does. Fix: one element for each place.
+
+package p
+
+struct Count {
+	n int
+}
+
+func twice() int {
+	count := Count{n: 1}
+	both := []mut Count{mut count, mut count} // ERROR "cannot borrow count as mut: count is already borrowed as mut"
+	return len(both)
+}

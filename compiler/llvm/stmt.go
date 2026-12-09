@@ -140,7 +140,7 @@ func (e *Emitter) declStmt(d *ast.VarDecl) {
 
 	var parts []value
 	if len(d.Values) == 1 && len(d.Names) > 1 {
-		parts = e.spread(d.Values[0], len(d.Names))
+		parts, _ = e.spread(d.Values[0], len(d.Names))
 	}
 
 	var blanks []blankValue
@@ -422,8 +422,8 @@ func (e *Emitter) assignMany(s *ast.AssignStmt) {
 	values, kinds := make([]value, len(s.Lhs)), make([]types.Type, len(s.Lhs))
 	switch {
 	case len(s.Rhs) == 1 && len(s.Lhs) > 1:
-		values = e.spread(s.Rhs[0], len(s.Lhs))
-		tuple := e.typeOf(s.Rhs[0]).Underlying().(*types.Tuple)
+		var tuple *types.Tuple
+		values, tuple = e.spread(s.Rhs[0], len(s.Lhs))
 		for i := range kinds {
 			kinds[i] = tuple.At(i)
 		}
@@ -484,16 +484,23 @@ func (e *Emitter) storeTo(lhs ast.Expr, tok token.Kind, v value, t types.Type) {
 	e.store(v, p)
 }
 
-// spread reads a tuple value and returns its n elements.
-func (e *Emitter) spread(x ast.Expr, n int) []value {
-	t := e.typeOf(x).Underlying().(*types.Tuple)
-	v := e.expr(x)
+// spread reads a tuple value and returns its n elements and the tuple's
+// type. A Copy tuple behind a ref borrow is read through the borrow, a
+// copy of it.
+func (e *Emitter) spread(x ast.Expr, n int) ([]value, *types.Tuple) {
+	whole := e.typeOf(x)
+	if r, ok := whole.(*types.Ref); ok {
+		whole = r.Elem()
+	}
+
+	t := whole.Underlying().(*types.Tuple)
+	v := e.valueTo(x, whole)
 	parts := make([]value, n)
 	for i := range parts {
 		parts[i] = e.extract(v, i, e.irType(t.At(i), x.Pos()))
 	}
 
-	return parts
+	return parts, t
 }
 
 // incDec writes x++ and x--.
@@ -830,12 +837,11 @@ func (e *Emitter) rangeIndexed(s *ast.RangeStmt, p string, t types.Type, consume
 	e.fn.loops = append(e.fn.loops, loop{next: post, end: end, frame: len(e.fn.frames)})
 	e.push(true)
 	item := e.elem(e.irType(elemType, s.Pos()), base.s, cur.s)
-	if types.RangesPieces(e.info.Types[s.X]) {
-		e.rangeVar(s.Key, s.Tok, item, elemType, consume)
-	} else {
+	if s.Key != nil && !isBlank(s.Key) { // the index is kept only where the loop names it
 		e.rangeVar(s.Key, s.Tok, e.spill(cur), types.Typ[types.Int], false)
-		e.rangeVar(s.Value, s.Tok, item, elemType, consume)
 	}
+
+	e.rangeVar(s.Value, s.Tok, item, elemType, consume)
 
 	e.stmts(s.Body.List)
 	if !e.fn.terminated {

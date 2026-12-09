@@ -84,8 +84,11 @@ func (k callee) builtin() *Builtin {
 // read, the arguments left to right, each given to its parameter, the
 // receiver lent last, and the call into a temporary. A variant written
 // as a call and a conversion make their value from the arguments.
+// replace is followed by the store of its value into the place it was
+// lent, which the place is evaluated once for.
 func (l *lowering) call(x *ast.CallExpr) Operand {
 	k := l.c.calledBy(x)
+	first := len(l.f.Instrs)
 	args, recv := l.callArgs(x, k)
 	t := l.typeOf(x)
 	tmp := l.temp(t, true, x)
@@ -99,11 +102,36 @@ func (l *lowering) call(x *ast.CallExpr) Operand {
 	}
 
 	l.emit(Instr{Op: op, To: tmp, Args: args, Expr: x, Pos: x.Pos()})
+	if b := k.builtin(); b != nil && b.id == BuiltinReplace && len(args) == 2 {
+		if lent := l.borrowMade(args[0], first); lent != nil { // replace(mut p, v) gives p the value v once what p held is taken: a store, after the call, into the place its first argument lent, evaluated once
+			place := lent.Place
+			if isBorrow(l.typeOf(lent.Expr)) {
+				place = l.sub(place, []byte("*")) // p a borrow, lent again: the store goes into what it points at
+			}
+
+			l.f.Temps[tmp.Temp].Carried = true // the result holds what p held before the store lets go of it
+			l.emit(Instr{Op: OpStore, Place: place, To: args[1], Expr: lent.Expr, Pos: x.Pos()})
+		}
+	}
+
 	if isNever(t) { // a call that never returns ends the function: what every open scope declares is dropped
 		l.leave(0, x.Pos(), x)
 	}
 
 	return tmp
+}
+
+// borrowMade returns the instruction, among those from first on, that
+// made the borrow temporary o of a place, or nil: a borrow of a value
+// made in the statement is of no place.
+func (l *lowering) borrowMade(o Operand, first int) *Instr {
+	for i := len(l.f.Instrs) - 1; i >= first; i-- {
+		if in := &l.f.Instrs[i]; in.Op == OpBorrow && in.To == o {
+			return in
+		}
+	}
+
+	return nil
 }
 
 // callSourceIndex is the operand a call's result borrows from, among the

@@ -1,0 +1,61 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a method's returned borrow is tied to its receiver, so it
+// returns nothing read out of what another parameter's value holds,
+// whether it is returned where it is read or kept in a local first: a
+// field, the value behind the borrow, an element, a clone. The caller
+// would take the result for a borrow of the receiver, and free what it
+// points at while using it. Fix: make the value the receiver, or
+// return an owned copy.
+
+package main
+
+import "fmt"
+
+struct Entry {
+	name ref string
+}
+
+struct Index {
+	names []ref string
+}
+
+struct Registry {
+	label string
+}
+
+func (r ref Registry) direct(entry ref Entry) ref string {
+	return entry.name // ERROR "cannot return a borrow of entry: a method's returned borrow is tied to its receiver"
+}
+
+func (r ref Registry) field(entry ref Entry) ref string {
+	name := entry.name
+	return name // ERROR "cannot return a borrow of entry: a method's returned borrow is tied to its receiver"
+}
+
+func (r ref Registry) whole(entry ref Entry) Entry {
+	copy := *entry
+	return copy // ERROR "cannot return a borrow of entry: a method's returned borrow is tied to its receiver"
+}
+
+func (r ref Registry) byValue(entry Entry) ref string {
+	name := entry.name
+	return name // ERROR "cannot return a borrow of entry: a method's returned borrow is tied to its receiver"
+}
+
+func (r ref Registry) element(index ref Index) ref string {
+	name := index.names[0]
+	return name // ERROR "cannot return a borrow of index: a method's returned borrow is tied to its receiver"
+}
+
+func (r ref Registry) clone(index ref Index) []ref string {
+	names := index.names.Clone()
+	return names // ERROR "cannot return a borrow of index: a method's returned borrow is tied to its receiver"
+}
+
+func main() {
+	registry := Registry{label: "all".Clone()}
+	fmt.Println(registry.label)
+}

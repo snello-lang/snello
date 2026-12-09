@@ -46,7 +46,7 @@ func Load(path string) Result<Config, ConfigError> {
 	text := os.ReadToString(ref path)? // an io.Error becomes Unreadable(e): the one variant holding an io.Error, which the enum must keep to one
 
 	kv := map[string]string{}
-	for line := range text.Lines() { // iterator of ref string
+	for _, line := range text.Lines() { // iterator of ref string
 		if (k, v) := line.SplitOnce("=") { // binds when Some
 			kv[k.Trim().Clone()] = v.Trim().Clone()
 		}

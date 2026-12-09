@@ -34,7 +34,7 @@ func LookPath(name ref string) Result<string, io.Error> {
 	}
 
 	path := os.Getenv("PATH")
-	for dir := range path.Split(pathListSeparator) {
+	for _, dir := range path.Split(pathListSeparator) {
 		d := dir
 		if len(d) == 0 {
 			d = "."

@@ -45,9 +45,9 @@ func TestFormBorrows(t *testing.T) {
 		{"func f(s string) (ref string)? { if v := mkb3().Pick(ref s) { return Some(v) }; return None }", []string{"cannot return a borrow of local s"}}, // s is taken by value: it dies when f returns
 		{"func f(s ref string) (ref string)? { if v := mkb3().Pick(s) { return Some(v) }; return None }", nil},
 		// A binding through a borrow reads the borrow stored in the part, of the part's own type, or borrows the part, of a borrow of it.
-		{"func f() string { var keep ref string = \"z\"; for x := range give(\"a,b\").Split(\",\") { keep = x }; return keep.Clone() }", []string{"cannot keep a borrow of give(...) in keep: give(...) is dropped at the end of the statement"}},
-		{"func f(p ref string) ref string { for x := range p.Split(\",\") { return x }; return p }", nil},
-		{"func f(p ref string) ref string { parts := p.Split(\",\"); for x := range ref parts { return *x }; return p }", nil},
+		{"func f() string { var keep ref string = \"z\"; for _, x := range give(\"a,b\").Split(\",\") { keep = x }; return keep.Clone() }", []string{"cannot keep a borrow of give(...) in keep: give(...) is dropped at the end of the statement"}},
+		{"func f(p ref string) ref string { for _, x := range p.Split(\",\") { return x }; return p }", nil},
+		{"func f(p ref string) ref string { parts := p.Split(\",\"); for _, x := range ref parts { return *x }; return p }", nil},
 		{"func f(p ref string) ref string { o := Some(p); r := ref o; return match r { Some(x) => x, None => p } }", nil},
 		{"func f(p ref string) ref string { o := Some(p); return match ref o { Some(x) => x, None => p } }", nil},
 		{"func f(p ref string) ref string { t := (p, 1); r := ref t; a, b := *r; return a }", nil},

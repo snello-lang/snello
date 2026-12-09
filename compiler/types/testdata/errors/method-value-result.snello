@@ -1,0 +1,46 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a method whose result borrows its receiver is not used as a
+// value, one the language declares or one a program writes: a returned
+// borrow is tied to what a call is given, and a call through the value
+// names no receiver, so the result would be tied to nothing. Fix: call
+// the method on its receiver, or pass a function that takes the value
+// as a parameter.
+
+package main
+
+import "fmt"
+
+struct Box {
+	label string
+}
+
+func (b ref Box) Label() ref string {
+	return ref b.label
+}
+
+func (b ref Box) Size() int {
+	return len(b.label)
+}
+
+func declared() {
+	names := []string{"first".Clone()}
+	head := names.First // ERROR "cannot use First as a value: its result borrows its receiver, which a call through a value does not name"
+	name := head() ?? return
+	names.Clear()
+	fmt.Println(*name)
+}
+
+func written() {
+	box := Box{label: "label".Clone()}
+	label := box.Label // ERROR "cannot use Label as a value: its result borrows its receiver, which a call through a value does not name"
+	size := box.Size
+	fmt.Println(*label(), size())
+}
+
+func main() {
+	declared()
+	written()
+}

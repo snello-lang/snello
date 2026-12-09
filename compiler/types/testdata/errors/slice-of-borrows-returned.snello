@@ -1,0 +1,14 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a slice of borrows is returned as a borrow is, tied to the
+// receiver or the one borrowed parameter, never to a local. Fix: return
+// views of a parameter, or a slice of owned strings.
+
+package p
+
+func views() []ref string {
+	local := "tmp".Clone()
+	return []ref string{ref local} // ERROR "cannot return a borrow of local local"
+}

@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a slice of borrows is a borrow, and a spawned task holds none.
+// Fix: give the task owned strings.
+
+package main
+
+import "fmt"
+
+func main() {
+	one := "one".Clone()
+	words := []ref string{ref one}
+	spawn func() { // ERROR "cannot spawn with words: ref string is a borrow"
+		fmt.Println(len(words))
+	}()
+}

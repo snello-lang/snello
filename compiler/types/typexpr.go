@@ -32,21 +32,18 @@ func (c *Checker) typ(e ast.Type) Type {
 
 		return NewRef(elem, e.Mut)
 	case *ast.SliceType:
-		if elem := c.typ(e.Elem); c.pkg.std || c.storable(elem, "a slice", e.Pos()) {
-			return NewSlice(elem) // a library may write the slice of borrows a string's Fields yields, which the iterator trait will replace
-		}
+		return NewSlice(c.typ(e.Elem)) // a slice of borrows holds what its elements borrow, and is a borrow itself
 	case *ast.ArrayType:
-		if elem := c.typ(e.Elem); c.storable(elem, "an array", e.Pos()) {
-			if n, named := c.shapeLen(e.Len); named {
-				if n == nil {
-					return Typ[Invalid]
-				}
-
-				return NewShapeArray(elem, n)
+		elem := c.typ(e.Elem) // an array of borrows holds what its elements borrow, as a slice does
+		if n, named := c.shapeLen(e.Len); named {
+			if n == nil {
+				return Typ[Invalid]
 			}
 
-			return NewArray(elem, c.arrayLen(e.Len))
+			return NewShapeArray(elem, n)
 		}
+
+		return NewArray(elem, c.arrayLen(e.Len))
 	case *ast.MapType:
 		key, value := c.typ(e.Key), c.typ(e.Value)
 		if c.storable(key, "a map", e.Pos()) && c.storable(value, "a map", e.Pos()) && c.keyable(key, e.Key.Pos()) {

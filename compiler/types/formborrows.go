@@ -49,7 +49,7 @@ func (c *Checker) freePasses() {
 	}
 
 	if m := c.borrowPass; m != nil {
-		m.checker, m.form, m.defsFor = nil, nil, nil
+		m.checker, m.form, m.defsFor, m.denied = nil, nil, nil, nil
 		clear(m.holders)
 		if len(m.names) > cacheMax {
 			clear(m.names)
@@ -69,9 +69,12 @@ type formBorrows struct {
 	checker *Checker
 	form    *Form
 	refused int               // the temporary of a mut borrow the ref rule refused, which the call it is given to says nothing more of
+	denied  ast.Expr          // the place that borrow was written of, which the store replace makes of it says nothing more of
 	moved   Operand           // the place the step before moved, which the move pass refuses when a borrow reaches it
 	holders []*Var            // per temporary, the holder standing for it in the graph when it is or holds a borrow, or is bound from; nil otherwise
 	marked  []bool            // per temporary, whether its holder is marked as a temporary's
+	carried []bool            // per temporary, whether its holder holds what the value, carried, lent where it was made: what follows the value reads the holder
+	at      int               // the instruction whose operands are being read: the one stepped, or the one a value followed was made by
 	name    []byte            // scratch for the fields a place is named by
 	names   map[string]string // the fields names made so far, one string each
 
@@ -108,11 +111,13 @@ func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 	}
 
 	m.form, m.defsFor = f, nil // a form's scratch is reused for the next body: its index is built again
-	m.moved, m.refused = Temp(NoTemp), NoTemp
+	m.moved, m.refused, m.denied = Temp(NoTemp), NoTemp, nil
 	m.holders = slices.Grow(m.holders[:0], len(f.Temps))[:len(f.Temps)]
 	clear(m.holders)
 	m.marked = slices.Grow(m.marked[:0], len(f.Temps))[:len(f.Temps)]
 	clear(m.marked)
+	m.carried = slices.Grow(m.carried[:0], len(f.Temps))[:len(f.Temps)]
+	clear(m.carried)
 	fl := c.flow
 	for range f.Blocks[1:] {
 		fl.newBlock()
@@ -131,9 +136,11 @@ func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 	}
 
 	c.flowParams(sig)
+	c.flowCaptures(f.Vars)
 	for _, b := range f.order { // what control cannot reach is not checked
 		fl.cur = b
 		for i := f.Blocks[b].From; i < f.Blocks[b].To; i++ {
+			m.at = i
 			m.step(&f.Instrs[i])
 		}
 	}
@@ -210,6 +217,11 @@ func (m *formBorrows) step(in *Instr) {
 		}
 	case OpStore:
 		m.store(in)
+		if !in.Place.IsTemp() {
+			if v := f.Vars[in.Place.Var]; reachesBorrow(v.typ, nil) { // most variables hold no mut borrow of a value that holds a borrow, and are asked no more
+				m.tiedAt(v, starredPath(v, in.Place.Path), in.Pos) // the value stored into was given a borrow: what its mut borrows point at take what it holds
+			}
+		}
 		if in.To.IsValue() && !f.Temps[in.To.Temp].Carried {
 			m.use(in.To, in.Pos) // after the store's access, which what a value lent for the statement still collides with; a carried value is held until the store copies it
 		}
@@ -311,6 +323,11 @@ func (m *formBorrows) returned(in *Instr) {
 	}
 
 	for _, lp := range m.lent {
+		if lp.carried() {
+			c.sourcePlace(place{m.holders[lp.place.Temp], ""}, placeOwned, false, pos) // what the value's holder took where the value was made
+			continue
+		}
+
 		p, kind, _ := m.placeOf(lp.place)
 		if kind == placeOwned && m.throughBorrow(lp.place) {
 			kind = placeBorrowed // a field's borrow on the way, rb.b.s with b a borrow: what it points at, not the local
@@ -363,9 +380,15 @@ func (m *formBorrows) borrowed(in *Instr) {
 
 	if t.Named == "" && (t.Given || t.Carried) { // taken by a call or a statement: it holds what the place holds now, as a variable given it would, lent for the call alone, so that a later argument changing what it points at collides
 		f := c.flow
-		copies := len(f.copies)
-		c.flowLoan(borrow{holder: h, place: p, mut: in.Mut, pos: in.Pos})
-		f.loans[len(f.loans)-1].call = true
+		loans, copies := len(f.loans), len(f.copies)
+		if !m.readOut(h, in, p, kind) {
+			c.flowLoan(borrow{holder: h, place: p, mut: in.Mut, pos: in.Pos})
+		}
+
+		for i := loans; i < len(f.loans); i++ {
+			f.loans[i].call = true
+		}
+
 		for i := copies; i < len(f.copies); i++ {
 			f.copies[i].call = true
 		}
@@ -374,6 +397,28 @@ func (m *formBorrows) borrowed(in *Instr) {
 	}
 
 	c.flowLoan(borrow{holder: h, place: p, mut: in.Mut, pos: in.Pos, call: t.Named == ""}) // a construct's holder is named in a message; a borrow lent for a call is not
+}
+
+// readOut records that h, the holder of the borrow temporary in makes,
+// holds what the place p holds, and reports whether it did: a ref
+// borrow held in a part of a value, a field or an element, lent again
+// as ref is that borrow read out, a copy of it, as a binding of it is,
+// so the value it is in stays free, xs.Push(xs[0]) lending xs to Push
+// alone, and what the borrow points at stays lent for the call.
+func (m *formBorrows) readOut(h *Var, in *Instr, p place, kind placeKind) bool {
+	if in.Mut || in.Place.Path == "" || !m.isRef(in.Place) {
+		return false
+	}
+
+	switch kind {
+	case placeOwned, placeBorrowed:
+		m.checker.derivePlace(h, "", false, p, kind, true, false, in.Pos)
+		return true
+	case placeIndexed:
+		return m.checker.copyElement(h, "", p, in.Pos)
+	}
+
+	return false
 }
 
 // writesThroughRef refuses a step that would change what a ref borrow
@@ -407,7 +452,9 @@ func (m *formBorrows) writesThroughRef(in *Instr) bool {
 	}
 
 	if in.Op == OpBorrow {
-		m.refused = in.To.Temp
+		m.refused, m.denied = in.To.Temp, in.Expr
+	} else if m.denied != nil && in.Expr == m.denied {
+		return true // replace(mut r.f, v) through a ref: the mut borrow was refused, and the store it makes of the same place, written once, with it
 	}
 
 	m.checker.errorf(in.Pos, message)
@@ -607,12 +654,13 @@ func (m *formBorrows) made(t Operand, pos token.Pos) {
 	c, info := m.checker, &m.form.Temps[t.Temp]
 	e := info.Expr
 	lends := (info.Given || info.Carried) && info.Type != nil && (holdsBorrow(info.Type) || isSignature(info.Type))
-	if !info.Bound && !lends {
+	tie := info.Type != nil && ties(info.Type) && !m.storedNext(t) // a mut borrow of a value that holds a borrow, in a value made here: tied whoever takes it, a call, a method on it or its Drop; one stored into a variable is tied there
+	if !info.Bound && !lends && !tie {
 		return // stored, taken apart or dropped: a value lends its sources only where a call or a statement with several values takes it, and a store says what it lends
 	}
 
 	h := m.holder(t, pos, m.nameOf(info))
-	if !lends {
+	if !lends && !tie {
 		m.markTemporary(t.Temp, h) // bound from, holding nothing of its own: a borrow of it returned is of a temporary
 		return
 	}
@@ -624,11 +672,16 @@ func (m *formBorrows) made(t Operand, pos token.Pos) {
 		c.holdValue(h, "", info.Type, e, pos) // a closure holds what it captures
 	case info.Carried:
 		m.holdMade(h, "", info.Type, t, pos) // what a variable the value is stored in would hold
+		m.carried[t.Temp] = true
 	default:
 		m.lends(t) // what the value lends, followed on the form; each place was accessed where it is lent, as the borrow made there
 		for _, lp := range m.lent {
 			m.holdLent(h, "", info.Type, lp, pos)
 		}
+	}
+
+	if tie {
+		m.tied(h, "", info.Type, pos)
 	}
 
 	for i := first; i < len(f.loans); i++ {
@@ -642,6 +695,35 @@ func (m *formBorrows) made(t Operand, pos token.Pos) {
 			f.copies[i].call = true // what a borrow variable given to the call holds, lent for the call as well
 		}
 	}
+}
+
+// storedNext reports whether the temporary t, made by the instruction
+// being stepped, is next stored whole into a variable's place or made
+// part of a larger value, a literal or a variant, which is tied in its
+// turn: the first instruction after it, in its block, that names it.
+func (m *formBorrows) storedNext(t Operand) bool {
+	to := len(m.form.Instrs)
+	for _, blk := range m.form.Blocks {
+		if blk.From <= m.at && m.at < blk.To {
+			to = blk.To
+			break
+		}
+	}
+
+	named := func(o Operand) bool { return o.IsValue() && o.Temp == t.Temp }
+	for i := m.at + 1; i < to; i++ {
+		in := &m.form.Instrs[i]
+		switch {
+		case in.Op == OpStore && in.To == t:
+			return !in.Place.IsTemp()
+		case in.Op == OpMake && slices.Contains(in.Args, t):
+			return !isBorrow(m.form.Temps[in.To.Temp].Type) // held by the value made of it; a borrow made of it, mut f(), holds nothing of it
+		case named(in.To) || named(in.Place) || slices.ContainsFunc(in.Args, named):
+			return false
+		}
+	}
+
+	return false
 }
 
 // funcLitOf is the closure e is, or nil.
@@ -663,7 +745,11 @@ func (m *formBorrows) nameOf(t *TempInfo) string {
 
 // stores records what a call stores where its callee says: Push, Insert
 // and Extend put their argument in the receiver, and a generic call puts
-// what one argument holds into another lent mut.
+// what one argument holds into another lent mut. Whatever else a callee
+// does with a value it is given, it stores in it nothing but what the
+// value held, and the value's borrows are one region, tied to what its
+// mut borrows point at where it was made (formregion.go): a call adds
+// nothing to that.
 func (m *formBorrows) stores(call *ast.CallExpr, args []Operand) {
 	c := m.checker
 	k := c.calledBy(call)
@@ -711,7 +797,7 @@ func (m *formBorrows) statementTemporary(tmp int) int {
 	}
 
 	for _, lp := range m.lent {
-		if t := lp.place.Temp; lp.place.IsTemp() && t != NoTemp && !m.form.Temps[t].Slot {
+		if t := lp.place.Temp; lp.place.IsTemp() && lp.lent && t != NoTemp && !m.form.Temps[t].Slot {
 			return t
 		}
 	}
@@ -729,31 +815,20 @@ func (m *formBorrows) droppedWhere(t int) string {
 }
 
 // storedElement records what a predeclared method that stores an
-// element keeps, when the element holds a borrow: Push, Insert and
-// Extend on the pieces Split and Fields lend put more borrows into the
-// slice, which then holds what each argument holds, as an assignment's
-// target holds what its value does, so that the slice is not used past
-// the string another piece came from. Only a slice a variable owns can
-// be such a receiver, since no other place can be given its type; a
-// borrow of a temporary is never kept. args are the call's operands,
-// the receiver first.
+// element keeps, when the element holds a borrow: Push, Insert, Extend
+// and Copy put more borrows into the slice, which then holds what each
+// argument holds, as an assignment's target holds what its value does,
+// so that the slice is not used past what another piece came from. The
+// store adds and lets go of nothing, an element of an index not known
+// here: into a slice a variable owns, into one that is an element of
+// another, which stands for its elements, and through a mut borrow of
+// the slice, where what the borrow points to takes it, as a store by
+// index through the borrow does. A borrow of a temporary is never kept.
+// args are the call's operands, the receiver first.
 func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig *Signature, args []Operand) {
 	c := m.checker
-	arg, elem := -1, Type(nil)
-	switch sel.Sel.Name {
-	case "Push":
-		arg, elem = 0, paramType(sig, 0)
-	case "Insert":
-		arg, elem = 1, paramType(sig, 1)
-	case "Extend", "Copy": // each element of the slice lent is kept in the receiver
-		if r, ok := paramType(sig, 0).(*Ref); ok {
-			if s, ok := r.elem.(*Slice); ok {
-				arg, elem = 0, s
-			}
-		}
-	}
-
-	if arg < 0 || arg >= len(e.Args) || elem == nil || !holdsBorrow(elem) {
+	arg, elem := storedBy(sel.Sel.Name, sig)
+	if arg < 0 || arg >= len(e.Args) || !holdsBorrow(elem) {
 		return
 	}
 
@@ -762,8 +837,8 @@ func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig 
 		x = u.X // the place a message names
 	}
 
-	p, kind := through(c.placeOf(sel.X))
-	if kind != placeOwned || isBorrow(placeType(p)) || refPrefix(p) != "" { // through a mut borrow of the slice, r := mut parts, or one held in a field, h.r with h.r := mut parts, the variable is not what holds the pieces
+	recv, ok := m.receiverPlace(args[0])
+	if !ok {
 		c.errorf(x.Pos(), "cannot keep a borrow in "+exprText(sel.X)+": "+sel.Sel.Name+" stores it where the checker cannot follow it")
 		return
 	}
@@ -773,7 +848,59 @@ func (m *formBorrows) storedElement(e *ast.CallExpr, sel *ast.SelectorExpr, sig 
 		return
 	}
 
-	m.holdAll(p.v, p.path, placeType(p), x.Pos()) // what the element lends, which keptTemporary followed
+	p, _, _ := m.placeOf(recv)
+	path := m.lentValue(recv).Path // a borrow of the slice, lent again for the call: the slice is what it points at
+
+	t := m.operandType(Operand{Var: recv.Var, Path: path}) // the slice's own type, whose elements say how what they hold is borrowed
+	starred := starredPath(p.v, path)
+	if !strings.Contains(starred, "*") {
+		m.holdAll(p.v, p.path, t, x.Pos()) // what the element lends, which keptTemporary followed, held by the variable's part up to its first element
+		return
+	}
+
+	part, borrow := elementThrough(joinPath(starred, "[]")) // mv.Push(ref t) with mv := mut parts, as mv[0] = ref t: what the borrow points to takes it
+	m.holdAll(p.v, part, t, x.Pos())
+	c.flowThrough(p.v, borrow, part, x.Pos())
+}
+
+// storedBy returns the argument a predeclared method named name, of
+// the signature sig, stores in its receiver, and the type of what is
+// stored: the element Push and Insert are given, and the slice Extend
+// and Copy are lent, each element of which is kept in the receiver; -1
+// and nil for a method that stores none.
+func storedBy(name string, sig *Signature) (int, Type) {
+	switch name {
+	case "Push":
+		return 0, paramType(sig, 0)
+	case "Insert":
+		return 1, paramType(sig, 1)
+	case "Extend", "Copy":
+		if r, ok := paramType(sig, 0).(*Ref); ok {
+			if s, ok := r.elem.(*Slice); ok {
+				return 0, s
+			}
+		}
+	}
+
+	return -1, nil
+}
+
+// receiverPlace returns the place the borrow temporary o was made of, a
+// call's receiver lent for the call, and whether it is a variable's
+// place: a value made in the statement has none.
+func (m *formBorrows) receiverPlace(o Operand) (Operand, bool) {
+	if !o.IsValue() || o.Path != "" {
+		return o, !o.IsTemp()
+	}
+
+	m.defsOf()
+	i := m.firstDef[o.Temp]
+	if i == noLend || m.nextDef[i] != noLend {
+		return Operand{}, false
+	}
+
+	in := &m.form.Instrs[i]
+	return in.Place, in.Op == OpBorrow && !in.Place.IsTemp()
 }
 
 // keepTemporary is the message refusing a borrow of the temporary tmp
@@ -811,8 +938,8 @@ func (m *formBorrows) store(in *Instr) {
 		c.flowUse(p.v, basePos(in.Expr)) // a store through a borrow, or into an element, reaches the place through what the variable holds, a use of it; a field of a value the variable owns is written in place, reading nothing it holds
 	}
 
-	if c.flow.outer != token.NoPos && t != nil && (holdsBorrow(t) && m.brings(in.To) || isSignature(t) && m.closureBorrows(in.To, pos)) && c.closureStore(p, pos) {
-		return // a closure's body storing a borrow, or a closure that borrows, in a variable from outside it
+	if c.flow.outer != token.NoPos && t != nil && isSignature(t) && m.closureBorrows(in.To, pos) && c.closureStore(p, pos) {
+		return // a closure's body storing a closure that borrows in a variable from outside it; a borrow stored there is refused where what the variable holds is followed, with every other way of storing one
 	}
 
 	if in.Decl {
@@ -910,7 +1037,7 @@ func (m *formBorrows) holdStored(from storedFrom, v *Var, path string, t Type, i
 			m.bind(v, path, t, in.To, pos)
 		}
 	case storedApart:
-		m.holdPlace(v, path, t, whole, pos)
+		m.holdPlace(v, path, t, whole, m.movedBefore(whole, m.at), pos)
 	default:
 		m.hold(v, path, t, in)
 	}
@@ -956,7 +1083,7 @@ func (m *formBorrows) hold(v *Var, path string, t Type, in *Instr) {
 			return
 		}
 
-		m.holdPlace(v, path, t, in.To, in.Expr.Pos())
+		m.holdPlace(v, path, t, in.To, m.movedBefore(in.To, m.at), in.Expr.Pos())
 		return
 	}
 
@@ -1125,19 +1252,22 @@ func bindsInto(t, part Type) bool {
 }
 
 // holdLent records that the part path of v, of type t, holds one thing
-// a value lends: a temporary, held until its statement drops it; a place
-// lent, borrowed; or a place read, what it holds.
+// a value lends: what a carried value's holder holds; a temporary, held
+// until its statement drops it; a place lent, borrowed; or a place
+// read, what it holds.
 func (m *formBorrows) holdLent(v *Var, path string, t Type, lp lentPlace, pos token.Pos) {
 	switch {
+	case lp.carried():
+		m.checker.flowCopyOf(flowCopy{to: v, from: m.holders[lp.place.Temp], toPath: path, flat: true, pos: pos})
 	case lp.place.IsTemp():
 		m.checker.flowLoan(borrow{holder: v, place: place{m.temporaryHolder(lp.place.Temp, pos), ""}, pos: pos, hpath: path})
 	case lp.lent:
 		mut, ok := borrowIn(t)
 		if p, kind, _ := m.placeOf(lp.place); ok && kind != notPlace {
-			m.checker.derivePlace(v, path, mut, p, kind, false, false, pos)
+			m.checker.derivePlace(v, path, mut && (lp.mut || lp.call), p, kind, false, false, pos) // held mut when the value holds a mut borrow and the place was lent mut, so a place lent ref beside one lent mut, (ref a, mut b), is held ref; a call's result holds what it was lent as its type says
 		}
 	default:
-		m.holdPlace(v, path, t, lp.place, pos)
+		m.holdPlace(v, path, t, lp.place, lp.moved, pos)
 	}
 }
 
@@ -1146,7 +1276,7 @@ func (m *formBorrows) holdLent(v *Var, path string, t Type, lp lentPlace, pos to
 // ref borrow the place holds is copied, any other place is borrowed; a
 // place behind a * is read through the borrow, x := *r holding what r
 // points at holds.
-func (m *formBorrows) holdPlace(v *Var, path string, t Type, o Operand, pos token.Pos) {
+func (m *formBorrows) holdPlace(v *Var, path string, t Type, o Operand, moved bool, pos token.Pos) {
 	mut, ok := borrowIn(t)
 	if !ok {
 		return
@@ -1157,39 +1287,15 @@ func (m *formBorrows) holdPlace(v *Var, path string, t Type, o Operand, pos toke
 		o.Path = withoutDeref(o.Path)
 	}
 
-	if p, kind, _ := m.placeOf(o); kind != notPlace {
+	p, kind, _ := m.placeOf(o)
+	switch {
+	case kind == notPlace:
+	case moved: // given whole: v holds what the place held, and the place, moved from, lends nothing
+		from := holderPath(p)
+		m.checker.flowCopyOf(flowCopy{to: v, from: p.v, path: from, toPath: path, flat: !samePart(p.v, from, v, path), pos: pos})
+	default:
 		m.checker.derivePlace(v, path, mut, p, kind, true, deref, pos)
 	}
-}
-
-// brings reports whether the stored value o carries a borrow of a place
-// or a closure's captures, which a variable outside a closure may not be
-// given from inside it: a variant or a constant carries none.
-func (m *formBorrows) brings(o Operand) bool {
-	if !o.IsTemp() {
-		return true
-	}
-
-	if o.Temp == NoTemp {
-		return false
-	}
-
-	if m.holders[o.Temp] != nil {
-		return true
-	}
-
-	e := m.form.Temps[o.Temp].Expr
-	if e == nil {
-		return false
-	}
-
-	found := false
-	m.checker.sources(e, func(src ast.Expr, _, _ bool) {
-		if _, kind := m.checker.placeOf(src); kind != notPlace {
-			found = true
-		}
-	})
-	return found
 }
 
 // temporaryHolder returns the holder standing for the temporary t in

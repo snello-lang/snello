@@ -33,7 +33,7 @@ func field(line ref string, key string) ref string? {
 func main() {
 	levels := map[string]int{}
 	slow := []string{}
-	for line := range log.Lines() {
+	for _, line := range log.Lines() {
 		if (level, _) := line.SplitOnce(" ") {
 			*levels.GetOrInsert(level.Clone(), 0) += 1 // one lookup, whether the level is new or not
 		}

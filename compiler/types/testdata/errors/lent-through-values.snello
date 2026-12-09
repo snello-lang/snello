@@ -172,7 +172,7 @@ func ownField(p ref string) ref int {
 
 func rangedOver() string {
 	var keep ref string = "z"
-	for x := range made().Split(",") {
+	for _, x := range made().Split(",") {
 		keep = x // ERROR "cannot keep a borrow of made() in keep: made() is dropped at the end of the statement"
 	}
 

@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a view of a slice of borrows, words[0:1], points into the
+// slice, which is not grown while the view is used. Fix: read the
+// elements out, each a view of its owner and not of the slice.
+
+package main
+
+import "fmt"
+
+func main() {
+	one := "one".Clone()
+	words := []ref string{ref one}
+	head := words[0:1]
+	words.Push(ref one) // ERROR "cannot borrow words as mut: words is borrowed as ref by head"
+	fmt.Println(head)
+}

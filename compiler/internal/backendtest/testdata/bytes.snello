@@ -23,7 +23,7 @@ func main() {
 	fmt.Println(string(up), string(up.ToLower()), len([]byte("").ToUpper()))
 	fields := t.Fields()
 	fmt.Println(len(fields), string(fields[0]), string(fields[5]), fields[2][0], string(fields[1][1:]))
-	for piece := range t.Split([]byte(" ")) {
+	for _, piece := range t.Split([]byte(" ")) {
 		fmt.Printf("%d ", len(piece))
 	}
 

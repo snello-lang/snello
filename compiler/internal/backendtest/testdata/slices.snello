@@ -57,7 +57,7 @@ func main() {
 	s := "  Hello, Snello World  "
 	t := s.Trim()
 	fmt.Println(t, t.Len(), t.ToUpper(), t.ToLower(), t[7:13], t.HasPrefix("Hello"), t.HasSuffix("x"), t.Contains("Snello"))
-	for w := range t.Fields() {
+	for _, w := range t.Fields() {
 		fmt.Println(w)
 	}
 

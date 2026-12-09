@@ -152,8 +152,8 @@ func TestTaskBoundaries(t *testing.T) {
 		{"func f(in <-chan int) { print(in.Open()) }", []string{"Open is not a field or method of <-chan int"}},
 		{"func f(in <-chan int, ch chan int) { for v := range in { print(v) }; for range ch {} }", nil},
 		{"func f(out chan<- int) { for v := range out { print(v) } }", []string{"cannot range over a value of type chan<- int"}},
-		{"func f(in <-chan int) { for i, v := range in { print(i, v) } }", []string{"range over in permits only one iteration variable"}},             // the value received is the one variable, as in Go
-		{"func f(s ref string) { for _, w := range s.Fields() { print(w) } }", []string{"range over s.Fields() permits only one iteration variable"}}, // an iterator's one variable is the item
+		{"func f(in <-chan int) { for i, v := range in { print(i, v) } }", []string{"range over in permits only one iteration variable"}}, // the value received is the one variable, as in Go
+		{"func f(s ref string) { for i, w := range s.Fields() { print(i, w) }; for i := range s.Fields() { print(i + 1) } }", nil},        // a slice of borrows ranges as any slice: the index, and the index and the piece
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+tt.src)

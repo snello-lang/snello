@@ -3,7 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Rule: a ref receiver cannot lend a field as mut; the most common
-// beginner error. Fix: func (t mut Tree) Add.
+// beginner error, and each write it makes is told, the second as the
+// first. Fix: func (t mut Tree) Add.
 
 package p
 
@@ -11,4 +12,9 @@ struct Tree { nodes []int }
 
 func (t ref Tree) Add(n int) {
 	t.nodes.Push(n) // ERROR "cannot borrow t.nodes as mut through a ref receiver"
+}
+
+func (t ref Tree) Reset() {
+	t.nodes.Push(1)   // ERROR "cannot borrow t.nodes as mut through a ref receiver"
+	t.nodes = []int{} // ERROR "cannot assign to t.nodes through a ref receiver"
 }

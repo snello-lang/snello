@@ -8,19 +8,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
 // The escape pass keeps a borrow inside the
-// function that can see its owner. Owned data cannot hold one: a slice,
-// map, channel or pointer of a type that holds a borrow is refused as a
-// type, and a closure that captures a local is a borrow that cannot be
-// stored, sent, spawned or returned. A returned borrow is tied to one
-// source, the receiver or the only borrowed parameter, so a signature
-// with two borrowed parameters and a borrowed result is refused, and
-// a return of a borrow of anything else is.
+// function that can see its owner. Owned data cannot hold one: a map,
+// channel or pointer of a type that holds a borrow is refused as a
+// type, a slice or an array of one holds what its elements borrow and
+// is a borrow itself, and a closure that captures a local is a borrow
+// that cannot be stored, sent, spawned or returned. A returned borrow
+// is tied to one source, the receiver or the only borrowed parameter,
+// so a signature with two borrowed parameters and a borrowed result is
+// refused, and a return of a borrow of anything else is.
 
 // A capture is a variable of the body around a closure that the closure
 // refers to, and how: read from the form of the closure's body.
@@ -49,6 +51,41 @@ const (
 	byMove                    // moved: the variable is dead outside, and the closure owns the value
 )
 
+// A returnSource says whether a function may return a borrow of its
+// receiver or of a parameter, and why not.
+type returnSource int8
+
+const (
+	sourceMay            returnSource = iota
+	sourceLent                        // a variadic ...ref parameter, lent for the call alone
+	sourceDies                        // taken by value: it dies at return
+	sourceBesideReceiver              // a parameter of a method whose returned borrow is tied to its receiver
+)
+
+// heldWalks keeps the walks done for the next asking, as flows keeps
+// the graphs.
+var heldWalks = sync.Pool{New: func() any { return new(heldWalk) }}
+
+// A heldWalk is one asking of what a declared type holds of borrows:
+// the declared types met and not answered yet, in the order they were
+// met, and the first of them the type being walked leans on. Declared
+// types may reach each other through slices, a section of parts of
+// sections, and such a group has one answer, known when the first of
+// them met is done; until then each has only what it found itself.
+type heldWalk struct {
+	met []metType
+	low int
+}
+
+// A metType is a declared type a heldWalk met and has not answered: the
+// most it found so far, and the first met type it leans on, itself when
+// none before it.
+type metType struct {
+	named *Named
+	found borrowHeld
+	low   int
+}
+
 // borrow is the borrow a holder of the closure holds for the capture.
 func (cap capture) borrow(holder *Var, pos token.Pos) borrow {
 	p, _ := through(place{cap.v, ""}, placeOwned)
@@ -57,116 +94,135 @@ func (cap capture) borrow(holder *Var, pos token.Pos) borrow {
 
 // holdsBorrow reports whether a value of type t carries a borrow: a
 // ref or mut, or a struct, enum, option, result, tuple, array or slice
-// with such a part. A program cannot write a slice of borrows, which is
-// refused as a type, but Split, SplitN, Fields and Lines give one, the
-// pieces of the string they lend, and the slice holds that string's
-// borrow for as long as it is used. A map, channel or pointer never
-// does, since one that would is refused as a type.
-func holdsBorrow(t Type) bool {
-	switch t := t.(type) {
-	case *Ref:
-		return true
-	case *Slice:
-		return holdsBorrow(t.elem)
-	case *Option:
-		return holdsBorrow(t.elem)
-	case *Result:
-		return holdsBorrow(t.val) || holdsBorrow(t.err)
-	case *Array:
-		return holdsBorrow(t.elem)
-	case *Tuple:
-		for _, e := range t.elems {
-			if holdsBorrow(e) {
-				return true
-			}
-		}
-	case *Struct:
-		return anyHoldsBorrow(t.fields)
-	case *Enum:
-		for _, v := range t.variants {
-			if anyHoldsBorrow(v.fields) {
-				return true
-			}
-		}
-	case *Named:
-		return t.holdsBorrow()
-	}
-
-	return false
-}
-
-func anyHoldsBorrow(vs []*Var) bool {
-	for _, v := range vs {
-		if holdsBorrow(v.typ) {
-			return true
-		}
-	}
-
-	return false
-}
+// with such a part. A slice of borrows, the one a program writes and
+// the one Split, SplitN, Fields and Lines give of the pieces of the
+// string they lend, holds what its elements borrow for as long as it
+// is used. A map, channel or pointer never does, since one that would
+// is refused as a type.
+func holdsBorrow(t Type) bool { return heldBy(t, nil) >= heldRef }
 
 // HoldsMutBorrow reports whether a value of type t carries a mut
 // borrow: a mut, or a struct, enum, option, result, tuple, array or
-// slice with one in a part. A call given such a value may change what
-// the borrow points to.
-func HoldsMutBorrow(t Type) bool {
-	if !holdsBorrow(t) {
-		return false // a type that holds no borrow, the most, is answered from the named type's cache
-	}
+// slice with one in a part, whichever part it is. A call given such a
+// value may change what the borrow points to.
+func HoldsMutBorrow(t Type) bool { return heldBy(t, nil) == heldMut }
 
+// heldBy is what a value of type t holds of borrows, within the walk w,
+// nil when none is open: the most any part of it holds, a mut borrow
+// ending the search.
+func heldBy(t Type, w *heldWalk) borrowHeld {
 	switch t := t.(type) {
 	case *Ref:
-		return t.mut
+		if t.mut {
+			return heldMut
+		}
+
+		return heldRef
 	case *Slice:
-		return HoldsMutBorrow(t.elem)
+		return heldBy(t.elem, w)
 	case *Option:
-		return HoldsMutBorrow(t.elem)
-	case *Result:
-		return HoldsMutBorrow(t.val) || HoldsMutBorrow(t.err)
+		return heldBy(t.elem, w)
 	case *Array:
-		return HoldsMutBorrow(t.elem)
+		return heldBy(t.elem, w)
+	case *Result:
+		return max(heldBy(t.val, w), heldBy(t.err, w))
 	case *Tuple:
-		return slices.ContainsFunc(t.elems, HoldsMutBorrow)
-	case *Struct:
-		return anyHoldsMutBorrow(t.fields)
-	case *Enum:
-		for _, v := range t.variants {
-			if anyHoldsMutBorrow(v.fields) {
-				return true
+		most := heldNone
+		for _, e := range t.elems {
+			if most = max(most, heldBy(e, w)); most == heldMut {
+				break
 			}
 		}
+
+		return most
+	case *Struct:
+		return heldByFields(t.fields, w)
+	case *Enum:
+		most := heldNone
+		for _, v := range t.variants {
+			if most = max(most, heldByFields(v.fields, w)); most == heldMut {
+				break
+			}
+		}
+
+		return most
 	case *Named:
-		return HoldsMutBorrow(t.Underlying()) // a type holding a borrow never holds itself: a slice of one is refused, and an option of one has no size
+		return t.held(w)
 	}
 
-	return false
+	return heldNone
 }
 
-func anyHoldsMutBorrow(vs []*Var) bool {
-	for _, v := range vs {
-		if HoldsMutBorrow(v.typ) {
-			return true
+func heldByFields(fields []*Var, w *heldWalk) borrowHeld {
+	most := heldNone
+	for _, f := range fields {
+		if most = max(most, heldBy(f.typ, w)); most == heldMut {
+			break
 		}
 	}
 
-	return false
+	return most
 }
 
-// holdsBorrow caches the answer on the named type, as isCopy does, with
-// the same provisional answer for a declaration that reaches itself.
-func (n *Named) holdsBorrow() bool {
-	if n.borrowState == copyUnknown && n.Underlying() != nil {
-		n.borrowState = copyNo
-		if holdsBorrow(n.underlying) {
-			n.borrowState = copyYes
+// held caches on the named type what it holds of borrows, within the
+// walk w. Types that reach each other hold the same, since each holds
+// the others: the answer of such a group is the most any of them
+// found, and it is known when the first of them met is done, which is
+// when that type leans on none met before it. Until then a type met
+// again answers with what it found so far and is leant on, and a type
+// done that leans on an earlier one stays unanswered with what it
+// found. A mut borrow is the most there is, so it answers every type
+// met since at once, each of which reaches the one that found it. Each
+// type is walked once, whatever reaches it.
+func (n *Named) held(w *heldWalk) borrowHeld {
+	if n.borrowState != heldUnknown {
+		return n.borrowState
+	}
+
+	if n.Underlying() == nil {
+		return heldNone // not resolved yet: asked again once it is
+	}
+
+	if w != nil {
+		return n.heldIn(w)
+	}
+
+	w = heldWalks.Get().(*heldWalk) // a walk begun here ends with every type it met answered, and is kept for the next
+	w.low = 0
+	found := n.heldIn(w)
+	heldWalks.Put(w)
+	return found
+}
+
+// heldIn is held for a type not answered yet, within the open walk w.
+func (n *Named) heldIn(w *heldWalk) borrowHeld {
+	for i := range w.met {
+		if w.met[i].named == n {
+			w.low = min(w.low, w.met[i].low)
+			return w.met[i].found
 		}
 	}
 
-	return n.borrowState == copyYes
+	at, outer := len(w.met), w.low
+	w.met, w.low = append(w.met, metType{named: n, found: heldNone, low: at}), at
+	found := heldBy(n.underlying, w)
+	leans := w.low
+	w.low = min(outer, leans)
+	if found == heldMut || leans >= at {
+		for _, m := range w.met[at:] {
+			m.named.borrowState = found
+		}
+
+		w.met = w.met[:at]
+		return found
+	}
+
+	w.met[at].found, w.met[at].low = found, leans
+	return found
 }
 
 // storable reports whether elem may be held by owned data of the given
-// kind, a slice, map, channel or pointer, reporting why not: a borrow
+// kind, a map, channel or pointer, reporting why not: a borrow
 // in owned data has no owner to be tied to, and a channel carries its
 // values to another task, so they must be Send as well. Before the
 // declarations are resolved the question waits, since elem may be a
@@ -201,14 +257,12 @@ func (c *Checker) storable(elem Type, kind string, pos token.Pos) bool {
 }
 
 // storableParts asks the storable question for every piece of owned
-// data written inside t, a slice, pointer, map or channel, as typ asks
+// data written inside t, a pointer, map or channel, as typ asks
 // it when a type is written: for a type the checker builds itself, a
 // trait's field with the implementing type in place of Self.
 func (c *Checker) storableParts(t Type, pos token.Pos) {
 	walkTypes(t, func(t Type) {
 		switch t := t.(type) {
-		case *Slice:
-			c.storable(t.elem, "a slice", pos)
 		case *Pointer:
 			c.storable(t.elem, "a pointer", pos)
 		case *Map:
@@ -564,6 +618,11 @@ func (c *Checker) followReturn(v *Var, part returnedPart, pos token.Pos, seq int
 	}
 
 	if param := f.outside[v]; param != nil {
+		if c.fromOutside(param) { // what a captured variable holds is the enclosing function's, as the variable is
+			report(pos, "cannot return a borrow of "+param.name+" from a closure: "+param.name+" is captured, and a closure's returned borrow is tied to its parameters")
+			return
+		}
+
 		v = param // what the caller owns behind a parameter is reached through the parameter
 	}
 
@@ -613,6 +672,7 @@ func (c *Checker) followReturn(v *Var, part returnedPart, pos token.Pos, seq int
 		report(pos, "cannot return a borrow of a temporary: "+v.name+" is dropped "+c.temporaryEnd(v))
 	case f.outer != token.NoPos && v.pos < f.outer: // a closure's body: the variable is the enclosing function's, captured
 		report(pos, "cannot return a borrow of "+v.name+" from a closure: "+v.name+" is captured, and a closure's returned borrow is tied to its parameters")
+	case slices.Contains(f.holders, v): // a value made in the statement that holds nothing: nothing of it is returned
 	case !holdsBorrow(v.typ):
 		report(pos, "cannot return a borrow of local "+v.name) // else a borrow with no record to follow: from a call, or built in a literal
 	}
@@ -621,15 +681,31 @@ func (c *Checker) followReturn(v *Var, part returnedPart, pos token.Pos, seq int
 // sourceParam reports a returned borrow of the receiver or a parameter
 // that is not the function's source.
 func (c *Checker) sourceParam(v *Var, pos token.Pos, report func(token.Pos, string)) {
-	switch {
-	case v.lent:
+	switch mayReturn(c.sig, v) {
+	case sourceLent:
 		report(pos, lentReturn(v))
-	case c.sig.recv == v && isBorrow(v.typ):
-	case c.sig.recv == v || !holdsBorrow(v.typ):
-		report(pos, "cannot return a borrow of local "+v.name) // taken by value, it dies at return
-	case c.sig.recv != nil && isBorrow(c.sig.recv.typ):
+	case sourceDies:
+		report(pos, "cannot return a borrow of local "+v.name)
+	case sourceBesideReceiver:
 		report(pos, "cannot return a borrow of "+v.name+": a method's returned borrow is tied to its receiver")
 	}
+}
+
+// mayReturn says whether the function of sig may return a borrow of v,
+// its receiver or a parameter, and why not.
+func mayReturn(sig *Signature, v *Var) returnSource {
+	switch {
+	case v.lent:
+		return sourceLent
+	case sig.recv == v && isBorrow(v.typ):
+		return sourceMay
+	case sig.recv == v || !holdsBorrow(v.typ):
+		return sourceDies
+	case sig.recv != nil && isBorrow(sig.recv.typ):
+		return sourceBesideReceiver
+	}
+
+	return sourceMay
 }
 
 // lentReturn refuses a returned borrow of v, a variadic ...ref

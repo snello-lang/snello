@@ -1,0 +1,14 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a mut []ref T parameter is the caller's: a function stores in it
+// no borrow of another parameter, which its signature cannot say. Fix:
+// return the slice, or write the function generically, whose shared type
+// parameter ties the two: func add<T>(xs mut []T, x T).
+
+package p
+
+func add(words mut []ref string, word ref string) {
+	words.Push(word) // ERROR "cannot store a borrow of word in words: words is the caller's, and a signature cannot say that it borrows word"
+}

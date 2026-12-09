@@ -73,7 +73,7 @@ func portPath(network ref string, service ref string) string {
 func readServices() map[string]int {
 	table := map[string]int{}
 	text := os.ReadToString(servicesPath()).Ok() ?? return table
-	for line := range text.Lines() {
+	for _, line := range text.Lines() {
 		fields := line
 		if at := line.Index(commentSign) {
 			fields = line[:at]

@@ -253,3 +253,66 @@ func TestAssignOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestPiece holds what a range hands out for an element: an element
+// that owns its value is borrowed as the collection is, a ref borrow is
+// copied out whatever lends the collection, and a mut borrow is lent on
+// as it is, or as a ref when the collection is reached through a ref.
+func TestPiece(t *testing.T) {
+	ref, mut := &Ref{nil, false}, &Ref{nil, true}
+	view, place := NewRef(Typ[String], false), NewRef(Typ[Int], true)
+	tests := []struct {
+		name string
+		elem Type
+		lent *Ref
+		want Type
+	}{
+		{"a value ranged by value", Typ[Int], nil, Typ[Int]},
+		{"a value through a ref", Typ[Int], ref, NewRef(Typ[Int], false)},
+		{"a value through a mut", Typ[Int], mut, NewRef(Typ[Int], true)},
+		{"a ref borrow by value", view, nil, view},
+		{"a ref borrow through a ref", view, ref, view},
+		{"a ref borrow through a mut", view, mut, view},
+		{"a mut borrow by value", place, nil, place},
+		{"a mut borrow through a mut", place, mut, place},
+		{"a mut borrow through a ref", place, ref, NewRef(Typ[Int], false)},
+	}
+	for _, tt := range tests {
+		if got := piece(tt.elem, tt.lent); !Identical(got, tt.want) {
+			t.Errorf("%s: piece gives %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestLentFor holds how a range lends a collection it reaches by value:
+// one whose elements own memory and hold borrows is lent, so that each
+// element is handed out as a ref, and any other is as it is reached, a
+// Copy element that holds a borrow among them, which is copied out.
+func TestLentFor(t *testing.T) {
+	views := NewSlice(NewRef(Typ[String], false))
+	lent := &Ref{nil, true}
+	tests := []struct {
+		name string
+		elem Type
+		by   *Ref
+		ref  bool // whether it is lent ref
+	}{
+		{"values by value", Typ[Int], nil, false},
+		{"ref borrows by value", NewRef(Typ[String], false), nil, false},
+		{"mut borrows by value", NewRef(Typ[Int], true), nil, false},
+		{"slices of borrows by value", views, nil, true},
+		{"options of a view by value", NewOption(NewRef(Typ[String], false)), nil, false},
+		{"tuples of a view by value", NewTuple(NewRef(Typ[String], false), Typ[Int]), nil, false},
+		{"tuples of a slice of views by value", NewTuple(views, Typ[Int]), nil, true},
+	}
+	for _, tt := range tests {
+		got := lentFor(tt.elem, tt.by)
+		if ref := got != nil && !got.mut; ref != tt.ref {
+			t.Errorf("%s: lent ref=%v, want ref=%v", tt.name, ref, tt.ref)
+		}
+	}
+
+	if got := lentFor(views, lent); got != lent {
+		t.Error("slices of borrows reached mut: not lent as reached")
+	}
+}

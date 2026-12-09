@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a borrow has no zero value, so an array of borrows is declared
+// with its elements, and make fills no slice of them. Fix: write the
+// elements, or make an empty slice and Push.
+
+package p
+
+func empty() int {
+	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value"
+	return len(pair)
+}
+
+func filled() int {
+	words := make([]ref string, 3) // ERROR "make cannot fill a []ref string: ref string has no zero value"
+	return len(words)
+}

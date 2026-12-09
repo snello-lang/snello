@@ -27,14 +27,14 @@ func main() {
 
 	// Lines, the character classes of a byte, and min and max.
 	n := 0
-	for l := range "a\r\nbc\n\nd".Lines() {
+	for _, l := range "a\r\nbc\n\nd".Lines() {
 		n += 1
 		fmt.Printf("%d ", l.Len())
 	}
 
 	fmt.Println(n, len("".Lines()), len("x\n".Lines()))
 	long := "first line!\r\nsecond\n\nfourth line here, past eight bytes\r\n\nlast\r" // a \r\n across a word boundary; a bare \r ending the text stays
-	for l := range long.Lines() {
+	for _, l := range long.Lines() {
 		fmt.Printf("%d ", l.Len())
 	}
 
@@ -51,7 +51,7 @@ func main() {
 	kv := "key: value; more"
 	fmt.Println(kv.IndexAny(":="), kv.LastIndexAny(";:"), kv.IndexAny("qz"), kv.ContainsAny("; "), kv.ContainsAny(""), kv.IndexByte(' '), kv.LastIndexByte(' '), kv.IndexByte('z'))
 	fmt.Println("naïve café".IndexAny("éï"), "naïve café".LastIndexAny("éï"), "a\xffb".IndexAny("\uFFFD")) // runes past ASCII, and a byte that is not UTF-8 found as U+FFFD
-	for piece := range "a,b,c".SplitAfter(",") {
+	for _, piece := range "a,b,c".SplitAfter(",") {
 		fmt.Printf("%q ", piece)
 	}
 

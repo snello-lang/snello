@@ -197,7 +197,6 @@ A standard package is checked under rules a package of the program's own is not 
 - **`...ref any`**, a variadic parameter of every type, which the printing functions of `fmt` take, and which the compiler writes for each call by its arguments' types. A package of the program's own is refused it, `...ref any is the library's printing functions' alone`.
 - **`local`**, the field of the standard library's types that stay in their task. A package of the program's own is refused it, `local is a field of the standard library's types that stay in their task; a program does not write it`.
 - **A value changed through a `ref`.** The functions the compiler writes for `sync` change the value of an `Atomic<T>` through the `ref` its methods hold: as one atomic instruction when `T` is `Word`, and lent for changing under the lock of the slot the atomic's address selects otherwise. A package of the program's own has no such function, and changes a value several tasks reach through an `Atomic`, a `Counter` or a lock, as [tasks and the memory model](11-tasks-and-memory-model.md) says.
-- **A slice of borrows**, which a package of the program's own may not write, `a slice cannot hold a borrow`.
 - **`testing` and `expect` from any file.** A standard package's files that are not test files may import them, `expect` being built on `testing`; a package of the program's own imports them from its test files alone ([packages](#packages)).
 - **Functions the compiler writes**, by their package and name: the printing functions of `fmt` and the lowered functions of `rc` and `sync`. They belong to those standard packages' paths, which no package of the program's own can take.
 
@@ -208,8 +207,6 @@ struct Cell {
 }
 
 func Count(xs ...ref any) int { return 0 } // ERROR "...ref any is the library's printing functions' alone"
-
-func First(words []ref string) int { return 0 } // ERROR "a slice cannot hold a borrow"
 
 func Cbrt(x f64) f64 // ERROR "missing function body"
 ```

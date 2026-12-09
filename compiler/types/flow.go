@@ -150,6 +150,7 @@ type flowCopy struct {
 	selfStored   bool // reported storing a borrow of a borrowed parameter's own place behind it (copyPair)
 	tooDeep      bool // reported a borrow it would hold through more than pathLimit parts (copyPair)
 	call         bool // the loans it gives are lent for a call or a statement, as the loan it is made beside (borrow.call)
+	taken        bool // not a store the program wrote: what a holder takes of what a place holds, or what a mut borrow in a value points at takes of the value; a borrow of the taker itself among it is no borrow, and is passed over unsaid
 	pos          token.Pos
 	pairs        [][3]int
 	reached      []int           // the loans a store through a borrow made behind a further borrow, which it goes on through (throughOn)
@@ -244,6 +245,7 @@ type flow struct {
 	deferred     []*Var        // the holders of what deferred calls borrow, live until the function returns
 	outside      map[*Var]*Var // what the caller owns behind each parameter that carries a borrow, and the parameter
 	held         map[*Var]bool // of those, each that stands for a borrow a parameter taken by value holds, in a body that keeps a trait's word (word.go)
+	behind       map[*Var]*Var // for each of those, the variable standing for what is behind it, however deep, made when a read first goes through it
 	temporaries  []*Var        // the holders standing for temporaries, which a returned borrow may not be of
 	slots        []*Var        // ... those of them that are mut views' headers, slots of the function
 	loopHolders  []*Var        // the holders standing for range loops, which hold what they range over for every pass
@@ -289,7 +291,7 @@ func (c *Checker) freeFlow(f *flow) {
 	f.blocks = f.blocks[:0]
 	f.loans, f.accesses, f.drops, f.copies, f.rets, f.errs = f.loans[:0], f.accesses[:0], f.drops[:0], f.copies[:0], f.rets[:0], f.errs[:0]
 	f.loops, f.seq = f.loops[:0], 0
-	f.deferred, f.parent, f.outside, f.held, f.back = f.deferred[:0], nil, nil, nil, false
+	f.deferred, f.parent, f.outside, f.held, f.behind, f.back = f.deferred[:0], nil, nil, nil, nil, false
 	f.temporaries, f.slots, f.loopHolders, f.loopOf, f.goneReported = f.temporaries[:0], f.slots[:0], f.loopHolders[:0], f.loopOf[:0], f.goneReported[:0]
 	f.spare, f.holders = append(f.spare, f.holders...), f.holders[:0]
 	flows.Put(f)
@@ -349,7 +351,10 @@ func (c *Checker) flowReplacedUse(v *Var, pos token.Pos) {
 	c.flowAdd(flowEvent{kind: evUse, v: v, pos: pos, replaced: true})
 }
 
-// flowAssign records that v, or the part path of it, is given a value.
+// flowAssign records that v, or the part path of it, is given a value,
+// which lets go of what the part held. A part of a value whose borrows
+// are one region holds none of its own to let go of: they are held by
+// the value (regionOf).
 func (c *Checker) flowAssign(v *Var, path string) {
 	c.flowAdd(flowEvent{kind: evAssign, v: v, path: path})
 }
@@ -373,6 +378,7 @@ func (c *Checker) flowLoan(b borrow) {
 		return // a value reached through itself, v.r = ref v.own, holds nothing of itself
 	}
 
+	b.hpath = regionOf(b.holder, b.hpath)                                   // held by the value the part is in, when its borrows are one region
 	b.own = !b.read && !b.call && isBorrow(partType(b.holder.typ, b.hpath)) // the holder's part is this borrow
 
 	f.loans = append(f.loans, b)
@@ -383,12 +389,12 @@ func (c *Checker) flowLoan(b borrow) {
 
 	switch {
 	case isBorrow(b.v.typ):
-		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, toPath: b.hpath, flat: true, lent: true, pos: b.pos})
+		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, toPath: b.hpath, flat: true, lent: true, taken: true, pos: b.pos})
 	case holdsBorrow(placeType(b.place)) && isBorrow(placeType(place{b.holder, b.hpath})):
 		behind, from := joinPath(b.hpath, "*"), holderPath(b.place)
-		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: from, toPath: behind, flat: !samePart(b.v, from, b.holder, behind), pos: b.pos}) // m := mut h reaches what h holds through m: m.src = ... lets go of it
+		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: from, toPath: behind, flat: !samePart(b.v, from, b.holder, behind), taken: true, pos: b.pos}) // m := mut h reaches what h holds through m: m.src = ... lets go of it
 	case holdsBorrow(placeType(b.place)):
-		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: holderPath(b.place), toPath: b.hpath, flat: true, pos: b.pos}) // the borrow is somewhere in the part, which is no borrow: what the place holds is held in the whole part, behind wherever the borrow is
+		c.flowCopyOf(flowCopy{to: b.holder, from: b.v, path: holderPath(b.place), toPath: b.hpath, flat: true, taken: true, pos: b.pos}) // the borrow is somewhere in the part, which is no borrow: what the place holds is held in the whole part, behind wherever the borrow is
 	}
 }
 
@@ -424,7 +430,7 @@ func (c *Checker) flowThrough(m *Var, prefix, path string, pos token.Pos) {
 		return
 	}
 
-	c.flowCopyOf(flowCopy{to: m, from: m, path: path, toPath: prefix, through: true, pos: pos})
+	c.flowCopyOf(flowCopy{to: m, from: m, path: regionOf(m, path), toPath: prefix, through: true, pos: pos})
 }
 
 // flowDeferred records that what a deferred call borrows is held until
@@ -758,7 +764,7 @@ func (c *Checker) copyLoans() {
 					for b := srcs; b >= 0; b = f.next[b] {
 						lb := f.loans[b]
 						star := strings.Index(lb.hpath, "*")
-						if star < 0 || lb.pos != cp.pos || !pathWithin(lb.hpath, cp.path) || lb.v == cp.from || f.outside[lb.v] == cp.from || lb.v == la.v {
+						if star < 0 || lb.pos != cp.pos || !pathWithin(lb.hpath, cp.path) || lb.v == cp.from || f.outside[lb.v] == cp.from || lb.v == la.v || lb.mut && !HoldsMutBorrow(placeType(la.place)) { // and a mut borrow goes only where there is one to hold: a value of ref borrows alone takes none
 							continue // only what this store put there, every other store having its copy of its own; what the variable held of itself already, l.text = l.title, stays where it was; and a loan of the target itself, which says where the borrow points, is nothing stored in it
 						}
 
@@ -786,7 +792,13 @@ func (c *Checker) copyLoans() {
 					}
 				case pathWithin(cp.path, la.hpath): // a part of what the loan covers is copied
 					if la.own && pathWithin(cp.path, joinPath(la.hpath, "*")) {
-						continue // what a borrow points at is copied, x := *r or y := r.s: r's own borrow of the place is not what x holds; any other loan held there may be what r points at holds, and is copied
+						// what a borrow points at is copied, x := *r or y := r.s: r's own borrow of the place is not what x holds; any other loan held there may be what r points at holds, and is copied
+						if rest := c.behindOf(la.v); rest != nil { // behind a parameter's borrow, or a captured variable's, is the caller's value, which nothing here saw being given what it holds: what is read out of it is the caller's still
+							_, made := c.copyPair(cp, a, -1, borrow{holder: cp.to, place: place{rest, ""}, pos: cp.pos, hpath: cp.toPath, lent: cp.lent || la.lent, call: cp.call})
+							grew = made || grew
+						}
+
+						continue
 					}
 				default:
 					continue
@@ -854,9 +866,14 @@ func (c *Checker) copyPair(cp *flowCopy, a, b int, nb borrow) (int, bool) {
 	}
 
 	if nb.holder == nb.v {
-		c.refuseSelfBorrow(cp, nb)
+		if !cp.taken {
+			c.refuseSelfBorrow(cp, nb)
+		}
+
 		return -1, false // a variable reached through itself, cur = mut m.next where m borrowed cur, holds nothing of itself
 	}
+
+	nb.hpath = regionOf(nb.holder, nb.hpath)
 
 	if through, parts := strings.Count(nb.hpath, "*"), pathParts(nb.hpath); through > pathLimit || parts > partsLimit {
 		if !cp.tooDeep {
@@ -1184,9 +1201,9 @@ func (c *Checker) checkGone(li int, dropped, reported bitset) {
 // checkEscape reports a borrow stored where its function cannot follow
 // it: into what the caller owns behind a parameter, of anything but
 // that same place, l.text = name with l a mut parameter; or, from a
-// closure's body, into a variable outside it, of what is the closure's
-// own. Neither a signature nor a closure can say the place now borrows
-// it, so the caller or the closure's maker would not keep it alive.
+// closure's body, into a variable outside it, of anything. Neither a
+// signature nor a closure can say the place now borrows it, so the
+// caller or the closure's maker would not keep it alive.
 func (c *Checker) checkEscape(li int, reported bitset) {
 	f := c.flow
 	b := &f.loans[li]
@@ -1199,7 +1216,7 @@ func (c *Checker) checkEscape(li int, reported bitset) {
 		what = param.name
 	}
 
-	if param := f.outside[b.holder]; param != nil && f.outside[b.v] != param {
+	if param := f.outside[b.holder]; param != nil && f.outside[b.v] != param && !c.fromOutside(param) {
 		reported.set(li)
 		why, temporary := param.name+" is the caller's, and a signature cannot say that it borrows "+what, slices.Contains(f.temporaries, b.v)
 		if temporary {
@@ -1210,11 +1227,22 @@ func (c *Checker) checkEscape(li int, reported bitset) {
 		return
 	}
 
-	inside := b.v.pos >= f.outer || f.outside[b.v] != nil
-	if f.outer != token.NoPos && b.holder.pos != token.NoPos && b.holder.pos < f.outer && !b.holder.global && inside && f.outside[b.holder] == nil {
-		reported.set(li)
-		f.errs = append(f.errs, flowError{seq: f.seq, pos: b.pos, msg: "cannot store a borrow in " + b.holder.name + " from inside a closure: " + b.holder.name + " is declared outside it, and what the closure borrows ends with each call"})
+	holder := b.holder
+	if v := f.outside[holder]; v != nil {
+		holder = v // what a captured variable that is a borrow points at: the store went through it
 	}
+
+	if c.fromOutside(holder) && f.outside[b.v] != holder { // whatever the borrow is of, but what the variable held already, and however the store reaches it: an assignment, a Push, a call that stores or a borrow of it
+		reported.set(li)
+		f.errs = append(f.errs, flowError{seq: f.seq, pos: b.pos, msg: "cannot store a borrow in " + holder.name + " from inside a closure: " + holder.name + " is declared outside it, and what the closure borrows ends with each call"})
+	}
+}
+
+// fromOutside reports whether v is a variable the closure being checked
+// captures: one declared before it, in a body around it.
+func (c *Checker) fromOutside(v *Var) bool {
+	f := c.flow
+	return f.outer != token.NoPos && v.pos != token.NoPos && v.pos < f.outer && !v.global && !c.isParam(v)
 }
 
 // refuseSelfBorrow reports the copy cp storing nb, a borrow of a place
@@ -1267,13 +1295,18 @@ func (c *Checker) isBorrowedParam(v *Var) bool {
 // flowParams gives each parameter that carries a borrow a borrow of what
 // the caller owns behind it, a variable of its own standing for it, so
 // that a store reaching the caller's places is seen however it gets
-// there: through a copy, a literal or a field. What reaches the caller's
-// places is followed when a parameter is lent mut, in a closure, whose
-// parameters are its caller's too, and in a body that keeps a trait's
-// word.
+// there: through a copy, a literal or a field. What the caller's value
+// holds in turn, read out through the parameter, is stood for as well
+// (behindOf), so that it is known for the caller's. What reaches the
+// caller's places is followed where it has a way out of the body: when
+// a parameter is lent mut, which a store goes through; when the result
+// holds a borrow and a parameter is not one the function may return a
+// borrow of, a method's beside its receiver, which a return would give
+// the caller; in a closure, whose parameters are its caller's too; and
+// in a body that keeps a trait's word.
 func (c *Checker) flowParams(sig *Signature) {
 	f := c.flow
-	if f == nil || sig == nil || !(c.hasMutParam(sig) || f.outer != token.NoPos || c.keepsWord()) {
+	if f == nil || sig == nil || !(c.hasMutParam(sig) || returnsNotSource(sig) || f.outer != token.NoPos || c.keepsWord()) {
 		return // a declaration's values have no parameters
 	}
 
@@ -1287,20 +1320,105 @@ func (c *Checker) flowParams(sig *Signature) {
 			continue
 		}
 
-		borrowPaths(p.typ, "", func(path string, mut bool) {
-			if f.outside == nil {
-				f.outside = make(map[*Var]*Var)
-			}
-
-			o := NewVar(p.pos, p.name, Typ[Invalid])
-			f.outside[o] = p
-			c.flowLoan(borrow{holder: p, place: place{o, ""}, mut: mut, pos: p.pos, hpath: path}) // in the field that carries it: w.h = mut local lets go of the caller's
-		})
-
+		c.standFor(p)
 		if c.keepsWord() {
 			c.flowHeld(p)
 		}
 	}
+}
+
+// returnsNotSource reports whether sig returns a value that holds a
+// borrow while its receiver or a parameter holds one the function may
+// not return: what is read out of that one must then be known for it
+// wherever in the body it goes.
+func returnsNotSource(sig *Signature) bool {
+	if !holdsBorrow(sig.results) {
+		return false
+	}
+
+	if sig.recv != nil && holdsBorrow(sig.recv.typ) && mayReturn(sig, sig.recv) != sourceMay {
+		return true
+	}
+
+	for _, p := range sig.params {
+		if holdsBorrow(p.typ) && mayReturn(sig, p) != sourceMay {
+			return true
+		}
+	}
+
+	return false
+}
+
+// flowCaptures gives each variable a closure's body captures what a
+// parameter is given, a variable standing for what it holds where the
+// closure is made: the closure's maker owns it as a caller owns what is
+// behind a parameter, so a store of it into another captured variable,
+// by an Extend of one into the other as by an assignment, is seen.
+func (c *Checker) flowCaptures(vars []*Var) {
+	f := c.flow
+	if f == nil || f.outer == token.NoPos {
+		return
+	}
+
+	for _, v := range vars {
+		if v.pos != token.NoPos && v.pos < f.outer && !v.global && !c.isParam(v) && holdsBorrow(v.typ) {
+			c.standFor(v)
+		}
+	}
+}
+
+// standFor gives the variable p, a parameter or a variable a closure
+// captures, a variable of its own standing for what is behind each
+// borrow it carries; what that holds in turn is stood for where a read
+// goes through it (behindOf).
+func (c *Checker) standFor(p *Var) {
+	f := c.flow
+	stand := func(path string, mut bool) {
+		if f.outside == nil {
+			f.outside = make(map[*Var]*Var)
+		}
+
+		o := NewVar(p.pos, p.name, Typ[Invalid])
+		f.outside[o] = p
+		c.flowLoan(borrow{holder: p, place: place{o, ""}, mut: mut, pos: p.pos, hpath: path}) // in the field that carries it: w.h = mut local lets go of the caller's
+	}
+
+	borrowPaths(p.typ, "", stand)
+}
+
+// behindOf returns the variable standing for what is behind o, a
+// variable that stands for what a parameter or a captured variable
+// borrows, and nil for any other: the caller's value there holds
+// borrows no one here saw stored, so a slice's element or a field read
+// out through the borrow, at any depth, is held as the caller's, and
+// goes into no other parameter. What is behind that is the same.
+func (c *Checker) behindOf(o *Var) *Var {
+	f := c.flow
+	p := f.outside[o]
+	if p == nil {
+		return nil
+	}
+
+	if rest := f.behind[o]; rest != nil {
+		return rest
+	}
+
+	if f.behind == nil {
+		f.behind = make(map[*Var]*Var)
+	}
+
+	rest := NewVar(p.pos, p.name, Typ[Invalid])
+	f.outside[rest] = p
+	f.behind[o], f.behind[rest] = rest, rest
+	if c.keepsWord() {
+		if f.held == nil {
+			f.held = make(map[*Var]bool)
+		}
+
+		f.held[rest] = true // stored behind the parameter: the parameter's to give, as a trait's word has it
+	}
+
+	return rest
 }
 
 // borrowPaths calls f with the part of a value of type t that is or
@@ -1309,7 +1427,7 @@ func (c *Checker) flowParams(sig *Signature) {
 func borrowPaths(t Type, path string, f func(path string, mut bool)) {
 	switch u := t.(type) {
 	case *Named:
-		if u.holdsBorrow() {
+		if holdsBorrow(u) {
 			borrowPaths(u.Underlying(), path, f)
 		}
 

@@ -235,8 +235,8 @@ func elementHas(t Type, tr *Trait) bool {
 		return false // a borrow has no order the backend sorts by
 	}
 
-	if inner, ok := t.Underlying().(*Slice); ok && tr == EqTrait {
-		return elementHas(inner.elem, tr)
+	if inner, ok := t.Underlying().(*Slice); ok && (tr == EqTrait || tr == CloneTrait) {
+		return elementHas(inner.elem, tr) // a slice compares and clones as its elements do, a slice of views among them
 	}
 
 	return implements(t, tr) || (tr == CloneTrait || tr == CopyTrait) && IsCopy(t)
@@ -284,10 +284,8 @@ func chanMethod(t *Chan, name string) *Signature {
 	return nil
 }
 
-// stringMethod: Fields and Split yield borrows into the string. Until
-// the iterator trait exists they are typed as a slice of
-// borrows, a type a program cannot write, which ranges as the iterator
-// will.
+// stringMethod: Fields and Split yield borrows into the string, as a
+// slice of borrows, which holds the string's borrow while it is used.
 func stringMethod(name string) *Signature {
 	s := Typ[String]
 	switch name {

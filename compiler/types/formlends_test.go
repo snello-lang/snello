@@ -19,12 +19,14 @@ func lentText(m *formBorrows, o Operand) string {
 
 	var parts []string
 	for _, lp := range m.lent {
-		how := "read "
-		if lp.lent {
-			how = "lent "
+		switch {
+		case lp.carried():
+			parts = append(parts, "carried "+exprText(m.form.Temps[lp.place.Temp].Expr))
+		case lp.lent:
+			parts = append(parts, "lent "+m.form.OperandString(lp.place))
+		default:
+			parts = append(parts, "read "+m.form.OperandString(lp.place))
 		}
-
-		parts = append(parts, how+m.form.OperandString(lp.place))
 	}
 
 	if len(parts) == 0 {
@@ -110,6 +112,12 @@ func TestLends(t *testing.T) {
 		{"func f(p ref string) ref string { a, b := (p, ref mk()); print(b); return a }", "bind a", "p"},
 		{"func f(p ref string) ref string { a, b := (p, ref mk()); print(b); return a }", "bind b", "t0"}, // the temporary mk() is
 		{"func f(p ref string) ref string { match Holder(p) { Holder(x) => return x, _ => {} }; return p }", "bind x", "p"},
+		// What take and replace give is what the place held, read behind the borrow the place is reached through; replace's is carried, the place being stored before the value is used.
+		{"func f(x mut Span) Span { return *x }", "return", "read x.*"},
+		{"func f(x mut Span) Span { return replace(mut *x, Span{text: \"n\", at: 0}) }", "return", "carried replace(...)"},
+		{"func f(x mut Span) Span { return pick(replace(mut *x, Span{text: \"n\", at: 0}), Span{text: \"m\", at: 1}) }", "return", "carried replace(...)"},
+		{"func f(xs mut []ref string) (ref string)? { return xs.Pop() }", "return", "read xs.*"},
+		{"func f(xs mut []ref string) []ref string { return take(mut *xs) }", "return", "read xs.*"},
 	}
 	for _, tt := range tests {
 		lines := formLends(t, prelude+decls+tt.src)

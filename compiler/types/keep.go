@@ -11,15 +11,14 @@ import (
 
 // The keeping pass decides which parameters a function keeps: those
 // whose argument it lets outlive the call, by storing it in a field, an
-// element or a map, putting it in a variant, returning it, sending it,
-// spawning it, giving it to another variable, or passing it to a
-// parameter that is kept, in its own body or in a closure written
-// inside it. Calling it, and passing it to a parameter that is not
-// kept, keep nothing. Only a parameter whose argument may be a closure
-// counts: one of a function type, or of a type parameter's type, which
-// a function type may instantiate. Nothing is written in the source:
-// the body says, as Go's escape analysis decides from a body that a
-// parameter leaks.
+// element or a map, putting it in a variant or behind a pointer,
+// returning it, sending it, spawning it, giving it to another variable,
+// or passing it to a parameter that is kept, in its own body or in a
+// closure written inside it. Calling it, and passing it to a parameter
+// that is not kept, keep nothing. Only a parameter whose argument may
+// be a closure counts: one of a function type, or of a type parameter's
+// type, which a function type may instantiate. Nothing is written in
+// the source: the body says.
 //
 // A closure that borrows may be passed only to a parameter that is not
 // kept. Where a call goes through a value, a closure or a function or

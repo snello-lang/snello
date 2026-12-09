@@ -6,7 +6,9 @@
 // over a tuple, plain and generic, and its caller takes the value apart
 // as the tuple the type stands for; and a tuple literal's element is
 // converted to its slot as a struct field's value is, a chan int to a
-// <-chan int and a struct to a trait it implements.
+// <-chan int and a struct to a trait it implements; and a Copy tuple
+// behind a borrow, a variable's, a parameter's or a range's piece, is
+// taken apart through it, by := , var and =.
 
 package main
 
@@ -46,6 +48,11 @@ func shape() (Shape, int) {
 	return (Square{side: 3.0}, 4)
 }
 
+func sum(both ref (int, int)) int {
+	low, high := both
+	return low + high
+}
+
 func main() {
 	a, b := pair()
 	c, d := two()
@@ -55,4 +62,20 @@ func main() {
 	fmt.Println(v, n)
 	s, m := shape()
 	fmt.Println(s.Area(), m)
+
+	whole := (5, 6)
+	lent := ref whole
+	e, f := lent
+	var g, h = lent
+	e, f = lent
+	total := 0
+	spans := [](int, int){(1, 2), (3, 4)}
+	for _, span := range ref spans {
+		from, to := span
+		total += to - from
+	}
+
+	changed := mut whole
+	i, j := changed
+	fmt.Println(e, f, g, h, i, j, total, sum(ref whole))
 }

@@ -71,7 +71,7 @@ The price of never annotating. Each has an idiom the examples use.
 | Not expressible | Idiom instead | Example |
 |---|---|---|
 | A function returning one of two borrowed inputs | Return a clone, or an index | |
-| An owned value holding a borrow: `[]ref T`, a stored callback capturing a local | An iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
+| An owned value holding a borrow: `map[string]ref T`, `*Lexer`, a stored callback capturing a local | A slice of borrows, an iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
 | A self-referential struct | An arena with indices | 01, 15 |
 | Lending a local to a spawned task | Move it in, or share through `Arc` | 02, 03 |
 

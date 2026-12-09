@@ -49,7 +49,7 @@ Through a borrow, fields and methods are reached with a dot; no `*` is written. 
 The compiler enforces six rules. They are what make it possible to never write down how long a borrow lasts: every borrow has an obvious owner, and the compiler finds it.
 
 1. **A borrow lives inside one function, from its creation to its last use.** A borrow passed to a callee ends when the callee returns. The compiler computes this; nothing is written.
-2. **A borrow cannot be stored or sent.** Not in a field of an owned struct, not in a slice, not on a channel, not captured by `spawn`. A struct or closure that holds a borrow is itself a borrow and obeys the same rules.
+2. **A borrow cannot be stored or sent.** Not in a field of an owned struct, not in a map or behind a pointer, not on a channel, not captured by `spawn`. A struct, a slice or a closure that holds a borrow is itself a borrow and obeys the same rules.
 3. **A borrow can be returned only from one obvious source**: the receiver, for a `ref` or `mut` method, or the only borrowed parameter. A function with two borrowed inputs and a borrowed result is rejected.
 4. **Any number of `ref`, or exactly one `mut`.** While a value is borrowed `mut`, nothing else may look at it, including its owner. While it is borrowed `ref`, any number of other `ref` borrows may exist, but nothing may change it, given a value alone or as one of several: `x, n = two()` while `r := ref x` is used is refused as `x = s` is, `cannot assign to x: x is borrowed by r`.
 5. **A borrow passes on narrower or equal.** A `mut T` can be handed to a function wanting `ref T` or `mut T`; a `ref T` only as `ref T`. A borrow of a borrow is a borrow of its target: `ref r` of a `ref int` is a `ref int`, a copy of the borrow, and `ref m` of a `mut int` is a `ref int` too, so a function over borrowed items takes `func(x ref int) bool` whether the items are owned or lent; `mut` of a borrow is refused, since it would widen a `ref` or give two `mut` borrows of one value, and `mut m` of a `mut int` is `m`'s borrow lent on. A borrow of a value passes where a borrow of a type the value is assignable to is wanted: `ref ids` of an `IDs`, declared `type IDs []int`, is a `ref []int`, as `ids` passes for a `[]int`. A borrow of a field or element can be taken from a borrow of the whole, and a borrow variable may be reassigned to a borrow derived from itself. What a `ref` reaches is read only all the way down, a `mut` borrow held in a field it reaches among it: with `r ref K` and `K`'s `m` a `mut` borrow, `r.m.s = x` is refused, `cannot assign to r.m.s through a ref borrow`, and so are `(*r.m).Push(x)` and `grow(r.m)` for a `grow` that takes `mut`, `cannot borrow r.m as mut through a ref borrow`, generic or not, since every other reader of what `r` shares would see it change. A range over a slice of `mut` borrows reached through a `ref` gives each as a `ref`: `for x := range ref xs` reads what each points at. Over a slice the function owns or holds `mut`, `for x := range xs` gives each as a `mut` borrow and lends the slice `mut` for the loop, so nothing else may read it meanwhile: the slice still holds each `mut` borrow, and anything reading through it would see the change. A loop that binds only the index, `for i := range xs`, or pieces it only reads, lends the slice `ref`, so the body may read `xs[i]`. Writing `mut` does not widen a `ref`: `mut r` where `r` is a `ref`, and `mut xs[0:2]` where `xs` is a `ref []int`, are refused, while `mut xs[0:2]` of a slice the function owns, or holds `mut`, lends that piece for changing. The view `mut xs[0:2]` is the function's: it is given to a call, `sort(mut xs[0:2])`, kept in a variable, `v := mut xs[0:2]`, and walked, `v = mut v[1:]`, anywhere in the function while the view is used, and neither returned, alone or in a tuple or struct, nor stored in what the caller owns, `c.rest = mut c.rest[1:]`; to give a view back, return the bounds, or the slice it views.
@@ -70,7 +70,7 @@ var r ref Row = boxed()               // ERROR "cannot keep a borrow of a tempor
 
 The second has no `ref` written, but a `ref Row` made from the `*Row` the call returns borrows it all the same. Bind the pointer first, `p := boxed()`, and borrow from `p`.
 
-What a value holds is what it is made of, followed through every step that makes it. A tuple, a struct or a variant made of a borrow of a temporary holds that borrow, so `a, b := (ref mk(), 1)` may use `a` only within its statement, while `a, b := (p, 1)` gives `a` what `p` holds, kept as long as `p`'s owner lives. A call's result holds what the argument it borrows from holds, so a local passed where a borrow is wanted and returned through the call, `return at(x)`, is a borrow of the local, refused as `ref x` is. A borrow given where a borrow is wanted, or `ref x` written of a borrow variable, is `x`'s borrow passed on: `rr := ref x` holds what `x` holds, a copy of its borrow, and `x` may be given another value or dropped under it. The same goes for what a loop or a pattern binds through a borrow: `for x := range mk().Split(",")` and `match ref Pair(mk(), "lit")` give bindings that point into the value `mk()` made, usable inside the statement and kept nowhere, while `for x := range p.Split(",") { return x }` returns what `p` lends.
+What a value holds is what it is made of, followed through every step that makes it. A tuple, a struct or a variant made of a borrow of a temporary holds that borrow, so `a, b := (ref mk(), 1)` may use `a` only within its statement, while `a, b := (p, 1)` gives `a` what `p` holds, kept as long as `p`'s owner lives. A call's result holds what the argument it borrows from holds, so a local passed where a borrow is wanted and returned through the call, `return at(x)`, is a borrow of the local, refused as `ref x` is. A borrow given where a borrow is wanted, or `ref x` written of a borrow variable, is `x`'s borrow passed on: `rr := ref x` holds what `x` holds, a copy of its borrow, and `x` may be given another value or dropped under it. The same goes for what a loop or a pattern binds through a borrow: `for _, x := range mk().Split(",")` and `match ref Pair(mk(), "lit")` give bindings that point into the value `mk()` made, usable inside the statement and kept nowhere, while `for _, x := range p.Split(",") { return x }` returns what `p` lends.
 
 Rule 4 is the one you will meet first. A method with a `mut` receiver creates a `mut` borrow, so a `ref` held across the call is a conflict:
 
@@ -130,7 +130,23 @@ A block's value may not borrow what the block declares, since the block's locals
 
 ### Fields and borrows of borrows
 
-A struct holds what is stored in its fields: `l.text = ref t` makes `l` hold `t`, and `l` cannot be used after `t`'s block, whichever field is read, until `l.text` is given another borrow. A store through a `mut` borrow is a store into what it points to: with `m := mut l`, `m.text = ref t` makes `l` hold `t`. It goes on through every borrow on its way, wherever the borrow is held: with `k := Pair{m: mut l}`, `k.m.text = ref t` makes `l` hold `t` too, and so does `bag.items[0].text = ref t` when the items are `mut` borrows of lines and the first is `mut l`. A borrow is followed through at most sixteen borrows of the value that holds it, which no program written by hand comes near; one held deeper is refused, `cannot follow a borrow of t in n17: it would be held through more than 16 borrows of n17`. `Push`, `Insert`, `Extend` and `Copy` give no borrow to a slice reached through a borrow, `n.r.items.Push(ref u)` with `n.r` a borrow of a collection, `cannot keep a borrow in n.r.items: Push stores it where the checker cannot follow it`: push into the collection itself, `names.items.Push(ref u)`.
+A struct holds what is stored in its fields: `l.text = ref t` makes `l` hold `t`, and `l` cannot be used after `t`'s block, whichever field is read, until `l.text` is given another borrow. A store through a `mut` borrow is a store into what it points to: with `m := mut l`, `m.text = ref t` makes `l` hold `t`. It goes on through every borrow on its way, wherever the borrow is held: with `k := Pair{m: mut l}`, `k.m.text = ref t` makes `l` hold `t` too, and so does `bag.items[0].text = ref t` when the items are `mut` borrows of lines and the first is `mut l`. A borrow is followed through at most sixteen borrows of the value that holds it, which no program written by hand comes near; one held deeper is refused, `cannot follow a borrow of t in n17: it would be held through more than 16 borrows of n17`. `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice the same way: `n.r.items.Push(ref u)` with `n.r` a `mut` borrow of `names` makes `names` hold `u`, and `names` is not used past it, `cannot keep a borrow of u in names: u is dropped at the end of its block`.
+
+A struct with borrows in two fields holds them as one: what you read out of either field holds what both hold. A function the struct is lent to may put one where the other was, a lexer pointing its token at a piece of its source with `l.tok = l.src[a:b]`, and nothing in a signature says which field ended up with what. So `kept := pair.first` cannot be used after what `pair.second` borrows is gone, and giving one field another borrow does not let go of the first; give the variable a whole new value for that.
+
+A `mut` borrow in the struct ties what it points at to the struct. A sink that holds a source and a `mut` slice to push into is fine to write, `s.out.Push(s.source)`, and the compiler accounts for it where the sink is built:
+
+```go
+words := []ref string{}
+{
+    text := "text".Clone()
+    sink := Sink{source: ref text, out: mut words} // ERROR "cannot keep a borrow of text in words: text is dropped at the end of its block"
+    sink.step()
+}
+fmt.Println(len(words))
+```
+
+From the line that builds `sink`, `words` holds what `sink` holds, whether or not `step` is ever called. Declare `text` where `words` is declared and the program compiles. A value with one borrowed part, a slice of views or a struct with one `ref` field, is unchanged: it holds what that part holds, and giving the part another borrow lets go of the first.
 
 A borrow read out of another, `q := r`, or out of a field, `q := l.text`, holds what that one held when it was read, and `r` may then point elsewhere without freeing it. A `mut` borrow read through another, `m := cur ?? return`, keeps that one lent while it lives: `cannot use cur: cur is borrowed as mut by m`.
 
@@ -266,7 +282,7 @@ func Parse(src ref string) Result<Expr, ParseError> {
 }
 ```
 
-It is returned only as a borrow is, tied to the receiver or to the only borrowed parameter, so `NewLexer(src ref string) Lexer` is fine and `text.Fields()` can return an iterator that borrows `text`. It cannot be stored in owned data or sent: `a slice cannot hold Lexer: it holds a borrow`, reported where the slice type is written, as `a channel cannot carry a borrow` is. It may be a type argument, and the instance holds its borrow under the same rules: an iterator over a deque is one, and so is every adapter over it (chapter 31). A closure that reads a local that is not `Copy`, or assigns a local, captures it by borrow and is a borrow in the same way: it may be passed to a call, bound to a variable and called, but not stored in a field, slice or map, sent, spawned or returned. A `Copy` value the closure only reads is copied in when the closure is made, so the closure holds no borrow and may go anywhere; a function value is never copied in, since what it borrows is known by the variable holding it, not by its type, so a closure calling another closure borrows it: `adder(10)` returns `func(x int) int { return x + offset }`, and `snap := func() int { return n }` keeps the `n` of that moment, whatever is assigned to `n` after. One that captures nothing may go anywhere too; one that moves what it captures owns it, and will be allowed everywhere once the compiler copies moved values into the closure. A `counter()` that returns a closure incrementing a local is rejected, because the closure assigns the local, which dies when `counter` returns; the state goes into a struct with a method instead. A variable bound to a closure holds its borrows, so `g := func() { xs.Push(1) }` keeps `xs` lent `mut` until the last use of `g`.
+It is returned only as a borrow is, tied to the receiver or to the only borrowed parameter, so `NewLexer(src ref string) Lexer` is fine and `text.Fields()` can return a slice of views that borrows `text`. It cannot be stored in a map or behind a pointer, or sent: `a map cannot hold Lexer: it holds a borrow`, reported where the type is written, as `a channel cannot carry a borrow` is; a slice of lexers is a borrow as each lexer is (below). It may be a type argument, and the instance holds its borrow under the same rules: an iterator over a deque is one, and so is every adapter over it (chapter 31). A closure that reads a local that is not `Copy`, or assigns a local, captures it by borrow and is a borrow in the same way: it may be passed to a call, bound to a variable and called, but not stored in a field, slice or map or behind a pointer, sent, spawned or returned. A `Copy` value the closure only reads is copied in when the closure is made, so the closure holds no borrow and may go anywhere; a function value is never copied in, since what it borrows is known by the variable holding it, not by its type, so a closure calling another closure borrows it: `adder(10)` returns `func(x int) int { return x + offset }`, and `snap := func() int { return n }` keeps the `n` of that moment, whatever is assigned to `n` after. One that captures nothing may go anywhere too; one that moves what it captures owns it, and will be allowed everywhere once the compiler copies moved values into the closure. A `counter()` that returns a closure incrementing a local is rejected, because the closure assigns the local, which dies when `counter` returns; the state goes into a struct with a method instead. A variable bound to a closure holds its borrows, so `g := func() { xs.Push(1) }` keeps `xs` lent `mut` until the last use of `g`.
 
 ### Passing a closure to a function
 
@@ -295,14 +311,79 @@ func main() {
 }
 ```
 
-Nothing in `store`'s signature says it keeps `f`: the compiler reads it from the body. A function keeps a parameter of a function type, or of a type parameter's type, when it stores it in a field, an element, a map or a variant, returns it, sends it, spawns it, gives it to another variable, or passes it to a function that keeps it, in its own body or in a closure written inside it; calling it keeps nothing. Giving the parameter to another variable counts as keeping it, however the variable is then used, so a wrapper that aliases its callback, `g := f; g()`, keeps it; call the parameter directly instead. The message names the line that keeps it. A closure that borrows nothing, or captures only by copy, may be kept. Since a call through a function value cannot see which body it reaches, a function that keeps a parameter can only be called by name, not used as a value, and a closure cannot keep its own parameter; a type's method may keep no more than its trait's declaration of it.
+Nothing in `store`'s signature says it keeps `f`: the compiler reads it from the body. A function keeps a parameter of a function type, or of a type parameter's type, when it stores it in a field, an element, a map or a variant, or behind a pointer with `&`, returns it, sends it, spawns it, gives it to another variable, or passes it to a function that keeps it, in its own body or in a closure written inside it; calling it keeps nothing. Giving the parameter to another variable counts as keeping it, however the variable is then used, so a wrapper that aliases its callback, `g := f; g()`, keeps it; call the parameter directly instead. The message names the line that keeps it. A closure that borrows nothing, or captures only by copy, may be kept. Since a call through a function value cannot see which body it reaches, a function that keeps a parameter can only be called by name, not used as a value, and a closure cannot keep its own parameter; a type's method may keep no more than its trait's declaration of it.
+
+## Slices of borrows
+
+A slice may hold borrows. `[]ref string` is a slice of views, each a pointer and a length into a string something else owns: it is what `Fields` and `Split` return, and a type a program writes for itself. A tokenizer that hands back views of its input copies no token:
+
+```go
+func words(s ref string) []ref string {
+    out := []ref string{}
+    for _, w := range s.Fields() {
+        out.Push(w)
+    }
+
+    return out
+}
+
+line := "to be or not".Clone()
+ws := words(ref line)
+fmt.Println(len(ws), *ws[0], *ws[3])  // 4 to not
+```
+
+The slice owns its elements, the borrows, and not what they borrow, so it is a borrow itself: **a slice of borrows borrows every owner its elements borrow**, each until the slice is last used. Nothing says so in the source: no lifetime is written, on the slice, on a struct that holds one or on a function that returns one. The compiler follows each store, and refuses what would leave a view of something that is gone or changed:
+
+```go
+views := []ref string{ref one}
+{
+    two := "two".Clone()
+    views.Push(ref two)               // ERROR "cannot keep a borrow of two in views: two is dropped at the end of its block"
+}
+fmt.Println(views)
+```
+
+```go
+views := []ref string{ref one}
+views.Push(ref two)
+two = "three".Clone()                 // ERROR "cannot assign to two: two is borrowed by views"
+fmt.Println(views)
+```
+
+What follows from that one sentence:
+
+- **Every store adds.** A literal's elements, `Push`, `Insert`, `Extend`, `Copy` and `xs[i] = r` each add what they store to what the slice holds, into the slice, into a slice that is an element of another, `lines[0].Push(w)`, or through a `mut` borrow of it. None takes anything away, since the compiler does not tell one element from another: after `xs[0] = ref b` the slice holds `b` and still what it held. Only giving the variable a new value lets go, `xs = []ref string{}`. `Clear`, `Pop`, `Truncate` and `Remove` do not, so a buffer of views filled again on each pass of a loop is a new slice each pass.
+- **An element read out is a view of its owner, not of the slice.** `w := views[0]` copies a pointer and a length, so `views` may be pushed to, sorted or given a new value while `w` is used; `First`, `Last`, `Pop`, `Remove` and a range give the same, and `views.Clone()` is a second slice of the same views. A view of the slice, `views[0:1]`, points into the slice's own elements and keeps it lent: `cannot borrow views as mut: views is borrowed as ref by head`.
+- **It ranges as any slice.** `for i := range views` gives the indexes, `for _, w := range views` each view, `for i, w := range views` both. The loop lends the slice and consumes nothing: over a slice of slices of views, `for _, ws := range lines`, each `ws` is a `ref` of the inner slice, which `lines` still has after the loop.
+- **It is a borrow in every other way.** It is returned as a borrow is, tied to the receiver or the one borrowed parameter, as `words` above is tied to `s`; a struct with a field of it holds a borrow, and may hold a slice of itself beside one, a tree of views, `struct Node { kids []Node; tok ref string }`; it goes into no map, channel or pointer and to no spawned task. A closure stores no borrow in a slice declared outside it, by `Push` as by an assignment, `cannot store a borrow in words from inside a closure: words is declared outside it`. `Push`, `Insert`, `Extend` and `Copy` are called on a slice of borrows and never used as values, `cannot use Push as a value: it keeps a borrow in its receiver`. What `take` and `replace` give holds what the slice held, wherever the value goes. Through a `mut` borrow of the slice it is the same: `last := words.Pop() ?? return` with `words mut []ref string` holds what the caller's slice held and not the slice, so `words.Insert(0, last)` puts it back.
+- **Lent to a function**, `ref []ref string` reads it. Lent `mut`, the function may sort it, swap its elements and push what it already holds, but stores in it no borrow of another parameter, nor an element read out of another parameter's slice, `into.Push(from[0])`, which its signature could not say: `cannot store a borrow of word in views: views is the caller's, and a signature cannot say that it borrows word`. Return the slice instead, as `words` does, or write the function generically, `func put<T>(xs mut []T, x T)`, whose shared `T` says that `x` goes into `xs`.
+
+A slice of `mut` borrows, `[]mut T`, is a batch of places to change. A place is in it once, `cannot borrow count as mut: count is already borrowed as mut`, and the places stay lent `mut` while the slice is used:
+
+```go
+first, second := Count{n: 1}, Count{n: 2}
+counts := []mut Count{mut first}
+counts.Push(mut second)
+counts[0].n = 10
+for _, c := range counts {
+    c.n += 1
+}
+
+fmt.Println(first.n, second.n)        // 11 3
+```
+
+A range over it gives each element as a `mut` borrow and lends the slice `mut` for the loop; reached through a `ref`, `for _, c := range ref counts`, the elements come as `ref`s, since nothing is changed through a `ref`.
+
+An array holds borrows the same way, `[2]ref string{ref a, ref b}` and `[2]mut Count{mut first, mut second}`. A borrow has no zero value, so an array of borrows is declared with its elements, `cannot declare pair without a value: [2]ref string has no zero value`, and `make` fills no slice of them: write `make([]ref string, 0, n)` and `Push`.
+
+A view costs two words whatever it views. `examples/tokens` is a tokenizer written this way, and `compiler/internal/backendtest/testdata/slices-of-borrows.snello` runs every form above.
 
 ## What cannot be written
 
 | Not expressible | Idiom instead |
 |---|---|
 | A function returning one of two borrowed inputs | Return a clone, or an index |
-| An owned value holding a borrow: `[]ref T`, a stored callback that captures a local | An iterator (a borrow-holding struct), indexes, or own the data |
+| An owned value holding a borrow: `map[string]ref T`, `*Lexer`, a stored callback that captures a local | A slice of borrows, an iterator (a borrow-holding struct), indexes, or own the data |
 | A self-referential struct | An arena with indexes (chapter 13) |
 | Lending a local to a spawned task | Move it in, or share it through `sync.Arc` (chapter 10) |
 
@@ -320,26 +401,39 @@ Every message about a live borrow ends with where it began and the use that keep
 | `cannot assign to n.value through a ref borrow` | `assign-through-ref` |
 | `cannot borrow t.nodes as mut through a ref receiver` | `mut-through-ref-receiver` |
 | `cannot borrow h.m as mut through a ref borrow` | `mut-through-ref-argument` |
-| `cannot keep a borrow in n.r.items: Push stores it where the checker cannot follow it` | `push-through-borrow` |
+| `cannot keep a borrow of u in names: u is dropped at the end of its block`, for a `Push` through a `mut` borrow of `names` | `push-through-borrow` |
 | `cannot follow a borrow of t in n17: it would be held through more than 16 borrows of n17` | `borrow-held-too-deep` |
+| `cannot keep a borrow of two in words: two is dropped at the end of its block`, `cannot assign to two: two is borrowed by words`, for a slice of borrows | `slice-of-borrows-outlives`, `slice-of-borrows-owner-changed` |
+| `cannot borrow words as mut: words is borrowed as ref by head`, for a view of a slice of borrows | `slice-of-borrows-view` |
+| `cannot store a borrow of word in words: words is the caller's, and a signature cannot say that it borrows word` | `slice-of-borrows-into-caller` |
+| `cannot return a borrow of local local`, `cannot spawn with words: ref string is a borrow`, for a slice of borrows | `slice-of-borrows-returned`, `slice-of-borrows-spawned` |
+| `cannot borrow count as mut: count is already borrowed as mut`, in a slice of `mut` borrows | `slice-of-mut-borrows-twice` |
+| `cannot declare pair without a value: [2]ref string has no zero value`, `make cannot fill a []ref string: ref string has no zero value` | `array-of-borrows-no-zero` |
 | `mut needs a place, a variable or a field, element or *p of one: limit is not one`, `Warm lends its receiver mut, which needs a place, ...` | `mut-of-constant`, `TestExprErrors` and `TestMutOfPackageConstant` in `compiler/types/expr_test.go` |
 | `cannot borrow r as mut: r is a ref borrow`, `cannot borrow xs[0:1] as mut: it is a slice of xs, reached through a ref borrow`, `cannot borrow m as mut: m is borrowed as ref at ...` for a borrow passed beside it | `TestLending` in `compiler/types/borrow_test.go` |
 | `cannot bind mut through m[k]: ... use m.GetMut(k)` | `TestBorrows` |
-| `a slice cannot hold a borrow`, `a channel cannot carry a borrow`, `a spawned task cannot hold a borrow` | `borrow-in-slice`, `borrow-on-channel`, `borrow-across-spawn` |
+| `a map cannot hold a borrow`, `a pointer cannot hold Line: it holds a borrow`, `a channel cannot carry a borrow`, `a spawned task cannot hold a borrow` | `borrow-in-map`, `pointer-of-borrow`, `borrow-on-channel`, `borrow-across-spawn` |
 | `Longest returns a borrow but has two borrowed parameters` | `return-two-borrows` |
 | `cannot return a borrow of local s`, `cannot return a borrow of m: a method's returned borrow is tied to its receiver` | `return-local-borrow`, `TestEscapes` in `compiler/types/escape_test.go` |
 | `cannot keep a borrow of a temporary: s.Clone() is dropped when the statement ends`, `cannot return a borrow of a temporary: ...` | `TestBorrows`, `TestEscapes`, `lent-through-values` |
 | `cannot keep a borrow of t in r: t is dropped at the end of its block at 21:5, used at 22:18`; `... at the end of the loop's pass ...`, `... where its block is left ...`, `... used in the next pass of the loop ...` | `borrow-outlives-block`, `borrow-field-outlives-block`, `borrow-next-pass`, `TestFlowPaths` in `compiler/types/flow_test.go` |
 | `cannot keep a borrow of t: t is dropped at the end of its block` | `borrow-out-of-block` |
-| `cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name` | `borrow-into-caller` |
+| `cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name` | `borrow-into-caller`, `borrow-from-another-parameter` |
+| `cannot assign to source: source is borrowed by old`, for what `take`, `replace` and `Pop` give, bound, returned or put in another value | `take-holds-borrow` |
+| `closure size captures name by borrow and cannot be stored`, for `&size` | `closure-in-pointer` |
+| `cannot return a borrow of entry: a method's returned borrow is tied to its receiver`, for what is read out of another parameter's value, from a local too | `return-borrow-through-parameter` |
+| `cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing` | `slice-of-borrows-method-value` |
+| `cannot use First as a value: its result borrows its receiver, which a call through a value does not name` | `method-value-result` |
+| `cannot keep a borrow of text in words: text is dropped at the end of its block`, where a value that holds `text` and a `mut` borrow of `words` is built; `cannot keep a borrow of short in kept`, for a view read out of a struct that holds `short` in another field | `value-one-region` |
+| `cannot borrow names[0] as ref: names is already borrowed as mut by both`, for a value with a `ref` before its `mut` | `mut-borrow-beside-ref` |
 | `cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept` | `borrow-into-itself` |
 | `cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it` | `borrow-of-itself` |
-| `cannot store a borrow in r from inside a closure: r is declared outside it, ...`; `... and r outlives the closure` | `closure-stores-borrow` |
+| `cannot store a borrow in r from inside a closure: r is declared outside it, ...`; `... and r outlives the closure` | `closure-stores-borrow`, `closure-stores-borrow-by-call` |
 | `cannot keep a borrow of t in the deferred call: ..., and the deferred call runs when the function returns` | `defer-outlives-block` |
 | `a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one`, `a deferred call cannot call g: it is a closure that borrows` | `defer-borrows-whole`, `TestFlowModel` |
 | `a deferred call reads what it prints when it runs, after the defer statement drops of(...): keep of(...) in a variable first, and print from it` | `TestFlowModel`, `defer-prints.snello` |
 | `a closure that borrows cannot be chosen by if or match, or come out of a block`, `... assigned with =`, `... copied to another variable` | `closure-used-where-made`, `TestFlowModel` |
 | `cannot keep a borrow of t in p: ..., used when p is dropped at 5:1, by its Drop` | `drop-reads-borrow` |
-| `a slice cannot hold Lexer: it holds a borrow` | `borrow-struct-in-slice` |
+| `a map cannot hold Lexer: it holds a borrow` | `borrow-struct-in-map` |
 | `closure captures n by borrow and cannot be returned`, `... stored`, `... sent`, `... spawned` | `closure-returned`, `closure-stored`, `TestEscapes` |
 | `closure captures r by borrow and cannot be passed to store, which keeps f: assigned to k.f at ...`; `cannot use store as a value: it keeps its parameter f, ...`; `a closure cannot keep its parameter f: ...`; `method On keeps its parameter f, ..., which the trait's On does not` | `callback-kept`, `TestKeeps` |

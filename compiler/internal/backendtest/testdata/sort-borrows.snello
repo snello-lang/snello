@@ -33,14 +33,14 @@ func main() {
 	cat := Person{name: "cat".Clone(), age: 23}
 	people := bagOf<ref Person>(ref ann, ref bob, ref cat)
 	people.items.SortBy(func(a ref Person, b ref Person) bool { return a.age < b.age })
-	for p := range people.items {
+	for _, p := range people.items {
 		fmt.Println(p.name, p.age)
 	}
 
 	x, y, z := 3, 1, 2
 	numbers := bagOf<ref int>(ref x, ref y, ref z)
 	numbers.items.SortBy(func(a ref int, b ref int) bool { return *a > *b })
-	for n := range numbers.items {
+	for _, n := range numbers.items {
 		fmt.Println(*n)
 	}
 

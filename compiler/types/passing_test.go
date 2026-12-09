@@ -171,13 +171,13 @@ func TestIterRefusals(t *testing.T) {
 	tests = append(tests,
 		refusal{"func f() { e := ints(); it := e.Iter().Map(twice); { d := ints(); it = d.Iter().Map(twice) }; fmt.Println(it.Count()) }", "cannot keep a borrow of d in it: d is dropped at the end of its block"},
 		refusal{"func f() iter.Filter<deque.Iter<int>, ref int> { d := ints(); return d.Iter().Filter(even) }", "cannot return a borrow of local d"},
-		refusal{"func f() { d := ints(); hs := []Holder{}; hs.Push(Holder{it: d.Iter().Map(twice)}) }", "a slice cannot hold Holder: it holds a borrow"}, // a struct holding an adapter holds its borrow
-		refusal{"func f() { d := ints(); its := []iter.Take<deque.Iter<int>, ref int>{}; its.Push(d.Iter().Take(1)) }", "a slice cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow"},
+		refusal{"func f() { d := ints(); hs := map[int]Holder{}; fmt.Println(hs, d.Len()) }", "a map cannot hold Holder: it holds a borrow"},                                                                                 // a struct holding an adapter holds its borrow
+		refusal{"func f() { its := []iter.Take<deque.Iter<int>, ref int>{}; { d := ints(); its.Push(d.Iter().Take(1)) }; fmt.Println(len(its)) }", "cannot keep a borrow of d in its: d is dropped at the end of its block"}, // a slice of adapters holds what each borrows
 		refusal{"func f() { m := map[int]iter.Skip<deque.Iter<int>, ref int>{}; fmt.Println(m) }", "a map cannot hold iter.Skip<deque.Iter<int>, ref int>: it holds a borrow"},
 		refusal{"func f() { c := make(chan iter.Skip<deque.Iter<int>, ref int>); fmt.Println(c) }", "a channel cannot carry iter.Skip<deque.Iter<int>, ref int>: it holds a borrow"},
 		refusal{"func f() { d := ints(); it := d.Iter().Skip(0); spawn func() { fmt.Println(it.Count()) }() }", "cannot spawn with it"},
 		refusal{"func f() { d := ints(); var s fmt.Stringer = d.Iter().Skip(0); fmt.Println(s) }", "cannot use"},
-		refusal{"func f() { var xs []ref int; { d := ints(); xs = d.Iter().Collect() }; fmt.Println(xs) }", "a slice cannot hold a borrow"},
+		refusal{"func f() { var xs []ref int; { d := ints(); xs = d.Iter().Collect() }; fmt.Println(xs) }", "cannot keep a borrow of d in xs: d is dropped at the end of its block"},
 		refusal{"func f() { d := ints(); xs := d.Iter().Collect(); d.PushBack(3); fmt.Println(xs) }", "cannot borrow d as mut: d is borrowed as ref by xs"},
 		refusal{"func f() { d := ints(); n := 0; fmt.Println(d.Iter().Map(func(x ref int) int { n += *x; return n }).Count()) }", "closure captures n by borrow and cannot be passed to Map, which keeps f"},
 		refusal{"func f() { d := ints(); fmt.Println(d.Iter().Filter(func(x ref int) bool { d.PushBack(1); return true }).Count()) }", "cannot borrow d as mut: d is borrowed as ref"}, // the iterator borrows d for the call, which the closure would change; the closure is refused as a kept borrow too

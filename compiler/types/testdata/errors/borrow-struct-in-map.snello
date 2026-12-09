@@ -1,0 +1,23 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a struct holding a borrow is a borrow, and a map cannot hold a
+// borrow. Returning it is allowed when tied to one input, as for any
+// borrow, and a slice of them holds what each borrows. Fix: keep the
+// lexers in a slice, or one at a time.
+
+package p
+
+struct Lexer {
+	src ref string
+	pos int
+}
+
+func NewLexer(src ref string) Lexer { return Lexer{src: src, pos: 0} } // legal: tied to src
+
+func main() {
+	a := "1 + 2"
+	lexers := map[string]Lexer{} // ERROR "a map cannot hold Lexer: it holds a borrow"
+	lexers.Insert("a".Clone(), NewLexer(ref a))
+}

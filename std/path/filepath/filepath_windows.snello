@@ -335,8 +335,8 @@ func isLocal(p ref string) bool {
 		return false
 	}
 
-	for element := range p.Split("\\") {
-		for part := range element.Split("/") {
+	for _, element := range p.Split("\\") {
+		for _, part := range element.Split("/") {
 			if part.IndexByte(driveColon).IsSome() || isReserved(part) { // a colon names a stream of a file
 				return false
 			}
@@ -360,7 +360,7 @@ func isReserved(name ref string) bool {
 	}
 
 	upper := strings.ToUpper(base)
-	for reserved := range reservedNames.Split(" ") {
+	for _, reserved := range reservedNames.Split(" ") {
 		if upper == reserved {
 			return true
 		}

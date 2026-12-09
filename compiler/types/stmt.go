@@ -423,8 +423,9 @@ func (c *Checker) storeHolds(p place, kind placeKind, prefix string, t Type, hol
 	}
 }
 
-// closureStore reports, and refuses, a closure's body storing a borrow
-// in the place p of a variable from outside the closure, at pos.
+// closureStore reports, and refuses, a closure's body storing a
+// closure that borrows in the place p of a variable from outside the
+// closure, at pos.
 func (c *Checker) closureStore(p place, pos token.Pos) bool {
 	f := c.flow
 	if f.outer != token.NoPos && !p.v.global && p.v.pos != token.NoPos && p.v.pos < f.outer {
@@ -882,13 +883,9 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 	b := borrowOf(m)
 	switch t := base.Underlying().(type) {
 	case *Slice:
-		if isIterator(t) {
-			return lentPiece(t.elem, b), Typ[Invalid], true // one variable: the item, as for a channel
-		}
-
-		return Typ[Int], wrap(t.elem, b), true
+		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
 	case *Array:
-		return Typ[Int], wrap(lentPiece(t.elem, b), b), true
+		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
 	case *Map:
 		key := b
 		if b != nil && b.mut {
@@ -1030,38 +1027,42 @@ func iteratorItem(x operand) (item Type, ok, shared bool) {
 	return fn.typ.(*Signature).results.(*Option).elem, true, m == borrowed
 }
 
-// isIterator reports whether a slice type stands for the iterator the
-// library's Fields and Split give, a slice of borrows, a type no
-// program can write.
-func isIterator(t *Slice) bool {
-	_, ok := t.elem.(*Ref)
-	return ok
+// lentFor gives how a range lends a slice or an array of elements of
+// type elem that it reaches as b, nil for one ranged by value: a
+// collection whose elements hold borrows is not consumed by the loop,
+// which lends it, so an element that owns its value, one that is not
+// Copy, is handed out as a ref of it, in the collection still, and
+// never as the value, which the collection would drop a second time. A
+// Copy element, a tuple or an option of views, is handed out as a copy,
+// as it is from any slice.
+func lentFor(elem Type, b *Ref) *Ref {
+	if b == nil && holdsBorrow(elem) && !isBorrow(elem) && !IsCopy(elem) {
+		return &Ref{nil, false}
+	}
+
+	return b
 }
 
-// lentPiece gives the element of type elem of a collection a range lends
-// as b, nil when it lends nothing: a mut borrow the collection holds is
-// lent on as a ref when the range reaches the collection through a ref,
-// since the collection still holds it and a second mut borrow of its
-// target would change what every reader of the collection sees. A range
-// over a place of its own that binds the mut borrows lends it mut, as
-// the lowering of the loop says.
-func lentPiece(elem Type, b *Ref) Type {
-	if r, ok := elem.(*Ref); ok && r.mut && b != nil && !b.mut {
+// piece gives what a range hands out for an element of type elem of a
+// slice or an array lent as b, nil when it lends nothing: an element
+// that is a borrow is handed out itself, a copy of a ref and the mut
+// borrow lent on, and any other element is borrowed as the collection
+// is. A mut borrow the collection holds is lent on as a ref when the
+// range reaches the collection through a ref, since the collection
+// still holds it and a second mut borrow of its target would change
+// what every reader of the collection sees. A range over a place of its
+// own that binds the mut borrows lends it mut, as the lowering of the
+// loop says.
+func piece(elem Type, b *Ref) Type {
+	r, ok := elem.(*Ref)
+	switch {
+	case !ok:
+		return wrap(elem, b)
+	case r.mut && b != nil && !b.mut:
 		return NewRef(r.elem, false)
 	}
 
 	return elem
-}
-
-// RangesPieces reports whether a range over a value of type t names each
-// piece with its one variable rather than each index: past its borrows
-// and pointers, t is a slice of borrows, the iterator Fields and Split
-// give. The backend asks it of the type as the program writes it, so a
-// generic body over a slice of T ranges by index whatever T stands for.
-func RangesPieces(t Type) bool {
-	base, _ := deref(operand{typ: t})
-	s, ok := base.Underlying().(*Slice)
-	return ok && isIterator(s)
 }
 
 // wrap gives an element the borrow of the collection it came from.

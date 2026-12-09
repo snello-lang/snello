@@ -1,0 +1,14 @@
+11 tokens
+ 0 total
+ 1 =
+ 2 price
+ 3 *
+ 4 (
+ 5 count
+ 6 +
+ 7 2
+ 8 )
+ 9 -
+10 discount_1
+[count discount_1 price total]
+longest: discount_1

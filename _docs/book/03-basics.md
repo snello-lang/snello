@@ -20,7 +20,7 @@ struct Count {
 func main() {
     text := os.ReadToString("input.txt").Expect("read input")
     counts := map[string]int{}
-    for w := range text.Fields() {
+    for _, w := range text.Fields() {
         counts[w.ToLower()] += 1
     }
     fmt.Println(len(counts))

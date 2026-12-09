@@ -25,6 +25,7 @@ The binary is written to the current directory, named after the file, or after t
 | generics/ | Bounds, consuming against borrowing in generic functions, a conditional `impl` |
 | errors/ | `Result`, an error enum of one's own, `?` and `??` |
 | wordfreq/ | An owned string against borrowed pieces of it, maps, sorting |
+| tokens/ | A tokenizer that returns views of its input, a slice of borrows a program writes, `[]ref string`: no token is copied, and the slice borrows the source while it is used |
 | text/ | The everyday methods of strings and slices: searches that give an option, trims that lend, `Replace`, `SplitN`, `GetOrInsert`, `Extend` and `Truncate` |
 | numbers/ | `math`, `math/bits` and `math/rand`: a throw followed with the math functions, the limits of the number types, a board kept in the bits of a `u64`, and a deck shuffled by a generator with a seed, which deals the same hand on every run |
 | records/ | `bytes`, `io` and `bufio` for a file format of the program's own: records encoded into a `bytes.Buffer` and decoded from any reader with `io.ReadFull`, a cut record reported as an error, `Seek` back to a record, a header looked at with `Peek`, `ReadBytes`, `UnreadByte`, a word `Scanner`, `io.ReadAll` and `io.Discard` |

@@ -118,14 +118,14 @@ func main() {
 	// What a reader sees as characters, words and sentences.
 	flags := "e\u0301🇫🇷👍🏽"
 	fmt.Println(len(flags), utf8.RuneCountInString(flags), segment.Count(segment.Grapheme, ref flags))
-	for w := range segment.Words("Hello, wörld! 3.14") {
+	for _, w := range segment.Words("Hello, wörld! 3.14") {
 		if segment.IsWord(w) {
 			fmt.Printf("[%s]", w)
 		}
 	}
 
 	fmt.Println()
-	for s := range segment.Sentences("It rained. We stayed in! Did you?") {
+	for _, s := range segment.Sentences("It rained. We stayed in! Did you?") {
 		fmt.Printf("[%s]", s)
 	}
 

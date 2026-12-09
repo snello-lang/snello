@@ -282,6 +282,10 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 
 			c.receiver(e, x, sig)
 			if c.callee != ast.Expr(e) {
+				if c.resultOfReceiver(e, sig) {
+					return invalidOperand
+				}
+
 				c.keepValueOf(fn, e.Sel.Pos()) // a method as a value: it may keep no parameter
 			}
 
@@ -307,6 +311,15 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 		}
 
 		c.receiver(e, x, sig)
+		if _, stored := storedBy(e.Sel.Name, sig); c.callee != ast.Expr(e) && holdsBorrow(stored) {
+			c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing") // as a function that keeps a parameter is refused as a value
+			return invalidOperand
+		}
+
+		if c.callee != ast.Expr(e) && c.resultOfReceiver(e, sig) {
+			return invalidOperand
+		}
+
 		return operand{value, sig, nil, nil}
 	}
 
@@ -356,6 +369,10 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 		c.recordUse(e.Sel, fn)
 		c.receiver(e, x, fn.typ.(*Signature))
 		if c.callee != ast.Expr(e) {
+			if c.resultOfReceiver(e, fn.typ.(*Signature)) {
+				return invalidOperand
+			}
+
 			c.keepValueOf(fn, e.Sel.Pos()) // a method as a value: it may keep no parameter
 		}
 
@@ -379,7 +396,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 	r, ok := sig.recv.typ.(*Ref)
 	if !ok {
-		c.takeValue(e.X, x, sig.recv.typ)
+		c.takeValue(e.X, x)
 		return
 	}
 
@@ -390,6 +407,20 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 	} else if r.mut {
 		c.indexWrite(e.X, "cannot borrow %s as mut", e.X)
 	}
+}
+
+// resultOfReceiver refuses, and reports that it did, the method e names
+// used as a value when its result holds a borrow and its receiver is
+// one: the result is tied to the receiver, which a call through the
+// value does not name, a returned borrow being tied to what a call is
+// given.
+func (c *Checker) resultOfReceiver(e *ast.SelectorExpr, sig *Signature) bool {
+	if sig.recv == nil || !isBorrow(sig.recv.typ) || !holdsBorrow(sig.results) {
+		return false
+	}
+
+	c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: its result borrows its receiver, which a call through a value does not name")
+	return true
 }
 
 // typeFunc checks T.Name, a function of the type t, func Point.Parse,
@@ -944,7 +975,13 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 			return invalidOperand
 		}
 
-		return operand{value, NewPointer(valueType(x)), nil, nil}
+		t := valueType(x)
+		if !c.storable(t, "a pointer", e.Pos()) { // &x of a value that holds a borrow would be owned data holding it, as the pointer's type written would be
+			return invalidOperand
+		}
+
+		c.kept(x, "stored", e.X.Pos()) // the pointer holds x as a field holds its value
+		return operand{value, NewPointer(t), nil, nil}
 	case token.MUL:
 		x := c.operandOf(e.X, nil) // reaching through p reads p, even to write what it holds
 		if x.mode == invalid {
@@ -1007,7 +1044,7 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 	t := readType(x)
 	if fn := OperatorMethod(t, e.Op, true); fn != nil {
 		sig := fn.typ.(*Signature)
-		c.takeValue(e.X, x, sig.recv.typ)
+		c.takeValue(e.X, x)
 		return operand{value, sig.results, nil, nil}
 	}
 
@@ -1107,7 +1144,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 // method's.
 func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 	sig := fn.typ.(*Signature)
-	c.takeValue(e.X, x, sig.recv.typ)
+	c.takeValue(e.X, x)
 	param := sig.params[0].typ
 	if y := c.expr(e.Y, param); y.mode != invalid {
 		c.assign(y, param, e.Y.Pos(), "the right operand of "+e.Op.String())
@@ -1117,16 +1154,13 @@ func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 }
 
 // takeValue checks the operand xe, whose value a method takes as its
-// receiver, by value, as recv: an owned value moves unless its type is
-// Copy, and a borrow of a value that is not Copy cannot give the value
-// up, since it is not the borrower's to give. The operand is read
-// first, as any use is.
-func (c *Checker) takeValue(xe ast.Expr, x operand, recv Type) {
+// receiver, by value: a borrow of a value that is not Copy cannot give
+// the value up, since it is not the borrower's to give. An owned value
+// moves unless its type is Copy, which the move pass decides.
+func (c *Checker) takeValue(xe ast.Expr, x operand) {
 	if isBorrow(x.typ) && !IsCopy(readType(x)) {
 		c.errorf(xe.Pos(), "cannot move "+exprText(xe)+" out of a borrow")
-		return
 	}
-
 }
 
 // coalesce checks x ?? else. x is an option or a Result, possibly

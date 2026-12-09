@@ -1,0 +1,293 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A slice and an array of borrows a program writes, []ref T, []mut T,
+// [N]ref T and [N]mut T: a literal, Push, Insert and a store by index,
+// into the slice, through a mut borrow of it and into a slice that is
+// an element; a range by index, by index and piece, and over mut
+// borrows; an element read out and pushed back, a sort and a search of
+// views; a tokenizer that returns views of its input, a struct that
+// holds a slice of them, a slice of structs that hold a borrow; a slice
+// lent ref and lent mut to a function, which swaps its elements; a slice
+// made on each pass of a loop; a range by value over a slice whose
+// elements own memory and hold borrows, each lent and none consumed; a
+// tree of views, a struct that holds a borrow and a slice of itself;
+// take and replace of a slice of views; and a view popped, a struct of
+// views replaced and a slice of them cloned through a mut borrow, each
+// what the caller's value held, with the value free to be changed; an
+// element given back to its own slice; and a range by value over Copy
+// elements that hold views, a tuple and an option, each a copy.
+
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+struct Count {
+	n int
+}
+
+struct Lexer {
+	src ref string
+	pos int
+}
+
+struct Tokens {
+	words []ref string
+}
+
+struct Buffer {
+	words mut []ref string
+}
+
+// A Node is a tree of views: it holds a borrow and a slice of itself.
+struct Node {
+	kids []Node
+	tok  ref string
+}
+
+// Tree is the same over any element.
+struct Tree<T> {
+	kids []Tree<T>
+	v    T
+}
+
+func count(n ref Node) int {
+	total := 1
+	for _, kid := range n.kids {
+		total += count(kid)
+	}
+
+	return total
+}
+
+// words returns views of the words of s.
+func words(s ref string) []ref string {
+	out := []ref string{}
+	for _, w := range strings.Fields(s) {
+		out.Push(w)
+	}
+
+	return out
+}
+
+func tokens(s ref string) Tokens {
+	return Tokens{words: words(s)}
+}
+
+func longest(xs ref []ref string) int {
+	n := 0
+	for _, w := range xs {
+		if len(w) > n {
+			n = len(w)
+		}
+	}
+
+	return n
+}
+
+// flip swaps the first two views and gives the second what the first
+// holds, which the slice held already.
+func flip(xs mut []ref string) {
+	xs.Swap(0, 1)
+	first := xs[0]
+	xs[1] = first
+}
+
+// rotate moves the last view to the front: the view popped is what
+// the caller's slice held, and the slice takes it back.
+func rotate(xs mut []ref string) {
+	last := xs.Pop() ?? return
+	xs.Insert(0, last)
+}
+
+// emptied gives the tokens no words and returns those they held.
+func emptied(t mut Tokens) []ref string {
+	return replace(mut t.words, []ref string{})
+}
+
+// restart puts the lexer back at its start and returns it as it was.
+func restart(l mut Lexer) Lexer {
+	was := *l
+	l.pos = 0
+	return was
+}
+
+// snapshot returns a second slice of the views, and leaves the first
+// with one view less.
+func snapshot(xs mut []ref string) []ref string {
+	all := xs.Clone()
+	xs.Pop()
+	return all
+}
+
+func main() {
+	one := "one".Clone()
+	two := "two".Clone()
+
+	// A literal, Push, a store by index, Insert, and a range.
+	xs := []ref string{ref one}
+	xs.Push(ref two)
+	xs[0] = ref two
+	xs.Insert(0, ref one)
+	for i, w := range xs {
+		fmt.Println(i, *w)
+	}
+
+	indexes := 0
+	for i := range xs {
+		indexes += i
+	}
+
+	var empty []ref string
+	empty.Push(ref one)
+	fmt.Println(indexes, len(xs), len(empty), *xs[1], strings.ToUpper(xs[0]))
+
+	// A tokenizer's views, a struct that holds them, and a function
+	// they are lent to.
+	line := "to be or not".Clone()
+	ws := words(ref line)
+	toks := tokens(ref line)
+	toks.words.Push(ref one)
+	fmt.Println(len(ws), *ws[0], *ws[3], len(toks.words), *toks.words[4], longest(ref ws))
+
+	// An element read out and pushed back, a sort and a search of views.
+	fruit := "pear apple fig".Clone()
+	views := words(ref fruit)
+	head := views[0]
+	views.Push(head)
+	views.SortBy(func(a ref string, b ref string) bool { return *a < *b })
+	probe := "fig".Clone()
+	fmt.Println(views, views.Contains(ref probe), views.Index(ref probe) ?? 9, *(views.First() ?? return))
+
+	// A slice lent mut to a function that swaps its elements.
+	pair := []ref string{ref one, ref fruit}
+	flip(mut pair)
+	fmt.Println(*pair[0], *pair[1])
+
+	// Through a mut borrow of the slice, and one a struct holds.
+	through := mut pair
+	through.Push(ref two)
+	through.Insert(0, ref two)
+	buffer := Buffer{words: mut pair}
+	buffer.words.Push(ref one)
+	more := words(ref line)
+	buffer.words.Extend(ref more)
+	fmt.Println(len(pair), *pair[0], *pair[4], *pair[8])
+
+	// A slice of slices of views, and a Push into one of them.
+	lines := [][]ref string{words(ref line)}
+	lines.Push(words(ref fruit))
+	lines[1].Push(ref one)
+	fmt.Println(len(lines), len(lines[1]), *lines[1][3])
+
+	// Mut borrows: a store through an element, and a range that changes
+	// what each points at.
+	first := Count{n: 1}
+	second := Count{n: 2}
+	counts := []mut Count{mut first}
+	counts.Push(mut second)
+	counts[0].n = 10
+	for _, c := range counts {
+		c.n += 1
+	}
+
+	fmt.Println(len(counts))
+	fmt.Println(first.n, second.n)
+
+	// Arrays of borrows.
+	both := [2]ref string{ref one, ref two}
+	for i, w := range both {
+		fmt.Println(i, *w)
+	}
+
+	third := Count{n: 3}
+	fourth := Count{n: 4}
+	places := [2]mut Count{mut third, mut fourth}
+	places[0].n = 30
+	places[1].n += 5
+	fmt.Println(len(both), len(places))
+	fmt.Println(third.n, fourth.n)
+
+	// A slice of structs that hold a borrow.
+	source := "1 + 2".Clone()
+	lexers := []Lexer{}
+	lexers.Push(Lexer{src: ref source, pos: 0})
+	lexers[0].pos = 2
+	fmt.Println(len(lexers), lexers[0].pos, *lexers[0].src)
+
+	// A slice made on each pass of a loop, and a view of it.
+	text := "a b\nc d e".Clone()
+	total := 0
+	for _, each := range text.Lines() {
+		pass := []ref string{}
+		for _, w := range strings.Fields(each) {
+			pass.Push(w)
+		}
+
+		part := pass[0:1]
+		total += len(pass) + len(part)
+	}
+
+	fmt.Println(total)
+
+	// A range by value over elements that own memory and hold borrows
+	// lends each: the slice has them all after the loop.
+	for i, each := range lines {
+		fmt.Println(i, len(each))
+	}
+
+	holders := []Tokens{tokens(ref line), tokens(ref fruit)}
+	held := 0
+	for _, holder := range holders {
+		held += len(holder.words)
+	}
+
+	fmt.Println(held, len(lines), len(holders), len(holders[1].words))
+
+	// A tree of views.
+	root := Node{tok: ref one, kids: []Node{}}
+	root.kids.Push(Node{tok: ref two, kids: []Node{}})
+	root.kids[0].kids.Push(Node{tok: ref one, kids: []Node{}})
+	tree := Tree<ref string>{v: ref one, kids: []Tree<ref string>{}}
+	tree.kids.Push(Tree<ref string>{v: ref two, kids: []Tree<ref string>{}})
+	fmt.Println(count(ref root), *root.kids[0].tok, len(tree.kids), *tree.kids[0].v)
+
+	// take and replace give what the place held, and leave the rest.
+	taken := take(mut ws)
+	former := replace(mut views, []ref string{ref one})
+	fmt.Println(len(taken), len(ws), len(former), len(views), *former[0], *views[0])
+
+	// Through a mut borrow: a view popped and put back, a slice of
+	// views replaced, a struct that holds a view read out, and a clone.
+	rotate(mut taken)
+	out := emptied(mut toks)
+	was := restart(mut lexers[0])
+	all := snapshot(mut taken)
+	fmt.Println(*taken[0], len(out), len(toks.words), was.pos, lexers[0].pos, *was.src, len(all), len(taken), *all[3])
+
+	// An element given back to its own slice.
+	taken.Push(taken[0])
+	fmt.Println(len(taken), *taken[3])
+
+	// Copy elements that hold views are handed out as copies.
+	marks := [](ref string, int){(ref one, 1), (ref two, 2)}
+	weight := 0
+	for _, mark := range marks {
+		word, at := mark
+		weight += len(word) + at
+	}
+
+	maybes := []ref string?{Some(ref one), None}
+	var found ref string? = None
+	for _, maybe := range maybes {
+		if maybe.IsSome() {
+			found = maybe
+		}
+	}
+
+	fmt.Println(weight, len(marks), len(maybes), *(found ?? return))
+}

@@ -34,13 +34,20 @@ const noLend = -1
 // A lentPlace is a place a value lends from: lent, the place itself
 // borrowed, ref s; or read, a borrow the place holds passed on, r in
 // (r, 1) or a borrow variable lent again. A temporary lent, ref f(),
-// is a place too, a temporary operand.
+// is a place too, a temporary operand; a temporary read is a carried
+// value, which lends what its holder took where the value was made.
 type lentPlace struct {
 	place Operand
 	lent  bool
+	mut   bool      // for a place lent, whether it is lent mut
+	moved bool      // for a place read, whether the value was moved out of it: it is given whole, with what it holds
+	call  bool      // lent to a call whose result holds it: the result's type says how, since a callee may give a mut borrow of what it was lent ref, as a lock's guard is
 	expr  ast.Expr  // for a place a borrow is made of, the expression the borrow is made of, and where
 	at    token.Pos // NoPos for a place read
 }
+
+// carried reports whether lp is a carried value read.
+func (lp lentPlace) carried() bool { return lp.place.IsTemp() && !lp.lent }
 
 // defsOf indexes where each temporary of the form is made, in the
 // blocks control reaches: the instruction that makes it, and for the
@@ -115,7 +122,7 @@ func (m *formBorrows) lends(o Operand) int {
 func (m *formBorrows) follow(o Operand) int {
 	if !o.IsTemp() {
 		if m.holds(o) {
-			m.lent = append(m.lent, lentPlace{place: o})
+			m.lent = append(m.lent, lentPlace{place: o, moved: m.movedBefore(o, m.at)})
 		}
 
 		return NoTemp
@@ -127,6 +134,11 @@ func (m *formBorrows) follow(o Operand) int {
 
 	m.defsOf()
 	t := o.Temp
+	if m.carried[t] {
+		m.lent = append(m.lent, lentPlace{place: Temp(t)}) // a carried value: the places it read may have been stored since, and its holder took what they held
+		return NoTemp
+	}
+
 	if m.following[t] != 0 { // a value made of itself is no value a program makes; followed once
 		return NoTemp
 	}
@@ -134,13 +146,44 @@ func (m *formBorrows) follow(o Operand) int {
 	m.following[t] = 1
 	defer func() { m.following[t] = 0 }()
 	tmp := NoTemp
+	outer := m.at
 	for i := m.firstDef[t]; i != noLend; i = m.nextDef[i] {
+		m.at = i // the operands followed from here are this instruction's
 		if found := m.madeBy(&m.form.Instrs[i]); tmp == NoTemp {
 			tmp = found
 		}
 	}
 
+	m.at = outer
+
 	return tmp
+}
+
+// movedBefore reports whether the place o, an operand of the
+// instruction at, was moved where it was evaluated for it: of the
+// instructions before at in its block, the last that names the place
+// moves it. Only a value that holds a mut borrow is asked: a move gives
+// it whole, with what it holds, where anything else lends it.
+func (m *formBorrows) movedBefore(o Operand, at int) bool {
+	if o.IsTemp() || !HoldsMutBorrow(m.form.Vars[o.Var].typ) { // asked of the variable: a ref taken out of a value that holds a mut borrow too is a part of what was moved
+		return false
+	}
+
+	from := 0
+	for _, blk := range m.form.Blocks {
+		if blk.From <= at && at < blk.To {
+			from = blk.From
+			break
+		}
+	}
+
+	for i := at - 1; i >= from; i-- {
+		if in := &m.form.Instrs[i]; in.Place == o {
+			return in.Op == OpMove
+		}
+	}
+
+	return false
 }
 
 // holds reports whether the place o holds a borrow, which it passes on
@@ -163,7 +206,7 @@ func (m *formBorrows) holds(o Operand) bool {
 func (m *formBorrows) madeBy(in *Instr) int {
 	switch in.Op {
 	case OpBorrow:
-		tmp := m.borrowOf(in.Place, m.written(in.To), false)
+		tmp := m.borrowOf(in.Place, in.Mut, m.written(in.To), false)
 		if n := len(m.lent); n > 0 && m.lent[n-1].place == in.Place && !in.Place.IsTemp() {
 			m.lent[n-1].expr, m.lent[n-1].at = in.Expr, in.Pos // where the place is lent, which a call's result lending it accesses
 		}
@@ -194,12 +237,13 @@ func (m *formBorrows) written(t Operand) bool {
 // wrote no ref, passes that borrow on; a part of a value made here
 // reached through a borrow it is or holds lends what that borrow lends;
 // any other part of it is the temporary, unless it is data that lives
-// for the whole program. itself says a borrow made here is lent itself,
-// its own slot the temporary, as a mut view's header is by mut xs[1:].
-func (m *formBorrows) borrowOf(o Operand, written, itself bool) int {
+// for the whole program. mut says the place is lent mut; itself says a
+// borrow made here is lent itself, its own slot the temporary, as a mut
+// view's header is by mut xs[1:].
+func (m *formBorrows) borrowOf(o Operand, mut, written, itself bool) int {
 	if !o.IsTemp() {
 		_, _, t := m.placeOf(o)
-		m.lent = append(m.lent, lentPlace{place: o, lent: !isBorrow(t)}) // ref x of a borrow variable is x's own borrow passed on, a borrow of a borrow being a borrow of its target
+		m.lent = append(m.lent, lentPlace{place: o, lent: !isBorrow(t), mut: mut}) // ref x of a borrow variable is x's own borrow passed on, a borrow of a borrow being a borrow of its target
 		return NoTemp
 	}
 
@@ -270,12 +314,12 @@ func (m *formBorrows) madeOf(in *Instr) int {
 		if (x.Op == token.REF || x.Op == token.MUT) && len(in.Args) == 1 {
 			a := in.Args[0]
 			if x.Op == token.MUT && a.IsValue() && a.Path == "" && m.form.Temps[a.Temp].View { // mut s[1:]: a mut borrow of the header the slice expression made in the statement, and through it of what the view lends
-				tmp := m.borrowOf(a, true, true)
+				tmp := m.borrowOf(a, true, true, true)
 				m.follow(a)
 				return tmp
 			}
 
-			return m.borrowOf(a, true, false)
+			return m.borrowOf(a, x.Op == token.MUT, true, false)
 		}
 	}
 
@@ -299,13 +343,47 @@ func (m *formBorrows) followEach(args []Operand) int {
 	return tmp
 }
 
-// called follows a call's result, when it holds a borrow: by the rule
+// called follows a call's result (resultOf), each place it lends from
+// that was lent to the call itself marked so.
+func (m *formBorrows) called(in *Instr) int {
+	first := len(m.lent)
+	tmp := m.resultOf(in)
+	for i := first; i < len(m.lent); i++ {
+		m.lent[i].call = m.lentTo(in, m.lent[i].place)
+	}
+
+	return tmp
+}
+
+// lentTo reports whether the place was lent to the call in itself, by
+// an operand that is a borrow of it, and not held by a value the call
+// was given: the callee was handed the place, and may give back a mut
+// borrow of what it was lent ref, as a lock's guard is.
+func (m *formBorrows) lentTo(in *Instr, place Operand) bool {
+	for _, a := range in.Args {
+		if !a.IsValue() || a.Path != "" {
+			continue
+		}
+
+		if i := m.firstDef[a.Temp]; i != noLend && m.nextDef[i] == noLend {
+			if lent := &m.form.Instrs[i]; lent.Op == OpBorrow && lent.Place == place {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// resultOf follows a call's result, when it holds a borrow: what take
+// and replace give holds what the place held, an element a declared
+// method reads out holds what the slice holds, and otherwise by the rule
 // for returned borrows it lends what the receiver that is a borrow, or
 // the argument of the one borrowed parameter, lends; a generic call's
 // result lends what each argument of a type parameter's type lends
 // (passing.go), and, when its declared result holds no borrow, nothing
 // else.
-func (m *formBorrows) called(in *Instr) int {
+func (m *formBorrows) resultOf(in *Instr) int {
 	call, ok := in.Expr.(*ast.CallExpr)
 	if t := m.form.Temps[in.To.Temp].Type; !ok || t == nil || !holdsBorrow(t) {
 		return NoTemp
@@ -330,6 +408,8 @@ func (m *formBorrows) called(in *Instr) int {
 					tmp = found
 				}
 			}
+		} else if b := k.builtin(); b != nil && (b.id == BuiltinTake || b.id == BuiltinReplace) && len(in.Args) > 0 {
+			tmp = m.followHeld(in.Args[0]) // the value taken out of the place holds what the place held, and not the place
 		} else if src := callSourceIndex(k.sig, recv); src >= 0 && src < len(in.Args) {
 			tmp = m.followSource(in.Args[src], m.form.Temps[in.To.Temp].Type)
 		}
@@ -360,15 +440,18 @@ func (m *formBorrows) called(in *Instr) int {
 }
 
 // readsElement reports whether a method the language declares, called
-// on the receiver o, gives one of its elements itself as result: First,
-// Last, Pop and Remove on a slice whose elements are ref borrows, whose
-// ref is the borrow, and Pop and Remove on one whose elements are mut
-// borrows, which take the element out; a copy of a view's or a borrow's
-// address into what the slice borrows, as an element read by index is,
-// and not a borrow of the slice's slot. First and Last on mut borrows
-// give a ref of the element in its slot, which keeps the slice
-// borrowed, so that the slot is not given another borrow while it is
-// read.
+// on the receiver o, gives what the slice holds as its result, and not
+// a borrow of the slice: an element itself, which First, Last, Pop and
+// Remove give of a slice of ref borrows, whose ref is the borrow, and
+// Pop and Remove of any slice whose elements hold a borrow, which take
+// the element out; and a clone of a slice whose elements hold ref
+// borrows, a second slice of the same views. An element read out is a
+// copy of a view's or a borrow's address into what the slice borrows,
+// as an element read by index is. First and Last give a ref of an
+// element that is not a ref borrow in its slot, which keeps the slice
+// borrowed, so that the slot is not given another value while it is
+// read. The receiver is the slice behind each borrow it is lent
+// through, a borrow variable lent again being a borrow of a borrow.
 func (m *formBorrows) readsElement(o Operand, result Type) bool {
 	var recv Type
 	if o.IsTemp() {
@@ -379,7 +462,7 @@ func (m *formBorrows) readsElement(o Operand, result Type) bool {
 		_, _, recv = m.placeOf(o)
 	}
 
-	if r, ok := recv.(*Ref); ok {
+	for r, ok := recv.(*Ref); ok; r, ok = recv.(*Ref) {
 		recv = r.elem
 	}
 
@@ -392,7 +475,8 @@ func (m *formBorrows) readsElement(o Operand, result Type) bool {
 		return false
 	}
 
-	if _, ok := s.elem.(*Ref); !ok {
+	mut, holds := borrowIn(s.elem)
+	if !holds {
 		return false
 	}
 
@@ -400,7 +484,11 @@ func (m *formBorrows) readsElement(o Operand, result Type) bool {
 		result = opt.elem
 	}
 
-	return Identical(result, s.elem) // the element itself: a ref borrow's First, Last, Pop and Remove, a mut borrow's Pop and Remove
+	if Identical(result, recv) {
+		return !mut // a clone holds what the first slice holds
+	}
+
+	return Identical(result, s.elem)
 }
 
 // followSource follows the operand o a call's result of type result
@@ -533,12 +621,23 @@ func (m *formBorrows) followHeld(o Operand) int {
 	in := &m.form.Instrs[i]
 	switch {
 	case in.Op == OpBorrow:
-		return m.follow(in.Place)
+		return m.follow(m.lentValue(in.Place))
 	case in.Op == OpMake && m.written(in.To) && len(in.Args) == 1:
 		return m.follow(in.Args[0])
 	}
 
 	return m.follow(o)
+}
+
+// lentValue is where the value a borrow of the place o lends is: o
+// itself, or what o points at when o holds a borrow, which lent again
+// is a borrow of its target.
+func (m *formBorrows) lentValue(o Operand) Operand {
+	if !o.IsTemp() && isBorrow(m.operandType(o)) {
+		o.Path = joinPath(o.Path, "*")
+	}
+
+	return o
 }
 
 // static reports whether the value made into t is data that lives for
@@ -631,7 +730,7 @@ func (m *formBorrows) bringsBorrow(o Operand, lent bool) bool {
 // or a field of a variant made here lends what the operand it was made
 // from lends, and any other part what the whole lends.
 func (m *formBorrows) partLends(o Operand) int {
-	for o.IsValue() && o.Path != "" {
+	for o.IsValue() && o.Path != "" && !m.carried[o.Temp] { // a carried value's parts are what its holder holds
 		part, rest, _ := strings.Cut(o.Path, ".")
 		args, ok := m.partsOf(o.Temp, part)
 		if !ok {

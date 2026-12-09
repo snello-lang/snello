@@ -1121,7 +1121,7 @@ func (s ref string) ToLower() string
 // trailing newline does not make an empty one. A range over them yields each as a ref string into s, with
 // nothing copied but the slice of borrows itself.
 //
-//	for line := range text.Lines() { ... }
+//	for _, line := range text.Lines() { ... }
 func (s ref string) Lines() []ref string
 
 // Fields lends the words of the string, split around runs of white

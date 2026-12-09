@@ -62,10 +62,9 @@ type borrow struct {
 	// own says the borrow is the holder's own borrow of the place, held
 	// where the holder's part is that borrow, r := ref h with r holding h
 	// at its root, or a copy of one that kept its path: a copy of what
-	// the borrow points at, x := *r, holds what the place holds and not
-	// the place. A borrow read out of a field through it, y := r.s, is
-	// still held as a borrow of the place, which is more than it needs. A
-	// borrow copied into a whole part, which a part of a generic call's
+	// the borrow points at, x := *r, and a borrow read out of a field
+	// through it, y := r.s, hold what the place holds and not the place.
+	// A borrow copied into a whole part, which a part of a generic call's
 	// result or a nested literal is, is not known to be one.
 	own bool
 }
@@ -237,19 +236,18 @@ func (c *Checker) deriveFrom(v *Var, path string, mut bool, src ast.Expr, read, 
 }
 
 // derivePlace records that the part path of v holds what the place p,
-// reached as kind says, lends: a ref borrow read out of an owned place
-// is copied, and any other place is borrowed, mut when the value is, at
-// pos.
+// reached as kind says, lends: a ref borrow read out of a place, owned
+// or behind a borrow, is copied, and any other place is borrowed, mut
+// when the value is, at pos.
 func (c *Checker) derivePlace(v *Var, path string, mut bool, p place, kind placeKind, read, deref bool, pos token.Pos) {
-	if kind == placeOwned && read && holdsBorrow(placeType(p)) {
-		if mut, _ := borrowIn(placeType(p)); !mut {
-			from := holderPath(p) // h.r.s with h.r a borrow: what h holds behind h.r, where h.r's place's borrows are
+	if read && (kind == placeOwned || kind == placeBorrowed) {
+		held, from := placeType(p), holderPath(p) // h.r.s with h.r a borrow: what h holds behind h.r, where h.r's place's borrows are
+		if r, ok := held.(*Ref); ok && deref {
+			held, from = r.elem, joinPath(from, "*") // x := *r holds what r points at holds, as a copy of it would, and not r's own borrow of it, whichever kind of borrow r is
+		}
 
-			if deref && isBorrow(placeType(p)) {
-				from = joinPath(from, "*") // x := *r holds what r points at holds, as a copy of it would, and not r's own borrow of it
-			}
-
-			c.flowCopyOf(flowCopy{to: v, from: p.v, path: from, toPath: path, flat: !samePart(p.v, from, v, path), pos: pos}) // a ref borrow is copied: v holds what p holds, and p is free
+		if mut, ok := borrowIn(held); ok && !mut {
+			c.flowCopyOf(flowCopy{to: v, from: p.v, path: from, toPath: path, flat: !samePart(p.v, from, v, path), pos: pos}) // a ref borrow is copied: v holds what p holds, and p is free, a place behind a borrow as an owned one
 			return
 		}
 	}
@@ -560,57 +558,14 @@ func valueOf(n ast.Node) ast.Expr {
 }
 
 // borrowIn reports whether a value of type t is or carries a borrow,
-// and whether that borrow is mut: a ref or mut, an option, result or
-// array of one, the slice of borrows an iterator stands for, a tuple
-// holding one, or a struct or enum with such a field, which is a
-// borrow itself; the kinds holdsBorrow looks into.
+// and whether any borrow it carries is mut: a ref or mut, an option,
+// result, array or slice of one, a tuple holding one, or a struct or
+// enum with such a field, which is a borrow itself; the kinds
+// holdsBorrow looks into. A value with a ref in one part and a mut in
+// another carries a mut borrow, whichever is written first.
 func borrowIn(t Type) (mut, ok bool) {
-	switch t := t.(type) {
-	case *Ref:
-		return t.mut, true
-	case *Option:
-		return borrowIn(t.elem)
-	case *Result:
-		if mut, ok := borrowIn(t.val); ok {
-			return mut, true
-		}
-
-		return borrowIn(t.err)
-	case *Slice:
-		return borrowIn(t.elem)
-	case *Array:
-		return borrowIn(t.elem)
-	case *Tuple:
-		for _, e := range t.elems {
-			if mut, ok := borrowIn(e); ok {
-				return mut, true
-			}
-		}
-	case *Named:
-		if t.holdsBorrow() {
-			return borrowIn(t.Underlying())
-		}
-	case *Struct:
-		return borrowInVars(t.fields)
-	case *Enum:
-		for _, v := range t.variants {
-			if mut, ok := borrowInVars(v.fields); ok {
-				return mut, true
-			}
-		}
-	}
-
-	return false, false
-}
-
-func borrowInVars(vs []*Var) (mut, ok bool) {
-	for _, v := range vs {
-		if mut, ok := borrowIn(v.typ); ok {
-			return mut, true
-		}
-	}
-
-	return false, false
+	held := heldBy(t, nil)
+	return held == heldMut, held >= heldRef
 }
 
 // throughWhat names what a ref borrow was reached through, for a

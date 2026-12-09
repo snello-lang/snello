@@ -705,7 +705,7 @@ func held() {
 
 A struct with a field of a borrow type, an enum with such a variant, a tuple, option or result of a borrow, and a closure that captures by borrow, hold borrows, and each is a borrow: it obeys every rule of this section. Such a value may be made, lent and passed down, and returned by the rule for returned borrows, tied to the receiver or the one borrowed parameter.
 
-A value that holds a borrow cannot be held by owned data the compiler does not follow: a slice, a map, a channel and a pointer of one, written as a type, are refused, `a slice cannot hold a borrow`, `a slice cannot hold Lexer: it holds a borrow`, `a map cannot hold a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). The slices of borrows the library gives, as `Split` and `Fields` give, hold what their pieces borrow, as a struct with a `ref` field does.
+A value that holds a borrow cannot be held by owned data the compiler does not follow: a map, a channel and a pointer of one, written as a type, are refused, `a map cannot hold a borrow`, `a map cannot hold Lexer: it holds a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`, and so is the pointer `&` would make of one. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). A slice and an array of one are followed, and hold what their elements borrow, as a struct with a `ref` field does ([Slices and arrays of borrows](#slices-and-arrays-of-borrows)).
 
 <!-- spec: declarations -->
 ```go
@@ -722,9 +722,10 @@ func lexing() {
 	a := "1 + 2".Clone()
 	l := NewLexer(ref a)
 	print(l.Rest())
-	lexers := []Lexer{} // ERROR "a slice cannot hold Lexer: it holds a borrow"
-	borrows := []ref string{} // ERROR "a slice cannot hold a borrow"
+	lexers := []Lexer{l}
+	print(len(lexers))
 	byName := map[string]ref string{} // ERROR "a map cannot hold a borrow"
+	byLexer := map[string]Lexer{} // ERROR "a map cannot hold Lexer: it holds a borrow"
 	ch := make(chan ref string, 1) // ERROR "a channel cannot carry a borrow"
 	spawn show(l.Rest()) // ERROR "a spawned task cannot hold a borrow"
 }
@@ -764,6 +765,68 @@ func itself() {
 	a := []int{7}
 	v := V{r: ref a, own: []int{1}}
 	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
+}
+```
+
+### Slices and arrays of borrows
+
+A slice or an array whose elements hold borrows, `[]ref T`, `[]mut T`, `[N]ref T` and `[N]mut T`, or one of a struct that holds a borrow, is written as any slice or array is. It owns its elements, the borrows, and not what they borrow: it borrows every owner its elements borrow, each until the slice is last used, and is a borrow itself, lent, returned and refused where any borrow is.
+
+- **A store adds.** A literal's elements, `Push`, `Insert`, `Extend`, `Copy` and `xs[i] = r`, into the slice, into a slice that is an element of another, or through a `mut` borrow of it, add what is stored to what the slice holds and take nothing away, since its elements are not told apart. None of the four methods is used as a value on such a slice, `cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing`. An element given back to its own slice, `xs.Push(xs[0])`, is read out before the slice is lent to the method. Giving the variable a new value lets go of what it held; `Clear`, `Pop`, `Truncate` and `Remove` do not.
+- **An element read out** of a slice of `ref` borrows, by index, `First`, `Last`, `Pop`, `Remove` or a range, holds what the slice holds and not the slice, so the slice may be changed while the element is used; so does a clone of the slice. A `mut` element taken out keeps the slice lent while it is used. A view, `xs[a:b]`, holds the slice as well.
+- **A range lends it.** A range by value over a slice or an array whose elements hold borrows consumes nothing: an element that is a borrow is handed out itself, and one that owns its value, a `[]ref string` in a `[][]ref string`, as a `ref` of it.
+- **`take` and `replace`.** The value they give holds what the place held, wherever the value goes, and the place holds what `replace` puts in it.
+- **Returned.** A method returns nothing read out of what another parameter's value holds, where it is read or kept in a local first: its returned borrow is tied to its receiver. A method whose result borrows its receiver is not used as a value, `cannot use First as a value: its result borrows its receiver, which a call through a value does not name`.
+- **One region.** The borrows a value holds in two parts or more are one region: what is read out of any part holds what the whole value holds, and a store into one part adds to the value and lets go of nothing, which giving the variable a new value does. A `mut` borrow in a value beside another borrow ties what it points at to the value: where the value is made or stored into, what the `mut` borrow points at takes what the value holds. A value holds a `mut` borrow wherever in it the borrow is. A value moved takes what it holds with it.
+- **Through a borrow.** A value that holds `ref` borrows read out of a place reached through a borrow, `*line`, `page.line` or `words.Pop()` with `line`, `page` and `words` borrows, by a read, `take`, `replace`, `Pop`, `Remove`, `First`, `Last` or `Clone`, holds what the place holds and not the place, as one read out of a variable does.
+- **`mut` elements.** A place is borrowed `mut` by one element at most. A range over a slice the function owns or holds `mut` that names its elements gives each as a `mut` borrow and lends the slice `mut` for the loop; reached through a `ref`, the elements are given as `ref`s ([range clauses](07-statements.md#range-clauses)).
+- **No zero value.** A borrow has none, so an array of borrows is declared with its elements, and `make` fills no slice of them.
+- **Across a call.** A function stores in a `mut []ref T` parameter, the caller's, no borrow of another parameter and nothing read out of what another parameter's value holds, `into.Push(from[0])`; a generic function says the tie in its signature, `func put<T>(xs mut []T, x T)`. A closure's body stores no borrow in a variable declared outside it, by an assignment or by any call that stores.
+
+<!-- spec: declarations -->
+```go
+func words(s ref string) []ref string {
+	out := []ref string{}
+	for _, w := range s.Fields() {
+		out.Push(w)
+	}
+
+	return out
+}
+
+func kept() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	{
+		two := "two".Clone()
+		views.Push(ref two) // ERROR "cannot keep a borrow of two in views: two is dropped at the end of its block"
+	}
+
+	print(len(views))
+}
+
+func changed() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	one = "two".Clone() // ERROR "cannot assign to one: one is borrowed by views"
+	print(len(views))
+}
+
+func add(views mut []ref string, word ref string) {
+	views.Push(word) // ERROR "cannot store a borrow of word in views: views is the caller's, and a signature cannot say that it borrows word"
+}
+
+func grown() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	head := views[0:1]
+	views.Push(ref one) // ERROR "cannot borrow views as mut: views is borrowed as ref by head"
+	print(len(head))
+}
+
+func empty() {
+	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value"
+	print(len(pair))
 }
 ```
 
@@ -807,13 +870,13 @@ func held() {
 A closure that borrows is used where it is made: bound with `:=`, called, or passed to a call. It is refused where the compiler would have to follow it from value to value:
 
 - returned, `closure captures n by borrow and cannot be returned`;
-- stored in owned data, a slice, a field or a tuple, `closure captures count by borrow and cannot be stored`;
+- stored in owned data, a slice, a field, a tuple or behind a pointer, `closure captures count by borrow and cannot be stored`;
 - chosen by an `if` or a `match`, or given out of a block, `a closure that borrows cannot be chosen by if or match, or come out of a block`;
 - copied to another variable, `a closure that borrows cannot be copied to another variable`, or assigned with `=`, `a closure that borrows cannot be assigned with =`;
 - spawned, `closure f captures s by borrow and cannot be spawned`;
 - passed to a parameter the called function keeps, `closure captures r by borrow and cannot be passed to store, which keeps f`.
 
-A function keeps a parameter whose type is a function type or a type parameter when its body, or a closure written in it, stores it in a field, an element or a map, puts it in a variant, returns it, sends it, spawns it, gives it to another variable, or passes it to a parameter that is kept; calling it keeps nothing. A function or method that keeps a parameter is only called by name, never used as a value, and a type's method keeps no more than its trait's declaration of the method keeps ([why](../design/04-borrows-ref-and-mut.md#a-closure-passed-to-a-function)).
+A function keeps a parameter whose type is a function type or a type parameter when its body, or a closure written in it, stores it in a field, an element or a map, puts it in a variant or behind a pointer, returns it, sends it, spawns it, gives it to another variable, or passes it to a parameter that is kept; calling it keeps nothing. A function or method that keeps a parameter is only called by name, never used as a value, and a type's method keeps no more than its trait's declaration of the method keeps ([why](../design/04-borrows-ref-and-mut.md#a-closure-passed-to-a-function)).
 
 A closure may not store a borrow in a variable declared outside it, `cannot store a borrow in r from inside a closure: r is declared outside it`, since what the closure borrows ends with each call.
 

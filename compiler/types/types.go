@@ -90,6 +90,18 @@ const (
 	copyYes
 )
 
+// borrowHeld is what a value of a type holds of borrows: none, ref
+// borrows alone, or a mut borrow among them. It is ordered: a value
+// holds the most any part of it holds.
+type borrowHeld int8
+
+const (
+	heldUnknown borrowHeld = iota
+	heldNone
+	heldRef
+	heldMut
+)
+
 // ChanDir is the direction of a channel type.
 type ChanDir int
 
@@ -252,8 +264,8 @@ type Named struct {
 	order       []*Trait // the traits consulted for a method, the most specific first (trait.go); super will walk it
 	methods     []*Func  // a declaration's own and inherited methods, or the instance methods made so far
 	copyState   copyState
-	borrowState copyState // whether the type holds a borrow; see Named.holdsBorrow
-	sendState   copyState // whether a value may cross a task, and why not; see Named.notSend
+	borrowState borrowHeld // what the type holds of borrows; see Named.held
+	sendState   copyState  // whether a value may cross a task, and why not; see Named.notSend
 	sendWhy     string
 
 	tparams   []*TypeParam // a generic declaration's parameters
