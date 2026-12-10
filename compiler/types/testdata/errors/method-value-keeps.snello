@@ -1,0 +1,31 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a method that may keep what an argument borrows in its receiver
+// is not used as a value of a type whose elements hold a borrow: a call
+// through the value would not know. Fix: call the method.
+
+package p
+
+struct Bag<T> {
+	items []T
+}
+
+func (b mut Bag<T>) Put(v T?) {
+	if x := v {
+		b.items.Push(x)
+	}
+}
+
+func kept() {
+	bag := Bag<ref string>{items: []ref string{}}
+	put := bag.Put // ERROR "cannot use Put as a value: it may keep what v borrows"
+	put(None)
+}
+
+func numbers() {
+	bag := Bag<int>{items: []int{}}
+	put := bag.Put
+	put(Some(1))
+}

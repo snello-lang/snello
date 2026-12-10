@@ -84,7 +84,7 @@ func (c *Checker) checkBody(sig *Signature, recv *ast.Param, params []*ast.Param
 
 		form := c.lowerBody(sig, body) // the closures' forms, lowered inside their body's, are kept with it
 		c.formMoves(form)              // each pass runs the closures' after their body's
-		c.formBorrows(form, sig, token.NoPos)
+		c.checkBorrows(form, sig)
 		c.spareClosures(form)
 	}
 
@@ -173,7 +173,7 @@ func (c *Checker) initializersOf(d *ast.VarDecl, scope *Scope) {
 
 		form := c.lowerInit(d, declared)
 		c.formMoves(form)
-		c.formBorrows(form, nil, token.NoPos)
+		c.checkBorrows(form, nil)
 		c.spareClosures(form)
 	}
 
@@ -295,23 +295,4 @@ func inferred(op operand) Type {
 	}
 
 	return op.typ
-}
-
-// hasMutParam reports whether a function has a receiver or parameter
-// that is, or holds, a mut borrow: one through which it could store into
-// the caller's places.
-func (c *Checker) hasMutParam(sig *Signature) bool {
-	if sig.recv != nil {
-		if mut, ok := borrowIn(sig.recv.typ); ok && mut {
-			return true
-		}
-	}
-
-	for _, p := range sig.params {
-		if mut, ok := borrowIn(p.typ); ok && mut {
-			return true
-		}
-	}
-
-	return false
 }

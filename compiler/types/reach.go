@@ -135,6 +135,7 @@ func anyParam(ts []Type) bool {
 // or Self of a trait's default, with sub in place, once they are all
 // known. A call met outside any generic body begins the chain there.
 func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]Type) {
+	fn = implementation(fn, recv, sub)
 	origin := fn.Origin()
 	if origin.Decl() == nil {
 		return
@@ -173,6 +174,27 @@ func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]
 	}
 
 	w.instance(origin, params, targs)
+}
+
+// implementation returns the method a call of fn runs in the instance sub
+// makes: where fn is a trait's, called on a type parameter through its
+// bound, the method of the type that stands for it.
+func implementation(fn *Func, recv Type, sub map[*TypeParam]Type) *Func {
+	if recv == nil {
+		return fn
+	}
+
+	if _, bounded := pointee(recv).(*TypeParam); !bounded {
+		return fn
+	}
+
+	if n, ok := pointee(Subst(recv, sub)).(*Named); ok {
+		if m := n.Method(fn.name); m != nil {
+			return m
+		}
+	}
+
+	return fn
 }
 
 // receiverBinds returns the type parameters a method's declared
@@ -358,11 +380,6 @@ func (w *reachWalk) typeArm(x *ast.MatchExpr, sub map[*TypeParam]Type, pkg *Pack
 
 	t := Subst(tp, sub)
 	if holdsTypeParam(t) {
-		return
-	}
-
-	if holdsBorrow(t) { // an arm reads the parameter as the type it matched, and could make a borrow of it the caller does not follow
-		w.report(w.where() + "a match on " + tp.obj.name + " takes no type that holds a borrow: " + t.String() + " does")
 		return
 	}
 

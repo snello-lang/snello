@@ -5,9 +5,6 @@
 package types
 
 import (
-	"fmt"
-	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,10 +42,6 @@ const regionDeclBodies = 6
 // accessWords says what each access does, for a test.
 var accessWords = [...]string{accessRead: "read", accessLent: "lent mut", accessWrite: "changed", accessMove: "moved", accessDrop: "dropped"}
 
-// besideSource is the program checkErrors checks, for TestMain to write
-// beside a difference.
-var besideSource []byte
-
 // A regionTest is a program and what the pass over regions refuses of
 // it: "a lent, a changed" for a loan and the access that collides, and
 // for what leaves the body the words of the fault.
@@ -63,16 +56,21 @@ func regionFaults(t *testing.T, src string) []string {
 	t.Helper()
 	var got []string
 	bodies := 0
-	saved := besideRegions
-	besideRegions = func(c *Checker, _ *Form, _ []string, p *regionPass) {
-		if c.file.Name() != "test.snello" {
+	saved := checkedRegions
+	checkedRegions = func(p *regionPass) {
+		if p.checker.file.Name() != "test.snello" {
 			return
 		}
 
 		bodies++
 		for _, f := range p.faults {
 			said := f.why
-			if f.loan >= 0 {
+			switch {
+			case f.leaves:
+				said = "a borrow of " + p.text(p.loans[f.loan].place) + " leaves the body"
+			case f.loan < 0 && !f.rule:
+				said = "what " + regionText(p, f.from) + " borrows is given to " + regionText(p, f.to)
+			case f.loan >= 0:
 				said = p.text(p.loans[f.loan].place) + " lent, " + p.text(f.access.place) + " " + accessWords[f.access.kind]
 			}
 
@@ -81,7 +79,7 @@ func regionFaults(t *testing.T, src string) []string {
 			}
 		}
 	}
-	defer func() { besideRegions = saved }()
+	defer func() { checkedRegions = saved }()
 
 	checkErrors(t, regionDecls+src)
 	if bodies <= regionDeclBodies {
@@ -143,14 +141,13 @@ var regionFormTests = []regionTest{
 	{"func f(xs mut []string) { for _, x := range xs { xs.Clear(); print(x) } }", []string{"xs.* lent, xs.* lent mut"}},
 	{"func f() { b := Items{xs: []string{\"x\"}}; z := \"z\"; last := ref z; for _, s := range b.Iter() { last = s }; b.xs.Push(\"y\".Clone()); print(last) }", []string{"b lent, b.xs lent mut"}},
 	{"func f() { b := Items{xs: []string{\"x\"}}; for _, s := range b.Iter() { print(s) }; b.xs.Push(\"y\".Clone()) }", nil},
-	// A deferred call reaches what it borrows where the function returns.
-	{"func f(r mut Items) ref string { defer r.clear(); return ref r.xs[0] }", []string{"r.*.xs.[] lent, r.* lent mut"}},
-	{"func f(r mut Items) ref string { defer func() { r.clear() }(); return ref r.xs[0] }", []string{"r.*.xs.[] lent, r lent mut"}},
-	{"func f(r mut Items) int { defer r.clear(); return len(r.xs) }", nil},
-	{"func f(r mut Items, c bool) ref string { if c { return ref r.xs[0] }; defer r.clear(); return \"a\" }", nil}, // no path from the first return reaches the defer
-	{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); keep(s) }", []string{"s lent, s moved"}},
-	{"func f() { n := Node{value: \"a\"}; defer func() { print(n.n) }(); n.n = 2 }", nil},
-	{"func f() { defer print(Node{value: \"a\".Clone()}.value) }", []string{"Node{...}.value lent, Node{...} dropped"}},
+	// A part a later part changes is what it was, however often its variable is read.
+	{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); r := ref a; p := (r, if true { r = ref b; a = \"q\".Clone(); r } else { r }); print(p) }", []string{"a lent, a changed"}},
+	{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); r := ref a; p := Pair{first: r, second: if true { r = ref b; a = \"q\".Clone(); r } else { r }}; print(p.first) }", []string{"a lent, a changed"}},
+	// A map's key is lent as a key, whatever the type of the value beside it.
+	{"func f(m mut map[string]string) { for k, v := range m { *v = k.Clone() } }", nil},
+	{"func f(m mut map[int]int) { for k, v := range m { *v += 1; print(k) } }", nil},
+	{"func f(m mut map[string]string) { z := \"z\"; r := ref z; for k, v := range m { r = k }; m.Insert(\"c\", \"d\"); print(r) }", []string{"m.* lent, m.* lent mut"}},
 	// A closure holds what it captures while it may run.
 	{"func f() { xs := []int{1}; g := func() { xs.Push(1) }; r := ref xs; g(); print(r) }", []string{"xs lent, xs read"}},
 	// A borrow of one parameter is given to no other.
@@ -164,84 +161,82 @@ var regionFormTests = []regionTest{
 // body.
 func TestRegionForm(t *testing.T) { runRegionTests(t, regionFormTests) }
 
-// TestMain runs every test of the package with the pass over regions
-// beside the one in use, when REGIONS names a file, and writes to it
-// each body the two decide differently: each program the tests hold is
-// then compared, whatever it is there for.
-func TestMain(m *testing.M) {
-	path := os.Getenv("REGIONS")
-	if path == "" {
-		os.Exit(m.Run())
+// regionText names what a region of the caller's is of.
+func regionText(p *regionPass, g region) string {
+	if i := p.namedBy(g); i >= 0 {
+		return p.form.Vars[i].name
 	}
 
-	out, err := os.Create(path)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return "the result"
+}
 
-	bodies := 0
-	ruled := regexp.MustCompile(`through a ref|is a package variable|closure.* cannot be |closure that borrows|a deferred call (borrows only|cannot call)|borrows its receiver .* cannot be|cannot give .* a mut borrow reached`) // the rules no region decides
-	besideRegions = func(c *Checker, f *Form, refused []string, regions *regionPass) {
-		bodies++
-		var rules, ours []string
-		refused = slices.DeleteFunc(refused, func(message string) bool {
-			if ruled.MatchString(message) {
-				rules = append(rules, message)
-				return true
+// TestRegionBorrows checks the borrows of programs whose temporaries,
+// patterns and calls the pass has rules for.
+func TestRegionBorrows(t *testing.T) {
+	const decls = "struct Lens { text ref string }\nfunc take(s string) int { return 0 }\nfunc give(s string) string { return s }\nfunc grown(xs mut []int) ref []int { return xs }\nfunc idx(s ref string) int { return 0 }\n" +
+		"func pick<T>(n int, m ref map[string]T) (ref T)? { return None }\nenum E { A(items []int); B }\nfunc mk() E { return A([]int{1}) }\n" +
+		"struct W { xs []int }\nfunc mkw() W { return W{xs: []int{1}} }\nfunc (w ref W) Items() ref []int { return ref w.xs }\n" +
+		"struct B2 { xs []string }\nfunc (b ref B2) First() (ref string)? { return None }\nfunc mkb() B2 { return B2{xs: []string{\"a\"}} }\n" +
+		"struct Two { a string; src ref string }\nstruct B3 { n int }\nfunc (b B3) Pick(s ref string) (ref string)? { return Some(s) }\nfunc mkb3() B3 { return B3{n: 1} }\n"
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{"func f() { s := \"a\"; a := ref s; { t := \"b\".Clone(); a = ref t; a = a }; print(a) }", []string{"cannot keep a borrow of t in a: t is dropped at the end of its block"}},
+		{"func f(s string) { var _, x = Lens{text: ref s}, take(s); print(x) }", nil},
+		{"func f(m mut map[string]int) { v := m.Get(\"a\"); m.Insert(\"b\", 1); print(v) }", []string{"cannot borrow m as mut: m is borrowed as ref by v"}},
+		{"func f(s string) { xs := []int{0}; xs[idx(ref s)] = take(s); print(xs) }", nil},
+		{"func f(s string) { var r, x = ref s, give(s); print(read(r), x) }", []string{"cannot move s: s is borrowed at"}},
+		{"func f(xs []int) { var r, q ref []int = xs, grown(mut xs); print(r, q) }", []string{"cannot borrow xs as mut: xs is borrowed as ref at"}},
+		{"func f() { m := map[string]string{}; if v := pick(0, ref m) { m.Remove(\"a\"); print(v) } }", []string{"cannot borrow m as mut: m is borrowed as ref by v"}},
+		{"func f() int { z := []int{7}; r := ref z[0]; match ref mk() { A(items) => { r = ref items[0] }, _ => {} }; return *r }", []string{"cannot keep a borrow of mk() in r: mk() is dropped at the end of the statement that begins at"}},
+		{"func f() int { z := 7; r := ref z; for _, x := range mkw().Items() { r = x }; return *r }", []string{"cannot keep a borrow of mkw() in r: mkw() is dropped at the end of the statement that begins at"}},
+		{"func f() { z := \"z\"; r := ref z; if match mkb().First() { Some(v) => { r = v; true }, None => false } { print(r) } }", []string{"cannot keep a borrow of mkb() in r: mkb() is dropped after the condition that begins at"}},
+		{"func f() { g := func(h mut Two) { h.src = ref h.a }; _ = g }", []string{"cannot store a borrow of h.a in h: h is the caller's"}},
+		{"func f(t string) { g := func(s ref string) ref string { return s }; r := g(ref t); keep(t); print(r) }", []string{"cannot move t: t is borrowed by r"}},
+		{"func f() int { outer := func() int { t := \"b\".Clone(); k := func() int { return len(t) }; inner := func() func() int { return k }; return inner()() }; return outer() }", []string{"closure k captures t by borrow and cannot be returned"}},
+		{"func f(c bool, s string) { if c { return } else { return }; r := ref s; keep(s); print(r) }", nil},
+		{"func f() { xs := []int{1, 2, 3}; print(xs[0:1], grow(mut xs)) }", []string{"cannot borrow xs as mut: xs is borrowed as ref at"}},
+		{"func f(n int, s string) { r := ref s; for i := 0; i < 2; i += 1 { match n { 1 => print(1), _ => print(2) }; print(r); keep(s) } }", []string{"s moved in a previous iteration of the loop", "cannot move s: s is borrowed by r at 31:27, used in the next pass of the loop at"}},
+		{"func f(s string) (ref string)? { if v := mkb3().Pick(ref s) { return Some(v) }; return None }", []string{"cannot return a borrow of local s"}}, // s is taken by value: it dies when f returns
+		{"func f(s ref string) (ref string)? { if v := mkb3().Pick(s) { return Some(v) }; return None }", nil},
+		// A binding through a borrow reads the borrow stored in the part, of the part's own type, or borrows the part, of a borrow of it.
+		{"func f() string { var keep ref string = \"z\"; for _, x := range give(\"a,b\").Split(\",\") { keep = x }; return keep.Clone() }", []string{"cannot keep a borrow of give(...) in keep: give(...) is dropped at the end of the statement"}},
+		{"func f(p ref string) ref string { for _, x := range p.Split(\",\") { return x }; return p }", nil},
+		{"func f(p ref string) ref string { parts := p.Split(\",\"); for _, x := range ref parts { return *x }; return p }", nil},
+		{"func f(p ref string) ref string { o := Some(p); r := ref o; return match r { Some(x) => x, None => p } }", nil},
+		{"func f(p ref string) ref string { o := Some(p); return match ref o { Some(x) => x, None => p } }", nil},
+		{"func f(p ref string) ref string { t := (p, 1); r := ref t; a, b := *r; return a }", nil},
+		// A borrow a call takes holds what its place holds, which a later argument may not change.
+		{"struct Row2 { name string }\nstruct L2 { r ref Row2; n int }\nfunc change(r mut Row2) int { r.name = \"z\".Clone(); return 0 }\nfunc show(r ref Row2, n int) { print(r.name) }\nfunc f() { row := Row2{name: \"a\".Clone()}; l := L2{r: ref row, n: 1}; show(l.r, change(mut row)) }", []string{"cannot borrow row as mut: row is borrowed as ref"}},
+		{"func f() string { var keep ref string = \"z\"; var other ref string = \"z\"; { s := \"m\".Clone(); x := ref s; keep, other = *x, \"q\" }; return keep.Clone() + other.Clone() }", []string{"cannot keep a borrow of s in keep: s is dropped at the end of its block"}},
+		{"func f<T>(s string) T? { return match T { struct => Some(T{ for f := range fields(T) { [f]: match f.type { string => s, _ => f.default ?? return None } } }), _ => None } }", []string{"s moved in a previous iteration of the loop"}},
+		{"func f<T>(v mut T, w T) { match T { enum => match v { for c := range variants(T) => { *v = w } }, _ => {} } }", []string{"cannot assign to *v: v is borrowed by the arm written for each variant"}},
+		{"func f<T>(s string) T? { return match T { struct => Some(T{ for f := range fields(T) { [f]: match f.type { func() int => func() int { return len(s) }, _ => f.default ?? return None } } }), _ => None } }", []string{"closure captures s by borrow and cannot be stored", "a closure that borrows cannot be chosen by if or match"}},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, prelude+decls+tt.src)
+		if len(got) != len(tt.want) {
+			t.Errorf("%s:\n  got %d errors %q\n  want %d %q", tt.src, len(got), got, len(tt.want), tt.want)
+			continue
+		}
+
+		for i := range got {
+			if !strings.Contains(got[i], tt.want[i]) {
+				t.Errorf("%s:\n  got %q\n  want it to contain %q", tt.src, got[i], tt.want[i])
 			}
-
-			return false
-		})
-		decided := slices.DeleteFunc(slices.Clone(regions.faults), func(f regionFault) bool {
-			if f.rule && ruled.MatchString(f.why) {
-				ours = append(ours, c.file.Position(f.pos).String()+": "+f.why)
-				return true
-			}
-
-			return false
-		})
-		slices.Sort(rules)
-		slices.Sort(ours)
-		sameRules := slices.Equal(slices.Compact(rules), slices.Compact(ours))
-		if sameRules && (len(refused) > 0) == (len(decided) > 0) {
-			return
 		}
-
-		src := ""
-		if text := besideSource; text != nil && strings.HasPrefix(c.file.Name(), "test.snello") {
-			src = "\n    " + strings.ReplaceAll(string(text), "\n", "\n    ")
-		}
-
-		where := "?"
-		if len(f.Instrs) > 0 {
-			where = c.file.Position(f.Instrs[0].Pos).String()
-		}
-
-		if !sameRules {
-			fmt.Fprintf(out, "RULES %s: %q\n    ours %q%s\n", where, rules, ours, src)
-		}
-
-		if (len(refused) > 0) == (len(decided) > 0) {
-			return
-		}
-
-		if len(refused) > 0 {
-			fmt.Fprintf(out, "ACCEPTS %s: %s\n", where, refused[0]+src)
-			return
-		}
-
-		fault := decided[0]
-		why := fault.why
-		if fault.loan >= 0 {
-			loan := regions.loans[fault.loan]
-			why = fmt.Sprintf("access %d of %s collides with the loan of %s (mut %v) made at %s", fault.access.kind, regions.text(fault.access.place), regions.text(loan.place), loan.mut, c.file.Position(loan.pos))
-		}
-
-		fmt.Fprintf(out, "REFUSES %s: %s\n", c.file.Position(fault.pos), why+src)
 	}
-	code := m.Run()
-	fmt.Fprintf(out, "BODIES %d\n", bodies)
-	out.Close()
-	os.Exit(code)
+}
+
+// text names a place by its path, for a test.
+func (p *regionPass) text(place regionPlace) string {
+	switch n := place.node - len(p.form.Vars); {
+	case n < 0:
+		return joinPath(p.form.Vars[place.node].name, place.path)
+	case n < len(p.form.Temps):
+		return joinPath(exprText(p.form.Temps[n].Expr), place.path)
+	}
+
+	return "a deferred call"
 }

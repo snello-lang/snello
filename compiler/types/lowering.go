@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -366,6 +367,7 @@ func (l *lowering) emit(in Instr) {
 		return
 	}
 
+	in.Place.Read = 0 // a place, whatever value was taken out of it before
 	l.f.Instrs = append(l.f.Instrs, in)
 	if in.Op != OpMove || in.Capture || in.Place.IsTemp() {
 		return
@@ -661,8 +663,19 @@ func (l *lowering) ownLent(o Operand) {
 		return
 	}
 
-	if t := l.f.Temps[o.Temp].Type; t != nil && IsCopy(t) && !holdsBorrow(t) {
-		l.owned = append(l.owned, ownedTemp{o.Temp, len(l.scopes)})
+	t := l.f.Temps[o.Temp].Type
+	if t == nil || !IsCopy(t) || holdsBorrow(t) || slices.ContainsFunc(l.owned, func(held ownedTemp) bool { return held.temp == o.Temp }) {
+		return
+	}
+
+	l.owned = append(l.owned, ownedTemp{o.Temp, len(l.scopes)})
+}
+
+// ownWhole makes the statement own the Copy value the place p, which a
+// borrow is made of, is a part of.
+func (l *lowering) ownWhole(p Operand) {
+	if p.IsValue() {
+		l.ownLent(Temp(p.Temp))
 	}
 }
 

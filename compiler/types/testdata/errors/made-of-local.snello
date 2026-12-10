@@ -1,0 +1,32 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: what a function given to a generic one makes of something lent
+// to it may hold what it was lent, so a generic function that lends one a
+// value of its own takes no type argument that holds a borrow for what is
+// made. Fix: take the value as a borrow, which is the caller's.
+
+package p
+
+func applied<T, U>(x T, f func(ref T) U) U {
+	return f(ref x)
+}
+
+func lent<T, U>(x ref T, f func(ref T) U) U {
+	return f(x)
+}
+
+func length(s ref string) int {
+	return len(s)
+}
+
+func itself(s ref string) ref string {
+	return s
+}
+
+func uses(s string) {
+	print(applied("a".Clone(), length))
+	print(lent(ref s, itself))
+	print(applied("a".Clone(), itself)) // ERROR "applied's U cannot hold ref string: it holds a borrow, which applied may make of something that ends first, at"
+}

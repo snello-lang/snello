@@ -228,16 +228,22 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 
 	if r, ok := t.(*Ref); ok && want != nil && !isBorrow(want) && !isAny(want) && !IsCopy(r.elem) { // a borrow given where the value is wanted: a move out of what it points to, which is refused
 		through := l.sub(p, []byte("*"))
-		l.emit(Instr{Op: OpMove, Place: through, Expr: e, Pos: e.Pos()})
-		return through
+		return l.takeOut(OpMove, through, e)
 	}
 
 	if t == nil || IsCopy(t) || isAny(want) {
-		l.emit(Instr{Op: OpRead, Place: p, Expr: e, Pos: e.Pos()})
-		return p
+		return l.takeOut(OpRead, p, e)
 	}
 
-	l.emit(Instr{Op: OpMove, Place: p, Expr: e, Pos: e.Pos()})
+	return l.takeOut(OpMove, p, e)
+}
+
+// takeOut reads or moves the value at the place p, written as e, and
+// returns the operand of the value: the place, and which instruction
+// took the value there.
+func (l *lowering) takeOut(op InstrOp, p Operand, e ast.Expr) Operand {
+	l.emit(Instr{Op: op, Place: p, Expr: e, Pos: e.Pos()})
+	p.Read = len(l.f.Instrs)
 	return p
 }
 
@@ -273,6 +279,7 @@ func (l *lowering) lendAs(p Operand, e ast.Expr, ref *Ref, pos token.Pos) Operan
 func (l *lowering) borrowInto(tmp, p Operand, e ast.Expr, pos token.Pos) {
 	ref := l.f.Temps[tmp.Temp].Type.(*Ref)
 	l.derives(tmp, p)
+	l.ownWhole(p)
 	l.emit(Instr{Op: OpBorrow, Place: p, To: tmp, Mut: ref.mut, Expr: e, Pos: pos})
 }
 
@@ -318,6 +325,7 @@ func (l *lowering) unary(x *ast.UnaryExpr, want Type) Operand {
 		if p, ok := l.placeOrPart(x.X); ok { // a borrow of a part of a value made here is of what the statement holds
 			tmp := l.temp(l.typeOf(x), true, x)
 			l.derives(tmp, p)
+			l.ownWhole(p)
 			l.emit(Instr{Op: OpBorrow, Place: p, To: tmp, Mut: x.Op == token.MUT, Expr: x.X, Pos: x.X.Pos()})
 			return tmp
 		}
@@ -391,8 +399,7 @@ func (l *lowering) binary(x *ast.BinaryExpr) Operand {
 // read, not moved, whatever its type; a value made here is made.
 func (l *lowering) read(e ast.Expr) Operand {
 	if p, ok := l.placeOrPart(e); ok {
-		l.emit(Instr{Op: OpRead, Place: p, Expr: e, Pos: e.Pos()})
-		return p
+		return l.takeOut(OpRead, p, e)
 	}
 
 	return l.value(e, nil)

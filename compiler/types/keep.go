@@ -5,6 +5,8 @@
 package types
 
 import (
+	"slices"
+
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
@@ -244,42 +246,6 @@ func (c *Checker) keepArg(op operand, i int, pos token.Pos) bool {
 	return true
 }
 
-// borrowsWhat names what the closure op borrows, "" when op is not a
-// closure that borrows: a closure written out, a variable holding one,
-// or either yielded by a branch of an if or match expression.
-func (c *Checker) borrowsWhat(op operand, pos token.Pos) string {
-	if op.mode == invalid || op.expr == nil {
-		return ""
-	}
-
-	what := ""
-	c.eachValue(op.expr, func(e ast.Expr) {
-		if what != "" {
-			return
-		}
-
-		if caps := c.capturesOf(e); caps != nil {
-			if _, method := c.receiverCaptured(e); method {
-				what = exprText(e) + " borrows its receiver " + caps[0].v.name // a method value
-			} else {
-				what = "closure captures " + caps[0].v.name + " by borrow"
-			}
-
-			return
-		}
-
-		if id, ok := unparen(e).(*ast.Ident); ok {
-			if v, ok := c.refersTo(id).(*Var); ok && isSignature(v.typ) {
-				if b := c.heldBy(v, pos); b != nil {
-					what = "closure " + v.name + " captures " + b.v.name + " by borrow"
-				}
-			}
-		}
-	})
-
-	return what
-}
-
 // keepMessage writes the refusal of a closure that borrows, passed to
 // a parameter its callee keeps, and what to do instead.
 func (c *Checker) keepMessage(what, callee string, p *Var) string {
@@ -290,6 +256,11 @@ func (c *Checker) keepMessage(what, callee string, p *Var) string {
 // it may keep no parameter, since a call through the value it gives
 // cannot know.
 func (c *Checker) keepValueOf(f *Func, pos token.Pos) {
+	if p := relatesBorrows(f); p != nil {
+		c.errorf(pos, "cannot use "+f.name+" as a value: it may keep what "+p.name+" borrows in what it is given mut, and a call through a value keeps nothing")
+		return
+	}
+
 	for f.origin != nil {
 		f = f.origin
 	}
@@ -362,4 +333,50 @@ func (c *Checker) resolveKeeps() {
 	}
 
 	c.keepEdges, c.keepCalls, c.keepValues, c.keepImpls = nil, nil, nil, nil
+}
+
+// valueOf is the value of e as an operand, with the type the typing
+// gave it.
+func (c *Checker) valueOf(e ast.Expr) operand {
+	return operand{mode: value, typ: c.info.Types[e], expr: e}
+}
+
+// relatesBorrows returns a parameter of f, an instance of a generic
+// type's method, that names a type parameter standing for a type that
+// holds a borrow, when the receiver or another parameter that is a mut
+// borrow names one too: f may put what the one borrows where the other
+// points, which its type, read without its declaration, does not say.
+func relatesBorrows(f *Func) *Var {
+	decl, ok := f.Origin().typ.(*Signature)
+	inst, ok2 := f.typ.(*Signature)
+	if !ok || !ok2 || !decl.generic() {
+		return nil
+	}
+
+	held := map[*TypeParam]bool{}
+	for _, b := range bindings(decl, inst, nil) {
+		held[b.p] = holdsBorrow(b.arg)
+	}
+
+	names := func(t Type) bool {
+		return slices.ContainsFunc(typeParamsIn(t, nil), func(p *TypeParam) bool { return held[p] })
+	}
+	var into *Var // what is given mut
+	for _, v := range append([]*Var{decl.recv}, decl.params...) {
+		if into == nil && v != nil && isMut(v.typ) && names(v.typ) {
+			into = v
+		}
+	}
+
+	if into == nil {
+		return nil
+	}
+
+	for _, v := range decl.params {
+		if v != into && names(v.typ) {
+			return v
+		}
+	}
+
+	return nil
 }

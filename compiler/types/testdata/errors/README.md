@@ -54,7 +54,10 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A closure that captures a view cannot change the place it views | closure-writes-viewed |
 | 2. A borrow cannot be stored in a map, a channel or a pointer | borrow-in-map, borrow-struct-in-map, closure-stored, callback-kept, pointer-of-borrow |
 | `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice, which holds what is pushed | push-through-borrow |
-| A loan is followed through at most sixteen borrows of its holder | borrow-held-too-deep |
+| An operand that is a place is read when its operator or its call runs: no operand after it changes or takes it | operand-changed |
+| A deferred call does not change what the function returns a borrow of | defer-changes-returned |
+| What a function given to a generic one makes of a value lent to it may hold it: one that lends it a value of its own takes no type that holds a borrow for what is made | made-of-local |
+| A method that may keep what an argument borrows in its receiver is no value | method-value-keeps |
 | A slice or an array of borrows borrows every owner its elements borrow: it is not used past one, no owner changes while it is used, a view of it holds the slice, it is returned and spawned as a borrow is, a function stores no borrow of another parameter in the caller's, two `mut` borrows of one place are refused in it, a method that stores in it is no value, and it has no zero-valued elements | slice-of-borrows-outlives, slice-of-borrows-owner-changed, slice-of-borrows-view, slice-of-borrows-returned, slice-of-borrows-spawned, slice-of-borrows-into-caller, slice-of-mut-borrows-twice, array-of-borrows-no-zero, slice-of-borrows-method-value |
 | 2. A borrow cannot cross a task boundary | borrow-across-spawn, borrow-on-channel |
 | A spawn moves what its closure mentions | use-after-spawn, spawn-twice |
@@ -76,8 +79,8 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | 6. A block's value does not borrow the block's own local | borrow-out-of-block |
 | 6. A `mut` parameter is the caller's: nothing but itself is stored in it, no borrow of its own data, and nothing read out of what another parameter's value holds | borrow-into-caller, borrow-into-itself, borrow-from-another-parameter |
 | The value `take`, `replace`, `Pop` and `Remove` give holds what the place held, wherever the value goes and whether the place is a variable or reached through a borrow, and the place holds what `replace` puts in it | take-holds-borrow |
-| 6. A value holds no borrow of its own data | borrow-of-itself |
-| 6. The borrows a value holds in two parts or more are one region: what is read out of any part holds what the whole holds, a part given another lets go of nothing, and what a `mut` borrow in the value points at takes what the value holds where the value is built, whatever is later done with it | value-one-region |
+| 6. A value that borrows its own data neither moves nor changes that data while the borrow is used | borrow-of-itself |
+| 6. The `ref` borrows a value holds in two parts or more, and what is behind its `mut` ones, are one region: what is read out of any part holds what the whole holds, a part given another lets go of nothing, and what a `mut` borrow in the value points at takes what the value holds where the value is built, whatever is later done with it | value-one-region |
 | 5. A value holds a `mut` borrow wherever in it the borrow is, after a `ref` as before one, in a literal, a tuple and a call's result | mut-borrow-beside-ref |
 | 6. A closure stores no borrow in a variable outside it, by an assignment or by any call that stores, `Push`, `Extend`, a generic function or a store through a `mut` borrow of it | closure-stores-borrow, closure-stores-borrow-by-call |
 | 6. A deferred call borrows only whole variables, one that holds no borrow or a borrow variable, and keeps them until the function returns | defer-borrows-whole, defer-outlives-block |

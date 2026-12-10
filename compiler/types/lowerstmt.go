@@ -55,7 +55,7 @@ func (l *lowering) stmt(s ast.Stmt) {
 		ch := l.channel(s.Chan)
 		v := l.keptValue(s.Value, "sent", l.sendType(s.Chan))
 		l.take(v)
-		l.emit(Instr{Op: OpCall, To: l.temp(Unit, false, s.Value), Args: l.args(ch, v), Expr: s.Value, Pos: s.Arrow})
+		l.emit(Instr{Op: OpCall, To: l.temp(Unit, false, s.Value), Args: l.args(ch, v), Send: true, Expr: s.Value, Pos: s.Arrow})
 		l.dropOwned(s.Pos())
 	case *ast.SpawnStmt:
 		l.spawned(s.Call)
@@ -250,40 +250,11 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 
 		t := l.temp(l.typeOf(lhs), false, lhs)
 		l.emit(Instr{Op: OpMake, To: t, Args: l.args(p, v), Expr: lhs, Pos: s.TokPos})
-		if !once {
-			l.reachAgain(lhs)
-		}
-
 		l.store(l.place(lhs, true), t, lhs)
 	}
 
 	l.argStack = l.argStack[:start]
 	l.dropOwned(s.Pos())
-}
-
-// reachAgain reads again what a call the place is reached through reads
-// of its arguments, where the store reaches the place a second time: the
-// call ran once, but the store finds what the value moved or lent since.
-func (l *lowering) reachAgain(e ast.Expr) {
-	ast.Inspect(e, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-
-		for _, arg := range call.Args {
-			a := arg
-			if u, ok := unparen(arg).(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) {
-				a = u.X
-			}
-
-			if p, ok := l.placeOf(a); ok {
-				l.emit(Instr{Op: OpRead, Place: p, Expr: a, Pos: a.Pos()})
-			}
-		}
-
-		return false
-	})
 }
 
 // store writes the value o into the place p: a temporary stored is
@@ -531,6 +502,10 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 			l.storeName(id, s.Tok == token.DEFINE, item)
 		} else {
 			l.store(l.place(e, false), item, e)
+		}
+
+		if l.cur != noBlock {
+			l.f.Instrs[len(l.f.Instrs)-1].Key = e == s.Key
 		}
 	}
 

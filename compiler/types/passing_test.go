@@ -91,8 +91,8 @@ func TestPassing(t *testing.T) {
 		{"func f() View? { t := \"a\".Clone(); return Back(View{s: ref t}) }", []string{"cannot return a borrow of local t"}},
 		{"struct Slot<T> { v T }\nfunc set<T>(c mut Slot<T>, x T) { c.v = x }\nfunc mk() string { return \"m\".Clone() }\nfunc f(p ref string) int { c := Slot<ref string>{v: p}; set(mut c, mk()); return len(c.v) }", []string{"cannot keep a borrow of a temporary: mk() is dropped when the statement ends"}}, // a value made here, which the store would keep
 		{"func f() { s := \"a\".Clone(); o := View{s: ref s}; { t := \"b\".Clone(); Into(mut o, View{s: ref t}) }; print(o.s.Len()) }", []string{"cannot keep a borrow of t in o: t is dropped at the end of its block"}},
-		{"func f(o mut View, s ref string) { Into(o, View{s: s}) }", []string{"cannot keep a borrow in o: Into may store what View{...} holds in it, where the checker cannot follow it"}},
-		{"func f() { c := Cell<ref string>{v: None}; t := \"t\".Clone(); r := ref t; Put<ref string>(Sink<ref string>{c: mut c}, r); print(c.v) }", []string{"cannot pass Sink<ref string>{...} to Put beside r: Sink<ref string>{...} holds a mut borrow, through which Put may store what r holds"}},
+		{"func f(o mut View, s ref string) { Into(o, View{s: s}) }", []string{"cannot store a borrow of s in o: o is the caller's, and a signature cannot say that it borrows s"}},
+		{"func f() { c := Cell<ref string>{v: None}; t := \"t\".Clone(); r := ref t; Put<ref string>(Sink<ref string>{c: mut c}, r); print(c.v) }", nil},
 		{"func f() { s := \"a\".Clone(); r := Id<ref string>(ref s.Clone()); print(*r) }", []string{"cannot keep a borrow of a temporary: s.Clone() is dropped when the statement ends"}}, // ref of a temporary is the value a bare T takes
 		{"struct Peek impl Drop { s ref string }\nfunc (p mut Peek) Drop() { print(p.s.Len()) }\nfunc Many<T>(x T) []T { return []T{x} }\nfunc f() { t := \"a\".Clone(); xs := Many(Peek{s: ref t}); consume(t) }", []string{"cannot move t: t is borrowed by xs"}},
 	}
@@ -117,36 +117,9 @@ func TestBindings(t *testing.T) {
 		results: &Option{elem: Typ[Int]},
 	}
 
-	bs := bindings(decl, inst)
+	bs := bindings(decl, inst, nil)
 	if len(bs) != 2 || bs[0].p != p || bs[0].arg != view || bs[1].p != q || bs[1].arg != Typ[Int] {
 		t.Errorf("bindings = %v, want T = ref string, U = int", bs)
-	}
-}
-
-// TestMayGive checks that a type gives a value of a type parameter when
-// it mentions it, or through a bound that does, and not otherwise.
-func TestMayGive(t *testing.T) {
-	tr := NewTrait(NewTypeName(0, "It", nil))
-	elem := NewTypeParam(NewTypeName(0, "T", nil), 0)
-	tr.tparams = []*TypeParam{elem}
-	other := NewTypeParam(NewTypeName(0, "W", nil), 1)
-	other.setBounds([]*Trait{NewTrait(NewTypeName(0, "Writer", nil))})
-
-	tests := []struct {
-		name string
-		t    Type
-		want bool
-	}{
-		{"T itself", elem, true},
-		{"[]T", &Slice{elem: elem}, true},
-		{"Self of It<T>", tr.self, true},
-		{"a parameter bounded by a trait without T", other, false},
-		{"int", Typ[Int], false},
-	}
-	for _, tt := range tests {
-		if got := mayGive(tt.t, elem, nil); got != tt.want {
-			t.Errorf("mayGive(%s) = %v, want %v", tt.name, got, tt.want)
-		}
 	}
 }
 

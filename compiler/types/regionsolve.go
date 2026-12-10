@@ -16,7 +16,7 @@ import (
 // each two of the regions that may hold it, at each point, led on
 // through each. What is asked past it keeps the first decision, which is
 // the stricter, so that checking a body takes a bounded time.
-const precisionLimit = 1 << 24
+const precisionLimit = 1 << 26
 
 // An accessKind says what an instruction does to a place, for whether
 // it collides with a loan of one that overlaps it.
@@ -42,6 +42,8 @@ type regionPlace struct {
 type regionAccess struct {
 	place regionPlace
 	kind  accessKind
+	lends bool    // a borrow made, which reads the place or changes it as its kind says
+	why   dropWhy // for a drop, where the value dies
 	expr  ast.Expr
 	pos   token.Pos
 }
@@ -55,16 +57,18 @@ type regionFlow struct {
 
 // A regionLoan is a borrow made of a place, in the region of the borrow.
 type regionLoan struct {
-	place   regionPlace
-	region  region
-	step    int
-	mut     bool
-	eased   int  // when not 0, the call it is lent mut to, whose result only reads: past it, it is as one lent ref
-	quiet   bool // of a place reached through a ref, which nothing may change: no access collides with it
-	atExit  bool // a deferred call's, of a whole variable: only moving or dropping the variable before the function returns collides
-	pointed bool // ... of a borrow variable, which the call reads its borrow from when it runs: pointing the variable elsewhere collides too
-	expr    ast.Expr
-	pos     token.Pos
+	place    regionPlace
+	region   region
+	step     int
+	mut      bool
+	eased    int           // when not 0, the call it is lent mut to, whose result only reads: past it, it is as one lent ref
+	quiet    bool          // of a place reached through a ref, which nothing may change: no access collides with it
+	atExit   bool          // a deferred call's, of a whole variable: only moving or dropping the variable before the function returns collides
+	pointed  bool          // ... of a borrow variable, which the call reads its borrow from when it runs: pointing the variable elsewhere collides too
+	deferred *ast.CallExpr // the deferred call it is lent to, or nil
+	captures bool          // a closure made takes it, of a variable the closure reaches
+	expr     ast.Expr
+	pos      token.Pos
 }
 
 // A regionStep is one thing a body does: the accesses it makes, the
@@ -74,7 +78,8 @@ type regionStep struct {
 	accesses, uses, defines span
 	killed                  regionPlace // the place given a value, whose loans end
 	kills                   bool
-	pos                     token.Pos
+	returns                 bool      // it takes what the function returns
+	pos, at                 token.Pos // where it is, and where its expression begins
 }
 
 // A span is a run of one of the pass's lists.
@@ -82,13 +87,16 @@ type span struct{ from, to int }
 
 // A regionFault is a relation or an access the rules refuse.
 type regionFault struct {
-	pos    token.Pos
-	loan   int // the loan an access collides with, or -1
-	access regionAccess
-	from   region // for a relation that leaves the body, the two regions
-	to     region
-	why    string
-	rule   bool // of a rule no region decides, why being the whole message
+	pos       token.Pos
+	loan      int  // the loan an access collides with, or -1
+	leaves    bool // the loan is of a variable the body does not own, and reaches a value of the caller's
+	access    regionAccess
+	step      int    // the step that makes the access
+	undecided bool   // the body asked too much of the path-sensitive rules to be decided by them
+	from      region // for a relation that leaves the body, the two regions
+	to        region
+	why       string
+	rule      bool // of a rule no region decides, why being the whole message
 }
 
 // solve decides the body whose steps and relations the pass recorded.
@@ -97,7 +105,6 @@ func (p *regionPass) solve() {
 		return
 	}
 
-	p.liveness()
 	p.out = slices.Grow(p.out[:0], int(p.count))[:p.count]
 	for i := range p.out {
 		p.out[i] = p.out[i][:0]
@@ -119,9 +126,15 @@ func (p *regionPass) solve() {
 // liveness finds where each region is live: at the start of a step and
 // in its middle, where its relations hold, what the step reads among
 // them. A region is live where a value that has it may still be used.
+// It is worked out when first asked for: a body whose loans nothing can
+// collide with asks nothing.
 func (p *regionPass) liveness() {
-	words := int(p.count+63) / 64
-	p.words = words
+	if p.lively {
+		return
+	}
+
+	p.lively = true
+	words := p.words
 	p.liveStart = growZero(p.liveStart, len(p.steps)*words)
 	p.liveMiddle = growZero(p.liveMiddle, len(p.steps)*words)
 	work := make([]uint64, words)
@@ -178,7 +191,13 @@ func growZero(s []uint64, n int) []uint64 {
 
 // reachedFrom returns the regions that may hold what g holds, whatever
 // the point.
-func (p *regionPass) reachedFrom(g region) bitset {
+func (p *regionPass) reachedFrom(g region) bitset { return p.spread(g, false) }
+
+// spread is reachedFrom, and with apart leaves out what is reached only
+// through the region of a type parameter: that is the type parameter's to
+// answer for, since a type that stands for it and holds no borrow carries
+// nothing.
+func (p *regionPass) spread(g region, apart bool) bitset {
 	reach := growZero(p.reach, p.words)
 	p.reach = reach
 	bitset(reach).set(int(g))
@@ -186,6 +205,10 @@ func (p *regionPass) reachedFrom(g region) bitset {
 	for len(work) > 0 {
 		from := work[len(work)-1]
 		work = work[:len(work)-1]
+		if apart && from != g && p.standing(from) != nil {
+			continue
+		}
+
 		for _, i := range p.out[from] {
 			if to := p.flows[i].to; !bitset(reach).has(int(to)) {
 				bitset(reach).set(int(to))
@@ -220,6 +243,7 @@ func (p *regionPass) decideLoan(i int) {
 		return
 	}
 
+	p.liveness()
 	reach := p.reachedFrom(loan.region)
 	caller := bitset(reach).meets(p.always)
 	outside := caller && p.outsideOf(loan)
@@ -242,21 +266,25 @@ func (p *regionPass) decideLoan(i int) {
 
 	holds := p.precisely(reach, loan.region, 2*loan.step+1, loan)
 	if holds == nil {
-		p.refuse(faults, loan, outside)
+		for i := range faults {
+			faults[i].undecided = true
+		}
+
+		p.refuse(i, faults, outside)
 		return
 	}
 
 	faults = p.collisions(i, func(step int, middle bool) bool {
 		return holds.live(p, step, middle)
 	})
-	p.refuse(faults, loan, outside && holds.anywhere(p.always))
+	p.refuse(i, faults, outside && holds.anywhere(p.always))
 }
 
-// refuse records what is refused of one loan.
-func (p *regionPass) refuse(faults []regionFault, loan *regionLoan, outside bool) {
+// refuse records what is refused of the i-th loan.
+func (p *regionPass) refuse(i int, faults []regionFault, outside bool) {
 	p.faults = append(p.faults, faults...)
 	if outside {
-		p.faults = append(p.faults, regionFault{pos: loan.pos, loan: -1, why: "a borrow of " + p.text(loan.place) + " leaves the body"})
+		p.faults = append(p.faults, regionFault{pos: p.loans[i].pos, loan: i, leaves: true})
 	}
 }
 
@@ -294,7 +322,7 @@ func (p *regionPass) collisions(i int, inScope func(step int, middle bool) bool)
 		if !middle {
 			for _, a := range p.accesses[s.accesses.from:s.accesses.to] {
 				if loan.collides(a, step) {
-					faults = append(faults, regionFault{pos: a.pos, loan: i, access: a})
+					faults = append(faults, regionFault{pos: a.pos, loan: i, access: a, step: step})
 				}
 			}
 
@@ -364,8 +392,7 @@ func (l *regionLoan) collides(a regionAccess, step int) bool {
 		return a.kind == accessMove || a.kind == accessDrop || l.pointed && a.kind == accessWrite && a.place.path == ""
 	}
 
-	eased := l.eased > 0 && (step < l.step || step > l.eased) // the steps between evaluate the call's other arguments
-	if (!l.mut || eased) && a.kind == accessRead {
+	if (!l.mut || l.easedAt(step)) && a.kind == accessRead {
 		return false
 	}
 
@@ -374,6 +401,13 @@ func (l *regionLoan) collides(a regionAccess, step int) bool {
 	}
 
 	return true
+}
+
+// easedAt reports whether the loan is as one lent ref at the step: the
+// call it was lent mut to is over. The steps from the loan to the call
+// evaluate the call's other arguments.
+func (l *regionLoan) easedAt(step int) bool {
+	return l.eased > 0 && (step < l.step || step > l.eased)
 }
 
 // pathReaches reports whether the path goes through a borrow.
@@ -390,7 +424,8 @@ func pathReaches(path string) bool {
 // decideLeaving refuses a relation the body makes from the region u of
 // the caller's to another the caller does not know u to outlive.
 func (p *regionPass) decideLeaving(u region) {
-	reach := slices.Clone(p.reachedFrom(u)) // relatedAt asks the same of others
+	reach := bitset(append(p.leaving[:0], p.spread(u, true)...))
+	p.leaving = reach
 	allowed := p.knownFrom(u)
 	refused := false
 	for _, v := range p.universal {
@@ -404,6 +439,8 @@ func (p *regionPass) decideLeaving(u region) {
 		return
 	}
 
+	p.liveness()
+
 	holds := p.precisely(reach, u, 0, nil)
 	for _, v := range p.universal {
 		if !reach.has(int(v)) || allowed.has(int(v)) {
@@ -413,21 +450,24 @@ func (p *regionPass) decideLeaving(u region) {
 		one := make(bitset, p.words)
 		one.set(int(v))
 		if holds == nil || holds.anywhere(one) {
-			p.faults = append(p.faults, regionFault{pos: p.relatedAt(u, v), loan: -1, from: u, to: v, why: "what " + p.regionText(u) + " borrows is given to " + p.regionText(v)})
+			p.faults = append(p.faults, regionFault{loan: -1, from: u, to: v})
 			return
 		}
 	}
 }
 
 // knownFrom returns the regions the caller knows u outlives, u itself
-// among them.
+// among them. What is known of a type parameter's region says nothing of
+// another that reaches it: where the type that stands for it holds no
+// borrow, no call makes the two relations one.
 func (p *regionPass) knownFrom(u region) bitset {
-	allowed := make(bitset, p.words)
+	allowed := bitset(growZero(p.allowed, p.words))
+	p.allowed = allowed
 	allowed.set(int(u))
 	for again := true; again; {
 		again = false
 		for _, k := range p.known {
-			if allowed.has(int(k.from)) && !allowed.has(int(k.to)) {
+			if allowed.has(int(k.from)) && !allowed.has(int(k.to)) && (k.from == u || p.standing(k.from) == nil) {
 				allowed.set(int(k.to))
 				again = true
 			}
@@ -435,17 +475,6 @@ func (p *regionPass) knownFrom(u region) bitset {
 	}
 
 	return allowed
-}
-
-// relatedAt is where the last relation on a way from u to v is made.
-func (p *regionPass) relatedAt(u, v region) token.Pos {
-	for i := len(p.flows) - 1; i >= 0; i-- {
-		if f := p.flows[i]; f.to == v && p.reachedFrom(u).has(int(f.from)) {
-			return p.steps[f.step].pos
-		}
-	}
-
-	return token.NoPos
 }
 
 // A preciseHold says which regions hold one loan at each point.

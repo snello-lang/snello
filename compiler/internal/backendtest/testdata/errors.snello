@@ -142,5 +142,6 @@ func main() {
 
 	// A trait value of fmt.Stringer prints as its String too.
 	var p fmt.Stringer = Point{x: 1, y: 2}
-	fmt.Println(p, []fmt.Stringer{Point{x: 3, y: 4}}, Some(p))
+	var held fmt.Stringer = Point{x: 1, y: 2}
+	fmt.Println(p, []fmt.Stringer{Point{x: 3, y: 4}}, Some(held))
 }

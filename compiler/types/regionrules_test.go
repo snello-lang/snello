@@ -4,7 +4,11 @@
 
 package types
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/snello-lang/snello/compiler/token"
+)
 
 // regionRuleTests are the programs of the rules no region decides.
 var regionRuleTests = []regionTest{
@@ -38,3 +42,67 @@ var regionRuleTests = []regionTest{
 // TestRegionRules checks the rules no region decides, with the whole
 // message of each.
 func TestRegionRules(t *testing.T) { runRegionTests(t, regionRuleTests) }
+
+// TestRegionWritesThroughRef holds the one rule every write and every mut lend
+// passes on the lowered form: a store to a place reached through a ref,
+// a mut borrow of one, and a mut borrow taken out of one by value are
+// refused, whatever construct made the step, and the same steps through
+// mut borrows, reads, and ref borrows are not.
+func TestRegionWritesThroughRef(t *testing.T) {
+	inner := NewStruct([]*Var{NewField(token.NoPos, "n", Typ[Int])})
+	holder := NewStruct([]*Var{NewField(token.NoPos, "m", NewRef(inner, true))})
+	shared := NewVar(token.NoPos, "r", NewRef(holder, false))
+	owned := NewVar(token.NoPos, "w", NewRef(holder, true))
+	piece := NewVar(token.NoPos, "x", NewRef(inner, true))
+	view := NewVar(token.NoPos, "v", NewRef(inner, false))
+	chosen := NewVar(token.NoPos, "o", NewOption(NewRef(inner, false)))
+	at := func(v int, path string) Operand { return Operand{Var: v, Path: path} }
+	tests := []struct {
+		name string
+		in   Instr
+		want string // the message, "" for none
+	}{
+		{"store through a ref and a mut borrow it reaches", Instr{Op: OpStore, Place: at(0, "*.m.*.n"), To: Temp(0)}, "cannot assign to r.*.m.*.n through a ref borrow"},
+		{"store to what a ref points at", Instr{Op: OpStore, Place: at(0, "*"), To: Temp(0)}, "cannot assign to r.* through a ref borrow"},
+		{"mut borrow of a mut borrow a ref reaches", Instr{Op: OpBorrow, Place: at(0, "*.m"), To: Temp(0), Mut: true}, "cannot borrow r.*.m as mut through a ref borrow"},
+		{"mut borrow moved out through a ref, which the move pass refuses", Instr{Op: OpMove, Place: at(0, "*.m")}, ""},
+		{"mut borrow stored out through a ref", Instr{Op: OpStore, Place: at(2, ""), To: at(0, "*.m")}, "cannot give x a mut borrow reached through a ref borrow"},
+		{"mut borrow stored out of a temporary's ref", Instr{Op: OpStore, Place: at(2, ""), To: Operand{Var: NoVar, Temp: 0, Path: "*.m"}}, "cannot give x a mut borrow reached through a ref borrow"},
+		{"a ref variable lent again as mut", Instr{Op: OpBorrow, Place: at(0, ""), To: Temp(0), Mut: true}, "cannot borrow r as mut through a ref borrow"},
+		{"a ref variable a closure captures to point it elsewhere", Instr{Op: OpBorrow, Place: at(0, ""), To: Temp(0), Mut: true, Capture: true}, ""},
+		{"store through mut borrows alone", Instr{Op: OpStore, Place: at(1, "*.m.*.n"), To: Temp(0)}, ""},
+		{"mut borrow through mut borrows alone", Instr{Op: OpBorrow, Place: at(1, "*.m"), To: Temp(0), Mut: true}, ""},
+		{"ref borrow through a ref", Instr{Op: OpBorrow, Place: at(0, "*.m.*"), To: Temp(0)}, ""},
+		{"read through a ref", Instr{Op: OpRead, Place: at(0, "*.m.*.n")}, ""},
+		{"a ref variable pointed elsewhere", Instr{Op: OpStore, Place: at(0, ""), To: Temp(0)}, ""},
+		{"a mut borrow read out through a ref into a ref", Instr{Op: OpStore, Place: at(3, ""), To: at(0, "*.m")}, ""},
+		{"store through a ref an option holds", Instr{Op: OpStore, Place: at(4, "?Some.?0.*.n"), To: Temp(0)}, "cannot assign to o.?Some.?0.*.n through a ref borrow"},
+	}
+	for _, tt := range tests {
+		p := regionPasses.New().(*regionPass)
+		form := &Form{Vars: []*Var{shared, owned, piece, view, chosen}, Temps: []TempInfo{{Type: NewRef(holder, false)}}, Instrs: []Instr{tt.in}}
+		p.reset(&Checker{}, form, nil)
+		p.number()
+		p.begin(token.NoPos)
+		refused := p.changesThroughRef(0, &form.Instrs[0])
+		got := ""
+		if len(p.faults) > 0 {
+			got = p.faults[0].why
+		}
+
+		if got != tt.want || refused != (tt.want != "") {
+			t.Errorf("%s: refused %v with %q, want %q", tt.name, refused, got, tt.want)
+		}
+	}
+
+	// A mut borrow moved out through a ref and then stored is the move
+	// pass's to refuse: the store after the move says nothing more.
+	p := regionPasses.New().(*regionPass)
+	form := &Form{Vars: []*Var{shared, owned, piece}, Instrs: []Instr{{Op: OpMove, Place: at(0, "*.m")}, {Op: OpStore, Place: at(2, ""), To: Operand{Var: 0, Path: "*.m", Read: 1}}}}
+	p.reset(&Checker{}, form, nil)
+	p.number()
+	p.begin(token.NoPos)
+	if p.changesThroughRef(1, &form.Instrs[1]) || len(p.faults) > 0 {
+		t.Errorf("a store of what the step before moved: refused with %v, want nothing", p.faults)
+	}
+}

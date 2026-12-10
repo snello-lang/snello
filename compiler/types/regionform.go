@@ -17,9 +17,13 @@ import (
 // across bodies and checkers.
 var regionPasses = sync.Pool{New: func() any {
 	p := &regionPass{heads: map[int][]int{}, lentLater: map[ast.Expr]bool{}}
-	p.relates, p.knows = p.flow, p.know
+	p.relates, p.lends, p.knows = p.flow, p.lendFlow, p.know
 	return p
 }}
+
+// checkedRegions, when a test sets it, is given the pass over each body
+// once it has decided.
+var checkedRegions func(*regionPass)
 
 // A regionPass checks the borrows of one body by the regions of its
 // types. It gives every variable and temporary of the form its type with
@@ -31,7 +35,6 @@ type regionPass struct {
 	checker *Checker
 	form    *Form
 	sig     *Signature
-	moves   *formBorrows // answers which temporaries are data of the program
 
 	nodes     []regioned            // the variables, then the temporaries, then what the deferred calls hold
 	count     region                // the regions numbered so far
@@ -42,8 +45,11 @@ type regionPass struct {
 	views     []operandView         // the operands read where they lie
 	outcome   resultRegions         // what resultOf writes a result's regions by
 	relates   func(from, to region) // flow, for each value related
+	lends     func(from, to region) // lendFlow, for what a function may make of what it is lent
 	knows     func(from, to region) // know
 	lent      []int                 // per temporary, the loan its borrow made, or -1
+	firstMade []int                 // per temporary, the first instruction that makes it, and per instruction the next that makes the same one
+	nextMade  []int
 
 	blocks    []regionBlock
 	block     int // the one being recorded
@@ -53,6 +59,7 @@ type regionPass struct {
 	flows     []regionFlow
 	loans     []regionLoan
 	endOf     []int // per step, the block it ends and 1, or 0
+	stepOf    []int // per instruction, its step
 	loops     bool  // an edge goes to a block control reaches first from elsewhere
 
 	universal []region // the regions of the caller's values, live through the body
@@ -61,20 +68,34 @@ type regionPass struct {
 	named     []int      // per universal region, the node it is of, the result's being none
 	params    []regioned // what the receiver and each parameter is given, with the caller's regions
 	result    regioned
+	env       *regionEnv   // what each type parameter the body names holds
+	envs      []*regionEnv // the environments made for the body, reused
+	envsUsed  int
+	lively    bool            // where each region is live is worked out
+	said      declarationTies // what the declaration says of them
+	naming    int             // the node a type parameter met is named by
+	mentioned []*TypeParam    // the memory standsIn lists them in
+	vacant    []region        // the regions of those that hold no borrow whatever they stand for
+	lendings  []lending       // the flows that let a type parameter's values hold what a function is lent
 	deferred  []int
 	heads     map[int][]int     // per loop head, the borrows its loop holds for every pass
 	lentLater map[ast.Expr]bool // the places a borrow is made of, by the expression that names each
 
-	faults     []regionFault
-	closures   []closureUse // the closures put where one that borrows may not go
-	keeps      []keepCall   // ... and those given to a callee that may keep them
-	defersSeen []*Instr
-	denied     ast.Expr // what a mut borrow refused through a ref is of
+	faults          []regionFault
+	closures        []closureUse // the closures put where one that borrows may not go
+	keeps           []keepCall   // ... and those given to a callee that may keep them
+	defersSeen      []*Instr
+	refusedClosures []int // the variables a closure that borrows was put in, which is refused
+	refusedDefers   []*ast.CallExpr
+	closureRefused  bool     // a closure that borrows was put where none may go
+	denied          ast.Expr // what a mut borrow refused through a ref is of
 
 	words                 int
 	liveStart, liveMiddle []uint64
 	out                   [][]int // per region, the relations from it
 	reach                 []uint64
+	allowed               []uint64
+	leaving               []uint64
 	work                  []region
 	points                []int
 	precision             int // the work the path-sensitive rules did for the body
@@ -85,41 +106,49 @@ type regionPass struct {
 // A regionBlock is the steps of one block of the form.
 type regionBlock struct{ steps span }
 
-// A throughBorrow is a borrow a place is reached through.
-type throughBorrow struct {
-	region region
-	mut    bool
-}
-
 // An operandView is a place an operator or a builtin reads where it
 // lies, a string or a slice and not a copy of it: lent from where the
 // operand is evaluated until the operator runs, so that no operand after
 // it changes what it views.
 type operandView struct {
-	place  Operand
+	read   int // the read that took it, as an operand says it
 	expr   ast.Expr
 	region region
 }
 
-// A reachedPlace is a place with the type of what is there and the
-// borrows on the way to it, the outermost first.
-type reachedPlace struct {
-	place   regionPlace
-	typ     regioned
-	through []throughBorrow
-	known   bool // the type there is known
+// checkBorrows checks the borrows of the form f of a body of signature
+// sig, then those of each closure written in it.
+func (c *Checker) checkBorrows(f *Form, sig *Signature) {
+	saved := c.sig
+	c.sig = sig // a closure's parameters are its own
+	p := c.checkRegions(f, sig)
+	p.report()
+	c.keepCalls = append(c.keepCalls, p.keeps...) // refused at the package's end, when what the callee keeps is known
+	if checkedRegions != nil {
+		checkedRegions(p)
+	}
+
+	for _, closure := range f.closures {
+		c.checkBorrows(closure.form, closure.sig)
+	}
+
+	c.sig = saved
+	if f.closure == token.NoPos {
+		clear(c.heldClosures)
+	}
 }
 
 // checkRegions runs the pass over the form f of a body of signature sig
 // and returns what the rules refuse.
-func (c *Checker) checkRegions(f *Form, sig *Signature, moves *formBorrows) *regionPass {
+func (c *Checker) checkRegions(f *Form, sig *Signature) *regionPass {
 	p := c.regionPass
 	if p == nil {
 		p = regionPasses.Get().(*regionPass)
 		c.regionPass = p
 	}
 
-	p.reset(c, f, sig, moves)
+	p.reset(c, f, sig)
+	p.indexMade()
 	p.number()
 	place := slices.Grow(p.work[:0], len(f.Blocks))[:len(f.Blocks)]
 	p.work = place
@@ -148,26 +177,12 @@ func (c *Checker) checkRegions(f *Form, sig *Signature, moves *formBorrows) *reg
 		}
 	}
 
-	for _, b := range f.order {
-		blk := &f.Blocks[b]
-		p.block = b
-		p.blocks[b].steps.from = len(p.steps)
-		p.begin(blk.Pos)
-		if b == 0 {
-			p.enter()
+	for _, returns := range [...]bool{false, true} { // the ways out last: a deferred call runs at one wherever the defer stands, and nothing follows one
+		for _, b := range f.order {
+			if returns == (len(f.Blocks[b].Succs) == 0) {
+				p.recordBlock(b)
+			}
 		}
-
-		for _, n := range p.heads[b] {
-			p.use(n)
-		}
-
-		for i := blk.From; i < blk.To; i++ {
-			p.instruction(i)
-		}
-
-		p.endStep()
-		p.blocks[b].steps.to = len(p.steps)
-		p.endOf[len(p.steps)-1] = b + 1
 	}
 
 	p.words = int(p.count+63) / 64
@@ -176,23 +191,28 @@ func (c *Checker) checkRegions(f *Form, sig *Signature, moves *formBorrows) *reg
 		p.always.set(int(g))
 	}
 
+	recorded := len(p.faults) // by rules no region decides
 	p.solve()
+	p.decideLendings(recorded)
 	p.decideClosures()
 	return p
 }
 
 // reset empties the pass for the next body, keeping its memory.
-func (p *regionPass) reset(c *Checker, f *Form, sig *Signature, moves *formBorrows) {
-	p.checker, p.form, p.sig, p.moves = c, f, sig, moves
+func (p *regionPass) reset(c *Checker, f *Form, sig *Signature) {
+	p.checker, p.form, p.sig = c, f, sig
 	p.nodes, p.lent, p.count = p.nodes[:0], p.lent[:0], 0
 	p.steps, p.accesses, p.regionsIn = p.steps[:0], p.accesses[:0], p.regionsIn[:0]
+	p.lendings, p.vacant = p.lendings[:0], p.vacant[:0]
 	p.flows, p.loans, p.endOf, p.loops = p.flows[:0], p.loans[:0], p.endOf[:0], false
 	p.universal, p.known, p.named = p.universal[:0], p.known[:0], p.named[:0]
 	p.params, p.result, p.deferred = p.params[:0], regioned{}, p.deferred[:0]
-	p.faults, p.precision = p.faults[:0], 0
+	p.faults, p.precision, p.envsUsed, p.lively = p.faults[:0], 0, 0, false
 	p.closures, p.keeps, p.defersSeen, p.denied = p.closures[:0], p.keeps[:0], p.defersSeen[:0], nil
+	p.refusedClosures, p.refusedDefers, p.closureRefused = p.refusedClosures[:0], p.refusedDefers[:0], false
 	p.blocks = slices.Grow(p.blocks[:0], len(f.Blocks))[:len(f.Blocks)]
 	clear(p.blocks)
+	p.stepOf = slices.Grow(p.stepOf[:0], len(f.Instrs))[:len(f.Instrs)]
 	p.throughs, p.views = p.throughs[:0], p.views[:0]
 	clear(p.heads)
 	clear(p.lentLater)
@@ -201,7 +221,7 @@ func (p *regionPass) reset(c *Checker, f *Form, sig *Signature, moves *formBorro
 // release lets go of everything of the package the pass checked, for
 // its memory to be kept for another.
 func (p *regionPass) release() {
-	p.reset(nil, &Form{}, nil, nil)
+	p.reset(nil, &Form{}, nil)
 	clear(p.nodes[:cap(p.nodes)])
 	clear(p.accesses[:cap(p.accesses)])
 	clear(p.loans[:cap(p.loans)])
@@ -210,7 +230,14 @@ func (p *regionPass) release() {
 	clear(p.closures[:cap(p.closures)])
 	clear(p.keeps[:cap(p.keeps)])
 	clear(p.defersSeen[:cap(p.defersSeen)])
+	clear(p.refusedDefers[:cap(p.refusedDefers)])
 	clear(p.arguments[:cap(p.arguments)])
+	clear(p.mentioned[:cap(p.mentioned)])
+	clear(p.lendings[:cap(p.lendings)])
+	for _, env := range p.envs {
+		*env = regionEnv{}
+	}
+
 	clear(p.wanted[:cap(p.wanted)])
 	clear(p.outcome.sources[:cap(p.outcome.sources)])
 }
@@ -226,6 +253,42 @@ func (p *regionPass) numbered(n int) []region {
 	return p.numbers[from:p.count:p.count] // no room left: what is appended to it is a copy
 }
 
+// recordBlock records the steps of the block b.
+func (p *regionPass) recordBlock(b int) {
+	blk := &p.form.Blocks[b]
+	p.block = b
+	p.blocks[b].steps.from = len(p.steps)
+	p.begin(blk.Pos)
+	if b == 0 {
+		p.enter()
+	}
+
+	for _, n := range p.heads[b] {
+		p.use(n)
+	}
+
+	for i := blk.From; i < blk.To; i++ {
+		p.instruction(i)
+	}
+
+	p.endStep()
+	p.blocks[b].steps.to = len(p.steps)
+	p.endOf[len(p.steps)-1] = b + 1
+}
+
+// newEnv returns an environment of no parameters, for the body being
+// recorded alone.
+func (p *regionPass) newEnv() *regionEnv {
+	if p.envsUsed == len(p.envs) {
+		p.envs = append(p.envs, newRegionEnv())
+	}
+
+	env := p.envs[p.envsUsed]
+	p.envsUsed++
+	env.params, env.args = env.firstParams[:0], env.firstArgs[:0]
+	return env
+}
+
 // fresh numbers a new region.
 func (p *regionPass) fresh() region {
 	p.count++
@@ -233,9 +296,14 @@ func (p *regionPass) fresh() region {
 }
 
 // withRegions gives a type regions of its own, the type parameters env
-// knows keeping theirs.
+// knows keeping theirs, as those of the body do.
 func (p *regionPass) withRegions(t Type, env *regionEnv) regioned {
-	n := regionCount(t)
+	if (env == nil || env == p.env) && holdsTypeParam(t) {
+		p.standsIn(t)
+		env = p.env
+	}
+
+	n := regionCount(t, env)
 	if _, closure := t.(*Signature); closure {
 		n = 1 // what the closure captures
 	}
@@ -252,12 +320,12 @@ func (p *regionPass) withRegions(t Type, env *regionEnv) regioned {
 // data: a signature names none, so a body may put one element's borrow
 // where another's may be written, and a call ties them.
 func (p *regionPass) asParameter(t Type, env *regionEnv) regioned {
-	if _, ok := t.(*Tuple); !ok || regionCount(t) == 0 {
+	if _, ok := t.(*Tuple); !ok || regionCount(t, env) == 0 {
 		return p.withRegions(t, env)
 	}
 
 	hold, data := p.fresh(), p.fresh()
-	return regioned{t, fillRegions(t, hold, data, nil), env}
+	return regioned{t, fillRegions(t, env, hold, data, nil), env}
 }
 
 // number gives the form's variables and temporaries their regions. What
@@ -268,10 +336,17 @@ func (p *regionPass) asParameter(t Type, env *regionEnv) regioned {
 // begins.
 func (p *regionPass) number() {
 	f := p.form
+	p.stand()
 	for i, v := range f.Vars {
-		r := p.withRegions(v.typ, nil)
+		p.naming = i
+		if !p.captured(v) {
+			p.nodes = append(p.nodes, p.withRegions(v.typ, nil))
+			continue
+		}
+
+		r := p.withRegions(v.typ, p.env)
 		p.nodes = append(p.nodes, r)
-		if p.captured(v) && !isSignature(v.typ) {
+		if !isSignature(v.typ) {
 			p.callers(r, i)
 		}
 	}
@@ -286,12 +361,12 @@ func (p *regionPass) number() {
 
 	if p.sig != nil {
 		if p.sig.recv != nil {
-			p.params = append(p.params, p.asParameter(p.sig.recv.typ, nil))
+			p.params = append(p.params, p.asParameter(p.sig.recv.typ, p.env))
 			p.callers(p.params[0], p.indexOf(p.sig.recv))
 		}
 
 		for _, v := range p.sig.params {
-			given := p.asParameter(v.typ, nil)
+			given := p.asParameter(v.typ, p.env)
 			p.params = append(p.params, given)
 			if !isSignature(v.typ) { // whether a closure may be kept is decided apart (keep.go)
 				p.callers(given, p.indexOf(v))
@@ -299,11 +374,93 @@ func (p *regionPass) number() {
 		}
 
 		before := p.count
-		p.result = p.resultOf(p.sig, p.params, p.sig.recv != nil, nil, p.bodyWord(), p.knows)
+		p.result = p.resultOf(p.sig, p.params, p.sig.recv != nil, p.env, p.bodyWord(), p.knows)
+		p.result.outlives(p.knows, p.knows)
 		for g := before; g < p.count; g++ {
 			p.universal, p.named = append(p.universal, g), append(p.named, -1)
 		}
 	}
+
+	if len(p.said.functions) > 0 && p.env != nil {
+		p.said.ties(p.env, p.params, p.knows, p.knows)
+	}
+}
+
+// stand gives each type parameter of the declaration one region, the
+// caller's, for what its values hold: a body is checked once, with its
+// type parameters standing for themselves, and a value of one that comes
+// from the caller is as another is. What the declaration says of them
+// (regionties.go) the body may rely on.
+//
+// So a value of a type parameter never holds a borrow of the body's own.
+// Where a function the body is given may make one that does, f func(ref
+// T) U of a local lent to it, the type parameter takes no type argument
+// that holds a borrow (regionlend.go).
+func (p *regionPass) stand() {
+	p.env, p.said, p.naming = nil, declarationTies{functions: p.said.functions[:0]}, 0
+	if p.sig == nil {
+		return
+	}
+
+	if p.sig.recv != nil {
+		p.naming = p.indexOf(p.sig.recv)
+		p.standsIn(p.sig.recv.typ)
+	}
+
+	closure := p.form.closure != token.NoPos
+	for _, v := range p.sig.params {
+		p.naming = p.indexOf(v)
+		p.standsIn(v.typ)
+		if !closure {
+			p.said.walk(v.typ, nil)
+		}
+	}
+
+	p.naming = 0
+	for _, q := range p.sig.tparams {
+		p.standsIn(q)
+	}
+
+	p.standsIn(p.sig.results)
+	if closure && p.env != nil { // what one makes of its parameters holds what they do, for whoever calls it
+		p.said.functions = append(p.said.functions, p.sig)
+	}
+}
+
+// standsIn gives a region to each type parameter t mentions that has none.
+func (p *regionPass) standsIn(t Type) {
+	p.mentioned = typeParamsIn(t, p.mentioned[:0])
+	for _, q := range p.mentioned {
+		if p.env.knows(q) {
+			continue
+		}
+
+		if p.env == nil {
+			p.env = p.newEnv()
+		}
+
+		g := p.numbered(1)
+		p.env.params, p.env.args = append(p.env.params, q), append(p.env.args, regioned{q, g, p.env})
+		p.universal, p.named = append(p.universal, g[0]), append(p.named, p.naming)
+		if q.arm {
+			p.vacant = append(p.vacant, g[0])
+		}
+	}
+}
+
+// standing returns the type parameter whose region g is, or nil.
+func (p *regionPass) standing(g region) *TypeParam {
+	if p.env == nil {
+		return nil
+	}
+
+	for i := range p.env.args {
+		if p.env.args[i].regions[0] == g {
+			return p.env.params[i]
+		}
+	}
+
+	return nil
 }
 
 // bodyWord is the word the body keeps of its trait's declaration, or
@@ -359,7 +516,7 @@ func (p *regionPass) callers(r regioned, i int) {
 		}
 	}
 
-	r.outlives(p.knows)
+	r.outlives(p.knows, p.knows)
 }
 
 // enter gives each parameter its value, in the body's first step.
@@ -437,11 +594,21 @@ func (p *regionPass) access(place regionPlace, kind accessKind, e ast.Expr, pos 
 		return
 	}
 
-	p.accesses = append(p.accesses, regionAccess{place, kind, e, pos})
+	p.accesses = append(p.accesses, regionAccess{place: place, kind: kind, expr: e, pos: pos})
 }
 
+// lentNow marks the access just recorded as a borrow made, where a
+// message would say read.
+func (p *regionPass) lentNow() {
+	if n := len(p.accesses); n > p.steps[p.step()].accesses.from {
+		p.accesses[n-1].lends = true
+	}
+}
+
+// flow records that the region to holds what from does from the step
+// being recorded on.
 func (p *regionPass) flow(from, to region) {
-	if from != to {
+	if from != to && !slices.Contains(p.vacant, from) && !slices.Contains(p.vacant, to) {
 		p.flows = append(p.flows, regionFlow{from, to, p.step()})
 	}
 }
@@ -450,307 +617,8 @@ func (p *regionPass) flow(from, to region) {
 // the shape of the type given to says.
 func (p *regionPass) give(from, to regioned) {
 	relate(from, to, p.relates)
-	to.outlives(p.relates)
+	to.outlives(p.relates, p.lends)
 }
-
-// Places.
-
-// place follows an operand to the place it names, its type, and the
-// borrows on the way: a step through a borrow the operand leaves out,
-// r.f with r a borrow, is written, so that two names of one place are
-// one path.
-func (p *regionPass) place(o Operand) reachedPlace {
-	n := o.Var
-	if o.IsTemp() {
-		n = p.temporary(o.Temp)
-	}
-
-	r := reachedPlace{place: regionPlace{node: n}, typ: p.nodes[n].resolved(), known: p.nodes[n].typ != nil}
-	first := len(p.throughs)
-	var b strings.Builder
-	add := func(part string) {
-		if b.Len() > 0 {
-			b.WriteByte('.')
-		}
-
-		b.WriteString(part)
-	}
-	behind := func() { // through the borrow or the pointer what is there is
-		if to, lasts, mut, ok := r.typ.target(); ok {
-			p.throughs = append(p.throughs, throughBorrow{lasts, mut})
-			r.typ = to.resolved()
-			add("*")
-		} else if ptr, ok := r.typ.typ.(*Pointer); ok {
-			r.typ = regioned{ptr.elem, nil, r.typ.env}.resolved()
-			add("^")
-		}
-	}
-	for path := o.Path; path != ""; {
-		part, rest, _ := strings.Cut(path, ".")
-		path = rest
-		if part == "*" {
-			behind()
-			continue
-		}
-
-		for range 2 {
-			if t := r.typ.typ; t != nil && (isBorrow(t) || isPointer(t)) {
-				behind()
-			}
-		}
-
-		if !r.known {
-			add(part)
-			continue
-		}
-
-		next, ok := regioned{}, false
-		switch {
-		case part == "[]":
-			if next, ok = r.typ.element(); !ok {
-				next, ok = containerPart(r.typ)
-			}
-		case part[0] == '?' && part[1] >= '0' && part[1] <= '9': // a tuple's element
-			next, ok = r.typ.tupleElement(int(part[1] - '0'))
-		case part[0] == '?': // a variant, whose field's index is the next part
-			var index string
-			index, path, _ = strings.Cut(path, ".")
-			next, ok = r.typ.variantPart(part[1:], int(index[1]-'0'))
-			part += "." + index
-		default:
-			if next, ok = r.typ.field(part); !ok { // a field after an option is its value's
-				if inner, some := r.typ.variantPart(SomeVariant.name, 0); some {
-					next, ok = inner.field(part)
-				}
-			}
-		}
-
-		add(part)
-		if ok {
-			r.typ = next.resolved()
-		} else {
-			r.typ, r.known = regioned{}, false
-		}
-	}
-
-	r.place.path = b.String()
-	r.through = p.throughs[first:len(p.throughs):len(p.throughs)]
-	return r
-}
-
-func isPointer(t Type) bool {
-	_, ok := t.(*Pointer)
-	return ok
-}
-
-// containerPart is the element of a map or a string, which holds no
-// borrow.
-func containerPart(r regioned) (regioned, bool) {
-	switch t := r.typ.Underlying().(type) {
-	case *Map:
-		return regioned{t.value, nil, r.env}, true
-	case *Basic:
-		if t.kind == String {
-			return regioned{typ: Typ[Uint8]}, true
-		}
-	}
-
-	return regioned{}, false
-}
-
-// tupleElement is the i-th element of a tuple.
-func (r regioned) tupleElement(i int) (regioned, bool) {
-	r = r.underlying()
-	t, ok := r.typ.(*Tuple)
-	if !ok || i >= len(t.elems) {
-		return regioned{}, false
-	}
-
-	skip := 0
-	for _, e := range t.elems[:i] {
-		skip += regionCount(e)
-	}
-
-	return r.part(t.elems[i], skip), true
-}
-
-// Borrowing.
-
-// borrow makes a loan of the place r, mut when mut says so, into the
-// borrow to. A place reached through borrows is lent again: what it
-// gives lasts no longer than they do, back to the first ref, whose
-// target nothing on the way may change.
-func (p *regionPass) borrow(r reachedPlace, to regioned, mut bool, e ast.Expr, pos token.Pos) int {
-	into, lasts, _, ok := to.target()
-	if !ok {
-		return -1
-	}
-
-	g := p.fresh()
-	loan := regionLoan{place: r.place, region: g, step: p.step(), mut: mut, expr: e, pos: pos}
-	for i := len(r.through) - 1; i >= 0; i-- {
-		p.flow(r.through[i].region, g)
-		if !r.through[i].mut {
-			loan.quiet = true
-			break
-		}
-	}
-
-	if n := r.place.node - len(p.form.Vars); n >= 0 && n < len(p.form.Temps) && !strings.Contains(r.place.path, "*") && p.moves.static(n) {
-		loan.quiet = true // data of the program, which no statement drops
-	}
-
-	p.flow(g, lasts)
-	if r.known {
-		relate(r.typ, into, p.relates)
-		if mut {
-			relate(into, r.typ, p.relates)
-		}
-	}
-
-	to.outlives(p.relates)
-	p.loans = append(p.loans, loan)
-	return len(p.loans) - 1
-}
-
-// through steps to what the borrow at r points at, when r is one: a
-// borrow of a borrow is a borrow of its target.
-func (p *regionPass) throughTo(r reachedPlace) reachedPlace {
-	for {
-		to, lasts, mut, ok := r.typ.target()
-		if !ok {
-			return r
-		}
-
-		r.through = append(slices.Clone(r.through), throughBorrow{lasts, mut})
-		r.typ = to.resolved()
-		if r.place.path == "" {
-			r.place.path = "*"
-		} else {
-			r.place.path += ".*"
-		}
-	}
-}
-
-// given relates the operand o where a value of type to is wanted: a
-// value of its type, or the place lent where a borrow of it is wanted,
-// as a pattern binds a part of a value matched through a borrow. A mut
-// borrow read out from behind a borrow lasts no longer than that borrow.
-func (p *regionPass) given(o Operand, to regioned, e ast.Expr, pos token.Pos) {
-	if o.IsTemp() && o.Temp == NoTemp {
-		return
-	}
-
-	r := p.place(o)
-	if !r.known {
-		pour(p.nodes[r.place.node], to, p.relates)
-		return
-	}
-
-	wanted := to.resolved()
-	if b, ok := wanted.typ.(*Ref); ok && !isBorrow(r.typ.typ) {
-		if o.IsTemp() && o.Path == "" && regionCount(b.elem) == 0 && p.form.Temps[o.Temp].Type == nil {
-			return
-		}
-
-		kind := accessRead
-		if b.mut {
-			kind = accessLent
-		}
-
-		p.access(r.place, kind, e, pos)
-		p.borrow(r, wanted, b.mut, e, pos)
-		return
-	}
-
-	p.give(r.typ, to)
-	for i := len(r.through) - 1; i >= 0; i-- {
-		to.everyHeldMut(func(g region) { p.flow(r.through[i].region, g) })
-		if !r.through[i].mut {
-			break
-		}
-	}
-}
-
-// definedBy returns the regions a value given to the place r gives anew:
-// all of its variable's when it is the whole of it, and else those no
-// other part of the variable has. None for a place reached through a
-// borrow or an element, which the variable holds beside others, nor of a
-// variable a deferred call borrows, which reads it when it runs, however
-// it was given what it holds by then.
-func (p *regionPass) definedBy(o Operand, r reachedPlace) []region {
-	if p.viewed(r.place.node) {
-		return nil
-	}
-
-	whole := p.nodes[r.place.node]
-	if r.place.path == "" {
-		return whole.regions
-	}
-
-	if !r.known || strings.Contains(r.place.path, "*") || strings.Contains(r.place.path, "[]") {
-		return nil
-	}
-
-	if regionCount(r.typ.typ) == 0 {
-		return nil
-	}
-
-	other := map[region]bool{}
-	p.beside(whole, o.Path, other)
-	return slices.DeleteFunc(slices.Clone(whole.regions), func(g region) bool { return other[g] })
-}
-
-// viewed reports whether a deferred call borrows the variable.
-func (p *regionPass) viewed(node int) bool {
-	return slices.ContainsFunc(p.loans, func(loan regionLoan) bool { return loan.atExit && loan.place.node == node })
-}
-
-// beside adds to other the regions of every part of r but the one at
-// path.
-func (p *regionPass) beside(r regioned, path string, other map[region]bool) {
-	if path == "" {
-		return
-	}
-
-	add := func(q regioned) { q.every(func(g region) { other[g] = true }) }
-	part, rest, _ := strings.Cut(path, ".")
-	r = r.resolved()
-	if u := r.underlying(); u.typ != nil {
-		switch t := u.typ.(type) {
-		case *Struct:
-			for _, f := range t.fields {
-				q, ok := r.field(f.name)
-				if !ok {
-					continue
-				}
-
-				if f.name == part {
-					p.beside(q, rest, other)
-				} else {
-					add(q)
-				}
-			}
-
-			return
-		case *Tuple:
-			for i := range t.elems {
-				q, _ := u.tupleElement(i)
-				if "?"+string(rune('0'+i)) == part {
-					p.beside(q, rest, other)
-				} else {
-					add(q)
-				}
-			}
-
-			return
-		}
-	}
-
-	add(r)
-}
-
-// Instructions.
 
 // instruction records the i-th instruction of the form.
 func (p *regionPass) instruction(i int) {
@@ -761,6 +629,13 @@ func (p *regionPass) instruction(i int) {
 	}
 
 	p.begin(in.Pos)
+	p.stepOf[i] = p.step()
+	if t := madeInto(in); t != NoTemp && in.Op != OpStore { // a loop makes it again: what was lent through the borrow it was is lent by that no more
+		s := &p.steps[p.step()]
+		s.killed, s.kills = regionPlace{p.temporary(t), "*"}, true
+	}
+
+	p.steps[p.step()].at = exprPos(in.Expr, in.Pos)
 	if p.changesThroughRef(i, in) {
 		return
 	}
@@ -771,7 +646,7 @@ func (p *regionPass) instruction(i int) {
 	case OpMove:
 		p.move(in)
 	case OpBorrow:
-		p.lend(in)
+		p.lend(i, in)
 	case OpMake:
 		p.makes(i, in)
 	case OpCall:
@@ -779,7 +654,7 @@ func (p *regionPass) instruction(i int) {
 	case OpStore:
 		p.stores(i, in)
 	case OpDrop:
-		p.drops(in.Place, in.Pos)
+		p.drops(in.Place, in.why, in.Pos)
 	case OpDefer:
 		p.defers(i, in)
 	case OpReturn:
@@ -816,25 +691,35 @@ func (p *regionPass) read(i int, in *Instr) {
 	}
 
 	p.access(r.place, kind, in.Expr, exprPos(in.Expr, in.Pos))
-	p.unview(in.Place)
-	if kind == accessRead && r.known && !IsCopy(r.typ.typ) && !p.takenNext(i, in.Place) {
-		g := p.numbered(1)
-		p.views = append(p.views, operandView{in.Place, in.Expr, g[0]})
-		p.loans = append(p.loans, regionLoan{place: r.place, region: g[0], step: p.step(), expr: in.Expr, pos: in.Pos})
-		p.define(g)
+	if kind != accessRead || r.known && IsCopy(r.typ.typ) || p.takenNext(i) {
+		return
 	}
+
+	g := p.numbered(1) // what the operand views, until what takes it runs
+	loan := regionLoan{place: r.place, region: g[0], step: p.step(), expr: in.Expr, pos: in.Pos}
+	loan.quiet = p.lentAgain(r.through, g[0])
+	p.views = append(p.views, operandView{i + 1, in.Expr, g[0]})
+	p.loans = append(p.loans, loan)
+	p.define(g)
 }
 
-// unview forgets the view of the place o made where it was read before:
-// what takes the place from here takes what it is now.
-func (p *regionPass) unview(o Operand) {
-	p.views = slices.DeleteFunc(p.views, func(v operandView) bool { return v.place == o })
+// takenNext reports whether the instruction after the i-th, a read,
+// takes the value it read: nothing comes between the two.
+func (p *regionPass) takenNext(i int) bool {
+	return i+1 < len(p.form.Instrs) && !p.joins(&p.form.Instrs[i+1]) && slices.ContainsFunc(p.form.Instrs[i+1].Args, func(o Operand) bool { return o.Read == i+1 })
 }
 
-// takenNext reports whether the instruction after the i-th takes the
-// place o: nothing comes between the two.
-func (p *regionPass) takenNext(i int, o Operand) bool {
-	return i+1 < len(p.form.Instrs) && slices.Contains(p.form.Instrs[i+1].Args, o)
+// joins reports whether the instruction adds two strings, which may be
+// two pieces of a longer sum: its pieces are read where the whole sum is
+// made.
+func (p *regionPass) joins(in *Instr) bool {
+	x, ok := in.Expr.(*ast.BinaryExpr)
+	if !ok || in.Op != OpMake || x.Op != token.ADD {
+		return false
+	}
+
+	t := p.form.Temps[in.To.Temp].Type // nil where what is added has no type, in a file being written
+	return t != nil && isString(t)
 }
 
 func (p *regionPass) move(in *Instr) {
@@ -845,10 +730,9 @@ func (p *regionPass) move(in *Instr) {
 	r := p.place(in.Place)
 	p.use(r.place.node)
 	p.access(r.place, accessMove, in.Expr, exprPos(in.Expr, in.Pos))
-	p.unview(in.Place)
 }
 
-func (p *regionPass) lend(in *Instr) {
+func (p *regionPass) lend(i int, in *Instr) {
 	r := p.place(in.Place)
 	p.use(r.place.node)
 	to := p.nodes[p.temporary(in.To.Temp)]
@@ -858,10 +742,10 @@ func (p *regionPass) lend(in *Instr) {
 	}
 
 	if in.Capture { // the closure reaches the variable itself when it runs
-		p.access(r.place, kind, in.Expr, exprPos(in.Expr, in.Pos))
+		p.access(r.place, kind, in.Expr, p.closureMade(i, in.Pos))
 		if len(to.regions) > 0 {
 			g := p.fresh()
-			p.loans = append(p.loans, regionLoan{place: r.place, region: g, step: p.step(), mut: in.Mut, expr: in.Expr, pos: in.Pos})
+			p.loans = append(p.loans, regionLoan{place: r.place, region: g, step: p.step(), mut: in.Mut, captures: true, expr: in.Expr, pos: in.Pos})
 			p.lent[in.To.Temp] = len(p.loans) - 1
 			p.flow(g, to.regions[0])
 			p.nodes[r.place.node].every(func(h region) { p.flow(h, to.regions[0]) })
@@ -873,8 +757,21 @@ func (p *regionPass) lend(in *Instr) {
 
 	r = p.throughTo(r)
 	p.access(r.place, kind, in.Expr, exprPos(in.Expr, in.Pos))
+	p.lentNow()
 	p.lent[in.To.Temp] = p.borrow(r, to, in.Mut, in.Expr, in.Pos)
 	p.define(to.regions)
+}
+
+// closureMade is where the closure that takes what the i-th instruction
+// captures is written.
+func (p *regionPass) closureMade(i int, pos token.Pos) token.Pos {
+	for _, in := range p.form.Instrs[i+1:] {
+		if in.Op == OpMake && slices.Contains(in.Args, p.form.Instrs[i].To) {
+			return exprPos(in.Expr, pos)
+		}
+	}
+
+	return pos
 }
 
 // stores records a value given to a place: the place is written, what it
@@ -911,6 +808,8 @@ func (p *regionPass) stores(i int, in *Instr) {
 		p.passItem(item, in, to)
 	} else if to.known {
 		p.given(in.To, to.typ, in.Expr, in.Pos)
+	} else {
+		p.given(in.To, to.whole, in.Expr, in.Pos)
 	}
 
 	p.define(p.definedBy(in.Place, to))
@@ -935,44 +834,30 @@ func (p *regionPass) useOperand(o Operand) {
 	}
 
 	r.typ.every(func(g region) { p.regionsIn = append(p.regionsIn, g) }) // read by an instruction of its own before: what its value holds is used here
-	for _, v := range p.views {
-		if v.place == o {
-			p.regionsIn = append(p.regionsIn, v.region)
+	if o.Read > 0 {
+		for _, v := range p.views {
+			if v.read == o.Read {
+				p.regionsIn = append(p.regionsIn, v.region)
+			}
 		}
 	}
 }
 
-// keepRead keeps what the place o held where it was read for the i-th
-// instruction: a store into its variable between the two lets go of
-// nothing, since the value read holds it still.
+// keepRead keeps what the operand o of the i-th instruction held where
+// it was taken out of its place: a store into the variable between the
+// two lets go of nothing, since the value taken holds it still.
 func (p *regionPass) keepRead(i int, o Operand) {
-	if o.IsTemp() {
+	if o.IsTemp() || o.Read == 0 {
+		return // a part a pattern binds is taken here
+	}
+
+	stored := func(in Instr) bool { return in.Op == OpStore && !in.Place.IsTemp() && in.Place.Var == o.Var }
+	if !slices.ContainsFunc(p.form.Instrs[o.Read:i], stored) {
 		return
 	}
 
-	stored := false
-	for j := i - 1; j >= 0; j-- {
-		in := &p.form.Instrs[j]
-		if (in.Op == OpRead || in.Op == OpMove) && in.Place == o {
-			break
-		}
-
-		if in.Op == OpStore && !in.Place.IsTemp() && in.Place.Var == o.Var {
-			stored = true
-		}
-
-		if j == 0 {
-			return // read by nothing before it: a part a pattern binds
-		}
-	}
-
-	if !stored {
-		return
-	}
-
-	for s := range p.steps[:p.step()] {
-		step := &p.steps[s]
-		if step.kills && step.killed.node == o.Var && step.defines.to >= 0 {
+	for s := p.stepOf[o.Read-1] + 1; s < p.step(); s++ {
+		if step := &p.steps[s]; step.kills && step.killed.node == o.Var && step.defines.to >= 0 {
 			step.defines.to = step.defines.from
 		}
 	}
@@ -1010,6 +895,11 @@ func (p *regionPass) passItem(walked Operand, in *Instr, to reachedPlace) {
 		r.place.path = strings.TrimPrefix(r.place.path+".*", ".")
 	}
 
+	if r.typ.typ == nil { // a part whose type is not known: the item holds what the whole does
+		pour(r.whole, to.typ, p.relates)
+		return
+	}
+
 	if fn := IteratorNext(r.typ.typ); fn != nil {
 		receiver := p.place(walked).typ
 		if _, _, _, ok := receiver.target(); !ok {
@@ -1029,32 +919,40 @@ func (p *regionPass) passItem(walked Operand, in *Instr, to reachedPlace) {
 			return
 		}
 
-		for i := range pair.elems { // one of two variables: the part of the pair of its type
-			if part, ok := inner.tupleElement(i); ok && Identical(part.resolved().typ, to.typ.typ) {
-				p.give(part, to.typ)
-			}
+		at := 1
+		if in.Key {
+			at = 0
+		}
+
+		if part, ok := inner.tupleElement(at); ok {
+			p.give(part, to.typ)
 		}
 
 		return
 	}
 
-	if regionCount(to.typ.typ) == 0 {
+	if len(to.typ.regions) == 0 && to.typ.env == nil {
 		return
 	}
 
 	item := in.To
-	if b, ok := to.typ.typ.(*Ref); ok { // a key or a value of a map, whose own type says which
+	if m, ok := r.typ.typ.Underlying().(*Map); ok {
 		at := p.place(item)
-		if at.known && !isBorrow(at.typ.typ) && !Identical(at.typ.typ, b.elem) {
-			at.typ = regioned{typ: b.elem}
-			if _, ok := r.typ.typ.Underlying().(*Map); ok && !b.mut {
-				at.place.path += "k" // a key, which no pass changes, beside a value lent mut
-			}
-
-			p.access(at.place, accessRead, in.Expr, in.Pos)
-			p.borrow(at, to.typ, b.mut, in.Expr, in.Pos)
-			return
+		at.typ, at.known = p.withRegions(m.value, r.typ.env), true
+		if in.Key {
+			at.typ = p.withRegions(m.key, r.typ.env)
+			at.place.path += "k" // a key, which no pass changes, beside a value lent mut
 		}
+
+		mut := isMut(to.typ.typ)
+		kind := accessRead
+		if mut {
+			kind = accessLent
+		}
+
+		p.access(at.place, kind, in.Expr, in.Pos)
+		p.borrow(at, to.typ, mut, in.Expr, in.Pos)
+		return
 	}
 
 	p.given(item, to.typ, in.Expr, in.Pos)
@@ -1062,7 +960,7 @@ func (p *regionPass) passItem(walked Operand, in *Instr, to reachedPlace) {
 
 // drops records the drop of a variable or a temporary: the storage goes,
 // and a Drop that runs reads what the value borrows.
-func (p *regionPass) drops(o Operand, pos token.Pos) {
+func (p *regionPass) drops(o Operand, why dropWhy, pos token.Pos) {
 	if o.IsTemp() && o.Temp == NoTemp {
 		return
 	}
@@ -1073,157 +971,12 @@ func (p *regionPass) drops(o Operand, pos token.Pos) {
 		p.use(r.place.node)
 	}
 
-	p.access(r.place, accessDrop, nil, pos)
+	p.accesses = append(p.accesses, regionAccess{place: r.place, kind: accessDrop, why: why, pos: pos})
 	p.define(p.nodes[r.place.node].regions)
 }
 
-// leave records a way out: the deferred calls run when the body is left,
-// then each drop in turn.
-func (p *regionPass) leave(in *Instr) {
-	if in.why == dropExit {
-		p.begin(in.Pos)
-		for _, n := range p.deferred {
-			p.use(n)
-		}
-
-		for i := range p.loans { // a deferred call reaches what it borrows now
-			if loan := &p.loans[i]; loan.atExit && p.leads(p.blockOf(loan.step), p.block) {
-				kind := accessRead
-				if loan.mut {
-					kind = accessLent
-				}
-
-				p.use(loan.place.node)
-				p.access(loan.place, kind, loan.expr, loan.pos)
-			}
-		}
-	}
-
-	for _, o := range in.Args {
-		p.begin(in.Pos)
-		p.drops(o, in.Pos)
-	}
-}
-
-// blockOf is the block of a step recorded.
-func (p *regionPass) blockOf(step int) int {
-	for _, b := range p.form.order {
-		if s := p.blocks[b].steps; s.from <= step && (step < s.to || b == p.block) {
-			return b
-		}
-	}
-
-	return p.block
-}
-
-// leads reports whether control may go from the block from to the block
-// to, or they are one.
-func (p *regionPass) leads(from, to int) bool {
-	seen := make([]bool, len(p.form.Blocks))
-	work := []int{from}
-	for len(work) > 0 {
-		b := work[len(work)-1]
-		work = work[:len(work)-1]
-		if b == to {
-			return true
-		}
-
-		if !seen[b] {
-			seen[b] = true
-			work = append(work, p.form.Blocks[b].Succs...)
-		}
-	}
-
-	return false
-}
-
-// defers records a deferred call, which holds its arguments until the
-// function returns.
-func (p *regionPass) defers(i int, in *Instr) {
-	p.defersSeen = append(p.defersSeen, in)
-	held := regioned{typ: &Tuple{}}
-	for _, a := range in.Args {
-		p.useOperand(a)
-		if a.IsTemp() && a.Temp == NoTemp {
-			continue
-		}
-
-		r := p.place(a)
-		if !r.known {
-			continue
-		}
-
-		own := p.withRegions(r.typ.typ, r.typ.env)
-		p.give(r.typ, own)
-		held.regions = append(held.regions, own.regions...)
-		if (!a.IsTemp() || a.Path != "") && !IsCopy(r.typ.typ) && !isBorrow(r.typ.typ) && !p.movedOut(i, a) { // what a deferred print reads, it views until it runs
-			seen := regioned{&Ref{r.typ.typ, false}, append([]region{p.fresh()}, own.regions...), r.typ.env}
-			p.borrow(r, seen, false, in.Expr, in.Pos)
-			held.regions = append(held.regions, seen.regions[0])
-		}
-
-		if a.IsTemp() && a.Path == "" && p.lent[a.Temp] >= 0 {
-			loan := &p.loans[p.lent[a.Temp]]
-			loan.atExit = loan.place.path == "" || loan.place.path == "*" && loan.place.node < len(p.form.Vars)
-			if loan.atExit && loan.place.path == "*" {
-				loan.pointed, loan.quiet = true, false
-			}
-		}
-	}
-
-	if x, ok := in.Expr.(*ast.CallExpr); ok { // the closure it runs is evaluated now too, and held
-		if k := p.checker.calledBy(x); k.obj == nil || !k.names() {
-			if callee, ok := p.calleeOf(i, x); ok {
-				p.useOperand(callee)
-				if r := p.place(callee); r.known {
-					own := p.withRegions(r.typ.typ, r.typ.env)
-					p.give(r.typ, own)
-					held.regions = append(held.regions, own.regions...)
-				}
-
-				p.capturesAtExit(i, callee)
-			}
-		}
-	}
-
-	p.nodes = append(p.nodes, held)
-	p.deferred = append(p.deferred, len(p.nodes)-1)
-}
-
-// capturesAtExit marks the borrows the closure of a deferred call, the
-// i-th instruction, holds of what it captures as the call's: it reaches
-// each variable where the function returns.
-func (p *regionPass) capturesAtExit(i int, closure Operand) {
-	for j := i - 1; j >= 0; j-- {
-		in := &p.form.Instrs[j]
-		if in.Op != OpMake || in.To != closure {
-			continue
-		}
-
-		for _, a := range in.Args {
-			if a.IsTemp() && a.Temp != NoTemp && p.lent[a.Temp] >= 0 {
-				loan := &p.loans[p.lent[a.Temp]]
-				loan.atExit, loan.pointed = true, isBorrow(p.form.Vars[loan.place.node].typ)
-			}
-		}
-
-		return
-	}
-}
-
-// movedOut reports whether the place o was moved, and not read, for the
-// i-th instruction.
-func (p *regionPass) movedOut(i int, o Operand) bool {
-	for j := i - 1; j >= 0; j-- {
-		if in := &p.form.Instrs[j]; in.Place == o && (in.Op == OpRead || in.Op == OpMove) {
-			return in.Op == OpMove
-		}
-	}
-
-	return false
-}
-
 func (p *regionPass) returns(i int, in *Instr) {
+	p.steps[p.step()].returns = true
 	p.returnsClosure(in)
 	for _, a := range in.Args {
 		p.useOperand(a)
@@ -1247,25 +1000,22 @@ func (p *regionPass) returns(i int, in *Instr) {
 	}
 }
 
-// text names a place for a message.
-func (p *regionPass) text(place regionPlace) string {
-	switch n := place.node - len(p.form.Vars); {
-	case n < 0:
-		return joinPath(p.form.Vars[place.node].name, place.path)
-	case n < len(p.form.Temps):
-		return joinPath(exprText(p.form.Temps[n].Expr), place.path)
+// dropRuns reports whether dropping a value of type t reads what it
+// holds: a type with a Drop method that holds a borrow.
+func dropRuns(t Type) bool { return holdsBorrow(t) && dropReads(t) }
+
+// freePasses gives the scratch of the passes over the form back for
+// reuse, with nothing of the package in it.
+func (c *Checker) freePasses() {
+	if m := c.moves; m != nil {
+		m.c, m.f = nil, nil
+		movePasses.Put(m)
+		c.moves = nil
 	}
 
-	return "a deferred call"
-}
-
-// regionText names what a region of the caller's is of.
-func (p *regionPass) regionText(g region) string {
-	for i, u := range p.universal {
-		if u == g && p.named[i] >= 0 {
-			return p.form.Vars[p.named[i]].name
-		}
+	if p := c.regionPass; p != nil {
+		p.release()
+		regionPasses.Put(p)
+		c.regionPass = nil
 	}
-
-	return "the result"
 }

@@ -91,11 +91,11 @@ func TestSeveralValues(t *testing.T) {
 		{"func f(s string) { var r, x = ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string) { r, x := ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string, t string) { r := ref t; x := \"\"; r, x = ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(s string) { _, x := Lens{text: ref s}, take(s); print(x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(s string) { var _, x = Lens{text: ref s}, take(s); print(x) }", []string{"cannot move s: s is borrowed"}},
+		{"func f(s string) { _, x := Lens{text: ref s}, take(s); print(x) }", nil},
+		{"func f(s string) { var _, x = Lens{text: ref s}, take(s); print(x) }", nil},
 		{"func f(s string) { var g, x = func() { print(read(s)) }, take(s); g(); print(x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string) { var r, x = first(ref s), take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(k int) { var _, m = Count{n: mut k}, k; print(m) }", []string{"cannot use k: k is borrowed as mut"}},
+		{"func f(k int) { var _, m = Count{n: mut k}, k; print(m) }", nil},
 		{"func f(s string) { a, c := s, read(s); print(a, c) }", []string{"use of moved value s"}},
 		{"func f(s string) { var a, c = s, read(s); print(a, c) }", []string{"use of moved value s"}},
 		{"func f(s string) { var r, n = (ref s, 1); keep(s); print(read(r), n) }", []string{"cannot move s: s is borrowed by r"}},
@@ -228,16 +228,16 @@ func TestAssignOrder(t *testing.T) {
 		// What one value lends stays lent past the store, as several values' does: the place's call cannot take it.
 		{"func f() { v := []int{7}; w := 0; h := HI{r: ref w}; pickHI(mut h, growI(mut v)).r = ref v[0]; print(*h.r) }", []string{"cannot borrow v as mut: v is borrowed as ref"}},
 		// A compound assignment reads its place, then reaches it again to store, after the value.
-		{"func f(xs []int) { rows(mut xs)[0] += takenXs(xs) }", []string{"use of moved value xs"}},
-		{"func f() { b := B{n: 0, name: \"b\"}; pick(mut b, 0).n += takenB(b) }", []string{"use of moved value b"}},
-		{"func f(xs []int) { rows(mut xs)[0] += len(xs); print(xs) }", nil},
+		{"func f(xs []int) { rows(mut xs)[0] += takenXs(xs) }", []string{"cannot move xs: xs is borrowed"}},
+		{"func f() { b := B{n: 0, name: \"b\"}; pick(mut b, 0).n += takenB(b) }", []string{"cannot move b: b is borrowed"}},
+		{"func f(xs []int) { rows(mut xs)[0] += len(xs); print(xs) }", []string{"cannot use xs: xs is borrowed as mut"}},
 		// A path that leaves inside the place never reaches the store: what it drops or assigns is its own, and the path that goes on keeps its borrows.
 		{"func f(o int?) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, o ?? return, 0).n = 1; print(len(r), b.n) }", nil},
 		{"func f(c bool) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, if c { return } else { 3 }, 0).n = 1; print(len(r), b.n) }", nil},
 		{"func f(o int?) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, o ?? return, 0).n = 1; xs.Push(2); print(len(r)) }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r"}},
 		{"func f(c bool, t string) { s := \"a\".Clone(); r := ref s; b := B{n: 0, name: \"b\"}; pick2(mut b, if c { r = ref t; return } else { 3 }, 0).n = 1; s = \"b\".Clone(); print(read(r)) }", []string{"cannot assign to s: s is borrowed by r"}},
 		// A value's borrow of the place it is stored to is lent past the store, which writes what it borrows; and the value would hold a borrow of its own data.
-		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v = V{r: ref v.own, own: \"c\".Clone()}; print(read(v.r)) }", []string{"cannot assign to v: v.own is borrowed", "cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
+		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v = V{r: ref v.own, own: \"c\".Clone()}; print(read(v.r)) }", []string{"cannot assign to v: v.own is borrowed"}},
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+decls+tt.src)

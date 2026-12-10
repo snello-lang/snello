@@ -130,7 +130,7 @@ A block's value may not borrow what the block declares, since the block's locals
 
 ### Fields and borrows of borrows
 
-A struct holds what is stored in its fields: `l.text = ref t` makes `l` hold `t`, and `l` cannot be used after `t`'s block, whichever field is read, until `l.text` is given another borrow. A store through a `mut` borrow is a store into what it points to: with `m := mut l`, `m.text = ref t` makes `l` hold `t`. It goes on through every borrow on its way, wherever the borrow is held: with `k := Pair{m: mut l}`, `k.m.text = ref t` makes `l` hold `t` too, and so does `bag.items[0].text = ref t` when the items are `mut` borrows of lines and the first is `mut l`. A borrow is followed through at most sixteen borrows of the value that holds it, which no program written by hand comes near; one held deeper is refused, `cannot follow a borrow of t in n17: it would be held through more than 16 borrows of n17`. `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice the same way: `n.r.items.Push(ref u)` with `n.r` a `mut` borrow of `names` makes `names` hold `u`, and `names` is not used past it, `cannot keep a borrow of u in names: u is dropped at the end of its block`.
+A struct holds what is stored in its fields: `l.text = ref t` makes `l` hold `t`, and `l` cannot be used after `t`'s block, whichever field is read, until `l.text` is given another borrow. A store through a `mut` borrow is a store into what it points to: with `m := mut l`, `m.text = ref t` makes `l` hold `t`. It goes on through every borrow on its way, wherever the borrow is held: with `k := Pair{m: mut l}`, `k.m.text = ref t` makes `l` hold `t` too, and so does `bag.items[0].text = ref t` when the items are `mut` borrows of lines and the first is `mut l`. A store through a borrow adds to what the place holds and lets go of nothing: after `m.text = ref u`, `l` holds `t` and `u` both, until `l` itself, or `l.text`, is given a new value by name. `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice the same way: `n.r.items.Push(ref u)` with `n.r` a `mut` borrow of `names` makes `names` hold `u`, and `names` is not used past it, `cannot keep a borrow of u in names: u is dropped at the end of its block`.
 
 A struct with borrows in two fields holds them as one: what you read out of either field holds what both hold. A function the struct is lent to may put one where the other was, a lexer pointing its token at a piece of its source with `l.tok = l.src[a:b]`, and nothing in a signature says which field ended up with what. So `kept := pair.first` cannot be used after what `pair.second` borrows is gone, and giving one field another borrow does not let go of the first; give the variable a whole new value for that.
 
@@ -168,10 +168,11 @@ func rename(l mut Label, name ref string) {
 
 The compiler follows the store however it is written: through a copy of the parameter, `m := l; m.text = name`, inside a literal, `l.inner = Inner{src: name}`, or through a `mut` borrow held in a field of a parameter taken by value. Storing what the parameter held already, `l.text = l.title`, is fine. Take the value by value and own it, or return the new value. Nothing in a signature could say that one parameter now borrows another, so the function is refused.
 
-Nor may a value hold a borrow of its own data, which changes or goes with the value while the borrow is kept: not a local, not a parameter taken by value, and not the caller's value through a method.
+A value may borrow its own data, and then stays where it is and keeps that data while the borrow is used; the caller's value may not be made to, through a method, since the caller would not know.
 
 ```go
-v.r = ref v.own                       // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
+v.r = ref v.own                       // fine, while v stays where it is
+w := v                                // ERROR "cannot move v: v.own is borrowed by v", when v.r or w.r is read after
 
 func (v mut V) pointAtOwn() {
     v.r = ref v.own                   // ERROR "cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept"
@@ -402,7 +403,11 @@ Every message about a live borrow ends with where it began and the use that keep
 | `cannot borrow t.nodes as mut through a ref receiver` | `mut-through-ref-receiver` |
 | `cannot borrow h.m as mut through a ref borrow` | `mut-through-ref-argument` |
 | `cannot keep a borrow of u in names: u is dropped at the end of its block`, for a `Push` through a `mut` borrow of `names` | `push-through-borrow` |
-| `cannot follow a borrow of t in n17: it would be held through more than 16 borrows of n17` | `borrow-held-too-deep` |
+| `cannot borrow s as mut: s is borrowed as ref`, `cannot move s: s is borrowed`, for an operand or an argument a later one changes or takes, `s + next(mut s)`, `fmt.Println(s, taken(s))` | `operand-changed` |
+| `cannot borrow i as mut: i.xs is borrowed as ref at 18:9, and the function returns it`, for a deferred call | `defer-changes-returned` |
+| `applied's U cannot hold ref string: it holds a borrow, which applied may make of something that ends first`, for what a function given to a generic one makes of a value of its own | `made-of-local` |
+| `cannot use Put as a value: it may keep what v borrows in what it is given mut, and a call through a value keeps nothing` | `method-value-keeps` |
+| `...; the function is too long to follow each of its paths: move a part of it into another`, after a refusal the paths of a shorter function might have shown to be none | `TestRegionPrecision` in `compiler/types/regionsolve_test.go` |
 | `cannot keep a borrow of two in words: two is dropped at the end of its block`, `cannot assign to two: two is borrowed by words`, for a slice of borrows | `slice-of-borrows-outlives`, `slice-of-borrows-owner-changed` |
 | `cannot borrow words as mut: words is borrowed as ref by head`, for a view of a slice of borrows | `slice-of-borrows-view` |
 | `cannot store a borrow of word in words: words is the caller's, and a signature cannot say that it borrows word` | `slice-of-borrows-into-caller` |
@@ -427,12 +432,12 @@ Every message about a live borrow ends with where it began and the use that keep
 | `cannot keep a borrow of text in words: text is dropped at the end of its block`, where a value that holds `text` and a `mut` borrow of `words` is built; `cannot keep a borrow of short in kept`, for a view read out of a struct that holds `short` in another field | `value-one-region` |
 | `cannot borrow names[0] as ref: names is already borrowed as mut by both`, for a value with a `ref` before its `mut` | `mut-borrow-beside-ref` |
 | `cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept` | `borrow-into-itself` |
-| `cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it` | `borrow-of-itself` |
+| `cannot move v: v.own is borrowed by v`, `cannot assign to v.own: v.own is borrowed by v`, for a value that borrows its own data | `borrow-of-itself` |
 | `cannot store a borrow in r from inside a closure: r is declared outside it, ...`; `... and r outlives the closure` | `closure-stores-borrow`, `closure-stores-borrow-by-call` |
 | `cannot keep a borrow of t in the deferred call: ..., and the deferred call runs when the function returns` | `defer-outlives-block` |
-| `a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one`, `a deferred call cannot call g: it is a closure that borrows` | `defer-borrows-whole`, `TestFlowModel` |
-| `a deferred call reads what it prints when it runs, after the defer statement drops of(...): keep of(...) in a variable first, and print from it` | `TestFlowModel`, `defer-prints.snello` |
-| `a closure that borrows cannot be chosen by if or match, or come out of a block`, `... assigned with =`, `... copied to another variable` | `closure-used-where-made`, `TestFlowModel` |
+| `a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one`, `a deferred call cannot call g: it is a closure that borrows` | `defer-borrows-whole`, `TestRegionModel` |
+| `a deferred call reads what it prints when it runs, after the defer statement drops of(...): keep of(...) in a variable first, and print from it` | `TestRegionModel`, `defer-prints.snello` |
+| `a closure that borrows cannot be chosen by if or match, or come out of a block`, `... assigned with =`, `... copied to another variable` | `closure-used-where-made`, `TestRegionModel` |
 | `cannot keep a borrow of t in p: ..., used when p is dropped at 5:1, by its Drop` | `drop-reads-borrow` |
 | `a map cannot hold Lexer: it holds a borrow` | `borrow-struct-in-map` |
 | `closure captures n by borrow and cannot be returned`, `... stored`, `... sent`, `... spawned` | `closure-returned`, `closure-stored`, `TestEscapes` |

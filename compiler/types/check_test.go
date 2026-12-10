@@ -233,10 +233,13 @@ var handledErrors = map[string]bool{
 	"take-holds-borrow.snello":               true,
 	"closure-in-pointer.snello":              true,
 	"value-one-region.snello":                true,
+	"operand-changed.snello":                 true,
+	"defer-changes-returned.snello":          true,
+	"made-of-local.snello":                   true,
+	"method-value-keeps.snello":              true,
 	"method-value-result.snello":             true,
 	"mut-borrow-beside-ref.snello":           true,
 	"slice-of-borrows-method-value.snello":   true,
-	"borrow-held-too-deep.snello":            true,
 	"borrow-across-spawn.snello":             true,
 	"borrow-on-channel.snello":               true,
 	"return-two-borrows.snello":              true,
@@ -469,7 +472,6 @@ func checkErrors(t *testing.T, src string) []string {
 		t.Fatalf("%q: parse error: %v", src, err)
 	}
 
-	besideSource = []byte(src)
 	_, err = libraryConfig().Check("", file, f, nil)
 	if err == nil {
 		return nil

@@ -14,9 +14,9 @@ import "fmt"
 func main() {
 	s := "outer".Clone()
 	full := len(s) > 3
-	x := if full { // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
+	x := if full {
 		t := "inner".Clone()
-		ref t
+		ref t // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
 	} else {
 		ref s
 	}

@@ -233,52 +233,6 @@ func TestLending(t *testing.T) {
 	}
 }
 
-// enumOf returns an enum of one variant, A, with one field of type t,
-// and a variant B with none.
-func enumOf(t Type) Type {
-	e := NewNamed(NewTypeName(token.NoPos, "E", nil), nil, nil)
-	a := NewVariant(token.NoPos, "A", e, 0, []*Var{NewField(token.NoPos, "", t)})
-	b := NewVariant(token.NoPos, "B", e, 1, nil)
-	e.SetUnderlying(NewEnum([]*Variant{a, b}))
-	return e
-}
-
-// TestStarredPath checks that a path is written as its holder holds
-// what it reaches: a "*" for each borrow it goes through.
-func TestStarredPath(t *testing.T) {
-	str := Typ[String]
-	inner := NewStruct([]*Var{NewField(token.NoPos, "s", NewRef(str, false))})
-	keeper := NewStruct([]*Var{NewField(token.NoPos, "m", NewRef(inner, true))})
-	bag := NewStruct([]*Var{NewField(token.NoPos, "items", NewSlice(NewRef(inner, true)))})
-	holder := NewStruct([]*Var{NewField(token.NoPos, "o", NewOption(keeper))})
-	tests := []struct {
-		name string
-		typ  Type
-		path string
-		want string
-	}{
-		{"a borrow variable", NewRef(bag, false), "items", "*.items"},
-		{"already through it", NewRef(bag, false), "*.items", "*.items"},
-		{"a borrow field", keeper, "m.s", "m.*.s"},
-		{"a borrow element, named up to the element", bag, "items.s", "items.*.s"},
-		{"a borrow element, its element named", bag, "items.[].s", "items.[].*.s"},
-		{"an option's value", holder, "o.m.s", "o.m.*.s"},
-		{"no borrow on the way", inner, "s", "s"},
-		{"a part not known", inner, "nope.s", "*.nope.s"}, // it, and what follows, may be behind a borrow
-		{"a variant's field", enumOf(keeper), "?A.?0.m.s", "?A.?0.m.*.s"},
-		{"a variant's field that is a borrow", enumOf(NewRef(inner, true)), "?A.?0.s", "?A.?0.*.s"},
-		{"a tuple's element", NewTuple(NewRef(inner, true), Typ[Int]), "?0.s", "?0.*.s"},
-		{"an option's value", NewOption(NewRef(inner, true)), "?Some.?0.s", "?Some.?0.*.s"},
-		{"the whole", keeper, "", ""},
-	}
-	for _, tt := range tests {
-		v := NewVar(token.NoPos, "v", tt.typ)
-		if got := starredPath(v, tt.path); got != tt.want {
-			t.Errorf("%s: starredPath(%q) = %q, want %q", tt.name, tt.path, got, tt.want)
-		}
-	}
-}
-
 // TestBorrowInItself walks a type that holds a borrow and a slice of
 // itself, a tree of views, and one that holds a mut borrow: the walk
 // ends where it meets the type again, with what the type holds.

@@ -59,7 +59,7 @@ func TestReach(t *testing.T) {
 		{"enum K impl Reflect { On; off }\nfunc f() int { return refl.Show(ref On) }", ""},
 		{"enum V { Leaf(int); Node([]V) }\nfunc f() int { return refl.Show(ref Node([]V{Leaf(1)})) }", ""},
 		{"struct C { Ch chan int }\nfunc f(c ref C) int { return refl.Show(c) }", "refl.Show<C>, refl.Show<chan int>: no arm of the match on T takes chan int"},
-		{"struct L { S ref string }\nfunc f(l ref L) int { return refl.Show(l) }", "refl.Show<L>: a match on T takes no type that holds a borrow: L does"},
+		{"struct L { S ref string }\nfunc f(l ref L) int { return refl.Show(l) }", "refl.Show's T cannot hold L: it holds a borrow, which refl.Show matches on the type of, at"},
 		{"func f() { refl.Grow<[]int>(1) }", "refl.Grow<[]int>, refl.Grow<[][]int>: Grow<[][][]int> holds Grow<[][]int>, which holds Grow<[]int>; the types grow without end"}, // a shape's name, no edge the call graph sees
 		{"func f() int { return refl.Mine() }", ""},
 		// An array of any length takes the shape's arm, nested ones too; a blank field is reached in any package's type, since it holds only its zero.

@@ -1350,30 +1350,6 @@ func (c *Checker) funcLit(e *ast.FuncLit) operand {
 	return operand{value, sig, nil, nil}
 }
 
-// closureAccesses records what the making of the closure e does to what
-// it captures: a borrow, ref or mut, or a move of each, at the closure's
-// position, and a read of each when it runs.
-func (c *Checker) closureAccesses(e *ast.FuncLit) {
-	for _, cap := range c.captured[e] {
-		b := cap.borrow(nil, e.Pos())
-		what := borrowAccess(cap.mode == byMut)
-		switch cap.mode {
-		case byCopy:
-			continue
-		case byMove:
-			what = moveAccess // made here, the closure owns what it moves
-		}
-
-		c.access(&ast.Ident{NamePos: e.Pos(), Name: cap.v.name}, b.place, what, e.Pos()) // made here, the closure borrows what it captures; named for the message
-	}
-
-	for _, cap := range c.captured[e] {
-		if cap.mode != byCopy {
-			c.flowUse(cap.v, e.Pos()) // the closure reads what it captures when it runs: a borrow variable captured keeps what it views lent, so capturing the viewed place mut collides, as it does outside
-		}
-	}
-}
-
 // ifExpr checks if c { a } else { b } as an expression: both branches
 // yield a value of one type, and a branch that leaves fits any type.
 func (c *Checker) ifExpr(e *ast.IfExpr, expected Type) operand {
@@ -1471,4 +1447,26 @@ func (c *Checker) unify(a, b operand, pos token.Pos, what string) operand {
 // a value early is moving it into the blank identifier.
 func dropByHand(x ast.Expr) string {
 	return "cannot call Drop by hand: it runs once, when " + exprText(x) + " goes; to drop it now, write _ = " + exprText(x)
+}
+
+// storedBy returns the argument a predeclared method named name, of
+// the signature sig, stores in its receiver, and the type of what is
+// stored: the element Push and Insert are given, and the slice Extend
+// and Copy are lent, each element of which is kept in the receiver; -1
+// and nil for a method that stores none.
+func storedBy(name string, sig *Signature) (int, Type) {
+	switch name {
+	case "Push":
+		return 0, paramType(sig, 0)
+	case "Insert":
+		return 1, paramType(sig, 1)
+	case "Extend", "Copy":
+		if r, ok := paramType(sig, 0).(*Ref); ok {
+			if s, ok := r.elem.(*Slice); ok {
+				return 0, s
+			}
+		}
+	}
+
+	return -1, nil
 }

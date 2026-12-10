@@ -4,6 +4,8 @@
 
 package types
 
+import "slices"
+
 // A borrow's region is part of its type. Every type has a fixed number
 // of regions, one for each borrow written in it, in the order the type
 // is read, and a declared type that holds a borrow has two, whatever
@@ -23,6 +25,18 @@ type region int32
 type regionEnv struct {
 	params []*TypeParam
 	args   []regioned
+
+	// Where params and args begin, so that an environment of two
+	// parameters, which few declarations pass, is one allocation.
+	firstParams [2]*TypeParam
+	firstArgs   [2]regioned
+}
+
+// newRegionEnv returns an environment of no parameters.
+func newRegionEnv() *regionEnv {
+	env := &regionEnv{}
+	env.params, env.args = env.firstParams[:0], env.firstArgs[:0]
+	return env
 }
 
 // A regioned is a type with its regions. The type may name the type
@@ -40,29 +54,38 @@ type regioned struct {
 type regionVariance struct {
 	data   bool
 	params []bool
+	ties   declarationTies // what its bounds and the functions its fields take say of its parameters
 }
 
-// regionCount is the number of regions a type has of its own: a type
-// parameter's are those of what it stands for. A function type has none
-// where it is a part of another type, since a closure that borrows may
-// be put in none; a variable, a parameter or a temporary of a function
-// type has one, for what the closure captures (withRegions).
-func regionCount(t Type) int {
+// regionCount is the number of regions a type has of its own, read where
+// env says what its type parameters stand for: one env knows has those
+// of what it stands for, and any other stands for itself, with one for
+// whatever a value of it holds. A function type has none where it is a
+// part of another type, since a closure that borrows may be put in none;
+// a variable, a parameter or a temporary of a function type has one, for
+// what the closure captures (withRegions).
+func regionCount(t Type, env *regionEnv) int {
 	switch t := t.(type) {
+	case *TypeParam:
+		if env.knows(t) {
+			return 0
+		}
+
+		return 1
 	case *Ref:
-		return 1 + regionCount(t.elem)
+		return 1 + regionCount(t.elem, env)
 	case *Slice:
-		return regionCount(t.elem)
+		return regionCount(t.elem, env)
 	case *Array:
-		return regionCount(t.elem)
+		return regionCount(t.elem, env)
 	case *Option:
-		return regionCount(t.elem)
+		return regionCount(t.elem, env)
 	case *Result:
-		return regionCount(t.val) + regionCount(t.err)
+		return regionCount(t.val, env) + regionCount(t.err, env)
 	case *Tuple:
 		count := 0
 		for _, e := range t.elems {
-			count += regionCount(e)
+			count += regionCount(e, env)
 		}
 
 		return count
@@ -73,13 +96,19 @@ func regionCount(t Type) int {
 		}
 
 		for _, a := range typeArgs(t) {
-			count += regionCount(a)
+			count += regionCount(a, env)
 		}
 
 		return count
 	}
 
-	return 0 // owned data, which holds no borrow, and what a type parameter or a trait hides
+	return 0 // owned data, which holds no borrow, and what a trait hides
+}
+
+// knows reports whether the environment says what the type parameter
+// stands for.
+func (env *regionEnv) knows(t *TypeParam) bool {
+	return env != nil && slices.Contains(env.params, t)
 }
 
 // ownBorrows reports whether the declaration of n holds a borrow itself,
@@ -87,11 +116,16 @@ func regionCount(t Type) int {
 func ownBorrows(n *Named) bool { return holdsBorrow(n.Origin()) }
 
 // fillRegions appends to out the regions of a type t found in a
-// declared type whose hold and data are given: a mut borrow the value
-// holds itself is hold, and a ref borrow, or anything behind a borrow,
-// is data.
-func fillRegions(t Type, hold, data region, out []region) []region {
+// declared type whose hold and data are given, read in env: a mut borrow
+// the value holds itself is hold, and a ref borrow, what is behind a
+// borrow, and what a type parameter that stands for itself holds, is
+// data.
+func fillRegions(t Type, env *regionEnv, hold, data region, out []region) []region {
 	switch t := t.(type) {
+	case *TypeParam:
+		if !env.knows(t) {
+			out = append(out, data)
+		}
 	case *Ref:
 		if t.mut {
 			out = append(out, hold)
@@ -99,18 +133,18 @@ func fillRegions(t Type, hold, data region, out []region) []region {
 			out = append(out, data)
 		}
 
-		return fillRegions(t.elem, data, data, out)
+		return fillRegions(t.elem, env, data, data, out)
 	case *Slice:
-		return fillRegions(t.elem, hold, data, out)
+		return fillRegions(t.elem, env, hold, data, out)
 	case *Array:
-		return fillRegions(t.elem, hold, data, out)
+		return fillRegions(t.elem, env, hold, data, out)
 	case *Option:
-		return fillRegions(t.elem, hold, data, out)
+		return fillRegions(t.elem, env, hold, data, out)
 	case *Result:
-		return fillRegions(t.err, hold, data, fillRegions(t.val, hold, data, out))
+		return fillRegions(t.err, env, hold, data, fillRegions(t.val, env, hold, data, out))
 	case *Tuple:
 		for _, e := range t.elems {
-			out = fillRegions(e, hold, data, out)
+			out = fillRegions(e, env, hold, data, out)
 		}
 	case *Named:
 		if ownBorrows(t) {
@@ -118,7 +152,7 @@ func fillRegions(t Type, hold, data region, out []region) []region {
 		}
 
 		for _, a := range typeArgs(t) {
-			out = fillRegions(a, hold, data, out)
+			out = fillRegions(a, env, hold, data, out)
 		}
 	}
 
@@ -147,15 +181,25 @@ func (r regioned) resolved() regioned {
 		}
 
 		r = r.env.args[at]
+		if r.standsForItself() {
+			break
+		}
 	}
 
 	return r
 }
 
+// standsForItself reports whether r is a type parameter of the body
+// being checked, whose region is its own.
+func (r regioned) standsForItself() bool {
+	_, ok := r.typ.(*TypeParam)
+	return ok && len(r.regions) > 0
+}
+
 // part is the type t found in r, whose regions begin after the first
 // skip of r's.
 func (r regioned) part(t Type, skip int) regioned {
-	return regioned{t, r.regions[skip : skip+regionCount(t)], r.env}
+	return regioned{t, r.regions[skip : skip+regionCount(t, r.env)], r.env}
 }
 
 // argument is the i-th type argument of r, an instance of a generic
@@ -169,10 +213,19 @@ func (r regioned) argument(i int) regioned {
 
 	args := typeArgs(n)
 	for _, a := range args[:i] {
-		skip += regionCount(a)
+		skip += regionCount(a, r.env)
 	}
 
 	return r.part(args[i], skip)
+}
+
+// own is the hold and the data of a declared type that has them.
+func (r regioned) own() (hold, data region) {
+	if ownBorrows(r.typ.(*Named)) {
+		return r.regions[0], r.regions[1]
+	}
+
+	return 0, 0
 }
 
 // declared returns the environment a declared type's own declaration is
@@ -180,13 +233,12 @@ func (r regioned) argument(i int) regioned {
 // data.
 func (r regioned) declared() (env *regionEnv, hold, data region) {
 	n := r.typ.(*Named)
-	if ownBorrows(n) {
-		hold, data = r.regions[0], r.regions[1]
-	}
+	hold, data = r.own()
 
 	origin := n.Origin()
 	if len(origin.tparams) > 0 && len(typeArgs(n)) == len(origin.tparams) {
-		env = &regionEnv{params: origin.tparams}
+		env = newRegionEnv()
+		env.params = origin.tparams
 		for i := range origin.tparams {
 			env.args = append(env.args, r.argument(i))
 		}
@@ -206,7 +258,7 @@ func (r regioned) underlying() regioned {
 
 	env, hold, data := r.declared()
 	t := n.Origin().Underlying()
-	return regioned{t, fillRegions(t, hold, data, nil), env}
+	return regioned{t, fillRegions(t, env, hold, data, nil), env}
 }
 
 // field is the type of the field of that name of a struct; false when r
@@ -214,9 +266,18 @@ func (r regioned) underlying() regioned {
 func (r regioned) field(name string) (regioned, bool) {
 	r = r.resolved()
 	t, env, hold, data := r.typ, r.env, region(0), region(0)
-	if n, ok := t.(*Named); ok {
-		env, hold, data = r.declared()
+	n, declared := t.(*Named)
+	if declared {
 		t = n.Origin().Underlying()
+	}
+
+	if q, ok := t.(*TypeParam); ok { // a field its bounds give it
+		f := q.boundField(name)
+		if f == nil || len(r.regions) == 0 {
+			return regioned{}, false
+		}
+
+		return regioned{f.typ, fillRegions(f.typ, r.env, r.regions[0], r.regions[0], nil), r.env}, true
 	}
 
 	st, ok := t.(*Struct)
@@ -225,11 +286,17 @@ func (r regioned) field(name string) (regioned, bool) {
 	}
 
 	f := fieldNamed(st.fields, name)
-	if f == nil {
+	switch {
+	case f == nil:
 		return regioned{}, false
+	case declared && holdsTypeParam(f.typ):
+		env, hold, data = r.declared()
+	case declared: // of a type its own, which names nothing of the instance's
+		env = nil
+		hold, data = r.own()
 	}
 
-	return regioned{f.typ, fillRegions(f.typ, hold, data, nil), env}, true
+	return regioned{f.typ, fillRegions(f.typ, env, hold, data, nil), env}, true
 }
 
 // variantPart is the type of the i-th field of the variant of that name
@@ -244,7 +311,7 @@ func (r regioned) variantPart(name string, i int) (regioned, bool) {
 			return r.part(t.val, 0), true
 		}
 
-		return r.part(t.err, regionCount(t.val)), name == ErrVariant.name
+		return r.part(t.err, regionCount(t.val, r.env)), name == ErrVariant.name
 	case *Named:
 		env, hold, data := r.declared()
 		en, ok := t.Origin().Underlying().(*Enum)
@@ -260,7 +327,7 @@ func (r regioned) variantPart(name string, i int) (regioned, bool) {
 		for _, v := range en.variants {
 			if v.name == name && i < len(v.fields) {
 				f := v.fields[i].typ
-				return regioned{f, fillRegions(f, hold, data, nil), env}, true
+				return regioned{f, fillRegions(f, env, hold, data, nil), env}, true
 			}
 		}
 	}
@@ -301,7 +368,7 @@ func (r regioned) every(f func(region)) {
 		f(g)
 	}
 
-	if r.env != nil {
+	if r.env != nil && !r.standsForItself() {
 		r.everyArgument(r.typ, f)
 	}
 }
@@ -311,8 +378,8 @@ func (r regioned) every(f func(region)) {
 func (r regioned) everyArgument(t Type, f func(region)) {
 	switch t := t.(type) {
 	case *TypeParam:
-		if a := (regioned{t, nil, r.env}).resolved(); a.typ != Type(t) {
-			a.every(f)
+		if r.env.knows(t) {
+			regioned{t, nil, r.env}.resolved().every(f)
 		}
 	case *Ref:
 		r.everyArgument(t.elem, f)
@@ -343,22 +410,48 @@ func (r regioned) everyArgument(t Type, f func(region)) {
 // points at is related both ways, and a store through either borrow is
 // seen by the other. Every place a value goes, an assignment, an
 // argument, a result, a pattern, is this one function.
-func relate(from, to regioned, flow func(from, to region)) {
+func relate(from, to regioned, flow func(from, to region)) { relateWays(from, to, false, flow) }
+
+// relateWays is relate, and for both the same of to given where from is
+// wanted, in one walk: each level of a type behind a mut borrow would
+// double the walk else.
+func relateWays(from, to regioned, both bool, flow func(from, to region)) {
 	from, to = from.resolved(), to.resolved()
 	if from.typ == nil || to.typ == nil {
 		return // refused by the typing, and reported there
 	}
 
+	if len(from.regions) == 0 && from.env == nil || len(to.regions) == 0 && to.env == nil {
+		return // one of the two holds no borrow
+	}
+
+	one := func(a, b region) {
+		flow(a, b)
+		if both {
+			flow(b, a)
+		}
+	}
 	source, lends := from.typ.(*Ref)
 	wanted, borrows := to.typ.(*Ref)
 	switch {
 	case lends && borrows:
-		relateBorrows(from, to, source, wanted, flow)
+		behind, into := from.part(source.elem, 1).resolved(), to.part(wanted.elem, 1).resolved()
+		if isBorrow(behind.typ) == isBorrow(into.typ) {
+			one(from.regions[0], to.regions[0])
+			relateWays(behind, into, both || wanted.mut, flow)
+			return
+		}
+
+		relateNested(from, to, behind, into, flow)
+		if both {
+			relateNested(to, from, into, behind, flow)
+		}
+
 		return
-	case lends: // the value behind the borrow, copied out
+	case lends && !both: // the value behind the borrow, copied out
 		relate(from.part(source.elem, 1), to, flow)
 		return
-	case borrows: // a value, where the place it is in is lent: what it holds, the borrow holds
+	case lends, borrows: // a value, where the place it is in is lent: what it holds, the borrow holds
 		pour(from, to, flow)
 		return
 	}
@@ -367,77 +460,31 @@ func relate(from, to regioned, flow func(from, to region)) {
 	b, toNamed := to.typ.(*Named)
 	switch {
 	case fromNamed && toNamed && a.Origin() == b.Origin():
-		relateDeclared(from, to, flow)
+		v := a.Origin().regionVariance()
+		if ownBorrows(a) {
+			one(from.regions[0], to.regions[0])
+			flow(from.regions[1], to.regions[1])
+			if both || v.data {
+				flow(to.regions[1], from.regions[1])
+			}
+		}
+
+		for i := range min(len(typeArgs(a)), len(v.params)) {
+			relateWays(from.argument(i), to.argument(i), both || v.params[i], flow)
+		}
+
 		return
 	case fromNamed:
-		relate(from.underlying(), to, flow)
+		relateWays(from.underlying(), to, both, flow)
 		return
 	case toNamed:
-		relate(from, to.underlying(), flow)
+		relateWays(from, to.underlying(), both, flow)
 		return
 	}
 
-	relateParts(from, to, flow)
-}
-
-// relateBorrows relates two borrows. A borrow of a borrow given where a
-// borrow is wanted is the inner one passed on: of a ref, a copy of it,
-// which lasts as it does; of a mut, lent again through the outer, which
-// lasts no longer than either.
-func relateBorrows(from, to regioned, source, wanted *Ref, flow func(from, to region)) {
-	behind, into := from.part(source.elem, 1).resolved(), to.part(wanted.elem, 1).resolved()
-	inner, nested := behind.typ.(*Ref)
-	_, wantsNested := into.typ.(*Ref)
-	switch {
-	case nested && !wantsNested:
-		if inner.mut {
-			flow(from.regions[0], to.regions[0])
-		}
-
-		relate(behind, to, flow)
-		return
-	case wantsNested && !nested:
-		flow(from.regions[0], to.regions[0])
-		relate(from, into, flow)
-		return
-	}
-
-	flow(from.regions[0], to.regions[0])
-	relate(behind, into, flow)
-	if wanted.mut {
-		relate(into, behind, flow)
-	}
-}
-
-// relateDeclared relates two instances of one declaration: hold to hold,
-// data to data, each argument to its own, the data and an argument both
-// ways where the declaration has it behind a mut borrow.
-func relateDeclared(from, to regioned, flow func(from, to region)) {
-	n := from.typ.(*Named)
-	v := n.Origin().regionVariance()
-	if ownBorrows(n) {
-		flow(from.regions[0], to.regions[0])
-		flow(from.regions[1], to.regions[1])
-		if v.data {
-			flow(to.regions[1], from.regions[1])
-		}
-	}
-
-	for i := range min(len(typeArgs(n)), len(v.params)) {
-		a, b := from.argument(i), to.argument(i)
-		relate(a, b, flow)
-		if v.params[i] {
-			relate(b, a, flow)
-		}
-	}
-}
-
-// relateParts relates two types that are neither borrows nor declared:
-// each part of the one to the same part of the other.
-func relateParts(from, to regioned, flow func(from, to region)) {
 	if a, ok := from.element(); ok {
 		if b, ok := to.element(); ok { // a view of an array is a slice
-			relate(a, b, flow)
+			relateWays(a, b, both, flow)
 			return
 		}
 	}
@@ -445,28 +492,28 @@ func relateParts(from, to regioned, flow func(from, to region)) {
 	switch a := from.typ.(type) {
 	case *Signature:
 		if len(from.regions) > 0 && len(to.regions) > 0 {
-			flow(from.regions[0], to.regions[0])
+			one(from.regions[0], to.regions[0])
 		}
 
 		return
 	case *Option:
 		if b, ok := to.typ.(*Option); ok {
-			relate(from.part(a.elem, 0), to.part(b.elem, 0), flow)
+			relateWays(from.part(a.elem, 0), to.part(b.elem, 0), both, flow)
 			return
 		}
 	case *Result:
 		if b, ok := to.typ.(*Result); ok {
-			relate(from.part(a.val, 0), to.part(b.val, 0), flow)
-			relate(from.part(a.err, regionCount(a.val)), to.part(b.err, regionCount(b.val)), flow)
+			relateWays(from.part(a.val, 0), to.part(b.val, 0), both, flow)
+			relateWays(from.part(a.err, regionCount(a.val, from.env)), to.part(b.err, regionCount(b.val, to.env)), both, flow)
 			return
 		}
 	case *Tuple:
 		if b, ok := to.typ.(*Tuple); ok && len(a.elems) == len(b.elems) {
 			i, j := 0, 0
 			for k := range a.elems {
-				relate(from.part(a.elems[k], i), to.part(b.elems[k], j), flow)
-				i += regionCount(a.elems[k])
-				j += regionCount(b.elems[k])
+				relateWays(from.part(a.elems[k], i), to.part(b.elems[k], j), both, flow)
+				i += regionCount(a.elems[k], from.env)
+				j += regionCount(b.elems[k], to.env)
 			}
 
 			return
@@ -474,6 +521,24 @@ func relateParts(from, to regioned, flow func(from, to region)) {
 	}
 
 	pour(from, to, flow)
+}
+
+// relateNested relates two borrows of which one is of a borrow: a borrow
+// of a borrow given where a borrow is wanted is the inner one passed on,
+// of a ref, a copy of it, which lasts as it does, and of a mut, lent
+// again through the outer, which lasts no longer than either.
+func relateNested(from, to, behind, into regioned, flow func(from, to region)) {
+	if inner, nested := behind.typ.(*Ref); nested {
+		if inner.mut {
+			flow(from.regions[0], to.regions[0])
+		}
+
+		relate(behind, to, flow)
+		return
+	}
+
+	flow(from.regions[0], to.regions[0])
+	relate(from, into, flow)
 }
 
 // pour relates every region of from to every region of to, both ways: a
@@ -506,7 +571,7 @@ func (r regioned) everyHeldMut(f func(region)) {
 		r.part(t.elem, 0).everyHeldMut(f)
 	case *Result:
 		r.part(t.val, 0).everyHeldMut(f)
-		r.part(t.err, regionCount(t.val)).everyHeldMut(f)
+		r.part(t.err, regionCount(t.val, r.env)).everyHeldMut(f)
 	case *Tuple:
 		for i := range t.elems {
 			e, _ := r.tupleElement(i)
@@ -520,6 +585,8 @@ func (r regioned) everyHeldMut(f func(region)) {
 		for i := range typeArgs(t) {
 			r.argument(i).everyHeldMut(f)
 		}
+	case *TypeParam:
+		r.every(f) // what it stands for may be one
 	}
 }
 
@@ -539,7 +606,7 @@ func (r regioned) everyBehind(f func(region)) {
 		r.part(t.elem, 0).everyBehind(f)
 	case *Result:
 		r.part(t.val, 0).everyBehind(f)
-		r.part(t.err, regionCount(t.val)).everyBehind(f)
+		r.part(t.err, regionCount(t.val, r.env)).everyBehind(f)
 	case *Tuple:
 		for i := range t.elems {
 			e, _ := r.tupleElement(i)
@@ -553,42 +620,124 @@ func (r regioned) everyBehind(f func(region)) {
 		for i := range typeArgs(t) { // the declaration may have an argument behind a borrow of its own
 			r.argument(i).every(f)
 		}
+	case *TypeParam:
+		r.every(f)
+	}
+}
+
+// everyWritten calls f with each region of r that is behind a mut borrow,
+// where a value may be written as well as read.
+func (r regioned) everyWritten(f func(region)) {
+	r = r.resolved()
+	switch t := r.typ.(type) {
+	case *Ref:
+		if t.mut {
+			r.part(t.elem, 1).every(f)
+		} else {
+			r.part(t.elem, 1).everyWritten(f)
+		}
+	case *Slice:
+		r.part(t.elem, 0).everyWritten(f)
+	case *Array:
+		r.part(t.elem, 0).everyWritten(f)
+	case *Option:
+		r.part(t.elem, 0).everyWritten(f)
+	case *Result:
+		r.part(t.val, 0).everyWritten(f)
+		r.part(t.err, regionCount(t.val, r.env)).everyWritten(f)
+	case *Tuple:
+		for i := range t.elems {
+			e, _ := r.tupleElement(i)
+			e.everyWritten(f)
+		}
+	case *Named:
+		v := t.Origin().regionVariance()
+		if ownBorrows(t) && v.data {
+			f(r.regions[1])
+		}
+
+		for i := range typeArgs(t) {
+			if a := r.argument(i); i < len(v.params) && v.params[i] {
+				a.every(f)
+			} else {
+				a.everyWritten(f)
+			}
+		}
 	}
 }
 
 // outlives calls flow for what the shape of r says of its regions: what
 // is behind a borrow lasts at least as long as the borrow, and a
-// declared type's data as long as its hold.
-func (r regioned) outlives(flow func(from, to region)) {
+// declared type's data as long as its hold. lend is called for what a
+// function a declared type holds may make of something lent to it.
+func (r regioned) outlives(flow, lend func(from, to region)) {
 	r = r.resolved()
 	switch t := r.typ.(type) {
 	case *Ref:
 		to := r.part(t.elem, 1)
 		to.every(func(g region) { flow(g, r.regions[0]) })
-		to.outlives(flow)
+		to.outlives(flow, lend)
 	case *Slice:
-		r.part(t.elem, 0).outlives(flow)
+		r.part(t.elem, 0).outlives(flow, lend)
 	case *Array:
-		r.part(t.elem, 0).outlives(flow)
+		r.part(t.elem, 0).outlives(flow, lend)
 	case *Option:
-		r.part(t.elem, 0).outlives(flow)
+		r.part(t.elem, 0).outlives(flow, lend)
 	case *Result:
-		r.part(t.val, 0).outlives(flow)
-		r.part(t.err, regionCount(t.val)).outlives(flow)
+		r.part(t.val, 0).outlives(flow, lend)
+		r.part(t.err, regionCount(t.val, r.env)).outlives(flow, lend)
 	case *Tuple:
 		skip := 0
 		for _, e := range t.elems {
-			r.part(e, skip).outlives(flow)
-			skip += regionCount(e)
+			r.part(e, skip).outlives(flow, lend)
+			skip += regionCount(e, r.env)
 		}
 	case *Named:
 		if ownBorrows(t) {
 			flow(r.regions[1], r.regions[0])
 		}
 
-		for i := range typeArgs(t) {
-			r.argument(i).outlives(flow)
+		if len(typeArgs(t)) == 0 {
+			return
 		}
+
+		for i := range typeArgs(t) {
+			r.argument(i).outlives(flow, lend)
+		}
+
+		r.tied(flow, lend)
+	}
+}
+
+// tied calls flow for what the declaration of r, an instance of a
+// generic type, says of its parameters.
+func (r regioned) tied(flow, lend func(from, to region)) {
+	origin := r.typ.(*Named).Origin()
+	ties := &origin.regionVariance().ties
+	if ties.none() {
+		return
+	}
+
+	env, _, data := r.declared()
+	if env == nil {
+		return
+	}
+
+	ties.ties(env, []regioned{r}, flow, lend)
+	one, found := data, ownBorrows(origin) // the borrows its bounds write are its data, where it has some, and one with each other where it has none
+	for i, p := range origin.tparams {
+		if !borrowsBeside(p) {
+			continue
+		}
+
+		r.argument(i).every(func(g region) {
+			if found {
+				flow(g, one)
+				flow(one, g)
+			} else {
+				one, found = g, true
+			}
+		})
 	}
 }
 
@@ -610,6 +759,7 @@ func (n *Named) regionVariance() *regionVariance {
 	}
 
 	for d, v := range w.found { // each was walked to the same end
+		v.ties = tiesOf(d)
 		d.variance = v
 	}
 

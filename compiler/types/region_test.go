@@ -16,9 +16,9 @@ import (
 func regionParams(t *testing.T, src string) []Type {
 	t.Helper()
 	var params []Type
-	saved := besideRegions
-	besideRegions = func(c *Checker, _ *Form, _ []string, p *regionPass) {
-		if c.file.Name() != "test.snello" || p.sig == nil || p.sig.recv != nil {
+	saved := checkedRegions
+	checkedRegions = func(p *regionPass) {
+		if p.checker.file.Name() != "test.snello" || p.sig == nil || p.sig.recv != nil {
 			return
 		}
 
@@ -27,7 +27,7 @@ func regionParams(t *testing.T, src string) []Type {
 			params = append(params, v.typ)
 		}
 	}
-	defer func() { besideRegions = saved }()
+	defer func() { checkedRegions = saved }()
 
 	if msgs := checkErrors(t, regionDecls+src); len(msgs) > 0 {
 		t.Fatalf("%s: %v", src, msgs)
@@ -60,7 +60,7 @@ func TestRegionCount(t *testing.T) {
 	}
 	for _, tt := range tests {
 		typ := regionParams(t, "func f(a "+tt.typ+") { print(1) }")[0]
-		if got := regionCount(typ); got != tt.want {
+		if got := regionCount(typ, nil); got != tt.want {
 			t.Errorf("%s has %d regions, want %d", tt.typ, got, tt.want)
 		}
 	}
@@ -87,7 +87,7 @@ func TestRelate(t *testing.T) {
 		params := regionParams(t, "func f(a "+tt.from+", b "+tt.to+") { print(1) }")
 		next := region(0)
 		numbered := func(typ Type) regioned {
-			regions := make([]region, regionCount(typ))
+			regions := make([]region, regionCount(typ, nil))
 			for i := range regions {
 				regions[i] = next
 				next++

@@ -27,6 +27,7 @@ import (
 // arms are paths as a match's are: one of them is compiled for a type.
 func (c *Checker) typeMatch(e *ast.MatchExpr, expected Type) operand {
 	tp := c.typeParamOf(e.X)
+	c.hideMatched(tp, e.X.Pos())
 	splitAlternatives(e)
 	result := operand{value, Typ[Never], nil, nil}
 	for _, arm := range e.Arms {
@@ -190,7 +191,7 @@ func (c *Checker) matchArm(arm *ast.MatchArm, tp *TypeParam) armKnown {
 		}
 
 		if tr, ok := ta.Type.(*Trait); ok && tp != nil { // json.Marshaler => ...: any type that implements it, T bounded by it in the arm
-			bounded := NewTypeParam(NewTypeName(p.Types[0].Pos(), tp.obj.name, nil), tp.index)
+			bounded := newArmParam(NewTypeName(p.Types[0].Pos(), tp.obj.name, nil), tp.index)
 			bounded.bounds = append(append([]*Trait(nil), tp.bounds...), tr)
 			if kind, known := c.kinds[tp]; known { // struct => match T { Tag => ... }: still a struct, its parts reachable
 				c.kinds[bounded] = kind
@@ -278,7 +279,7 @@ func (c *Checker) shapeNames(t ast.Type) []*TypeParam {
 			if t.Pkg == nil && len(t.Args) == 0 {
 				if !c.inScope(t.Name.Name) {
 					tn := NewTypeName(t.Name.Pos(), t.Name.Name, nil)
-					p := NewTypeParam(tn, len(binds))
+					p := newArmParam(tn, len(binds))
 					if key {
 						p.bounds = []*Trait{HashTrait}
 					}
@@ -298,7 +299,7 @@ func (c *Checker) shapeNames(t ast.Type) []*TypeParam {
 			walk(t.Elem, false)
 		case *ast.ArrayType:
 			if id, ok := t.Len.(*ast.Ident); ok && !c.inScope(id.Name) { // [N]E: N stands for the length of the array the arm matches
-				n := NewTypeParam(NewTypeName(id.Pos(), id.Name, nil), len(binds))
+				n := newArmParam(NewTypeName(id.Pos(), id.Name, nil), len(binds))
 				length := NewConst(id.Pos(), id.Name, Typ[Int], Constant{})
 				length.length = n
 				binds = append(binds, n)
@@ -549,7 +550,7 @@ func (c *Checker) partsLoop(s *ast.RangeStmt, call *ast.CallExpr, b *Builtin) {
 	} else if of != nil {
 		part := &Part{object: object{name: key.Name, pos: key.Pos(), pkg: c.pkg}, of: of, in: in, variant: b.id == BuiltinVariants}
 		if !part.variant {
-			part.typ = NewTypeParam(NewTypeName(key.Pos(), key.Name+".type", nil), 0)
+			part.typ = newArmParam(NewTypeName(key.Pos(), key.Name+".type", nil), 0)
 		}
 
 		c.scope.Insert(part)
@@ -742,7 +743,7 @@ func (c *Checker) partsLit(e *ast.CompositeLit, tp *TypeParam) operand {
 			c.errorf(elt.X.Pos(), "a value of "+tp.obj.name+" is built from fields("+tp.obj.name+"), not of "+of.String())
 		}
 
-		part = &Part{object: object{name: elt.Var.Name, typ: NewTypeParam(NewTypeName(elt.Var.Pos(), elt.Var.Name+".type", nil), 0), pos: elt.Var.Pos(), pkg: c.pkg}, of: tp}
+		part = &Part{object: object{name: elt.Var.Name, typ: newArmParam(NewTypeName(elt.Var.Pos(), elt.Var.Name+".type", nil), 0), pos: elt.Var.Pos(), pkg: c.pkg}, of: tp}
 		c.scope.Insert(part)
 		c.recordDef(elt.Var, part)
 	}
@@ -868,7 +869,7 @@ func (c *Checker) variantBuild(e *ast.CallExpr, p *Part) operand {
 	} else if _, in := c.partsOf(call, b); in != p {
 		c.errorf(elt.X.Pos(), "the variant "+p.name+" is built from its own fields, fields("+p.name+")")
 	} else {
-		field = &Part{object: object{name: elt.Var.Name, typ: NewTypeParam(NewTypeName(elt.Var.Pos(), elt.Var.Name+".type", nil), 0), pos: elt.Var.Pos(), pkg: c.pkg}, of: p.of, in: p}
+		field = &Part{object: object{name: elt.Var.Name, typ: newArmParam(NewTypeName(elt.Var.Pos(), elt.Var.Name+".type", nil), 0), pos: elt.Var.Pos(), pkg: c.pkg}, of: p.of, in: p}
 		c.scope.Insert(field)
 		c.recordDef(elt.Var, field)
 	}

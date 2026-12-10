@@ -26,6 +26,7 @@ var regionCallTests = []regionTest{
 	// A result that cannot hold the header of a view points into what the view does.
 	{"func one(xs mut []int) mut int { return mut xs[0] }\nfunc f(xs mut []int) mut int { return one(mut xs[1:]) }", nil},
 	{"func all(xs mut []int) mut []int { return xs }\nfunc f(xs mut []int) mut []int { return all(mut xs[1:]) }", []string{"xs[1:] lent, xs[1:] dropped"}},
+	{"func hold(xs mut []int) ref int { return ref xs[0] }\nfunc f() { xs := []int{1, 2}; h := hold(mut xs[0:2]); xs.Clear(); print(h) }", []string{"xs lent, xs lent mut"}},
 	// A type only the result or a function names is given what the arguments hold.
 	{"func mapped<T, U>(xs ref []T, f func(ref T) U) []U { return []U{} }\nfunc f() { var all []ref string; { xs := []string{\"a\".Clone()}; all = mapped(ref xs, func(x ref string) ref string { return x }) }; print(len(all)) }", []string{"xs lent, xs dropped"}},
 	{"func mapped<T, U>(xs ref []T, f func(ref T) U) []U { return []U{} }\nfunc f() { xs := []string{\"a\".Clone()}; n := mapped(ref xs, func(x ref string) int { return len(x) }); xs.Clear(); print(n) }", nil},
@@ -36,6 +37,12 @@ var regionCallTests = []regionTest{
 	{"func two(l Line, n int) {}\nfunc f(c bool) { s := \"a\".Clone(); t := \"t\".Clone(); l := Line{text: ref s}; two(l, if c { l.text = ref t; s = \"b\".Clone(); 1 } else { 2 }) }", []string{"s lent, s changed"}},
 	{"func f(n Node) { x := n.value + fresh(mut n); print(x) }\nfunc fresh(n mut Node) string { n.value = \"b\".Clone(); return \"c\".Clone() }", []string{"n.value lent, n lent mut"}},
 	{"func f(n Node) { x := n.value == fresh(mut n); print(x) }\nfunc fresh(n mut Node) string { n.value = \"b\".Clone(); return \"c\".Clone() }", []string{"n.value lent, n lent mut"}},
+	// ... through a borrow, read again after, and in a longer sum, whose pieces are joined at once.
+	{"func fresh(n mut Node) string { n.value = \"b\".Clone(); return \"c\".Clone() }\nfunc f(a Node) { r := ref a; print(r.value + fresh(mut a)) }", []string{"a lent, a lent mut"}},
+	{"func fresh(n int, s mut string) string { *s = \"b\".Clone(); return \"c\".Clone() }\nfunc f(s string) { print(s + fresh(len(s), mut s)) }", []string{"s lent, s lent mut"}},
+	{"func eat(s string) int { return len(s) }\nfunc f(s string) { print(s, eat(s)) }", []string{"s lent, s moved"}},
+	{"func fresh(s mut string) string { *s = \"b\".Clone(); return \"c\".Clone() }\nfunc f(s string) { print(\"x\" + s + \"y\" + fresh(mut s)) }", []string{"s lent, s lent mut"}},
+	{"func fresh(s mut string) string { *s = \"b\".Clone(); return \"c\".Clone() }\nfunc f(s string) { print(\"x\" + s.Trim() + fresh(mut s)) }", []string{"s lent, s lent mut"}},
 	{"func f(xs []string) string { out := \"\"; for _, x := range xs { out = out + x + x.Clone(); out += x }; return out }", nil},
 	{"func f(s string) { s += fresh(mut s); print(s) }\nfunc fresh(s mut string) string { *s = \"b\".Clone(); return \"c\".Clone() }", nil}, // a compound assignment keeps what it read
 	{"func f(n Node) { x := n.n + next(mut n); print(x) }\nfunc next(n mut Node) int { n.n = 2; return 3 }", nil},                           // a number is copied where it is read

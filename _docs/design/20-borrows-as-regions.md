@@ -1,6 +1,6 @@
 # Borrows as regions in types
 
-Status: being built. Regions in types and the pass that decides by them run beside the checker in use, in tests alone; the checker in use is the one `10-borrow-checking.md` describes. When this is built, its rules replace that note's sections "The events", "Reading through a borrow", "Where a loan is held" and "The borrows a value holds are one region", and this note becomes the authority on them.
+Status: built, in `compiler/types/region*.go`. This note is the authority on how the checker follows a borrow; `10-borrow-checking.md` says why along paths, and holds the rule for a slice of borrows.
 
 ## The problem
 
@@ -123,7 +123,58 @@ A parameter is a variable of the body like any other, given its value where the 
 
 An implementation keeping its trait's word is the same check: the trait's result names the type argument the implementation gives, so what `Next` returns is related to the borrows the receiver holds and not to the borrow of the receiver.
 
-Generic code is checked once with a type parameter standing for itself, and each call relates what the caller gives for it, so `put<T>(dst mut T, v T)` ties its arguments with no rule for generic calls.
+Generic code is checked once. In the body a type parameter stands for itself, with one region for whatever a value of it holds, the caller's, which every mention of it shares; and each call relates what the caller gives for it, so `put<T>(dst mut T, v T)` ties its arguments with no rule for generic calls. A value of one type parameter is made of another's only by what the declaration says makes it, and a body that makes one in any other way is refused. What is known of a type parameter's region is known of it alone: `x` goes into `T` and `T` outlives a third region says nothing of `x` and the third, since the type that stands for `T` may be an `int`, and then no call makes the two relations one.
+
+### What a generic declaration says
+
+A declaration says more of its type parameters than where its parameters and fields name them, and what it says ties them:
+
+- **A bound**, `I: Iterator<T>`: what `T` stands for is read from the line that says so, `struct Iter<T> impl Iterator<ref T>`, in the type arguments of the value that stands for `I`. So the `T` of an iterator over a container is the container's `T`, and no other argument's, whatever the types of both are. A borrow the `impl` line writes itself, `impl Iterator<ref string>`, may be of anything the value holds, and is one with every other borrow the line writes, since a method may return what it is given.
+- **A function it takes**, `f func(T) U`, makes a `U` of a `T`; and `f func(ref T) U` may make one that holds what it is lent, so a `U` holds what the arguments that can hold a `T` hold, for that is what it may be lent a part of. It holds them as the result of any function does: the borrow of what `f` is given is the `U`'s own, and not one behind a `mut` borrow in it.
+- **A borrow a bound writes itself**, `I: Iterator<ref string>`, no type parameter stands for: in the body it is the region of `I`, and in a declared type it is the type's data.
+
+One function states the ties, and it is read two ways, as the rule for a result is: the body relies on them, and each call, and each instance of a declared type, makes them. So a body that pushes what a `ref string` iterator gives into the caller's slice is refused, unless the element's type is a parameter the bound names.
+
+### What a body lends a function it is given
+
+**A value of a type parameter never holds a borrow of the body's own.** Each type parameter has one region and it is the caller's, so a loan of a local that reaches it is refused as one that reaches a parameter is. That leaves one thing to decide: `return f(ref x)`, with `x` the body's own and `f func(ref T) U`. Whether it is safe is a question about `U`. With `U` an `int` it is; with `U` a `ref string`, `f` may return the borrow it was lent.
+
+Rust answers it in the signature: `F: Fn(&T) -> U` says the function takes a borrow of any length, so `U` cannot hold it, and `F: Fn(&'a T) -> U` says `U` may, and then the body cannot lend it a local. Snello writes no lifetime, so the body says which of the two the function is. The relations that let a `U` hold what `f` is lent are marked as they are made. A body refused with them is decided again without them, for each type parameter apart; where that is all that was wrong, the body is accepted and the type parameter takes no type argument that holds a borrow, as one a body hides in a trait value takes none. It is decided once for the declaration, recorded with it, and passed along the generic calls that hand the parameter on.
+
+| The body | `U` |
+|---|---|
+| `return f(x)`, with `x ref T` a parameter | may hold a borrow, which the result then holds |
+| `return f(ref x)`, `x` its own | holds none |
+| `u := f(mut xs)`, `xs` its own, and `xs` read while `u` is used | holds none |
+| `last(a, f)`, where `last` is the second row | holds none |
+
+A closure is checked by the same rule, with its own signature read as a function's is: what `func(x ref T) U { return f(x) }` gives may hold what it is lent, and whoever calls it makes that so.
+
+The functions a declaration shows are those its parameters and fields reach: in a slice, a map, an option, a declared type inside another, or returned by another function. One it does not show, which a bound's method gives, is known to make nothing of anything, so a `U` it makes holds no borrow.
+
+### What a call leaves out
+
+A body relies on three things: the shape of its types, the rule for a result, and what the functions it is given make. Each is stated by one function, which the body reads as known and the call as made, so neither says less than the other. What the methods of a bound do, a body takes from their signatures alone, and there the call must say all that an implementation may do. It leaves out three things, each for a reason the implementation's own check gives:
+
+- **A type argument the implementing type has no way into.** `Iter<T>` gives a `ref T`, and the borrow is of the container and not of what a `T` holds, since nothing in the type reads into a `T`: no function, at any depth of its fields, and no bound that lends. With either, every type argument counts.
+- **What the value holds `mut`**, where no method takes a value of the type: one that is lent the value returns nothing reached through a `mut` borrow, since the next call could change it.
+- **A type parameter of an arm of a `match` on a type.** What is matched on holds no borrow, and neither does a part of it. That is asked wherever a type argument is given: at a call, at an instance, and where a type lists a trait whose default methods it takes. So is the rule that a trait value hides no borrow, of a type a program writes and of one a generic call or instance makes.
+
+### What that refuses
+
+Snello writes no lifetime, so a signature says less than Rust's can, and these are refused though the Rust with its lifetimes written is accepted. Each has a form that is accepted, given last.
+
+| Program | Why | Instead |
+|---|---|---|
+| `each(mut xs, f)` doing `xs[i] = f(ref xs[i])`, on a slice of borrows | `f func(ref T) T` may return what it is lent | `f func(T) T`, with `T: Copy` |
+| `last(a, key)` with a key that returns a borrow `a` holds, and not one of `a` | `func(ref View) ref string` says only that it returns what it is lent | `key func(T) K` |
+| `f(v)` with an `f func(View) ref string` that returns a literal, used after `v` ends | the signature says it may be of `v` | a result of its own type |
+| `xs.Map(func(x T) U { return x.Into() })` in a generic body, with `T: Into<U>` and a `U` that holds a borrow | a body relies on no bound for what a function value makes, which may be any of that type | a loop that calls `x.Into()` |
+| `iter.Over(ref xs).Reduce(func(a ref string, b ref string) ref string { ... })`, returning the longer of the two | a function returns a borrow of one parameter, and the signature cannot say which | `iter.Over(ref xs).MaxBy(func(a ref string, b ref string) Ordering { return len(a).Cmp(len(b)) })`, which says which is the greater and returns neither |
+| `q(p(x))` in a generic body, with `p func(A) ref string`, `q func(ref string) C` and a `C` that holds a borrow | the borrow between the two is of no type parameter, so nothing says that `C` may hold what `x` does | `p func(A) B` and `q func(B) C`, which name it |
+| `h := func() U { return f(x) }` in a generic body, with a `U` that holds a borrow | a closure's signature says nothing of what it captures | `return f(x)`, or a closure that takes `x` |
+
+What these ties say is lost where a generic method is taken as a value, so a method that may put what one argument borrows where another points is none.
 
 ## Rules that are Snello's own
 
@@ -134,8 +185,8 @@ Each is kept from today or follows from a program having no way to write a lifet
 3. **A guard locks out a second lock.** A result that holds a `mut` borrow, from a receiver lent `ref`, as `Mutex.Lock` gives, holds the receiver as `mut`, so a second `Lock` while the guard lives is refused and not a deadlock. It is asked of the receiver's own loan and of no argument beside it.
 4. **A closure that borrows is used where it is made**, and a closure stores no borrow in what it captures, as today. Where a closure may go is a rule of its own; whether it borrows is the regions' answer, some loan reaching the closure's. So are the rules that what a `ref` reaches and what a package variable holds are not changed, and that a deferred call borrows whole variables: they ask about an instruction and its types, not how long a borrow lasts.
 5. **A place lent `mut` to a call is held, once the call returns, as what the result can do with it.** A result that holds no `mut` borrow only reads, so the place may be read beside it: `r := grown(mut xs)`, then `len(xs)`. It is the third rule the other way round, and it is today's. Rust keeps the place as `mut`.
-6. **A deferred call reaches what it borrows where the function returns.** Until then the variable may be read and given another value, and not moved; what it holds by then, the call sees, so a store into it lets go of nothing. Where the function returns the call's borrow is an access like any other, so `defer r.reset()` beside `return ref r.xs[0]` is refused. The checker in use accepts it, and the program reads a released string.
-7. **An operand an operator reads where it lies is lent until the operator runs.** `n.value + fresh(mut n)` is refused, since the string on the left is not a copy. The checker in use accepts it, and the program reads a released string. A number is a copy, and a compound assignment, `s += f(mut s)`, keeps the value it read, as the specification says.
+6. **A deferred call reaches what it borrows where the function returns.** Until then the variable may be read and given another value, and not moved; what it holds by then, the call sees, so a store into it lets go of nothing. Where the function returns the call's borrow is an access like any other, so `defer r.reset()` beside `return ref r.xs[0]` is refused. The checker before this one accepted it, and the program read a released string.
+7. **An operand that is read where it lies is lent until what takes it runs**: an operator's, a built-in's, and an argument of a function that prints. `n.value + fresh(mut n)` is refused, and so is `fmt.Println(s, taken(s))`, since the string on the left is not a copy. A sum of several strings is one operator. The checker before this one accepted it, and the program read a released string. A number is a copy, and a compound assignment, `s += f(mut s)`, keeps the value it read, as the specification says.
 
 ## What changes for a program
 
@@ -162,13 +213,12 @@ This shows the rules agree with the reference on those shapes. It does not show 
 
 ## What the checker built from them was held to
 
-Each of these ran against the pass itself, beside the checker in use:
-
-- The oracle below says the same as the solver of every body of the standard library, the examples and the tests, 9,468 of them.
-- 35,000 random functions, each written in Snello and in Rust, of structs with a `mut` borrow beside a `ref`, chains, slices of borrows, generic stores, methods, trait bounds, enums and `match`, closures, loops, early returns, and parameters and results: none is refused that rustc accepts. About one in two hundred is accepted that rustc's stable checker refuses, where a borrow is replaced before it goes anywhere, or the last thing done to a value is to write one of its fields, which Rust counts as a use of the whole. The checker in use refuses about 600 that rustc accepts.
-- 3,780 of the functions accepted were built with `-debug` and run twelve times each, their branches chosen at random, and none read freed memory. Of 60 refused ones run the same way, 25 did.
-- Every Snello file of the repository is decided as before, but for the programs that must be refused.
-- The messages of the rules that ask nothing of a region are those of the checker in use, letter for letter.
+- The oracle below says the same as the solver of every body of the standard library, the examples and the tests, some 9,500 of them; and every relation the pass records leaves a region some value still has, which a test asks of the same bodies.
+- 50,000 random functions, each written in Snello and in Rust, of structs with a `mut` borrow beside a `ref`, chains, slices of borrows, methods, bounds, generic stores, functions given to generic ones, types generic over an iterator, enums and `match`, closures, loops, early returns, and parameters and results: none is refused that rustc accepts. Fewer than one in a hundred is accepted that rustc's stable checker refuses, where a borrow is replaced before it goes anywhere, or the last thing done to a value is to write one of its fields, which Rust counts as a use of the whole.
+- 8,149 of the functions accepted were built with `-debug` and run twelve times each, their branches chosen at random, and none read freed memory. Of 60 refused ones run the same way, 25 did.
+- 15,000 random generic functions, each with a function that uses it at types chosen at random, given functions that are lent what they return, iterators, stores and two-parameter traits: none is refused that rustc accepts, the Rust written with the lifetimes Snello's signatures mean. Rust refuses one in five more, for a generic function has one way there to take a function that is lent something, and here the body says which of two it is. 7,300 of those accepted, some given functions no signature shows, were built with `-debug` and run, and none read freed memory; with the rule for what a body lends taken out of the checker, the same programs did.
+- Independent reviews wrote some 900 programs against it, and found what the generators had not: ties that were missing, a relation the body took for granted and no call made, operands read more than once, a deferred call in a loop. Each is a test now. What ends them is the rule above that a body relies on nothing its declaration does not say, and the list of what a call leaves out, each with its reason.
+- Every Snello file of the repository is decided as before, but for the programs that must be refused and five of its test programs, which printed a value a later argument of the same call took.
 
 ## How it is held
 
@@ -179,21 +229,9 @@ Each of these ran against the pass itself, beside the checker in use:
 - **Ladders.** Chains, nesting and mutual recursion at growing sizes, with a bound on how the time grows.
 - **Every Snello file of the repository**, and the checker's benchmark, against `main`.
 
-## How it is built
-
-Each step is a commit the one after it rests on, and the old checker decides until the fourth.
-
-1. Regions in types and `relate`, with their tests.
-2. The relations of each instruction and the four steps, run beside the old checker in tests, with the oracle. Every difference in verdict over the repository's programs is listed and explained.
-3. The path-sensitive rules, the caller's side, closures and traits, until each difference is a rule of this note.
-4. The new checker decides. The old one's copies, paths, stand-ins and rules for single methods are deleted in the same commit, so that no program is ever checked by a mixture.
-5. The specification, the book and `10-borrow-checking.md`.
-
-If step 2 shows a difference this note does not explain, the note is changed first, and agreed, before the code goes on.
-
 ## What it costs
 
-Nothing at run time: the form the compiler emits from does not change. A body that holds no borrow is not looked at, as today. For one that does, the work grows with its regions, which are its types', its relations, which are its instructions', and its points; no step copies loans behind borrows, so none multiplies. Whether it is as fast as the checker in use is measured at step 2, on the checker's benchmark, and the fourth step waits on it.
+Nothing at run time: the form the compiler emits from does not change. The work grows with a body's regions, which are its types', its relations, which are its instructions', and its points; no step copies loans behind borrows, so none multiplies, and what the path-sensitive rules may do for one body is bounded. Chains, trees and types that reach each other, on which the checker before this one took seconds or did not end, check in tens of milliseconds. On the checker's benchmark over the examples a check takes 7.5 ms against 6.9 ms with that checker, and 15,000 allocations against 13,600, the median of six runs of each taken in turn, on two cores of an Apple M1 under macOS 27.2: part of the difference is the programs it did not look at and accepted.
 
 ## Memory safety without a collector
 

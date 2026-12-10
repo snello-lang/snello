@@ -25,6 +25,7 @@ func (p *regionPass) makes(i int, in *Instr) {
 	p.views = slices.DeleteFunc(p.views, func(v operandView) bool { return v.expr == in.Expr }) // the place of a compound assignment, whose value is kept where it is read
 	for _, a := range in.Args {
 		p.useOperand(a)
+		p.usePieces(in, a)
 		p.keepRead(i, a)
 	}
 
@@ -63,12 +64,11 @@ func (p *regionPass) makes(i int, in *Instr) {
 			p.variant(p.checker.calledBy(x), in, to)
 			return
 		}
-	case *ast.CoalesceExpr:
-		p.unwraps(in, to)
-		return
-	case *ast.TryExpr:
-		p.unwraps(in, to)
-		return
+	case *ast.CoalesceExpr, *ast.TryExpr:
+		if len(in.Args) != 1 || !p.sameValue(in, in.Args[0]) {
+			p.unwraps(in, to)
+			return
+		}
 	case *ast.SelectorExpr:
 		if _, method := to.typ.(*Signature); method { // a method value holds its receiver
 			p.allInto(in.Args, to.regions[0])
@@ -80,6 +80,25 @@ func (p *regionPass) makes(i int, in *Instr) {
 		if len(in.Args) == 1 {
 			p.given(a, to, in.Expr, in.Pos)
 		}
+	}
+}
+
+// usePieces uses what the pieces of a string sum view: a + b + c joins
+// the three at once, so the sum a + b, an operand of the rest, is no
+// value yet, and its own operands are read where the last is.
+func (p *regionPass) usePieces(in *Instr, a Operand) {
+	if !p.joins(in) || !a.IsValue() || a.Path != "" {
+		return
+	}
+
+	i := p.firstMade[a.Temp]
+	if i == noInstr || !p.joins(&p.form.Instrs[i]) {
+		return
+	}
+
+	for _, piece := range p.form.Instrs[i].Args {
+		p.useOperand(piece)
+		p.usePieces(&p.form.Instrs[i], piece)
 	}
 }
 
@@ -116,7 +135,7 @@ func (p *regionPass) lendMade(x *ast.UnaryExpr, in *Instr, to regioned) {
 	}
 
 	if !isBorrow(r.typ.typ) {
-		p.borrow(r, to, x.Op == token.MUT, x.X, in.Pos)
+		p.lent[in.To.Temp] = p.borrow(r, to, x.Op == token.MUT, x.X, in.Pos)
 		return
 	}
 
@@ -218,6 +237,10 @@ func (p *regionPass) calls(i int, in *Instr) {
 		p.keepRead(i, a)
 	}
 
+	if in.Send {
+		return // a channel carries nothing that holds a borrow
+	}
+
 	to := p.nodes[p.temporary(in.To.Temp)]
 	switch x := in.Expr.(type) {
 	case *ast.CallExpr:
@@ -253,6 +276,8 @@ func (p *regionPass) typesOf(args []Operand) []regioned {
 
 		if r := p.place(a); r.known {
 			types[i] = r.typ
+		} else {
+			types[i] = r.whole
 		}
 	}
 
@@ -268,7 +293,7 @@ func (p *regionPass) callExpr(i int, x *ast.CallExpr, in *Instr, to regioned) {
 		}
 	}
 
-	if len(to.regions) == 0 && !slices.ContainsFunc(args, holdsBehind) {
+	if len(to.regions) == 0 && to.env == nil && !slices.ContainsFunc(args, holdsBehind) {
 		return // nothing the call is given can be kept in another, and it gives nothing
 	}
 
@@ -289,15 +314,16 @@ func (p *regionPass) callExpr(i int, x *ast.CallExpr, in *Instr, to regioned) {
 	fn, _ := k.obj.(*Func)
 	if fn == nil && receiver && len(args) > 0 {
 		if decl, env := p.predeclared(x, args[0]); decl != nil {
-			p.bindInto(env, decl, k.sig)
+			p.bindInto(env, decl, k.sig, in)
 			p.give(p.called(decl, env, true, args, nil, x.Ellipsis.IsValid(), in), to)
 			return
 		}
 	}
 
 	if source := callSourceIndex(k.sig, receiver); source >= 0 && source < len(in.Args) {
-		if view, ok := p.moves.headerOf(in.Args[source]); ok && !p.moves.canHold(to.typ, p.form.Temps[in.Args[source].Temp].Type) {
+		if view, ok := p.headerOf(in.Args[source]); ok && !canHold(to.typ, p.form.Temps[in.Args[source].Temp].Type) {
 			args[source] = p.place(view).typ // a result that cannot hold the view's header points into what the view does
+			p.useOperand(view)
 		}
 	}
 
@@ -396,7 +422,8 @@ func (p *regionPass) predeclared(x *ast.CallExpr, receiver regioned) (*Signature
 
 	base := receiver.underlying()
 	var over Type
-	env := &regionEnv{params: []*TypeParam{elementParam}}
+	env := p.newEnv()
+	env.params = append(env.params, elementParam)
 	hold := func(r regioned) { env.args = append(env.args, p.withRegions(r.resolved().typ, r.resolved().env)) }
 	switch t := base.typ.(type) {
 	case *Slice:
@@ -410,7 +437,7 @@ func (p *regionPass) predeclared(x *ast.CallExpr, receiver regioned) (*Signature
 		over = NewOption(elementParam)
 	case *Result:
 		hold(base.part(t.val, 0))
-		hold(base.part(t.err, regionCount(t.val)))
+		hold(base.part(t.err, regionCount(t.val, base.env)))
 		env.params = append(env.params, errorParam)
 		over = NewResult(elementParam, errorParam)
 	default:
@@ -431,17 +458,18 @@ func (p *regionPass) predeclared(x *ast.CallExpr, receiver regioned) (*Signature
 }
 
 // bindInto adds to env what the type parameters of decl stand for in the
-// instance inst, those env has aside.
-func (p *regionPass) bindInto(env *regionEnv, decl, inst *Signature) {
-	for _, b := range bindings(decl, inst) {
-		known := false
-		for _, q := range env.params {
-			known = known || q == b.p
-		}
+// instance inst, whose call is made by the instruction in, or nil: those
+// env has aside.
+func (p *regionPass) bindInto(env *regionEnv, decl, inst *Signature, in *Instr) {
+	var call *ast.CallExpr
+	if in != nil {
+		call, _ = in.Expr.(*ast.CallExpr)
+	}
 
-		if !known {
+	for _, b := range p.checker.bindingsOf(call, decl, inst) {
+		if !env.knows(b.p) {
 			env.params = append(env.params, b.p)
-			env.args = append(env.args, p.withRegions(b.arg, nil))
+			env.args = append(env.args, p.withRegions(b.arg, nil).resolved())
 		}
 	}
 }
@@ -452,9 +480,9 @@ func (p *regionPass) callOf(fn *Func, inst *Signature, receiver bool, args []reg
 	decl, env := inst, (*regionEnv)(nil)
 	var word []bool
 	if fn != nil {
-		if g := genericSig(fn); g != nil && inst != nil {
-			decl, env = g, &regionEnv{}
-			p.bindInto(env, g, inst)
+		if g, ok := fn.Origin().typ.(*Signature); ok && inst != nil && g.generic() {
+			decl, env = g, p.newEnv()
+			p.bindInto(env, g, inst, in)
 		}
 
 		if fn.wordKept() {
@@ -466,6 +494,11 @@ func (p *regionPass) callOf(fn *Func, inst *Signature, receiver bool, args []reg
 		return regioned{}
 	}
 
+	if fn == nil && decl.generic() { // of a type parameter of the body's own
+		p.standsIn(decl)
+		env = p.env
+	}
+
 	spread := false
 	if in != nil {
 		if x, ok := in.Expr.(*ast.CallExpr); ok {
@@ -473,7 +506,37 @@ func (p *regionPass) callOf(fn *Func, inst *Signature, receiver bool, args []reg
 		}
 	}
 
-	return p.called(decl, env, receiver && decl.recv != nil, args, word, spread, in)
+	result := p.called(decl, env, receiver && decl.recv != nil, args, word, spread, in)
+	if fn == nil && env != nil && decl.recv == nil { // a function value: what it gives is what its signature says it makes
+		makes := declarationTies{functions: []*Signature{decl}}
+		makes.ties(env, args, p.relates, p.lends)
+		for _, v := range decl.params { // a borrow its result writes may be of what a type parameter's value holds
+			regioned{typ: v.typ, env: env}.everyArgument(v.typ, func(h region) {
+				for _, g := range result.regions {
+					p.lends(h, g)
+				}
+			})
+		}
+	}
+
+	return result
+}
+
+// generic reports whether the signature names a type parameter, its own
+// or its receiver's type's.
+func (s *Signature) generic() bool {
+	var found [4]*TypeParam
+	if len(s.tparams) > 0 || s.recv != nil && len(typeParamsIn(s.recv.typ, found[:0])) > 0 {
+		return true
+	}
+
+	for _, p := range s.params {
+		if len(typeParamsIn(p.typ, found[:0])) > 0 {
+			return true
+		}
+	}
+
+	return len(typeParamsIn(s.results, found[:0])) > 0
 }
 
 // wordParams says which parameters of fn, an implementation keeping its
@@ -543,47 +606,31 @@ func (p *regionPass) called(decl *Signature, env *regionEnv, receiver bool, args
 		p.giveArgument(args[i], want)
 	}
 
-	p.fillUnmet(env, params)
+	p.tieCall(decl, env, params)
 	result := p.resultOf(decl, params, receiver, env, word, p.relates)
 	p.lentAs(decl, params, receiver, in)
 	return result
 }
 
-// fillUnmet gives each type parameter of env no argument says what it
-// holds, one only the result or a function's signature names, what every
-// argument holds: an iterator's items come out of the iterator, and what
-// a function given returns out of what it captures or is given. The
-// borrow an argument itself is belongs to the call, which such a type
-// cannot name, but through a function that is given it.
-func (p *regionPass) fillUnmet(env *regionEnv, params []regioned) {
+// tieCall makes what the declaration called says of its type parameters,
+// which env says what stand for, with params what its receiver and its
+// parameters are given.
+func (p *regionPass) tieCall(decl *Signature, env *regionEnv, params []regioned) {
 	if env == nil {
 		return
 	}
 
-	calls := false // an argument is a function
-	for _, param := range params {
-		calls = calls || isSignature(param.typ)
+	said := declarationTies{}
+	if env != p.env {
+		said.params = env.params
 	}
 
-	for _, a := range env.args {
-		if len(a.regions) == 0 {
-			continue
-		}
+	for _, v := range decl.params {
+		said.walk(v.typ, nil)
+	}
 
-		met := false
-		for _, param := range params {
-			param.every(func(g region) { met = met || g == a.regions[0] })
-		}
-
-		if !met {
-			for _, param := range params {
-				if behind, _, _, ok := param.target(); ok && !calls {
-					param = behind
-				}
-
-				pour(param, a, p.relates)
-			}
-		}
+	if !said.none() {
+		said.ties(env, params, p.relates, p.lends)
 	}
 }
 
@@ -616,7 +663,7 @@ func (p *regionPass) lentAs(decl *Signature, params []regioned, receiver bool, i
 		if HoldsMutBorrow(decl.results) {
 			loan.mut, loan.quiet = true, false
 		}
-	case !HoldsMutBorrow(p.nodes[p.temporary(in.To.Temp)].typ):
+	case !p.nodes[p.temporary(in.To.Temp)].holdsMut():
 		loan.eased = p.step()
 	}
 }
@@ -629,13 +676,13 @@ func (p *regionPass) lentAs(decl *Signature, params []regioned, receiver bool, i
 // rely on. With word, a trait's, the result holds what the receiver and
 // the parameters word marks hold, and no borrow of the receiver.
 func (p *regionPass) resultOf(decl *Signature, params []regioned, receiver bool, env *regionEnv, word []bool, tie func(from, to region)) regioned {
-	n := regionCount(decl.results)
+	n := regionCount(decl.results, env)
 	if n == 0 {
 		return regioned{decl.results, nil, env}
 	}
 
 	r := &p.outcome
-	*r = resultRegions{pass: p, tie: tie, lasts: p.fresh(), sources: r.sources[:0]}
+	*r = resultRegions{pass: p, env: env, tie: tie, lasts: p.fresh(), sources: r.sources[:0]}
 	first := 0
 	if receiver {
 		first = 1
@@ -677,6 +724,7 @@ func (p *regionPass) resultOf(decl *Signature, params []regioned, receiver bool,
 // of the source itself.
 type resultRegions struct {
 	pass    *regionPass
+	env     *regionEnv
 	tie     func(from, to region)
 	lasts   region
 	sources []resultSource
@@ -731,9 +779,13 @@ func (r *resultRegions) fill(t Type, written bool, out []region) []region {
 		return r.lasts
 	}
 	switch t := t.(type) {
+	case *TypeParam:
+		if !r.env.knows(t) {
+			out = append(out, which(written))
+		}
 	case *Ref:
 		out = append(out, which(written))
-		if regionCount(t.elem) > 0 {
+		if regionCount(t.elem, r.env) > 0 {
 			for _, source := range r.sources {
 				if found, ok := partOfType(source.regioned, t.elem, 0); ok { // what is lent is a part of the source
 					return append(out, found.regions...)
@@ -797,7 +849,7 @@ func partOfType(r regioned, t Type, depth int) (regioned, bool) {
 
 	if st, ok := r.underlying().typ.(*Struct); ok {
 		for _, f := range st.fields {
-			if q, ok := r.field(f.name); ok && regionCount(f.typ) > 0 {
+			if q, ok := r.field(f.name); ok && len(q.regions) > 0 {
 				if found, ok := partOfType(q, t, depth+1); ok {
 					return found, true
 				}

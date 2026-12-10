@@ -265,7 +265,8 @@ func TestFormatterInside() {
 	expect.Equal(ref show(ref m), "[$1.50]")                                 // a type parameter bounded by Formatter
 	var tv fmt.Formatter = Money{cents: 7}
 	expect.Equal(ref fmt.Sprintf("[%6v] %d", tv, tv), "[ $0.07] 7")
-	expect.Equal(ref fmt.Sprint(tv, Some(tv)), "$0.07 Some(\"$0.07\")")
+	var held fmt.Formatter = Money{cents: 7}
+	expect.Equal(ref fmt.Sprint(tv, Some(held)), "$0.07 Some(\"$0.07\")")
 	e := Fail{code: 3}
 	expect.Equal(ref fmt.Sprintf("%v|%+v|%s|%q", e, e, e, e), "fail 3|fail 3|fail 3|fail 3")
 	expect.Equal(ref e.Error(), "fail 3")

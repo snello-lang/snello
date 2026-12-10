@@ -5,6 +5,8 @@
 package types
 
 import (
+	"slices"
+
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
@@ -25,6 +27,7 @@ type closureUse struct {
 	how     string
 	pos     token.Pos
 	made    bool // it must be used where it is made, how saying where it was put instead
+	into    int  // the variable it was put in, or -1
 	param   *Var
 	callee  string
 	outside *Var // the variable from outside a closure its body stores the value in
@@ -54,6 +57,15 @@ func (p *regionPass) changesThroughRef(i int, in *Instr) bool {
 		return false
 	}
 
+	n := in.Place.Var
+	if in.Place.IsTemp() {
+		n = p.temporary(in.Place.Temp)
+	}
+
+	if root := p.nodes[n]; root.typ != nil && len(root.regions) == 0 && root.env == nil {
+		return false // no borrow on the way
+	}
+
 	r := p.place(in.Place)
 	message := ""
 	switch {
@@ -61,7 +73,7 @@ func (p *regionPass) changesThroughRef(i int, in *Instr) bool {
 		message = "cannot assign to " + p.written(in) + " through a ref " + p.throughWhat(in)
 	case in.Op == OpBorrow && (r.throughRef() || !in.Capture && isBorrow(r.typ.typ) && !isMut(r.typ.typ)): // a ref variable lent again as mut is a borrow of what it points at
 		message = "cannot borrow " + p.written(in) + " as mut through a ref " + p.throughWhat(in)
-	case in.Op == OpStore && isMut(r.typ.typ) && p.readsThroughRef(i, in.To):
+	case in.Op == OpStore && isMut(r.typ.typ) && p.readsThroughRef(in.To):
 		message = "cannot give " + p.written(in) + " a mut borrow reached through a ref borrow"
 	default:
 		return false
@@ -77,10 +89,10 @@ func (p *regionPass) changesThroughRef(i int, in *Instr) bool {
 	return true
 }
 
-// readsThroughRef reports whether the value o stored by the i-th
-// instruction is a place, read and not moved, that a ref reaches.
-func (p *regionPass) readsThroughRef(i int, o Operand) bool {
-	if o.IsTemp() && (o.Temp == NoTemp || o.Path == "") || p.movedOut(i, o) {
+// readsThroughRef reports whether the value o, stored, is a place, read
+// and not moved, that a ref reaches.
+func (p *regionPass) readsThroughRef(o Operand) bool {
+	if o.IsTemp() && (o.Temp == NoTemp || o.Path == "") || p.movedOut(o) {
 		return false
 	}
 
@@ -131,7 +143,11 @@ func (p *regionPass) storesClosure(in *Instr, to reachedPlace) {
 		return
 	}
 
-	use := closureUse{pos: in.Expr.Pos(), made: true}
+	use := closureUse{pos: in.Expr.Pos(), made: true, into: -1}
+	if !in.Place.IsTemp() {
+		use.into = in.Place.Var
+	}
+
 	switch o := in.To; {
 	case o.IsValue() && isSignature(p.form.Temps[o.Temp].Type) && p.form.Temps[o.Temp].Expr != nil:
 		use.expr = p.form.Temps[o.Temp].Expr
@@ -162,7 +178,7 @@ func (p *regionPass) storesClosure(in *Instr, to reachedPlace) {
 // returnsClosure records a closure the function returns.
 func (p *regionPass) returnsClosure(in *Instr) {
 	if _, try := in.Expr.(*ast.TryExpr); !try && in.Expr != nil && isSignature(p.checker.info.Types[in.Expr]) && len(p.checker.keptParams(p.checker.valueOf(in.Expr))) == 0 { // a parameter returned is one the function keeps, which its calls are checked against
-		p.closures = append(p.closures, closureUse{expr: in.Expr, how: "returned", pos: in.Expr.Pos()})
+		p.closures = append(p.closures, closureUse{expr: in.Expr, how: "returned", pos: in.Expr.Pos(), into: -1})
 	}
 }
 
@@ -176,7 +192,7 @@ func (p *regionPass) decideClosures() {
 	}
 
 	for _, k := range p.form.kept {
-		p.closures = append(p.closures, closureUse{expr: k.expr, how: k.how, pos: k.pos, param: k.param, callee: k.callee})
+		p.closures = append(p.closures, closureUse{expr: k.expr, how: k.how, pos: k.pos, into: -1, param: k.param, callee: k.callee})
 	}
 
 	for _, use := range p.closures {
@@ -187,6 +203,7 @@ func (p *regionPass) decideClosures() {
 			what = p.borrowsWhat(use.expr)
 		}
 
+		p.closureRefused = p.closureRefused || what != "" && use.param == nil
 		switch {
 		case what == "":
 		case use.param != nil:
@@ -194,6 +211,10 @@ func (p *regionPass) decideClosures() {
 		case use.outside != nil:
 			p.broke(use.pos, "cannot store a borrow in "+use.outside.name+" from inside a closure: "+use.outside.name+" is declared outside it, and what the closure borrows ends with each call")
 		case use.made:
+			if use.into >= 0 {
+				p.refusedClosures = append(p.refusedClosures, use.into)
+			}
+
 			p.broke(use.pos, "a closure that borrows cannot be "+use.how+": it is used where it is made, bound with :=, called, or passed to a call")
 		default:
 			p.broke(use.pos, what+" and cannot be "+use.how)
@@ -257,14 +278,27 @@ func (p *regionPass) heldBy(v *Var) string {
 		return p.checker.heldClosures[v]
 	}
 
+	if slices.Contains(p.refusedClosures, i) {
+		return "" // refused where it was put there
+	}
+
+	held := ""
 	for l := range p.loans {
 		loan := &p.loans[l]
-		if loan.place.node < len(p.form.Vars) && p.reachedFrom(loan.region).has(int(p.nodes[i].regions[0])) {
+		if loan.place.node >= len(p.form.Vars) || !bitset(p.reachedFrom(loan.region)).has(int(p.nodes[i].regions[0])) {
+			continue
+		}
+
+		if loan.captures {
 			return p.form.Vars[loan.place.node].name
+		}
+
+		if held == "" {
+			held = p.form.Vars[loan.place.node].name
 		}
 	}
 
-	return ""
+	return held
 }
 
 // Deferred calls.
@@ -283,11 +317,13 @@ func (p *regionPass) defersWhole(in *Instr) {
 	case *ast.FuncLit:
 		for _, captured := range c.captured[fun] {
 			if lent := captured.mode == byRef || captured.mode == byMut; lent && holdsBorrow(captured.v.typ) && !isBorrow(captured.v.typ) {
+				p.refusedDefers = append(p.refusedDefers, call)
 				p.broke(in.Pos, "a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures "+captured.v.name+", which holds one")
 			}
 		}
 	case *ast.Ident:
 		if p.borrowsWhat(fun) != "" {
+			p.refusedDefers = append(p.refusedDefers, call)
 			p.broke(in.Pos, "a deferred call cannot call "+fun.Name+": it is a closure that borrows; defer the closure itself, func() { ... }()")
 		}
 	}
@@ -298,7 +334,7 @@ func (p *regionPass) defersWhole(in *Instr) {
 	}
 
 	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sig.recv != nil && holdsBorrow(sig.recv.typ) {
-		p.defersVariable(sig.recv.typ, sel.X)
+		p.defersVariable(call, sig.recv.typ, sel.X)
 	}
 
 	kind, each := sig.variadicArg()
@@ -309,15 +345,15 @@ func (p *regionPass) defersWhole(in *Instr) {
 
 		_, t, _, packed := argSlot(sig, i, call.Ellipsis.IsValid(), kind, each)
 		if !packed && (holdsBorrow(t) || isSignature(t) && p.borrowsWhat(arg) != "") { // an argument moved into the call's own slice is held by nothing
-			p.defersVariable(t, arg)
+			p.defersVariable(call, t, arg)
 		}
 	}
 }
 
-// defersVariable refuses the receiver or the argument e of a deferred
+// defersVariable refuses the receiver or the argument e of the deferred
 // call, lent as t, when it is not a whole variable, a literal or a
 // constant.
-func (p *regionPass) defersVariable(t Type, e ast.Expr) {
+func (p *regionPass) defersVariable(call *ast.CallExpr, t Type, e ast.Expr) {
 	x := unparen(e)
 	if lends(x) {
 		x = unparen(x.(*ast.UnaryExpr).X)
@@ -338,5 +374,6 @@ func (p *regionPass) defersVariable(t Type, e ast.Expr) {
 		fix = "defer a closure that makes the call, func() { ... }()"
 	}
 
+	p.refusedDefers = append(p.refusedDefers, call)
 	p.broke(e.Pos(), "a deferred call borrows only a whole variable, one that is a borrow or holds none: "+exprText(e)+" is not one; "+fix)
 }

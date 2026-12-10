@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // typ turns a type expression into a Type, resolving every name in it.
@@ -176,11 +177,8 @@ func (c *Checker) traitValueType(tr *Trait, e *ast.NamedType) Type {
 		return Typ[Invalid]
 	}
 
-	for i, a := range inst.targs {
-		if holdsBorrow(a) {
-			c.errorf(e.Args[i].Pos(), "a trait value cannot hold a borrow: "+inst.String()+" would hide what "+a.String()+" borrows, which a bound may take instead")
-			return Typ[Invalid]
-		}
+	if c.traitValueHides(inst, func(i int) token.Pos { return e.Args[i].Pos() }) {
+		return Typ[Invalid]
 	}
 
 	return inst

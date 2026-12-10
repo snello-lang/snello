@@ -5,6 +5,9 @@
 package types
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
 )
@@ -219,4 +222,115 @@ func (l *lowering) sendType(ch ast.Expr) Type {
 func selectorBase(sel *ast.SelectorExpr) *ast.Ident {
 	id, _ := unparen(sel.X).(*ast.Ident)
 	return id
+}
+
+// reachedThrough walks path from a value of type t and reports whether
+// it steps into what a ref points at: a place a ref reaches is read
+// only, all the way down.
+func reachedThrough(t Type, path string) bool {
+	for path != "" && t != nil {
+		var step string
+		step, path = cutStep(path)
+		if r, ok := t.(*Ref); ok && !r.mut {
+			return true // a field, an element or a pattern's part of what a ref reaches, or the value itself
+		}
+
+		t = partType(t, step)
+	}
+
+	return false
+}
+
+// cutStep cuts the first step off path: a part, or a variant's name and
+// its field's index together, "?Some.?0", which partType reads as one
+// step.
+func cutStep(path string) (step, rest string) {
+	step, rest, _ = strings.Cut(path, ".")
+	if rest != "" && len(step) > 1 && step[0] == '?' && (step[1] < '0' || step[1] > '9') {
+		index, after, _ := strings.Cut(rest, ".")
+		return path[:len(step)+1+len(index)], after
+	}
+
+	return step, rest
+}
+
+// partType is the type of the part path of a value of type t: through
+// a borrow or a pointer, an element, a field, a tuple's element or a
+// variant's field, as a pattern names them, a part of a borrow being
+// the part of what it points at; nil when it is not known.
+func partType(t Type, path string) Type {
+	for path != "" && t != nil {
+		part, rest, _ := strings.Cut(path, ".")
+		path = rest
+		if r, ok := t.(*Ref); ok && part != "*" {
+			t = r.elem // a part of what a borrow points at, as a pattern or an element through it reaches
+		}
+
+		if part[0] != '?' {
+			next := stepType(t, part)
+			if next == t && part != "*" {
+				return nil // a part stepType does not know, which it answers with t
+			}
+
+			t = next
+			continue
+		}
+
+		if len(part) < 2 {
+			return nil
+		}
+
+		if part[1] >= '0' && part[1] <= '9' { // a tuple's element
+			i, err := strconv.Atoi(part[1:])
+			if err != nil {
+				return nil
+			}
+
+			tu, ok := t.Underlying().(*Tuple)
+			if !ok || i >= len(tu.elems) {
+				return nil
+			}
+
+			t = tu.elems[i]
+			continue
+		}
+
+		index, after, _ := strings.Cut(path, ".") // a variant's name, then its field's index
+		path = after
+		i, err := strconv.Atoi(strings.TrimPrefix(index, "?"))
+		if err != nil {
+			return nil
+		}
+
+		t = variantField(t, part[1:], i)
+	}
+
+	return t
+}
+
+// variantField is the type of the i-th field of the variant named name
+// of a value of type t, an option's Some, a result's Ok or Err, or an
+// enum's, nil when it has none.
+func variantField(t Type, name string, i int) Type {
+	switch u := t.Underlying().(type) {
+	case *Option:
+		if name == "Some" && i == 0 {
+			return u.elem
+		}
+	case *Result:
+		switch {
+		case name == "Ok" && i == 0:
+			return u.val
+		case name == "Err" && i == 0:
+			return u.err
+		}
+	case *Enum:
+		for _, v := range u.variants {
+			if v.name == name && i < len(v.fields) {
+				return v.fields[i].typ
+			}
+		}
+	}
+
+	return nil
 }

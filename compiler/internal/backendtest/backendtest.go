@@ -2011,7 +2011,8 @@ func main() {
 	fmt.Println(boxed)
 	if s := boxed.Source() { fmt.Println("source:", s) }
 	var sv fmt.Stringer = P{n: 3}
-	fmt.Println(sv, []fmt.Stringer{P{n: 4}}, Some(sv))
+	var held fmt.Stringer = P{n: 3}
+	fmt.Println(sv, []fmt.Stringer{P{n: 4}}, Some(held))
 }`,
 			Out: "load app.conf\nload app.conf: strconv.Atoi: parsing \"x\": invalid syntax\n" +
 				"outer: load app.conf: strconv.Atoi: parsing \"x\": invalid syntax\n" +
@@ -2099,10 +2100,11 @@ func main() {
 	fmt.Println(m, Some(m), []Money{m, Money{cents: 5}})
 	fmt.Println(fmt.Sprint(m, m))
 	t := Tag("x")
-	fmt.Printf("%v|%s|%6.2x|%-3q|%08d|%v\n", t, t, t, t, t, []Tag{t})
+	fmt.Printf("%v|%s|%6.2x|%-3q|%08d|%v\n", t, t, t, t, t, []Tag{Tag("x")})
 	var tv fmt.Formatter = Money{cents: 7}
 	fmt.Printf("[%6v]\n", tv)
-	fmt.Println(tv, Some(tv))
+	var held fmt.Formatter = Money{cents: 7}
+	fmt.Println(tv, Some(held))
 	e := Fail{code: 3}
 	fmt.Printf("%v|%+v|%s\n", e, e, e)
 	var b strings.Builder
