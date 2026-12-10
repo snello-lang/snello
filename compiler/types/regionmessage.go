@@ -386,8 +386,42 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	return pos, storedInCallers(name, p.form.Vars[i].name)
 }
 
+// asStored returns the relation from from to to, of two of the caller's
+// variables, as the one a message tells of. A store relates what is
+// behind a mut borrow both ways, so the same statement may relate the two
+// variables the other way round as well: the value stored is the one
+// whose own borrow goes into the other.
+func (p *regionPass) asStored(from, to region) (region, region) {
+	source, target := p.namedBy(from), p.namedBy(to)
+	if source < 0 || target < 0 || source == target {
+		return from, to
+	}
+
+	into := func(g region, v int) (region, bool) { // the first region of v that holds what g does
+		reach := p.spread(g, true)
+		for i, u := range p.universal {
+			if p.named[i] == v && reach.has(int(u)) {
+				return u, true
+			}
+		}
+
+		return 0, false
+	}
+	own := func(v int) region { return p.universal[slices.Index(p.named, v)] }
+	if _, stored := into(own(source), target); stored {
+		return from, to
+	}
+
+	if held, stored := into(own(target), source); stored {
+		return own(target), held
+	}
+
+	return from, to
+}
+
 // givenAway words a relation from one region of the caller's to another.
 func (p *regionPass) givenAway(from, to region) (token.Pos, string) {
+	from, to = p.asStored(from, to)
 	step := p.crossing(from, to)
 	pos := p.steps[step].at
 	source, target := p.namedBy(from), p.namedBy(to)
