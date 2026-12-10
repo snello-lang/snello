@@ -23,6 +23,7 @@ func (l *lowering) value(e ast.Expr, want Type) Operand {
 	o := l.valueOf(e, want)
 	if r, ok := want.(*Ref); ok && o.IsValue() && o.Path == "" {
 		if t := l.f.Temps[o.Temp].Type; t != nil && !isBorrow(t) && !isNever(t) && t != Typ[Invalid] {
+			l.ownLent(o)
 			return l.lendAs(o, e, l.refOf(t, r), e.Pos()) // a value made here given where a borrow is wanted is lent, as an owned place is: the statement holds it, and what takes the borrow holds a borrow of it
 		}
 	}
@@ -330,6 +331,7 @@ func (l *lowering) unary(x *ast.UnaryExpr, want Type) Operand {
 
 		t := l.temp(l.typeOf(x), false, x)
 		l.derives(t, v)
+		l.ownLent(v)
 		l.emit(Instr{Op: OpMake, To: t, Args: l.args(v), Expr: x, Pos: x.Pos()})
 		return t
 	case token.MUL:
@@ -732,6 +734,8 @@ func (l *lowering) ifExpr(x *ast.IfExpr) Operand {
 // takes it, and owned by the statement from there.
 func (l *lowering) chosen(result Operand, x ast.Expr) {
 	l.emit(Instr{Op: OpRead, Place: result, Expr: x, Pos: x.Pos()})
+	l.owned = append(l.owned, l.armLent...)
+	l.armLent = l.armLent[:0]
 	l.own(result)
 }
 

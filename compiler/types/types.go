@@ -276,6 +276,8 @@ type Named struct {
 	orig      *Named       // an instance's declaration
 	targs     []Type       // an instance's arguments
 	symbol    string       // the name a backend writes for the type, kept once the lowering made it
+
+	variance *regionVariance // how a declaration uses its data and parameters, found when first asked (region.go)
 }
 
 // NewPointer returns the type *elem.

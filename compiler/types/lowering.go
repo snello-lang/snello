@@ -46,6 +46,7 @@ type lowering struct {
 	loops     []lowLoop   // the open loops, the innermost last
 	guard     *Guard      // the match guard whose condition is being lowered, which every block made meanwhile belongs to; nil otherwise
 	owned     []ownedTemp // the owned temporaries the statements being lowered made, dropped at each one's end unless taken; the current statement's from ownedMark
+	armLent   []ownedTemp // the Copy values the arms of the expression being lowered lend, which the statement around it owns once they are written
 	slots     []int       // the temporaries that are slots of the function, mut views' headers, dropped where the function's scope is left, after its variables
 	parts     []lentPart  // the borrows made into temporaries that a value made here holds as parts: lent for the call that takes the value, else the statement's
 	ownedMark int         // where the owned temporaries of the statement or arm being lowered begin; those before it belong to the statements and expressions around it
@@ -187,6 +188,7 @@ func (c *Checker) begin(sig *Signature) *lowering {
 
 	l.taken, l.bases, l.declared, l.parts = l.taken[:0], l.bases[:0], l.declared[:0], l.parts[:0]
 	l.scopes, l.loops, l.owned, l.ownedMark, l.slots = l.scopes[:0], l.loops[:0], l.owned[:0], 0, l.slots[:0]
+	l.armLent = l.armLent[:0]
 	l.results, l.spawning, l.guard, l.called = nil, nil, nil, nil
 	l.f.closure, l.f.once = token.NoPos, false
 	l.cur = l.newBlock()
@@ -649,6 +651,35 @@ func (l *lowering) own(o Operand) {
 	if t := l.f.Temps[o.Temp].Type; t != nil && (!IsCopy(t) || holdsBorrow(t)) {
 		l.owned = append(l.owned, ownedTemp{o.Temp, len(l.scopes)})
 	}
+}
+
+// ownLent makes the statement own the Copy value o, which a borrow is
+// made of: nothing runs when it is dropped, and its storage ends there,
+// which no borrow of it may outlast.
+func (l *lowering) ownLent(o Operand) {
+	if !o.IsValue() || o.Path != "" {
+		return
+	}
+
+	if t := l.f.Temps[o.Temp].Type; t != nil && IsCopy(t) && !holdsBorrow(t) {
+		l.owned = append(l.owned, ownedTemp{o.Temp, len(l.scopes)})
+	}
+}
+
+// keepLent keeps the Copy values the arm being lowered lends past the
+// arm's end, for the statement that takes the arms' value to own
+// (chosen): the value may be a borrow of one.
+func (l *lowering) keepLent() {
+	kept := l.owned[:l.ownedMark]
+	for _, o := range l.owned[l.ownedMark:] {
+		if t := l.f.Temps[o.temp].Type; IsCopy(t) && !holdsBorrow(t) {
+			l.armLent = append(l.armLent, o)
+		} else {
+			kept = append(kept, o)
+		}
+	}
+
+	l.owned = kept
 }
 
 // A lentPart is a borrow made into a temporary that a value made here

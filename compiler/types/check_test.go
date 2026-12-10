@@ -469,6 +469,7 @@ func checkErrors(t *testing.T, src string) []string {
 		t.Fatalf("%q: parse error: %v", src, err)
 	}
 
+	besideSource = []byte(src)
 	_, err = libraryConfig().Check("", file, f, nil)
 	if err == nil {
 		return nil

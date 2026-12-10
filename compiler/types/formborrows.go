@@ -57,11 +57,22 @@ func (c *Checker) freePasses() {
 		borrowPasses.Put(m)
 		c.borrowPass = nil
 	}
+
+	if p := c.regionPass; p != nil {
+		p.release()
+		regionPasses.Put(p)
+		c.regionPass = nil
+	}
 }
 
 // formGraphs, when a test sets it, is given each pass once its graph is
 // solved, for the test to print the graph and the pass's table.
 var formGraphs func(*formBorrows)
+
+// besideRegions, when a test sets it, is given each body this pass has
+// checked with what it refused and what the pass over regions refuses of
+// the same body, for the test to compare the two.
+var besideRegions func(c *Checker, f *Form, refused []string, regions *regionPass)
 
 // A formBorrows is the pass over one form, kept with the checker and
 // reused across bodies.
@@ -98,6 +109,7 @@ type formBorrows struct {
 // refuse.
 func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 	saved, outerSig := c.flow, c.sig
+	reported := len(c.errors)
 	c.flow, c.sig = c.newFlow(outer), sig // the recorders decide by the body's own signature: a closure's parameters are its own
 	if outer != token.NoPos {
 		c.flow.parent = saved // a closure's body sees what the variables of the body around it hold
@@ -152,8 +164,21 @@ func (c *Checker) formBorrows(f *Form, sig *Signature, outer token.Pos) {
 
 	m.keptUses()
 	c.eachFlowError(func(e flowError) { c.errorf(e.pos, e.msg) })
+	if besideRegions != nil {
+		var refused []string
+		for _, e := range c.errors[reported:] {
+			refused = append(refused, e.Error())
+		}
+
+		besideRegions(c, f, refused, c.checkRegions(f, sig, m))
+	}
+
 	for _, cf := range f.closures { // a closure written in this body: its graph sees this one as its parent
 		c.formBorrows(cf.form, cf.sig, cf.pos)
+	}
+
+	if outer == token.NoPos {
+		clear(c.heldClosures)
 	}
 
 	c.freeFlow(c.flow)

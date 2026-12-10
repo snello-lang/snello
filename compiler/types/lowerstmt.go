@@ -302,6 +302,7 @@ func (l *lowering) storeAs(p, o Operand, e ast.Expr, decl bool) {
 func (l *lowering) armValue(e ast.Expr, result Operand) {
 	v := l.value(e, l.f.Temps[result.Temp].Type)
 	l.store(result, v, e)
+	l.keepLent()
 	l.dropOwned(e.Pos())
 }
 

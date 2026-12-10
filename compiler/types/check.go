@@ -198,9 +198,11 @@ type Checker struct {
 	// formborrows.go): the graph of the body whose borrows are being
 	// decided (flow.go), kept for reuse, and the scratch of the lowering
 	// and of the borrow pass.
-	flow       *flow
-	lowering   *lowering    // the scratch of the lowering of a body, reused across bodies (lowering.go)
-	borrowPass *formBorrows // the scratch of the borrow pass over the form, reused across bodies
+	flow         *flow
+	lowering     *lowering       // the scratch of the lowering of a body, reused across bodies (lowering.go)
+	borrowPass   *formBorrows    // the scratch of the borrow pass over the form, reused across bodies
+	heldClosures map[*Var]string // for the closures written in the body being checked, its variables that hold a closure that borrows, with what each borrows
+	regionPass   *regionPass     // the scratch of the pass over regions, reused across bodies
 
 	// The keeping pass (keep.go): the function a call's arguments are
 	// checked for, and what is decided at the package's end.
