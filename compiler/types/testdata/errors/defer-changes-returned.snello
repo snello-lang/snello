@@ -1,0 +1,27 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a deferred call runs after the value to return is made, so it
+// does not change what the function returns a borrow of. Fix: return a
+// clone, or make the change before the borrow.
+
+package p
+
+struct Items {
+	xs []string
+}
+
+func (i mut Items) reset() {
+	i.xs = []string{}
+}
+
+func firstOf(i mut Items) ref string {
+	defer i.reset() // ERROR "cannot borrow i as mut: i.xs is borrowed as ref"
+	return ref i.xs[0]
+}
+
+func count(i mut Items) int {
+	defer i.reset()
+	return len(i.xs)
+}

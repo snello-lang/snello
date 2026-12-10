@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -54,7 +55,7 @@ func (l *lowering) stmt(s ast.Stmt) {
 		ch := l.channel(s.Chan)
 		v := l.keptValue(s.Value, "sent", l.sendType(s.Chan))
 		l.take(v)
-		l.emit(Instr{Op: OpCall, To: l.temp(Unit, false, s.Value), Args: l.args(ch, v), Expr: s.Value, Pos: s.Arrow})
+		l.emit(Instr{Op: OpCall, To: l.temp(Unit, false, s.Value), Args: l.args(ch, v), Send: true, Expr: s.Value, Pos: s.Arrow})
 		l.dropOwned(s.Pos())
 	case *ast.SpawnStmt:
 		l.spawned(s.Call)
@@ -125,14 +126,20 @@ func (l *lowering) namedType(id *ast.Ident) Type {
 // one operand each: one value per name, or the parts of one tuple. A
 // value read from a place is taken into a temporary when the statement
 // has several values, so that a, b = b, a gives each place what was
-// read, and a value that carries a borrow out of a variable one of the
-// places lhs names is carried, so that a = id(a) and r := r keep what
-// the value read. The operands are gathered on the argument stack from
-// where it stood, for the caller to take off once they are stored.
+// read, and a value that holds a borrow and was made reading a variable
+// one of the places lhs names is carried, so that a = id(a), r := r,
+// a = f(a).part, a, b = g(a) and a = take(mut a) keep what the value
+// read. The operands are gathered on the argument stack from where it
+// stood, for the caller to take off once they are stored.
 func (l *lowering) values(n int, exprs []ast.Expr, want func(i int) Type, lhs []ast.Expr) []Operand {
 	start := len(l.argStack)
 	if len(exprs) == 1 && n > 1 {
+		first := len(l.f.Instrs)
 		t := l.value(exprs[0], nil)
+		if len(lhs) > 0 && holdsBorrow(l.typeOf(exprs[0])) && l.readAny(first, lhs) {
+			t = l.carry(exprs[0], t, lhs[0].Pos())
+		}
+
 		l.take(t)
 		for i := 0; i < n; i++ {
 			l.partBuf = strconv.AppendInt(append(l.partBuf[:0], '?'), int64(i), 10)
@@ -148,9 +155,10 @@ func (l *lowering) values(n int, exprs []ast.Expr, want func(i int) Type, lhs []
 			w = want(i)
 		}
 
+		first := len(l.f.Instrs)
 		o := l.value(e, w)
 		switch {
-		case i < len(lhs) && holdsBorrow(l.typeOf(e)) && l.c.readsAny(e, lhs):
+		case i < len(lhs) && holdsBorrow(l.typeOf(e)) && l.readAny(first, lhs):
 			o = l.carry(e, o, lhs[i].Pos())
 		case !o.IsTemp() && n > 1:
 			o = l.made(e, l.args(o), true)
@@ -242,40 +250,11 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 
 		t := l.temp(l.typeOf(lhs), false, lhs)
 		l.emit(Instr{Op: OpMake, To: t, Args: l.args(p, v), Expr: lhs, Pos: s.TokPos})
-		if !once {
-			l.reachAgain(lhs)
-		}
-
 		l.store(l.place(lhs, true), t, lhs)
 	}
 
 	l.argStack = l.argStack[:start]
 	l.dropOwned(s.Pos())
-}
-
-// reachAgain reads again what a call the place is reached through reads
-// of its arguments, where the store reaches the place a second time: the
-// call ran once, but the store finds what the value moved or lent since.
-func (l *lowering) reachAgain(e ast.Expr) {
-	ast.Inspect(e, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-
-		for _, arg := range call.Args {
-			a := arg
-			if u, ok := unparen(arg).(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) {
-				a = u.X
-			}
-
-			if p, ok := l.placeOf(a); ok {
-				l.emit(Instr{Op: OpRead, Place: p, Expr: a, Pos: a.Pos()})
-			}
-		}
-
-		return false
-	})
 }
 
 // store writes the value o into the place p: a temporary stored is
@@ -294,6 +273,7 @@ func (l *lowering) storeAs(p, o Operand, e ast.Expr, decl bool) {
 func (l *lowering) armValue(e ast.Expr, result Operand) {
 	v := l.value(e, l.f.Temps[result.Temp].Type)
 	l.store(result, v, e)
+	l.keepLent()
 	l.dropOwned(e.Pos())
 }
 
@@ -523,6 +503,10 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 		} else {
 			l.store(l.place(e, false), item, e)
 		}
+
+		if l.cur != noBlock {
+			l.f.Instrs[len(l.f.Instrs)-1].Key = e == s.Key
+		}
 	}
 
 	l.block(s.Body)
@@ -699,26 +683,38 @@ func (l *lowering) selectStmt(s *ast.SelectStmt) {
 	l.dropOwned(s.Select)
 }
 
-// readsAny reports whether the value e carries a borrow out of a
-// variable one of the places lhs names. A name a declaration
-// introduces counts by its name: the value read the variable it
-// shadows.
-func (c *Checker) readsAny(e ast.Expr, lhs []ast.Expr) bool {
-	found := false
-	c.sources(e, func(src ast.Expr, _, _ bool) {
-		p, kind := c.placeOf(src)
-		if kind == notPlace {
-			return
+// readAny reports whether an instruction from first on, those that
+// made a value, reads, lends or moves a place of a variable one of the
+// places lhs names: the value may hold what the variable held, which
+// the store into it lets go of. It is asked of the instructions, so
+// every shape of value answers alike, a call's argument, a part of its
+// result and what a builtin takes out of a place among them. A name a
+// declaration introduces counts by its name: the value read the
+// variable it shadows.
+func (l *lowering) readAny(first int, lhs []ast.Expr) bool {
+	named := func(o Operand) bool {
+		if o.IsTemp() {
+			return false
 		}
 
-		for _, l := range lhs {
-			if c.namedVar(l) == p.v.name {
-				found = true
+		name := l.f.Vars[o.Var].name
+		for _, place := range lhs {
+			if l.c.namedVar(place) == name {
+				return true
 			}
 		}
-	})
 
-	return found
+		return false
+	}
+
+	for i := first; i < len(l.f.Instrs); i++ {
+		in := &l.f.Instrs[i]
+		if (in.Op == OpRead || in.Op == OpMove || in.Op == OpBorrow) && named(in.Place) || slices.ContainsFunc(in.Args, named) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // namedVar returns the name of the variable the place e is part of, or

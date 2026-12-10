@@ -144,6 +144,7 @@ func TestReplaceAndTake(t *testing.T) {
 		{"func f() { s := \"a\"; t := replace(mut s, \"b\"); keep(t); keep(s) }", nil}, // the place holds a value after
 		{"func f() { s := \"a\"; t := \"b\"; u := replace(mut s, t); keep(u); keep(t) }", []string{"use of moved value t"}},
 		{"func f(xs mut []string) { old := replace(mut xs[0], \"z\"); keep(old) }", nil},
+		{"func slot(k string) int { return 0 }\nfunc f(xs mut []string) { k := \"k\".Clone(); old := replace(mut xs[slot(k)], \"z\"); keep(old) }", nil}, // the place is evaluated once: its index moves k once
 		{"func f(n ref Node) { old := replace(mut n.value, \"z\"); keep(old) }", []string{"cannot borrow n.value as mut through a ref borrow"}},
 		{"func f(n mut Node) { old := replace(n.value, \"z\"); keep(old) }", []string{"replace moves a value out of a place written mut: replace(mut x.f, v)"}},
 		{"func f(n mut Node) { old := replace(mut n.n); print(old) }", []string{"replace takes a place and a value: replace(mut place, v)"}},

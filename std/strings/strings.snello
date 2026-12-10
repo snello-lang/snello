@@ -480,7 +480,7 @@ func Join(parts ref []string, sep ref string) string {
 // space alone, or an empty one, gives no word. It is the string's
 // Fields method as a function.
 //
-//	for w := range strings.Fields(ref text) { ... }
+//	for _, w := range strings.Fields(ref text) { ... }
 func Fields(s ref string) []ref string {
 	return s.Fields()
 }

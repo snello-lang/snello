@@ -5,21 +5,309 @@
 package types
 
 import (
-	"fmt"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/snello-lang/snello/compiler/token"
 )
 
-// TestFlowPaths checks that a borrow is live along the paths a function
-// can take, not by the order of its lines: each kind of edge the graph
-// has, a branch, a loop's next pass, a break, a continue, a for loop's
+// oracleLimit is the size of a body the oracle decides, its regions by
+// its points: past it the rules written plainly take too long.
+const oracleLimit = 60_000
+
+// A regionPair is two regions, the first related to the second.
+type regionPair struct{ from, to region }
+
+// A regionOracle decides a body by the path-sensitive rules as they are
+// published, one set for each relation they name and each rule applied
+// until none adds a thing, to hold the solver to: which says the same of
+// every body, by a faster way. It shares with it only what the pass
+// recorded.
+type regionOracle struct {
+	p       *regionPass
+	next    [][]int               // per point, the points control goes to
+	live    []map[region]bool     // per point, the regions live there
+	subsets []map[regionPair]bool // per point, the relations that hold
+}
+
+// newRegionOracle works out where each region is live and where each
+// relation holds.
+func newRegionOracle(p *regionPass) *regionOracle {
+	points := 2 * len(p.steps)
+	o := &regionOracle{p: p, next: make([][]int, points), live: make([]map[region]bool, points), subsets: make([]map[regionPair]bool, points)}
+	for point := range points {
+		o.live[point], o.subsets[point] = map[region]bool{}, map[regionPair]bool{}
+		if point%2 == 0 {
+			o.next[point] = []int{point + 1}
+		} else {
+			o.next[point] = p.after(point/2, nil)
+		}
+	}
+
+	o.findLive()
+	for _, f := range p.flows {
+		o.subsets[2*f.step+1][regionPair{f.from, f.to}] = true
+	}
+
+	for again := true; again; {
+		again = false
+		for point, held := range o.subsets {
+			for a := range held { // what leads on from a relation is one
+				for b := range held {
+					if pair := (regionPair{a.from, b.to}); a.to == b.from && a.from != b.to && !held[pair] {
+						held[pair], again = true, true
+					}
+				}
+			}
+
+			for _, to := range o.next[point] { // and goes on while both its regions are live
+				for pair := range held {
+					if o.live[to][pair.from] && o.live[to][pair.to] && !o.subsets[to][pair] {
+						o.subsets[to][pair], again = true, true
+					}
+				}
+			}
+		}
+	}
+
+	return o
+}
+
+// findLive marks each point from which a region may still be used, a
+// region of the caller's at all of them.
+func (o *regionOracle) findLive() {
+	p := o.p
+	for again := true; again; {
+		again = false
+		for step := range p.steps {
+			s := &p.steps[step]
+			uses, defines := p.regionsIn[s.uses.from:s.uses.to], p.regionsIn[s.defines.from:s.defines.to]
+			for g := region(0); g < p.count; g++ {
+				middle := slices.Contains(uses, g) || slices.Contains(p.universal, g)
+				for _, to := range o.next[2*step+1] {
+					middle = middle || o.live[to][g]
+				}
+
+				start := middle && !slices.Contains(defines, g) || slices.Contains(uses, g) || slices.Contains(p.universal, g)
+				if middle && !o.live[2*step+1][g] {
+					o.live[2*step+1][g], again = true, true
+				}
+
+				if start && !o.live[2*step][g] {
+					o.live[2*step][g], again = true, true
+				}
+			}
+		}
+	}
+}
+
+// holding returns, per point, the regions that hold what from holds at
+// the point at, a loan of the caller's when loan is nil.
+func (o *regionOracle) holding(from region, at int, loan *regionLoan) []map[region]bool {
+	p := o.p
+	held := make([]map[region]bool, len(o.next))
+	for i := range held {
+		held[i] = map[region]bool{}
+	}
+
+	held[at][from] = true
+	for again := true; again; {
+		again = false
+		for point := range held {
+			for pair := range o.subsets[point] {
+				if held[point][pair.from] && !held[point][pair.to] {
+					held[point][pair.to], again = true, true
+				}
+			}
+
+			s := &p.steps[point/2]
+			if point%2 == 1 && loan != nil && s.kills && point/2 != loan.step && s.killed.node == loan.place.node && pathWithin(loan.place.path, s.killed.path) {
+				continue // the place lent is given another value
+			}
+
+			for _, to := range o.next[point] {
+				for g := range held[point] {
+					if o.live[to][g] && !held[to][g] {
+						held[to][g], again = true, true
+					}
+				}
+			}
+		}
+	}
+
+	return held
+}
+
+// refused returns what the rules refuse of the body: each loan an access
+// collides with, each that leaves with a value of the caller's, and each
+// region of the caller's related to another it is not known to outlive.
+func (o *regionOracle) refused() []string {
+	p := o.p
+	var out []string
+	for i := range p.loans {
+		loan := &p.loans[i]
+		if loan.quiet {
+			continue
+		}
+
+		held := o.holding(loan.region, 2*loan.step+1, loan)
+		collides, leaves := false, false
+		for point, regions := range held {
+			inScope := false
+			for g := range regions {
+				inScope = inScope || o.live[point][g]
+				leaves = leaves || slices.Contains(p.universal, g)
+			}
+
+			if point%2 == 1 || !inScope {
+				continue
+			}
+
+			s := &p.steps[point/2]
+			for _, a := range p.accesses[s.accesses.from:s.accesses.to] {
+				collides = collides || loan.collides(a, point/2)
+			}
+		}
+
+		if collides {
+			out = append(out, "collides "+p.text(loan.place))
+		}
+
+		if leaves && p.outsideOf(loan) {
+			out = append(out, "leaves "+p.text(loan.place))
+		}
+	}
+
+	for _, u := range p.universal {
+		known := p.knownFrom(u)
+		for _, regions := range o.holding(u, 0, nil) {
+			if slices.ContainsFunc(p.universal, func(v region) bool { return regions[v] && !known.has(int(v)) }) {
+				out = append(out, "given "+regionText(p, u))
+				break
+			}
+		}
+	}
+
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// solvedAs says what the solver refused of the body, as the oracle does.
+func solvedAs(p *regionPass) []string {
+	var out []string
+	for _, f := range p.faults {
+		switch {
+		case f.rule:
+		case f.leaves:
+			out = append(out, "leaves "+p.text(p.loans[f.loan].place))
+		case f.loan >= 0:
+			out = append(out, "collides "+p.text(p.loans[f.loan].place))
+		default:
+			out = append(out, "given "+regionText(p, f.from))
+		}
+	}
+
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// TestRegionOracle decides every body of the example programs, of the
+// programs the checker must refuse and of the tables of the tests of the
+// pass by the published rules too: the solver says the same of each.
+func TestRegionOracle(t *testing.T) {
+	decided, refused := 0, 0
+	saved := checkedRegions
+	checkedRegions = func(p *regionPass) {
+		if int(p.count)*len(p.steps) > oracleLimit || len(p.loans) == 0 && len(p.universal) == 0 || p.precision > precisionLimit {
+			return
+		}
+
+		decided++
+		p.liveness()
+		for _, f := range p.flows { // one that begins where nothing uses what it begins at is let go of at once; the first step's are the parameters'
+			if from := int(f.from); f.step > 0 && !p.middleOf(f.step).has(from) && !p.always.has(from) && !slices.ContainsFunc(p.loans, func(l regionLoan) bool { return l.region == f.from }) && !p.reachedAt(f) {
+				t.Errorf("%v: the relation %d > %d is made where no value that has the first is used\n%s", p.checker.file.Position(p.steps[f.step].pos), f.from, f.to, p.form)
+				break
+			}
+		}
+
+		want := newRegionOracle(p).refused()
+		if len(want) > 0 {
+			refused++
+		}
+
+		if got := solvedAs(p); !slices.Equal(got, want) {
+			t.Errorf("%v: the solver refuses %q, the rules %q\n%s", p.checker.file.Position(p.steps[len(p.steps)-1].pos), got, want, p.form)
+		}
+	}
+	defer func() { checkedRegions = saved }()
+
+	paths, err := filepath.Glob(filepath.Join("testdata", "errors", "*.snello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conf := libraryConfig()
+	for _, path := range append(paths, examplePrograms(t)...) {
+		f, file, err := parseFile(t, path)
+		if err != nil {
+			continue // a program the parser refuses
+		}
+
+		conf.Check("", file, f, nil)
+	}
+
+	for _, tt := range slices.Concat(regionFormTests, regionPlaceTests, regionDeferTests, regionCallTests, regionSolveTests, regionRuleTests) {
+		checkErrors(t, regionDecls+tt.src)
+	}
+
+	if decided < 5000 || refused < 30 {
+		t.Errorf("%d bodies decided, %d refused: the programs are not the ones meant", decided, refused)
+	}
+}
+
+// regionSolveTests are the programs that need the solver to follow the
+// paths of a body, with what is refused of each.
+var regionSolveTests = []regionTest{
+	// What returns on one path is lent on no other.
+	{"func f(names mut []string) ref string { if x := names.First() { return x }; names.Push(\"d\".Clone()); return ref names[0] }", nil},
+	{"func f(names mut []string) ref string { x := ref names[0]; names.Push(\"d\".Clone()); return x }", []string{"names.*.[] lent, names.* lent mut"}},
+	// A variable pointed elsewhere lets go of what it pointed at.
+	{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); r := ref a; r = ref b; a = \"c\".Clone(); print(r) }", nil},
+	{"func f(c bool) { a := \"a\".Clone(); b := \"b\".Clone(); r := ref a; if c { r = ref b }; a = \"c\".Clone(); print(r) }", []string{"a lent, a changed"}},
+	// A loop's next pass meets what the last one lent.
+	{"func f(xs []string) { last := \"\"; r := ref last; for i := 0; i < 2; i++ { r = ref xs[0] }; print(r) }", nil},
+	{"func f(xs []string) { last := \"\"; r := ref last; for i := 0; i < 2; i++ { xs.Push(\"a\".Clone()); print(r); r = ref xs[0] } }", []string{"xs.[] lent, xs lent mut"}},
+	// The place lent given another value ends the loan of what it held.
+	{"func f(a Node, b Node) { n := mut a; m := mut n.value; n = mut b; *m = \"x\".Clone(); print(n.n) }", nil},
+}
+
+// TestRegionSolve checks the programs that turn on the paths of a body.
+func TestRegionSolve(t *testing.T) { runRegionTests(t, regionSolveTests) }
+
+// TestRegionPrecision checks that a body asking too much of the
+// path-sensitive rules is refused by the first steps and not followed
+// for ever.
+func TestRegionPrecision(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("func f(names mut []string) ref string {\n")
+	for range 1200 {
+		b.WriteString("if x := names.First() { return x }\n")
+	}
+
+	b.WriteString("names.Push(\"d\".Clone())\nreturn ref names[0] }")
+	got := checkErrors(t, regionDecls+b.String())
+	if len(got) != 1 || !strings.Contains(got[0], "the function is too long to follow each of its paths") {
+		t.Errorf("a body past the limit: %.300q, want one refusal that says it is too long", got)
+	}
+}
+
+// TestRegionPaths checks that a borrow is live along the paths a function
+// can take, not by the order of its lines: each kind of edge a
+// form has, a branch, a loop's next pass, a break, a continue, a for loop's
 // post statement, a closure's body, and the end of a block, which drops
 // what it declares.
-func TestFlowPaths(t *testing.T) {
+func TestRegionPaths(t *testing.T) {
 	const helpers = "struct Holder { src ref string; n int }\nfunc fill(h mut Holder) {}\nfunc cond() bool { return true }\nfunc step(r ref []int) int { return 1 }\n"
 	tests := []struct {
 		src  string
@@ -119,23 +407,23 @@ func TestFlowPaths(t *testing.T) {
 	}
 }
 
-// TestFlowModel checks that the graph follows how a program runs where
+// TestRegionModel checks that a borrow is followed as a program runs, where
 // the order of its text does not: a copy of a borrow, a guard that
 // fails, a match that consumes its value, a closure's body, a range
 // loop's elements and its passes, a deferred call, a Drop, a block's
 // value, and a store through a borrow.
-func TestFlowModel(t *testing.T) {
+func TestRegionModel(t *testing.T) {
 	const helpers = "struct Holder { src ref string; n int }\nstruct Peek impl Drop { src ref string }\nfunc (p mut Peek) Drop() { print(p.src) }\nfunc cond() bool { return true }\nfunc drain(xs []string) {}\nstruct Count { n int; name string }\nfunc bump(c mut Count) { c.n += 1 }\nfunc keep2(c Count) {}\nfunc show(h mut Holder) {}\nfunc peek(x ref int) {}\nfunc apply(g func()) { g() }\nstruct Wrap { in Holder }\nstruct Point { h mut Holder }\nstruct Server { n int; name string }\nfunc (s mut Server) cleanup() { s.n = 0 }\nfunc keep3(s Server) {}\nfunc get() int? { return Some(1) }\n"
 	tests := []struct {
 		src  string
 		want []string
 	}{
-		// A value borrows none of its own data, which changes or goes with it, however the borrow reaches it.
-		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v.r = ref v.own; print(v.r) }", []string{"cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
-		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; x := ref v.own; v.r = x; print(v.r) }", []string{"cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
-		{"struct V { r ref string?; own string }\nfunc f() { v := V{r: None, own: \"b\".Clone()}; v.r = Some(ref v.own); print(v.r) }", []string{"cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
-		{"struct In { r ref string }\nstruct V { in In; own string }\nfunc f(a ref string) { v := V{in: In{r: a}, own: \"b\".Clone()}; v.in.r = ref v.own; print(v.in.r) }", []string{"cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
-		{"struct V { r ref string; own string }\nfunc f(v V) V { v.r = ref v.own; return v }", []string{"cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
+		// A value may borrow its own data, which neither moves nor changes while the borrow is used.
+		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v.r = ref v.own; print(v.r) }", nil},
+		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; x := ref v.own; v.r = x; print(v.r) }", nil},
+		{"struct V { r ref string?; own string }\nfunc f() { v := V{r: None, own: \"b\".Clone()}; v.r = Some(ref v.own); print(v.r) }", nil},
+		{"struct In { r ref string }\nstruct V { in In; own string }\nfunc f(a ref string) { v := V{in: In{r: a}, own: \"b\".Clone()}; v.in.r = ref v.own; print(v.in.r) }", nil},
+		{"struct V { r ref string; own string }\nfunc f(v V) V { v.r = ref v.own; return v }", []string{"cannot move v: v.own is borrowed by v"}},
 		{"struct V { r ref string; own string }\nfunc (v mut V) point() { v.r = ref v.own }", []string{"cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept"}},
 		{"struct V { r ref string; own string }\nfunc f(v mut V) { v.r = v.r }", nil},                                               // what it held already
 		{"struct N { v int; next *N? }\nfunc f(head mut N) { cur := mut head; for { n := cur.next ?? break; cur = mut *n } }", nil}, // a chain walked through a borrow
@@ -175,8 +463,8 @@ func TestFlowModel(t *testing.T) {
 		// A store through a mut borrow is a store into what it points to, and lets go of what it held, when the borrow has one place it may point to.
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 0}; { t := \"b\".Clone(); m := mut h; m.src = ref t }; print(h.src) }", []string{"cannot keep a borrow of t in h: t is dropped at the end of its block"}},
 		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; m.src = ref z; print(h.src) }", nil},
-		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; { t := \"b\".Clone(); m.src = ref t; m.src = ref z }; print(h.src) }", nil},
-		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; { t := \"b\".Clone(); m.src = ref t; m.src = ref z; print(m.src) }; print(h.src) }", nil},
+		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; { t := \"b\".Clone(); m.src = ref t; m.src = ref z }; print(h.src) }", []string{"cannot keep a borrow of t in h: t is dropped at the end of its block"}},                     // a store through a borrow lets go of nothing
+		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; { t := \"b\".Clone(); m.src = ref t; m.src = ref z; print(m.src) }; print(h.src) }", []string{"cannot keep a borrow of t in h: t is dropped at the end of its block"}},       // a store through a borrow lets go of nothing
 		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; h2 := Holder{src: ref s, n: 0}; { t := \"b\".Clone(); h.src = ref t; m := mut h; if cond() { m = mut h2 }; m.src = ref z }; print(h.src) }", []string{"cannot keep a borrow of t in h"}}, // m may point to h2: h keeps what it held
 		// A struct copied to another variable keeps each borrow in the field that holds it: the field may be given another.
 		{"func f() { s := \"a\"; g := Holder{src: ref s, n: 0}; { t := \"b\".Clone(); h := Holder{src: ref t, n: 0}; g = h; g.src = ref s }; print(g.src) }", nil},
@@ -269,7 +557,7 @@ func TestFlowModel(t *testing.T) {
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc set<T>(xs mut []T, x T) { xs[0] = x }\nfunc f() { a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); r := ref b.items; x := r[0]; a = \"z\".Clone(); print(x) }", []string{"cannot assign to a: a is borrowed by x"}},
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc set<T>(xs mut []T, x T) { xs[0] = x }\nfunc f() { a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); c := \"c\".Clone(); x := b.items.First() ?? return; b = bagOf<ref string>(ref c, ref c); print(x, b.items) }", nil},
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc set<T>(xs mut []T, x T) { xs[0] = x }\nfunc f() { a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); x := b.items.Last() ?? return; a = \"z\".Clone(); print(x) }", []string{"cannot assign to a: a is borrowed by x"}},
-		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc set<T>(xs mut []T, x T) { xs[0] = x }\nfunc f() { a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); for x := range b.items { b.items.Push(x) } }", []string{"cannot borrow b.items as mut: b.items is borrowed as ref by the range loop"}},
+		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc set<T>(xs mut []T, x T) { xs[0] = x }\nfunc f() { a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); for _, x := range b.items { b.items.Push(x) } }", []string{"cannot borrow b.items as mut: b.items is borrowed as ref by the range loop"}},
 		// A value read through a borrow held in a field holds what the borrow points at holds.
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nfunc f() { t := \"t\".Clone(); inner := Inner{s: ref t}; h := Outer{r: ref inner}; x := h.r.s; t = \"u\".Clone(); print(x) }", []string{"cannot assign to t: t is borrowed by x"}},
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nfunc f() { t := \"t\".Clone(); inner := Inner{s: ref t}; h := Outer{r: ref inner}; x := (*h.r).s; t = \"u\".Clone(); print(x) }", []string{"cannot assign to t: t is borrowed by x"}},
@@ -284,7 +572,7 @@ func TestFlowModel(t *testing.T) {
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nstruct Wraps { o Outer }\nfunc f() { t := \"t\".Clone(); n := Named{name: ref t, n: 1}; b := bagOf<Named>(n, n); x := ref b.items[0]; t = \"u\".Clone(); print(x.n) }", []string{"cannot assign to t: t is borrowed by x"}},
 		// A store through an element that is a mut borrow reaches what it points to; a Push through a borrow held in a field is refused, as one through a borrow variable is.
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nstruct Wraps { o Outer }\nfunc f() { t := \"t\".Clone(); a := \"a\".Clone(); n := Named{name: ref a, n: 1}; { b := oneOf<mut Named>(mut n); u := \"u\".Clone(); b.items[0].name = ref u }; print(n.name) }", []string{"cannot keep a borrow of u in n"}},
-		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nstruct Wraps { o Outer }\nfunc f() { t := \"t\".Clone(); a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); { u := \"u\".Clone(); h := MutView<ref string>{r: mut b.items}; h.r.Push(ref u) }; print(b.items) }", []string{"cannot keep a borrow in h.r: Push stores it where the checker cannot follow it"}},
+		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nstruct Wraps { o Outer }\nfunc f() { t := \"t\".Clone(); a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref a); { u := \"u\".Clone(); h := MutView<ref string>{r: mut b.items}; h.r.Push(ref u) }; print(b.items) }", []string{"cannot keep a borrow of u in b: u is dropped at the end of its block"}},
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nstruct Wraps { o Outer }\nfunc f() { t := \"t\".Clone(); a := \"a\".Clone(); n := Named{name: ref a, n: 1}; b := oneOf<mut Named>(mut n); b.items[0].name = ref t; print(n.name) }", nil},
 		// An element read through a borrow of a value holding the slice, a variable or a field, holds what the slice holds.
 		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nstruct HB { r ref Bag<ref string> }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Out { mr mut In }\nstruct Wo { o Out }\nstruct Pr { r mut In2 }\nstruct WP { o Pr }\nstruct MV<T> { r mut []T }\nfunc f() { t := \"t\".Clone(); bag := oneOf<ref string>(ref t); x := ref bag; y := x.items[0]; t = \"u\".Clone(); print(y) }", []string{"cannot assign to t: t is borrowed by y"}},
@@ -308,10 +596,10 @@ func TestFlowModel(t *testing.T) {
 		// A mut borrow taken out of a slice of them, or bound out of an option, is what the slice or the option holds: a store through it reaches the target.
 		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); m := bb.items.Pop() ?? return; m.s = ref u }; print(h.s) }", []string{"cannot keep a borrow of u in h"}},
 		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); m := bb.items.Remove(0); m.s = ref u }; print(h.s) }", []string{"cannot keep a borrow of u in h"}},
-		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); for m := range mut bb.items { m.s = ref u } }; print(h.s) }", []string{"cannot keep a borrow of u in h"}},
-		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); rb := ref bb; for m := range rb.items { m.s = ref u } }; print(h.s) }", []string{"cannot assign to m.s through a ref borrow"}},
+		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); for _, m := range mut bb.items { m.s = ref u } }; print(h.s) }", []string{"cannot keep a borrow of u in h"}},
+		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc twoOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct In { s ref string }\nstruct In2 { m mut In }\nstruct Ot { r ref In }\nstruct Wt { o Ot }\nstruct OH { o In2? }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; { bb := oneOf<mut In>(mut h); u := \"u\".Clone(); rb := ref bb; for _, m := range rb.items { m.s = ref u } }; print(h.s) }", []string{"cannot assign to m.s through a ref borrow"}},
 		{"struct In { s ref string }\nfunc two<T>(a T) [1]T { return [1]T{a} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; xs := two<mut In>(mut h); u := \"u\".Clone(); r := ref xs; for _, m := range r { m.s = ref u } }", []string{"cannot assign to m.s through a ref borrow"}},
-		{"struct In { s ref string }\nstruct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; bb := oneOf<mut In>(mut h); view := ref bb.items[0].s; for m := range bb.items { m.s = ref t }; print(view) }", []string{"cannot borrow bb.items as mut: bb.items is borrowed as ref by view"}},
+		{"struct In { s ref string }\nstruct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; bb := oneOf<mut In>(mut h); view := ref bb.items[0].s; for _, m := range bb.items { m.s = ref t }; print(view) }", nil},
 		{"struct G { rows []int }\nstruct H { m mut G }\nstruct O impl Index<int, H> { h H }\nfunc (o ref O) Index(i int) ref H { return ref o.h }\nfunc f(o mut O) { o[0].m.rows = []int{} }", []string{"cannot assign to o[0].m.rows through a ref borrow"}},
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f(h ref KS) int { s := 0; for _, x := range h.m { s += *x }; return s }", nil},
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f(h ref KS) int { s := 0; for i := range h.m { s += i }; return s }", nil},
@@ -322,8 +610,8 @@ func TestFlowModel(t *testing.T) {
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f(h ref KS) int { var r ref []int = h.m; return len(r) }", nil},
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f(h ref KS) { push := h.m.Push; push(5) }", []string{"cannot borrow h.m as mut through a ref borrow"}},
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f() { xs := []int{1}; push := xs.Push; e := ref xs[0]; push(2); print(*e) }", []string{"cannot borrow xs[0] as ref: xs is already borrowed as mut by push"}},
-		{"struct In { s ref string }\nstruct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; bb := oneOf<mut In>(mut h); for _, p := range bb.items { print(p.s) } }", []string{"range over bb.items permits only one iteration variable"}},
-		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { xs := []int{1}; inner := oneOf<mut []int>(mut xs); outer := oneOf<Bag<mut []int>>(inner); for m := range outer.items[0].items { m.Push(2) }; print(len(outer.items)) }", nil},
+		{"struct In { s ref string }\nstruct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; bb := oneOf<mut In>(mut h); for i, p := range bb.items { print(i, p.s) }; for i := range bb.items { print(i) } }", nil},
+		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { xs := []int{1}; inner := oneOf<mut []int>(mut xs); outer := oneOf<Bag<mut []int>>(inner); for _, m := range outer.items[0].items { m.Push(2) }; print(len(outer.items)) }", nil},
 		{"struct It { buf []int; i int }\nfunc (it mut It) Next() int? { it.buf = []int{it.i + 100}; if it.i >= 3 { return None }; it.i += 1; return Some(it.i) }\nfunc f() { its := []It{It{buf: []int{7}, i: 0}}; z := 0; var keep ref int = ref z; for x := range its[0] { keep = ref its[0].buf[0]; print(x) }; print(*keep) }", []string{"cannot borrow its[0].buf[0] as ref: its is already borrowed as mut by the range loop"}},
 		{"func pusher(xs mut []int) func(int) { return xs.Push }", []string{"xs.Push borrows its receiver xs and cannot be returned"}},
 		{"struct HP { p func(int) }\nfunc keepIt(f func(int)) HP { return HP{p: f} }\nfunc f() { xs := []int{1}; h := HP{p: xs.Push}; v := ref xs[0]; h.p(2); print(*v) }", []string{"xs.Push borrows its receiver xs and cannot be stored"}},
@@ -333,6 +621,28 @@ func TestFlowModel(t *testing.T) {
 		{"struct HP { p func(int) }\nfunc keepIt(f func(int)) HP { return HP{p: f} }\nfunc f() { xs := []int{1}; h := keepIt(xs.Push); v := ref xs[0]; h.p(2); print(*v) }", []string{"xs.Push borrows its receiver xs and cannot be passed to keepIt, which keeps f"}},
 		{"struct SH { q int?; s string? }\nfunc f(r ref SH, ch chan int) { select { case r.q = <-ch: print(1) } }", []string{"cannot assign to r.q through a ref borrow"}},
 		{"struct SH { q int?; s string? }\nfunc f(ch chan string) { h := SH{q: None, s: Some(\"a\".Clone())}; x := ref h.s; select { case h.s = <-ch: print(2) }; print(x) }", []string{"cannot assign to h.s: h.s is borrowed by x"}},
+		// A slice and an array of borrows a program writes.
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; mv := mut xs; { t := \"t\".Clone(); mv.Push(ref t) }; print(xs) }", []string{"cannot keep a borrow of t in xs: t is dropped at the end of its block"}},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; mv := mut xs; { t := \"t\".Clone(); mv.Insert(0, ref t) }; print(xs) }", []string{"cannot keep a borrow of t in xs: t is dropped at the end of its block"}},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; { t := \"t\".Clone(); ys := []ref string{ref t}; mv := mut xs; mv.Extend(ref ys) }; print(xs) }", []string{"cannot keep a borrow of t in xs: t is dropped at the end of its block"}},
+		{"func f() { a := \"a\".Clone(); xss := [][]ref string{[]ref string{ref a}}; { t := \"t\".Clone(); xss[0].Push(ref t) }; print(len(xss)) }", []string{"cannot keep a borrow of t in xss: t is dropped at the end of its block"}},
+		{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); xs := []ref string{ref a}; mv := mut xs; mv.Push(ref b); mv.Insert(0, ref b); b = \"z\".Clone(); print(xs) }", []string{"cannot assign to b: b is borrowed by xs"}},
+		{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); xs := []ref string{ref a}; mv := mut xs; mv.Push(ref b); mv.Insert(0, ref b); print(xs) }", nil},
+		{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); xs := [2]ref string{ref a, ref b}; b = \"z\".Clone(); print(*xs[1]) }", []string{"cannot assign to b: b is borrowed by xs"}},
+		{"struct In { n int }\nfunc f() { h := In{n: 1}; k := In{n: 2}; xs := [2]mut In{mut h, mut k}; xs[0].n = 3; print(h.n); xs[1].n = 4 }", []string{"cannot use h.n: h is borrowed as mut by xs"}},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; xs.Clear(); a = \"z\".Clone(); print(len(xs)) }", []string{"cannot assign to a: a is borrowed by xs"}},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; xs = []ref string{}; a = \"z\".Clone(); print(len(xs)) }", nil},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; n := 0; for i := range xs { n += i }; for i, w := range xs { n += i + len(w) }; for _, w := range mut xs { n += len(w) }; print(n) }", nil},
+		// A type that holds a borrow and a slice of itself, and a range that lends elements that own memory.
+		{"struct View { kids []View; tok ref string }\nfunc count(n ref View) int { total := 1; for _, k := range n.kids { total += count(k) }; return total }\nfunc f() { a := \"a\".Clone(); root := View{tok: ref a, kids: []View{}}; root.kids.Push(View{tok: ref a, kids: []View{}}); print(count(ref root)) }", nil},
+		{"struct Tree<T> { kids []Tree<T>; v T }\nfunc f() { a := \"a\".Clone(); t := Tree<ref string>{v: ref a, kids: []Tree<ref string>{}}; a = \"z\".Clone(); print(len(t.kids)) }", []string{"cannot assign to a: a is borrowed by t"}},
+		{"func f() { a := \"a\".Clone(); lines := [][]ref string{[]ref string{ref a}}; n := 0; for _, ws := range lines { n += len(ws) }; print(n, len(lines)) }", nil},
+		{"func f() { a := \"a\".Clone(); lines := [][]ref string{[]ref string{ref a}}; for _, ws := range lines { ws.Push(ref a) }; print(len(lines)) }", []string{"cannot borrow ws as mut: ws is a ref borrow"}},
+		// A clone of a slice of views holds what the slice holds, and not the slice.
+		{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); xs := []ref string{ref a}; ys := xs.Clone(); xs.Push(ref b); xs = []ref string{}; print(len(ys), len(xs)) }", nil},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; ys := xs.Clone(); a = \"z\".Clone(); print(len(ys)) }", []string{"cannot assign to a: a is borrowed by ys"}},
+		{"func f() { a := \"a\".Clone(); lines := [][]ref string{[]ref string{ref a}}; more := lines.Clone(); a = \"z\".Clone(); print(len(more)) }", []string{"cannot assign to a: a is borrowed by more"}},
+		{"struct In { n int }\nfunc f() int { h := In{n: 1}; xs := [1]mut In{mut h}; m := xs[0]; return m.n }", []string{"cannot move xs[0] out of the array"}},
 		{"struct SH { q int?; s string? }\nfunc f(ch chan int) { h := SH{q: None, s: None}; select { case h.q = <-ch: print(h.q) }; print(h.q) }", nil},
 		{"func f() { xs := []int{1}; push := xs.Push; push(2); print(xs) }", nil},
 		{"struct Bag { items []string }\nfunc f(b mut Bag) { r := ref b.items[0]; for _, v := range b.items { *v = \"z\".Clone() }; print(r) }", []string{"cannot borrow b.items as mut: b.items is borrowed as ref by r"}},
@@ -372,6 +682,135 @@ func TestFlowModel(t *testing.T) {
 		{"struct In { s ref string }\nstruct S0 { x In }\nstruct S1 { x S0 }\nstruct S2 { x S1 }\nstruct S3 { x S2 }\nstruct S4 { x S3 }\nstruct S5 { x S4 }\nstruct S6 { x S5 }\nstruct S7 { x S6 }\nstruct S8 { x S7 }\nstruct S9 { x S8 }\nstruct S10 { x S9 }\nstruct S11 { x S10 }\nstruct S12 { x S11 }\nstruct S13 { x S12 }\nstruct S14 { x S13 }\nstruct S15 { x S14 }\nstruct S16 { x S15 }\nstruct S17 { x S16 }\nstruct S18 { x S17 }\nfunc f() { t := \"t\".Clone(); t2 := \"t2\".Clone(); v := S18{x: S17{x: S16{x: S15{x: S14{x: S13{x: S12{x: S11{x: S10{x: S9{x: S8{x: S7{x: S6{x: S5{x: S4{x: S3{x: S2{x: S1{x: S0{x: In{s: ref t}}}}}}}}}}}}}}}}}}}}; v.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.s = ref t2; w := v; print(w.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.s) }", nil},
 		// An element taken out by Pop or Remove is what it borrows, not the slice: the slice is given it back.
 		{"struct Bag<T> { items []T }\nfunc bagOf<T>(a T, b T) Bag<T> { return Bag<T>{items: []T{a, b}} }\nstruct MutView<T> { r mut []T }\nstruct Named { name ref string; n int }\nstruct Inner { s ref string }\nstruct Outer { r ref Inner }\nfunc f() { t := \"t\".Clone(); a := \"a\".Clone(); b := bagOf<ref string>(ref a, ref t); x := b.items.Pop() ?? return; y := b.items.Remove(0); b.items.Push(x); b.items.Push(y); print(b.items) }", nil},
+		// A value read out of a place behind a borrow holds what the place holds, not the place: the place is free to be given another.
+		{"struct L { text ref string }\nfunc f(l mut L) L { return replace(mut *l, L{text: \"n\"}) }", nil},
+		{"struct L { text ref string }\nfunc f(l mut L) { was := *l; *l = L{text: \"n\"}; print(*was.text) }", nil},
+		{"func f(ws mut []ref string) { last := ws.Pop() ?? return; ws.Insert(0, last); print(*last) }", nil},
+		{"func f(ws mut []ref string) ref string { gone := ws.Remove(0); ws.Push(gone); return gone }", nil},
+		{"func f(ws mut []ref string) []ref string { copy := ws.Clone(); ws.Clear(); ws.Push(\"l\"); return copy }", nil},
+		{"struct L { text ref string }\nstruct P { line L; words []ref string }\nfunc f(p mut P) L { return replace(mut p.line, L{text: \"n\"}) }", nil},
+		{"struct L { text ref string }\nstruct P { line L; words []ref string }\nfunc f(p mut P) { first := p.words.First() ?? return; p.words.Push(first); p.words = []ref string{first}; print(*first) }", nil},
+		{"struct L { text ref string }\nstruct P { line L; words []ref string }\nfunc f(p mut P) []ref string { old := take(mut p.words); p.words.Push(\"l\"); return old }", nil},
+		{"struct L { text ref string }\nfunc f(ls mut []L) L { last := ls.Pop() ?? return L{text: \"none\"}; ls.Push(L{text: \"n\"}); return last }", nil},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; was := replace(mut *r, L{text: \"n\"}); *r = L{text: \"m\"}; print(*was.text, *l.text) }", nil},
+		{"func f() { s := \"s\".Clone(); ws := []ref string{ref s}; r := mut ws; last := r.Pop() ?? return; r.Push(last); r.Push(\"l\"); print(*last, len(ws)) }", nil},
+		// It holds what the place held: the owner of that may not change, go or be given to another parameter while it is used.
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; was := replace(mut *r, L{text: \"n\"}); s = \"c\".Clone(); print(*was.text) }", []string{"cannot assign to s: s is borrowed by was"}},
+		{"func f() { s := \"s\".Clone(); ws := []ref string{ref s}; r := mut ws; last := r.Pop() ?? return; s = \"c\".Clone(); print(*last) }", []string{"cannot assign to s: s is borrowed by last"}},
+		{"func f() { s := \"s\".Clone(); ws := []ref string{ref s}; r := mut ws; copy := r.Clone(); s = \"c\".Clone(); print(*copy[0]) }", []string{"cannot assign to s: s is borrowed by copy"}},
+		{"struct L { text ref string }\nfunc same(l ref L) ref L { return l }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; r := same(ref l); y := r.text; s = \"c\".Clone(); print(*y) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc f() ref string { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; return r.text }", []string{"cannot return a borrow of local s"}},
+		{"struct L { text ref string }\nstruct P { line L; words []ref string }\nfunc f(p mut P, out mut []ref string) { old := replace(mut p.line, L{text: \"n\"}); out.Push(old.text) }", []string{"cannot store a borrow of p in out"}},
+		{"func f(ws mut []ref string, out mut []ref string) { last := ws.Pop() ?? return; out.Push(last) }", []string{"cannot store a borrow of ws in out"}},
+		// What replace gives is read before the place is stored: whatever takes the value, wherever it is written, holds what the place held.
+		{"struct L { text ref string }\nfunc f() L { s := \"s\".Clone(); l := L{text: ref s}; return replace(mut l, L{text: \"n\"}) }", []string{"cannot return a borrow of local s"}},
+		{"struct L { text ref string }\nfunc f() L? { s := \"s\".Clone(); l := L{text: ref s}; return Some(replace(mut l, L{text: \"n\"})) }", []string{"cannot return a borrow of local s"}},
+		{"struct L { text ref string }\nfunc f() L { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; return replace(mut *r, L{text: \"n\"}) }", []string{"cannot return a borrow of local s"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y := L{text: \"l\"}; y = replace(mut l, L{text: \"n\"}); s = \"c\".Clone(); print(*y.text) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc id<T>(v T) T { return v }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y := id(replace(mut l, L{text: \"n\"})); s = \"c\".Clone(); print(*y.text) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y := Some(replace(mut l, L{text: \"n\"})); s = \"c\".Clone(); print(y.IsSome()) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y := replace(mut l, L{text: \"n\"}).text; s = \"c\".Clone(); print(*y) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; ys := []L{}; ys.Push(replace(mut l, L{text: \"n\"})); s = \"c\".Clone(); print(*ys[0].text) }", []string{"cannot assign to s: s is borrowed by ys"}},
+		{"struct L { text ref string }\nfunc f(c bool) { s := \"s\".Clone(); l := L{text: ref s}; y := if c { replace(mut l, L{text: \"n\"}) } else { L{text: \"l\"} }; s = \"c\".Clone(); print(*y.text) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y, n := (replace(mut l, L{text: \"n\"}), 1); s = \"c\".Clone(); print(*y.text, n) }", []string{"cannot assign to s: s is borrowed by y"}},
+		{"struct L { text ref string }\nfunc id<T>(v T) T { return v }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; y := id(replace(mut l, L{text: \"n\"})); print(*y.text); l = L{text: \"m\"}; s = \"c\".Clone(); print(*l.text, s) }", nil},
+		{"struct L { text ref string }\nfunc id<T>(v T) T { return v }\nfunc f(l mut L) L { return id(replace(mut *l, L{text: \"n\"})) }", nil},
+		// A method that stores a borrow in its receiver is no value: a call through one says nothing of what the receiver then holds.
+		{"func f() { xs := []ref string{}; push := xs.Push; { t := \"t\".Clone(); push(ref t) }; print(len(xs)) }", []string{"cannot use Push as a value: it keeps a borrow in its receiver"}},
+		{"func f() { xs := []ref string{}; insert := xs.Insert; print(len(xs)); _ = insert }", []string{"cannot use Insert as a value: it keeps a borrow in its receiver"}},
+		{"func f() { xs := []ref string{}; extend := xs.Extend; print(len(xs)); _ = extend }", []string{"cannot use Extend as a value: it keeps a borrow in its receiver"}},
+		{"struct H { src ref string; n int }\nfunc f() { hs := []H{}; push := hs.Push; print(len(hs)); _ = push }", []string{"cannot use Push as a value: it keeps a borrow in its receiver"}},
+		{"func f() { xs := []int{}; push := xs.Push; push(1); print(len(xs)) }", nil},
+		// A closure gives a variable from outside it what the variable held already, by an assignment as by a Push, and nothing else by either.
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a, ref a}; again := func() { xs[1] = xs[0] }; again(); print(len(xs)) }", nil},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a, ref a}; again := func() { first := xs[0]; xs[1] = first; xs.Push(first) }; again(); print(len(xs)) }", nil},
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; set := func() { t := \"t\".Clone(); xs[0] = ref t }; set(); print(len(xs)) }", []string{"cannot store a borrow in xs from inside a closure"}},
+		// A ref borrow held in a field or an element and given to a call is that borrow read out: what it is in stays free, and what it points at stays lent for the call.
+		{"func f() { a := \"a\".Clone(); xs := []ref string{ref a}; xs.Push(xs[0]); print(len(xs)) }", nil},
+		{"func f(xs mut []ref string) { xs.Push(xs[0]) }", nil},
+		{"struct H { src ref string; n int }\nfunc clobber(w ref string, s mut string) { *s = \"b\".Clone(); print(w) }\nfunc f() { s := \"s\".Clone(); h := H{src: ref s, n: 1}; clobber(h.src, mut s) }", []string{"cannot borrow s as mut: s is borrowed as ref"}},
+		{"func clobber(w ref string, s mut string) { *s = \"b\".Clone(); print(w) }\nfunc f() { s := \"s\".Clone(); xs := []ref string{ref s}; clobber(xs[0], mut s) }", []string{"cannot borrow s as mut: s is borrowed as ref"}},
+		{"struct H { src ref string; n int }\nfunc same(w ref string) ref string { return w }\nfunc f() ref string { s := \"s\".Clone(); h := H{src: ref s, n: 1}; return same(h.src) }", []string{"cannot return a borrow of local s"}},
+		// What is read out of a parameter's value and returned from a local is the parameter's still: a method's returned borrow is tied to its receiver.
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc (r ref Reg) pick(h ref H) ref string { y := h.src; return y }", []string{"cannot return a borrow of h: a method's returned borrow is tied to its receiver"}},
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc (r ref Reg) pick(h ref H) H { y := *h; return y }", []string{"cannot return a borrow of h: a method's returned borrow is tied to its receiver"}},
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc (r ref Reg) pick(h H) ref string { y := h.src; return y }", []string{"cannot return a borrow of h: a method's returned borrow is tied to its receiver"}},
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc (r ref Reg) pick(h ref H) (ref string)? { y := Some(h.src); return y }", []string{"cannot return a borrow of h: a method's returned borrow is tied to its receiver"}},
+		{"struct W { all []ref string }\nstruct Reg { name string }\nfunc (r ref Reg) pick(w ref W) ref string { y := w.all[0]; return y }", []string{"cannot return a borrow of w: a method's returned borrow is tied to its receiver"}},
+		{"struct W { all []ref string }\nstruct Reg { name string }\nfunc (r ref Reg) pick(w ref W) []ref string { y := w.all.Clone(); return y }", []string{"cannot return a borrow of w: a method's returned borrow is tied to its receiver"}},
+		{"struct W { all []ref string }\nstruct Reg { name string }\nfunc (r ref Reg) pick(w ref W) ref string { first := w.all.First() ?? return \"none\"; return first }", []string{"cannot return a borrow of w: a method's returned borrow is tied to its receiver"}},
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc pick(h ref H) ref string { y := h.src; return y }", nil},
+		{"struct W { all []ref string }\nstruct Reg { name string }\nfunc pick(w ref W) []ref string { y := w.all.Clone(); return y }", nil},
+		{"struct H { src ref string; n int }\nstruct Reg { name string }\nfunc (r ref Reg) own(h ref H) ref string { y := ref r.name; print(len(h.src)); return y }", nil},
+		// The borrows a value holds are one region: what is read out of any part holds what the whole holds, and what a mut borrow in the value points at takes what the value holds, where the value is made or stored into. A callee, a Drop or a closure given the value has nothing to add.
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nfunc f() { long := \"l\".Clone(); p := P{a: ref long, b: \"lit\"}; kept := p.a; { short := \"s\".Clone(); p.b = ref short; swap(mut p); kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nfunc f() { long := \"l\".Clone(); p := P{a: ref long, b: \"lit\"}; kept := p.a; { short := \"s\".Clone(); p.b = ref short; r := mut p; swap(r); kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nfunc f() { long := \"l\".Clone(); p := P{a: ref long, b: \"lit\"}; kept := p.a; { short := \"s\".Clone(); p.b = ref short; mix := swap; mix(mut p); kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nfunc f() { long := \"l\".Clone(); p := P{a: ref long, b: \"lit\"}; kept := p.a; { short := \"s\".Clone(); p.b = ref short; mix := func() { was := p.a; p.a = p.b; p.b = was }; mix(); kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nstruct W { p mut P }\nfunc inside(w mut W) { swap(w.p) }\nfunc f() { long := \"l\".Clone(); p := P{a: ref long, b: \"lit\"}; kept := p.a; { short := \"s\".Clone(); p.b = ref short; w := W{p: mut p}; inside(mut w); kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); k := K{src: ref text, out: mut words}; k.step() }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc run(k K) { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); run(K{src: ref text, out: mut words}) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc run(k K) { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); k := K{src: ref text, out: mut words}; run(k) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); k := K{src: ref text, out: mut words}; step := func() { k.out.Push(k.src) }; step() }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct P { a ref string; b ref string }\nfunc swap(p mut P) { was := p.a; p.a = p.b; p.b = was }\nfunc f() { a := \"a\".Clone(); b := \"b\".Clone(); p := P{a: ref a, b: ref b}; swap(mut p); kept := p.a; print(*kept, *p.b, a, b) }", nil},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { text := \"t\".Clone(); words := []ref string{}; k := K{src: ref text, out: mut words}; k.step(); k.step(); print(len(words), *words[0], text) }", nil},
+		{"struct L { src ref string; tok ref string; pos int }\nfunc (l mut L) next() { l.tok = l.src; l.pos += 1 }\nfunc f() { text := \"t\".Clone(); l := L{src: ref text, tok: \"\", pos: 0}; l.next(); l.next(); print(*l.tok, l.pos, text) }", nil},
+		{"func again(xs mut []ref string) { xs.Push(xs[0]) }\nfunc f() { a := \"a\".Clone(); xs := []ref string{ref a}; again(mut xs); first := xs[0]; xs.Push(first); print(len(xs), a) }", nil},
+		{"struct A impl Add { src ref string; out mut []ref string }\nfunc (a A) Add(o A) A { a.out.Push(a.src); return o }\nfunc f() { words := []ref string{}; other := []ref string{}; { text := \"t\".Clone(); a := A{src: ref text, out: mut words}; b := A{src: \"lit\", out: mut other}; c := a + b; print(len(c.out)) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}}, // an operator's method is a callee as any
+		{"struct A impl Add { src ref string; out mut []ref string }\nfunc (a A) Add(o A) A { a.out.Push(a.src); return o }\nfunc f() { text := \"t\".Clone(); words := []ref string{}; other := []ref string{}; a := A{src: ref text, out: mut words}; b := A{src: \"lit\", out: mut other}; c := a + b; print(len(c.out), len(words), text) }", nil},
+		// A value holds a mut borrow wherever in it the borrow is: after a ref as before one, in a literal, a tuple and a call's result.
+		{"struct B { label ref string; out mut []string }\nfunc f() { label := \"l\".Clone(); names := []string{\"a\".Clone()}; both := B{label: ref label, out: mut names}; first := ref names[0]; both.out.Push(\"b\".Clone()); print(*first, *both.label) }", []string{"cannot borrow names[0] as ref: names is already borrowed as mut by both"}},
+		{"func f() { label := \"l\".Clone(); names := []string{\"a\".Clone()}; pair := (ref label, mut names); first := ref names[0]; tag, out := pair; out.Push(\"b\".Clone()); print(*first, *tag) }", []string{"cannot borrow names[0] as ref: names is already borrowed as mut by pair"}},
+		{"struct B { label ref string; out mut []string }\nfunc wrap(out mut []string) B { return B{label: \"lit\", out: out} }\nfunc f() { names := []string{\"a\".Clone()}; both := wrap(mut names); first := ref names[0]; both.out.Push(\"b\".Clone()); print(*first) }", []string{"cannot borrow names[0] as ref: names is already borrowed as mut by both"}},
+		{"struct B { label ref string; out mut []string }\nfunc f() { label := \"l\".Clone(); names := []string{\"a\".Clone()}; both := B{label: ref label, out: mut names}; second := ref label; both.out.Push(\"b\".Clone()); print(*second, *both.label, len(both.out)) }", nil},
+		{"func f() { label := \"l\".Clone(); names := []string{\"a\".Clone()}; pair := (ref label, mut names); second := ref label; tag, out := pair; out.Push(\"b\".Clone()); print(*second, *tag) }", nil},
+		// replace(mut r, v) with r a borrow stores into what r points at, as *r = v does.
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; { short := \"t\".Clone(); old := replace(mut r, L{text: ref short}); print(*old.text) }; print(*l.text) }", []string{"cannot keep a borrow of short in l"}},
+		{"struct L { text ref string }\nstruct W { line mut L }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; w := W{line: mut l}; { short := \"t\".Clone(); old := replace(mut w.line, L{text: ref short}); print(*old.text) }; print(*l.text) }", []string{"cannot keep a borrow of short in l"}},
+		{"struct L { text ref string }\nfunc f(l mut L, text ref string) { old := replace(mut l, L{text: text}); print(*old.text) }", []string{"cannot store a borrow of text in l"}},
+		{"func f() { ns := []int{1, 2, 3}; r := mut ns; old := replace(mut r, []int{4}); first := ref ns[0]; r.Push(5); print(*first, len(old)) }", []string{"cannot borrow ns[0] as ref: ns is already borrowed as mut by r"}},
+		{"struct L { text ref string }\nfunc f() { s := \"s\".Clone(); l := L{text: ref s}; r := mut l; old := replace(mut r, L{text: \"lit\"}); print(*old.text, *l.text) }", nil},
+		{"struct L { text ref string }\nfunc f() L { l := L{text: \"first\"}; return replace(mut l, L{text: \"second\"}) }", nil},
+		// A value made reading a variable its statement stores keeps what it read, whatever shape it has: a part of a call's result, one call giving several, what take gives.
+		{"struct Q { head ref string; tail ref string }\nfunc split(text ref string) Q { return Q{head: text, tail: text} }\nfunc f() { s := \"s\".Clone(); rest := ref s; rest = split(rest).tail; s = \"c\".Clone(); print(*rest) }", []string{"cannot assign to s: s is borrowed by rest"}},
+		{"func both(text ref string) (ref string, ref string) { return (text, text) }\nfunc f() { s := \"s\".Clone(); rest := ref s; head := rest; rest, head = both(rest); s = \"c\".Clone(); print(*rest, *head) }", []string{"cannot assign to s: s is borrowed by"}},
+		{"func f() { s := \"s\".Clone(); ws := []ref string{ref s}; ws = take(mut ws); s = \"c\".Clone(); print(*ws[0]) }", []string{"cannot assign to s: s is borrowed by ws"}},
+		{"func same(ws []ref string) []ref string { return ws }\nfunc f() { s := \"s\".Clone(); ws := []ref string{ref s}; ws = same(take(mut ws)); s = \"c\".Clone(); print(*ws[0]) }", []string{"cannot assign to s: s is borrowed by ws"}},
+		{"struct Q { head ref string; tail ref string }\nfunc split(text ref string) Q { return Q{head: text, tail: text} }\nfunc f() { s := \"s\".Clone(); rest := ref s; rest = split(rest).tail; print(*rest, s) }", nil},
+		// A method whose result borrows its receiver is no value: a call through one names no receiver for the result to be tied to.
+		{"func f() { s := \"s\".Clone(); ws := []ref string{ref s}; pop := ws.Pop; print(len(ws)); _ = pop }", []string{"cannot use Pop as a value: its result borrows its receiver"}},
+		{"func f() { ns := []string{\"a\".Clone()}; head := ns.First; print(len(ns)); _ = head }", []string{"cannot use First as a value: its result borrows its receiver"}},
+		{"struct X { v string }\nfunc (x ref X) Get() ref string { return ref x.v }\nfunc (x mut X) Slot() mut string { return mut x.v }\nfunc (x ref X) Size() int { return len(x.v) }\nfunc f() { x := X{v: \"v\".Clone()}; get := x.Get; print(len(x.v)); _ = get }", []string{"cannot use Get as a value: its result borrows its receiver"}},
+		{"struct X { v string }\nfunc (x ref X) Get() ref string { return ref x.v }\nfunc (x mut X) Slot() mut string { return mut x.v }\nfunc (x ref X) Size() int { return len(x.v) }\nfunc f() { x := X{v: \"v\".Clone()}; slot := x.Slot; print(len(x.v)); _ = slot }", []string{"cannot use Slot as a value: its result borrows its receiver"}},
+		{"struct X { v string }\nfunc (x ref X) Get() ref string { return ref x.v }\nfunc (x mut X) Slot() mut string { return mut x.v }\nfunc (x ref X) Size() int { return len(x.v) }\nfunc f() { x := X{v: \"v\".Clone()}; size := x.Size; ns := []int{1}; pop := ns.Pop; print(size(), pop() ?? 0) }", nil},
+		// A range over an iterator calls its Next on each pass: the iterator was tied where it was built, as any value is.
+		{"struct K { src ref string; out mut []ref string; left int }\nfunc (k mut K) Next() int? { if k.left == 0 { return None }; k.left -= 1; k.out.Push(k.src); return Some(k.left) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); k := K{src: ref text, out: mut words, left: 1}; for n := range k { print(n) } }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string; left int }\nfunc (k mut K) Next() int? { if k.left == 0 { return None }; k.left -= 1; k.out.Push(k.src); return Some(k.left) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); for n := range (K{src: ref text, out: mut words, left: 1}) { print(n) } }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string; left int }\nfunc (k mut K) Next() int? { if k.left == 0 { return None }; k.left -= 1; k.out.Push(k.src); return Some(k.left) }\nfunc f() { text := \"t\".Clone(); words := []ref string{}; k := K{src: ref text, out: mut words, left: 1}; for n := range k { print(n) }; print(len(words), text) }", nil},
+		// One region, with no call at all: a view read out of one part holds what the other part holds; a part given another lets go of nothing, and the variable given another does.
+		{"struct P { a ref string; b ref string }\nfunc f() { long := \"l\".Clone(); kept := ref long; { short := \"s\".Clone(); p := P{a: ref long, b: ref short}; kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc f() { long := \"l\".Clone(); short := \"s\".Clone(); p := P{a: ref long, b: ref short}; kept := p.a; print(*kept, *p.b) }", nil},
+		{"struct P { a ref string; b ref string }\nfunc f() { a := \"a\".Clone(); b := \"b\".Clone(); p := P{a: ref a, b: ref b}; p.a = ref b; a = \"c\".Clone(); print(*p.a, *p.b) }", []string{"cannot assign to a: a is borrowed by p"}},
+		{"struct P { a ref string; b ref string }\nfunc f() { a := \"a\".Clone(); b := \"b\".Clone(); p := P{a: ref a, b: ref b}; p = P{a: ref b, b: ref b}; a = \"c\".Clone(); print(*p.a, *p.b) }", nil},
+		{"struct P { a ref string; b ref string }\nfunc turn(p P) P { return P{a: p.b, b: p.a} }\nfunc f() { long := \"l\".Clone(); kept := ref long; { short := \"s\".Clone(); p := P{a: ref long, b: ref short}; q := turn(p); kept = q.a }; print(*kept) }", []string{"cannot keep a borrow of short in kept"}},
+		{"struct P { a ref string; b ref string }\nfunc f() { long := \"l\".Clone(); kept := ref long; p := P{a: ref long, b: \"lit\"}; { short := \"s\".Clone(); r := ref short; p.b = r; kept = p.a }; print(*kept) }", []string{"cannot keep a borrow of short in"}}, // a borrow copied into one part is held by the value
+		// The tie is made where the value is: a slice of such values, a value made in the statement, one that is dropped, one a closure is given, one stored into later.
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); ks := []K{}; ks.Push(K{src: ref text, out: mut words}); print(len(ks)) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct L { text ref string }\nstruct C { text ref string; at mut L; log mut []ref string }\nfunc f() { text := \"t\".Clone(); l := L{text: \"none\"}; { words := []ref string{}; c := C{text: ref text, at: mut l, log: mut words}; c.at.text = c.text; print(len(c.log)) }; print(*l.text, text) }", nil}, // a mut borrow goes only where there is one to hold: the line takes no borrow of the slice beside it
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc all(ks mut []K) { ks[0].step() }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); ks := []K{K{src: ref text, out: mut words}}; all(mut ks) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); K{src: ref text, out: mut words}.step() }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc run(k mut K) { k.step() }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); run(mut K{src: ref text, out: mut words}) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct F impl Drop { src ref string; out mut []ref string }\nfunc (x mut F) Drop() { x.out.Push(x.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); print(len(F{src: ref text, out: mut words}.src)) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct F impl Drop { src ref string; out mut []ref string }\nfunc (x mut F) Drop() { x.out.Push(x.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); x := F{src: ref text, out: mut words}; print(len(x.src)) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { words := []ref string{}; { text := \"t\".Clone(); maybe := Some(K{src: ref text, out: mut words}); n := maybe.Map(func(k K) int { k.out.Push(k.src); return 0 }); print(n ?? 1) }; print(len(words)) }", []string{"cannot keep a borrow of text in words"}},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc f() { first := \"f\".Clone(); words := []ref string{}; { other := \"o\".Clone(); k := K{src: ref first, out: mut words}; k.src = ref other; print(len(k.out)) }; print(len(words)) }", []string{"cannot keep a borrow of other in words"}},
+		// What stays written as before: a value moved takes what it holds with it, a ref beside a mut stays a ref through a call, a mut borrow is chosen by an if, a tuple parameter is taken apart, and a type holds two mut borrows of its own kind.
+		{"struct B { label ref string; out mut []string }\nfunc f() { label := \"l\".Clone(); names := []string{}; other := []string{}; outer := B{label: \"none\", out: mut other}; { both := B{label: ref label, out: mut names}; outer = both }; outer.out.Push(\"x\".Clone()); print(*outer.label) }", nil},
+		{"struct B { label ref string; out mut []string }\nfunc pass(b B) B { return b }\nfunc f() { label := \"l\".Clone(); names := []string{}; both := pass(B{label: ref label, out: mut names}); print(label); both.out.Push(\"s\".Clone()); print(*both.label) }", nil},
+		{"struct K { src ref string; out mut []ref string }\nfunc (k mut K) step() { k.out.Push(k.src) }\nfunc run(k mut K) { k.step() }\nfunc f(c bool) { text := \"t\".Clone(); w1 := []ref string{}; w2 := []ref string{}; a := K{src: ref text, out: mut w1}; b := K{src: ref text, out: mut w2}; run(if c { mut a } else { mut b }); print(len(w1), len(w2), text) }", nil},
+		{"struct L { text ref string }\nfunc mark(p (ref string, mut L)) { s, at := p; at.text = s }\nfunc f() { text := \"t\".Clone(); l := L{text: \"none\"}; mark((ref text, mut l)); print(*l.text, text) }", nil},
+		{"struct N { label ref string; up mut N?; peer mut N? }\nfunc (n mut N) size() int { return len(n.label) }\nfunc f() { name := \"n\".Clone(); root := N{label: ref name, up: None, peer: None}; other := N{label: ref name, up: None, peer: None}; leaf := N{label: ref name, up: Some(mut root), peer: Some(mut other)}; print(leaf.size()) }", nil},
+		{"struct N { label ref string; up mut N? }\nfunc f() { name := \"n\".Clone(); top := N{label: \"g\", up: None}; root := N{label: ref name, up: Some(mut top)}; { short := \"s\".Clone(); leaf := N{label: ref short, up: Some(mut root)}; print(len(leaf.label)) }; print(*top.label) }", []string{"cannot keep a borrow of short in top"}},
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+helpers+tt.src)
@@ -388,232 +827,8 @@ func TestFlowModel(t *testing.T) {
 	}
 }
 
-// TestPathParts checks the count of a loan's path's parts, which
-// pathLimit bounds.
-func TestPathParts(t *testing.T) {
-	tests := []struct {
-		path string
-		want int
-	}{
-		{"", 0},
-		{"src", 1},
-		{"*.items.[]", 3},
-		{"r.*.s", 3},
-		{strings.Repeat("next.*.", pathLimit) + "src", 2*pathLimit + 1},
-	}
-	for _, tt := range tests {
-		if got := pathParts(tt.path); got != tt.want {
-			t.Errorf("pathParts(%q) = %d, want %d", tt.path, got, tt.want)
-		}
-	}
-}
-
-// TestCopyLoansEnds checks that a copy which would give its holder a
-// loan with a longer path on every round, as a place given a borrow of
-// itself once did, is refused at pathLimit borrows on the path, or at
-// partsLimit parts of any kind, and the copies end.
-func TestCopyLoansEnds(t *testing.T) {
-	tests := []struct {
-		toPath, want string
-		limit        func(string) bool
-	}{
-		{"a.*", "it would be held through more than 16 borrows of v", func(p string) bool { return strings.Count(p, "*") <= pathLimit }},
-		{"a.a", "it would be held through more than 256 parts of v", func(p string) bool { return pathParts(p) <= partsLimit }},
-	}
-	for _, tt := range tests {
-		c := &Checker{}
-		c.flow = c.newFlow(token.NoPos)
-		f := c.flow
-		v := NewVar(token.NoPos, "v", Typ[Int])
-		s := NewVar(token.NoPos, "s", Typ[String])
-		f.loans = []borrow{{holder: v, place: place{v: s}, hpath: "a"}}
-		f.copies = []flowCopy{{to: v, from: v, path: "a", toPath: tt.toPath}}
-		f.vars = make(map[*Var]int)
-		for i := range f.loans {
-			f.varIndex(f.loans[i].v)
-			f.hold(i)
-		}
-
-		c.copyLoans()
-		if len(f.errs) != 1 || !strings.Contains(f.errs[0].msg, "cannot follow a borrow of s in v: "+tt.want) {
-			t.Errorf("growing %q: got errors %v, want one with %q", tt.toPath, f.errs, tt.want)
-		}
-
-		for _, l := range f.loans {
-			if !tt.limit(l.hpath) {
-				t.Errorf("growing %q: a loan held at %q, past the limit", tt.toPath, l.hpath)
-			}
-		}
-	}
-}
-
-// TestThroughOnce checks that many stores through two borrows, each a
-// copy of its own, cost what the stores cost and not their product:
-// each store's copy carries only what that store put there, and goes
-// on through the second borrow once, and the target behind both
-// borrows takes every stored borrow.
-func TestThroughOnce(t *testing.T) {
-	const stores = 200
-	c := &Checker{}
-	c.flow = c.newFlow(token.NoPos)
-	f := c.flow
-	inner := NewStruct([]*Var{NewField(token.NoPos, "s", NewRef(Typ[String], false))})
-	keeper := NewStruct([]*Var{NewField(token.NoPos, "m", NewRef(inner, true))})
-	h := NewVar(token.NoPos, "h", inner)
-	k := NewVar(token.NoPos, "k", keeper)
-	mk := NewVar(token.NoPos, "mk", NewRef(keeper, true))
-	f.loans = []borrow{
-		{holder: mk, place: place{v: k}, mut: true, hpath: ""},
-		{holder: k, place: place{v: h}, mut: true, hpath: "m"},
-	}
-	stored := make([]*Var, stores)
-	for i := range stores {
-		stored[i] = NewVar(token.NoPos, "s"+strconv.Itoa(i), Typ[String])
-		at := token.Pos(i + 1)
-		f.loans = append(f.loans, borrow{holder: mk, place: place{v: stored[i]}, hpath: "*.m.*.s", pos: at})
-		f.copies = append(f.copies, flowCopy{to: mk, from: mk, path: "*.m.*.s", toPath: "", through: true, pos: at})
-	}
-
-	f.vars = make(map[*Var]int)
-	for i := range f.loans {
-		f.varIndex(f.loans[i].v)
-		f.hold(i)
-	}
-
-	c.copyLoans()
-	for i := range f.copies {
-		if n, m := len(f.copies[i].reached), len(f.copies[i].pairs); n != 1 || m > 2 {
-			t.Fatalf("store %d reached %d loans behind the second borrow in %d pairs, want 1 in at most 2: it carried other stores' loans", i, n, m)
-		}
-	}
-
-	held := 0
-	for _, l := range f.loans {
-		if l.holder == h && slices.Contains(stored, l.v) {
-			held++
-		}
-	}
-
-	if held != stores {
-		t.Errorf("h, behind mk and k.m, holds %d of the %d stored borrows", held, stores)
-	}
-}
-
-// TestBitset checks the sets the two passes work in.
-func TestBitset(t *testing.T) {
-	s, u := make(bitset, 2), make(bitset, 2)
-	s.set(3)
-	s.set(70)
-	if !s.has(3) || !s.has(70) || s.has(4) {
-		t.Fatalf("set: got %v", s)
-	}
-
-	s.del(3)
-	if s.has(3) {
-		t.Fatalf("del: 3 still in %v", s)
-	}
-
-	u.set(5)
-	if !u.union(s) || u.union(s) {
-		t.Fatalf("union: should grow once, got %v", u)
-	}
-
-	var got []int
-	u.each(func(i int) bool { got = append(got, i); return true })
-	if len(got) != 2 || got[0] != 5 || got[1] != 70 {
-		t.Fatalf("each: got %v, want [5 70]", got)
-	}
-
-	got = got[:0]
-	u.each(func(i int) bool { got = append(got, i); return false })
-	if len(got) != 1 {
-		t.Fatalf("each stops when told: got %v", got)
-	}
-}
-
-// TestPathWithin checks which parts of a variable an assignment to a
-// part reaches.
-func TestPathWithin(t *testing.T) {
-	tests := []struct {
-		p, q string
-		want bool
-	}{
-		{"src", "src", true},
-		{"src.x", "src", true},
-		{"src", "", true}, // every part is inside the whole
-		{"srcs", "src", false},
-		{"src", "src.x", false},
-		{"a.b.c", "a.b", true},
-	}
-	for _, tt := range tests {
-		if got := pathWithin(tt.p, tt.q); got != tt.want {
-			t.Errorf("pathWithin(%q, %q) = %v, want %v", tt.p, tt.q, got, tt.want)
-		}
-	}
-}
-
-// String writes the graph for a test: each block's events in order, a
-// loan by its holder and the place lent, a copy by what takes what,
-// an access by what it does to which place, a drop by its variable.
-func (f *flow) String() string {
-	var b strings.Builder
-	for bi := range f.blocks {
-		blk := &f.blocks[bi]
-		fmt.Fprintf(&b, "b%d:", bi)
-		for _, s := range blk.succs {
-			fmt.Fprintf(&b, " ->b%d", s)
-		}
-
-		b.WriteString("\n")
-		for _, ev := range blk.events {
-			b.WriteString("  ")
-			b.WriteString(f.eventString(ev))
-			b.WriteByte('\n')
-		}
-	}
-
-	return b.String()
-}
-
-func (f *flow) eventString(ev flowEvent) string {
-	name := func(v *Var) string {
-		if v == nil {
-			return "?"
-		}
-
-		if v.name == "" {
-			return "(t" + strconv.Itoa(int(v.pos)) + ")"
-		}
-
-		return v.name
-	}
-	switch ev.kind {
-	case evUse:
-		return "use " + name(ev.v)
-	case evLoan:
-		l := f.loans[ev.i]
-		return "loan " + strconv.Itoa(ev.i) + ": " + name(l.holder) + joinPath("", l.hpath) + " <- " + joinPath(name(l.v), l.place.path) + mutText(l.mut)
-	case evCopy:
-		cp := f.copies[ev.i]
-		return "copy " + strconv.Itoa(ev.i) + ": " + joinPath(name(cp.to), cp.toPath) + " <- " + joinPath(name(cp.from), cp.path)
-	case evAssign:
-		return "assign " + joinPath(name(ev.v), ev.path)
-	case evAccess:
-		a := f.accesses[ev.i]
-		return "access " + strconv.Itoa(int(a.what)) + " " + joinPath(name(a.p.v), a.p.path)
-	case evDrop:
-		return "drop " + name(ev.v)
-	case evReturn:
-		return "return " + name(ev.v)
-	}
-
-	return "?"
-}
-
-func mutText(mut bool) string {
-	if mut {
-		return " mut"
-	}
-
-	return ""
+// reachedAt reports whether another relation of the step f is made at
+// leads to its first region, as a call's own regions are led to.
+func (p *regionPass) reachedAt(f regionFlow) bool {
+	return slices.ContainsFunc(p.flows, func(g regionFlow) bool { return g.step == f.step && g.to == f.from })
 }

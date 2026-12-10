@@ -13,7 +13,7 @@ import (
 // join puts the pieces back together and counts them.
 func join(pieces ref []ref string) (string, int) {
 	out := ""
-	for p := range pieces {
+	for _, p := range pieces {
 		out = out + p
 	}
 
@@ -115,7 +115,7 @@ func TestBrokenUTF8() {
 // between them.
 func TestIsWord() {
 	words := 0
-	for w := range segment.Words("Hello, wörld! 3.14 世界") {
+	for _, w := range segment.Words("Hello, wörld! 3.14 世界") {
 		if segment.IsWord(w) {
 			words += 1
 		}

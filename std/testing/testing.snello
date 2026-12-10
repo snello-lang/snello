@@ -612,7 +612,7 @@ func prefixed(text ref string, prefix ref string) string {
 	}
 
 	out := ""
-	for line := range text.Lines() {
+	for _, line := range text.Lines() {
 		if out.Len() > 0 {
 			out += "\n"
 		}
@@ -643,7 +643,7 @@ func selected(name ref string, pattern ref string) bool {
 		whole = whole.TrimPrefix(groupStart).TrimSuffix(groupEnd)
 	}
 
-	for alternative := range whole.Split(alternation) {
+	for _, alternative := range whole.Split(alternation) {
 		if name == alternative {
 			return true
 		}
@@ -667,7 +667,7 @@ func supported(pattern ref string) bool {
 	whole := pattern.TrimPrefix(anchorStart).TrimSuffix(anchorEnd)
 	if whole.HasPrefix(groupStart) && whole.HasSuffix(groupEnd) {
 		whole = whole.TrimPrefix(groupStart).TrimSuffix(groupEnd)
-		for alternative := range whole.Split(alternation) {
+		for _, alternative := range whole.Split(alternation) {
 			if alternative.Len() == 0 || !plain(alternative) {
 				return false
 			}
@@ -824,7 +824,7 @@ func runAndReport(f func()) bool {
 // reportLogged reports each line a test logged, leaving out the empty
 // ones.
 func reportLogged(logged ref string) {
-	for line := range logged.Lines() {
+	for _, line := range logged.Lines() {
 		if line.Len() > 0 {
 			printLine(line, false) // what the test logged, never framed
 		}
@@ -1091,7 +1091,7 @@ func outputMatches(got ref string, want ref string, unordered bool) bool {
 // sortedLines returns the lines of s, sorted.
 func sortedLines(s ref string) []string {
 	lines := make([]string, 0, 0)
-	for line := range s.Lines() {
+	for _, line := range s.Lines() {
 		lines.Push(line.Clone())
 	}
 

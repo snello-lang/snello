@@ -178,7 +178,7 @@ func validZoneName(name ref string) bool {
 		return false
 	}
 
-	for part := range name.Split("/") {
+	for _, part := range name.Split("/") {
 		if part == "" || part == "." || part == ".." {
 			return false
 		}
@@ -221,7 +221,7 @@ func readWhole(path ref string) ([]byte)? {
 // directory has it so, and else without regard to case.
 func matchCase(dir ref string, name ref string) string? {
 	path := ""
-	for part := range name.Split("/") {
+	for _, part := range name.Split("/") {
 		entries := make([]byte, 0, readChunk)
 		var op string
 		where := if path == "" { dir.Clone() } else { dir + "/" + path }

@@ -201,6 +201,36 @@ b6:
   drop w
   -> b4
 `},
+		// A value that holds a borrow and was made reading a variable its statement stores is carried, whatever its shape: a part of a call's result, and what take gives.
+		{"struct Q { head ref string; tail ref string }\nfunc split(text ref string) Q { return Q{head: text, tail: text} }\nfunc f(s ref string) { rest := s; rest = split(rest).tail; print(rest) }", `b0:
+  read s
+  store rest <- s
+  read rest
+  t0 = borrow ref rest
+  t1 = call(t0)
+  read t1.tail
+  t2 = make(t1.tail)
+  store rest <- t2
+  drop t1
+  read rest
+  t3 = call(rest)
+  leave(rest, s)
+  ->
+`},
+		{"func f(a ref string) { ws := []ref string{a}; ws = take(mut ws); print(len(ws)) }", `b0:
+  read a
+  t0 = make(a)
+  store ws <- t0
+  t1 = borrow mut ws
+  t2 = call(t1)
+  t3 = make(t2)
+  store ws <- t3
+  read ws
+  t4 = call(ws)
+  t5 = call(t4)
+  leave(ws, a)
+  ->
+`},
 	}
 	for _, tt := range tests {
 		if got := lowered(t, "package p\n"+decls+tt.src); got != tt.want {

@@ -1,0 +1,127 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the borrows a value holds in two parts or more are one
+// region. A function the value is lent to may put one part where
+// another was, which no signature says, so what is read out of any
+// part holds what the whole value holds, with no call needed for it.
+// A mut borrow in the value ties what it points at to the value: from
+// where the value is built, what the mut borrow points at holds what
+// the value holds, whatever is later done with the value, a call, a
+// closure or a range over it. Fix: declare what the value borrows
+// where what its mut borrow points at is declared, or keep what must
+// outlive the shorter owner in a value of its own.
+
+package main
+
+import "fmt"
+
+struct Pair {
+	first  ref string
+	second ref string
+}
+
+struct Sink {
+	source ref string
+	out    mut []ref string
+}
+
+func swap(pair mut Pair) {
+	was := pair.first
+	pair.first = pair.second
+	pair.second = was
+}
+
+func (s mut Sink) step() {
+	s.out.Push(s.source)
+}
+
+func read() {
+	long := "long".Clone()
+	kept := ref long
+	{
+		short := "short".Clone()
+		pair := Pair{first: ref long, second: ref short}
+		kept = pair.first // ERROR "cannot keep a borrow of short in kept: short is dropped at the end of its block"
+	}
+
+	fmt.Println(*kept)
+}
+
+func swapped() {
+	long := "long".Clone()
+	pair := Pair{first: ref long, second: "none"}
+	kept := pair.first
+	{
+		short := "short".Clone()
+		pair.second = ref short
+		swap(mut pair)
+		kept = pair.first // ERROR "cannot keep a borrow of short in kept: short is dropped at the end of its block"
+	}
+
+	fmt.Println(*kept)
+}
+
+func pushed() {
+	words := []ref string{}
+	{
+		text := "text".Clone()
+		sink := Sink{source: ref text, out: mut words} // ERROR "cannot keep a borrow of text in words: text is dropped at the end of its block"
+		sink.step()
+	}
+
+	fmt.Println(len(words))
+}
+
+func captured() {
+	words := []ref string{}
+	{
+		text := "text".Clone()
+		sink := Sink{source: ref text, out: mut words} // ERROR "cannot keep a borrow of text in words: text is dropped at the end of its block"
+		step := func() {
+			sink.out.Push(sink.source)
+		}
+
+		step()
+	}
+
+	fmt.Println(len(words))
+}
+
+struct Feed {
+	source ref string
+	out    mut []ref string
+	left   int
+}
+
+func (f mut Feed) Next() int? {
+	if f.left == 0 {
+		return None
+	}
+
+	f.left -= 1
+	f.out.Push(f.source)
+	return Some(f.left)
+}
+
+func ranged() {
+	words := []ref string{}
+	{
+		text := "text".Clone()
+		feed := Feed{source: ref text, out: mut words, left: 1} // ERROR "cannot keep a borrow of text in words: text is dropped at the end of its block"
+		for n := range feed {
+			fmt.Println(n)
+		}
+	}
+
+	fmt.Println(len(words))
+}
+
+func main() {
+	read()
+	swapped()
+	pushed()
+	captured()
+	ranged()
+}

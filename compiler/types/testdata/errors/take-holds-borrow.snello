@@ -1,0 +1,117 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the value take and replace give holds what the place held, and
+// the place holds what replace puts in it, wherever the value goes:
+// bound to a name, returned, given to a call or put in another value,
+// and whether the place is a variable or reached through a borrow of
+// one, a borrow variable lent again among them, which replace stores
+// through; and a place given back what was taken from it holds it
+// still. Fix: use what was taken before changing what it borrows.
+
+package main
+
+import "fmt"
+
+struct Line {
+	text ref string
+}
+
+func taken() {
+	source := "source".Clone()
+	words := []ref string{ref source}
+	old := take(mut words)
+	words = []ref string{}
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by old"
+	fmt.Println(len(old), len(words))
+}
+
+func replaced() {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	old := replace(mut line, Line{text: "none"})
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by old"
+	fmt.Println(*old.text, *line.text)
+}
+
+func given() {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	{
+		short := "short".Clone()
+		old := replace(mut line, Line{text: ref short}) // ERROR "cannot keep a borrow of short in line: short is dropped at the end of its block"
+		fmt.Println(*old.text)
+	}
+
+	fmt.Println(*line.text)
+}
+
+func returned() Line {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	return replace(mut line, Line{text: "none"}) // ERROR "cannot return a borrow of local source"
+}
+
+func wrapped() {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	kept := Some(replace(mut line, Line{text: "none"}))
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by kept"
+	fmt.Println(kept.IsSome(), *line.text)
+}
+
+func through() {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	reached := mut line
+	old := replace(mut *reached, Line{text: "none"})
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by old"
+	fmt.Println(*old.text)
+}
+
+func popped() {
+	source := "source".Clone()
+	words := []ref string{ref source}
+	reached := mut words
+	last := reached.Pop() ?? return
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by last"
+	fmt.Println(*last)
+}
+
+func borrowed() {
+	source := "source".Clone()
+	line := Line{text: ref source}
+	reached := mut line
+	{
+		short := "short".Clone()
+		old := replace(mut reached, Line{text: ref short}) // ERROR "cannot keep a borrow of short in line: short is dropped at the end of its block"
+		fmt.Println(*old.text)
+	}
+
+	fmt.Println(*line.text)
+}
+
+func same(words []ref string) []ref string {
+	return words
+}
+
+func givenBack() {
+	source := "source".Clone()
+	words := []ref string{ref source}
+	words = same(take(mut words))
+	source = "new".Clone() // ERROR "cannot assign to source: source is borrowed by words"
+	fmt.Println(*words[0])
+}
+
+func main() {
+	taken()
+	replaced()
+	given()
+	fmt.Println(*returned().text)
+	wrapped()
+	through()
+	popped()
+	borrowed()
+	givenBack()
+}

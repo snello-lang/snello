@@ -194,13 +194,11 @@ type Checker struct {
 	copies     bool                    // the scrutinee is a place reached through a borrow, whose Copy parts a pattern copies
 	alternate  int                     // how deep the pattern being checked is inside alternatives, p | q, which bind no name
 
-	// The passes over each body's form (form.go, formmoves.go,
-	// formborrows.go): the graph of the body whose borrows are being
-	// decided (flow.go), kept for reuse, and the scratch of the lowering
-	// and of the borrow pass.
-	flow       *flow
-	lowering   *lowering    // the scratch of the lowering of a body, reused across bodies (lowering.go)
-	borrowPass *formBorrows // the scratch of the borrow pass over the form, reused across bodies
+	// The passes over each body's form (form.go): the scratch of the
+	// lowering and of the pass over regions, reused across bodies.
+	lowering     *lowering       // the lowering of a body (lowering.go)
+	heldClosures map[*Var]string // for the closures written in the body being checked, its variables that hold a closure that borrows, with what each borrows
+	regionPass   *regionPass     // the scratch of the pass over regions, reused across bodies
 
 	// The keeping pass (keep.go): the function a call's arguments are
 	// checked for, and what is decided at the package's end.
@@ -220,6 +218,7 @@ type Checker struct {
 	// callee hides, and the type arguments holding a borrow to check
 	// against it once every body is checked (hide.go).
 	hideEdges    []hideEdge
+	madeEdges    []hideEdge // those of the generic instances the bodies make
 	pendingHides []pendingHide
 
 	// The escape pass (escape.go): whether the declarations are resolved
@@ -254,11 +253,6 @@ type Checker struct {
 	// Each file's scope of its imports and table of declared objects,
 	// by the index of the file, which entering a file makes current.
 	fileState []fileState
-
-	// passed maps a call of a generic function whose type arguments
-	// hold a borrow to the arguments whose borrows its result holds
-	// (passing.go).
-	passed map[*ast.CallExpr]passedTo
 }
 
 // Check resolves every name in f, a file of one package, and returns

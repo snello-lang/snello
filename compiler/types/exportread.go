@@ -684,7 +684,7 @@ func (r *exportReader) named(index int) Type {
 	}
 
 	n.copyState = copyState(r.uint())
-	n.borrowState = copyState(r.uint())
+	n.borrowState = borrowHeld(r.uint())
 	n.sendState = copyState(r.uint())
 	n.sendWhy = r.string()
 	n.refused = r.bool()

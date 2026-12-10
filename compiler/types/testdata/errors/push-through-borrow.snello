@@ -2,9 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Rule: Push, Insert, Extend and Copy keep no borrow in a slice reached
-// through a borrow, where the checker cannot follow it. Fix: push into
-// names itself.
+// Rule: Push, Insert, Extend and Copy through a mut borrow of a slice
+// reach the slice: what the borrow points to holds what is pushed, and
+// is not used past it. Fix: push a borrow of a value that lives as long
+// as names does.
 
 package main
 
@@ -25,8 +26,11 @@ func oneOf<T>(a T) Bag<T> {
 func main() {
 	t := "t".Clone()
 	names := oneOf<ref string>(ref t)
-	n := Names{r: mut names}
-	u := "u".Clone()
-	n.r.items.Push(ref u) // ERROR "cannot keep a borrow in n.r.items: Push stores it where the checker cannot follow it"
+	{
+		u := "u".Clone()
+		n := Names{r: mut names}
+		n.r.items.Push(ref u) // ERROR "cannot keep a borrow of u in names: u is dropped at the end of its block"
+	}
+
 	fmt.Println(len(names.items))
 }

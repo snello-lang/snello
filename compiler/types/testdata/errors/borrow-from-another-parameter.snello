@@ -1,0 +1,53 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: what a parameter's value holds is the caller's, however it is
+// read out, by an index, a field or a range, and however deep, behind a
+// borrow the value holds in turn: a function stores it in no other
+// parameter, which its signature could not say. Fix: return what
+// is read, or write the function generically, func put<T>(xs mut []T,
+// x T), whose shared type parameter ties the two.
+
+package p
+
+struct Line {
+	text ref string
+}
+
+struct Holder {
+	words mut []ref string
+}
+
+func pushed(into mut []ref string, from ref []ref string) {
+	into.Push(from[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+}
+
+func assigned(into mut []ref string, from ref []ref string) {
+	into[0] = from[0] // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+}
+
+func ranged(into mut []ref string, from ref []ref string) {
+	for _, word := range from {
+		into.Push(word) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	}
+}
+
+func field(into mut Line, from ref []Line) {
+	into.text = from[0].text // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+}
+
+func behind(into mut []ref string, from ref Holder) {
+	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+}
+
+func held(into mut []ref string, from Holder) {
+	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+}
+
+// same gives a slice what it holds already, which is allowed.
+func same(words mut []ref string) {
+	first := words[0]
+	words.Push(first)
+	words[0] = words[1]
+}

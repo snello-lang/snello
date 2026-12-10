@@ -57,7 +57,7 @@ func main() {
 	s := "  Hello, Snello World  "
 	t := s.Trim()
 	fmt.Println(t, t.Len(), t.ToUpper(), t.ToLower(), t[7:13], t.HasPrefix("Hello"), t.HasSuffix("x"), t.Contains("Snello"))
-	for w := range t.Fields() {
+	for _, w := range t.Fields() {
 		fmt.Println(w)
 	}
 
@@ -81,7 +81,8 @@ func main() {
 	fmt.Println(pair == (1, "a"), Some(pair) == Some((1, "b")))
 	var zero []int
 	zero.Push(1)
-	fmt.Println(zero, take(mut zero), zero)
+	fmt.Println(zero)
+	fmt.Println(take(mut zero), zero)
 
 	// An array is a value of a fixed length: zero-valued by var, indexed
 	// to read and write, copied whole, and len is its length.

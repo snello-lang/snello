@@ -6,9 +6,8 @@
 // call alone, laid out by the caller for it, so the function returns
 // no borrow of them, from its body or from a closure inside it, and a
 // function that returns one borrow may take a ...ref parameter beside
-// it; and none is lent mut, since a slice cannot hold several mut
-// borrows apart. Fix: return a copy, xs[0].Clone(), or
-// take one ref parameter for the value returned; pass a mut slice for
+// it; and none is lent mut. Fix: return a copy, xs[0].Clone(), or take
+// one ref parameter for the value returned; pass a mut slice for
 // values to change, xs mut []T.
 
 package p

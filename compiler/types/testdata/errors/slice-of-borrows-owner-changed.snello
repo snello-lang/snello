@@ -1,0 +1,20 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: while a slice of borrows is used, every owner its elements
+// borrow is lent, and none is given a new value. Fix: change the owner
+// after the slice is last used.
+
+package main
+
+import "fmt"
+
+func main() {
+	one := "one".Clone()
+	two := "two".Clone()
+	words := []ref string{ref one}
+	words.Push(ref two)
+	two = "three".Clone() // ERROR "cannot assign to two: two is borrowed by words"
+	fmt.Println(*words[1])
+}

@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -254,16 +255,25 @@ func (info *Info) AlignOf(t Type) int64 {
 // Aligned reports whether a value of t carries an alignment of an Align
 // attribute: a struct with one, a struct or a tuple with a field that
 // does, an array or an option of one.
-func (info *Info) Aligned(t Type) bool {
+func (info *Info) Aligned(t Type) bool { return info.aligned(t, nil) }
+
+// aligned is Aligned, inside the declared types within: one that holds
+// itself by value is refused, and asked about all the same.
+func (info *Info) aligned(t Type, within []*Named) bool {
 	switch t := t.(type) {
 	case *Named:
 		if info.AlignOf(t) > 0 {
 			return true
 		}
 
+		if t.Underlying() == nil || slices.Contains(within, t) {
+			return false
+		}
+
+		within = append(within, t)
 		if st, ok := t.Underlying().(*Struct); ok {
 			for _, f := range st.fields {
-				if info.Aligned(f.typ) {
+				if info.aligned(f.typ, within) {
 					return true
 				}
 			}
@@ -271,16 +281,14 @@ func (info *Info) Aligned(t Type) bool {
 			return false
 		}
 
-		if t.Underlying() != nil {
-			return info.Aligned(t.Underlying()) // a type declared over an array, an option or a tuple of one
-		}
+		return info.aligned(t.Underlying(), within) // a type declared over an array, an option or a tuple of one
 	case *Array:
-		return info.Aligned(t.elem)
+		return info.aligned(t.elem, within)
 	case *Option:
-		return info.Aligned(t.elem)
+		return info.aligned(t.elem, within)
 	case *Tuple:
 		for _, e := range t.elems {
-			if info.Aligned(e) {
+			if info.aligned(e, within) {
 				return true
 			}
 		}

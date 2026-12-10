@@ -128,15 +128,13 @@ b3:
   leave(b, s)
   ->
 `},
-		{"func rows(xs mut []int) mut []int { return xs }\nfunc f(xs []int) { rows(mut xs)[0] += len(xs) }", `b0:
+		{"func rows(xs mut []int) mut []int { return xs }\nfunc f(xs []int) { rows(mut xs)[0] += 1 }", `b0:
   t0 = borrow mut xs
   t1 = call(t0)
   t2 = make()
   read t1.[]
-  read xs
-  t3 = call(xs)
+  t3 = make()
   t4 = make(t1.[], t3)
-  read xs
   store t1.[] <- t4
   drop t1
   leave(xs)

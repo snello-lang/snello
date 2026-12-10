@@ -5,168 +5,45 @@
 package types
 
 import (
+	"slices"
+
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/token"
 )
 
-// A generic call passes borrows along. A type argument may hold a
-// borrow, and a generic body, checked once, cannot see it; but a
-// function generic in T makes no value of T, so each one it returns or
-// stores came from its arguments (Reynolds' parametricity). The call
-// is followed from outside: its result holds what every argument
-// holding a borrow holds, and each argument lent mut takes what the
-// other arguments of the same type parameter hold, as an assignment's
-// target takes what its value holds. An instance whose arguments hold
-// a borrow keeps none in a map, a channel or a pointer, which the
-// graph does not follow.
-
-// A passedArg is an argument of a generic call: the expression, with a
-// ref or mut in front of it taken off when the parameter is declared a
-// borrow, since what the lent place holds is what the call is given,
-// and the parameter's type as declared and in the call. For a bare T
-// that stands for a borrow, ref x is the value passed, and stays.
-type passedArg struct {
-	x          ast.Expr
-	decl, inst Type
-}
-
-// A passedTo says what the result of a generic call holds: what each of
-// args holds, and, when only, nothing else, since the declared result
-// holds no borrow; otherwise also the borrow the rule for returned
-// borrows ties it to (callSource).
-type passedTo struct {
-	args     []ast.Expr
-	only     bool
-	all      []passedArg  // every argument, with its declared and instance types, for the stores the call makes
-	borrowed []*TypeParam // the type parameters whose arguments hold a borrow
-}
+// A generic body is checked once, with its type parameters standing for
+// themselves, and a type argument may hold a borrow the body cannot see.
+// A call relates the regions of what each argument gives for a type
+// parameter (regioncall.go); what is left to ask of the instance is that
+// it keeps no borrow where none may be kept.
 
 // A binding is a type parameter of a declaration and what it stands for
 // in a call.
 type binding struct {
-	p   *TypeParam
-	arg Type
+	p      *TypeParam
+	arg    Type
+	behind bool // met only behind a written borrow, ref T, where a T that is a borrow itself is written as one
 }
 
-// passBorrows follows a call of fn, whose signature in the call is
-// inst, when a type argument holds a borrow: it refuses an instance
-// that would keep one in owned data the checker does not follow,
-// records the arguments whose borrows the result holds
-// (Checker.passed); what each argument lent mut takes of the others the
-// borrow pass records (passStores).
+// passBorrows checks a call of fn, whose signature in the call is inst,
+// when a type argument holds a borrow: an instance that would keep one
+// in a map, a channel or a pointer is refused, and what the argument
+// would hide in a trait value is asked once every body is checked.
 func (c *Checker) passBorrows(e *ast.CallExpr, fn *Func, inst *Signature) {
 	decl := genericSig(fn)
 	if decl == nil {
 		return
 	}
 
-	var borrowed []*TypeParam
-	for _, b := range bindings(decl, inst) {
+	borrowed := false
+	for _, b := range c.bindingsOf(e, decl, inst) {
 		if holdsBorrow(b.arg) {
-			borrowed = append(borrowed, b.p)
+			borrowed = true
 			c.pendingHides = append(c.pendingHides, pendingHide{b.p, b.arg, e.Lparen, exprText(e.Fun)})
 		}
 	}
 
-	if len(borrowed) == 0 {
-		return
-	}
-
-	c.ownedParts(inst, e.Lparen)
-	args := passedArgs(e, decl, inst)
-	only := !holdsBorrow(decl.results)
-	passed := passedTo{only: only, all: args, borrowed: borrowed}
-	if only || reachesAny(decl.results, borrowed) {
-		for _, a := range args {
-			if holdsBorrow(a.inst) && !isFuncLit(a.x) { // a closure given to the call borrows nothing it keeps, and returns no borrow of what it captures
-				passed.args = append(passed.args, a.x)
-			}
-		}
-	}
-
-	if c.passed == nil {
-		c.passed = make(map[*ast.CallExpr]passedTo)
-	}
-
-	c.passed[e] = passed
-}
-
-// passStores records what the arguments of the generic call e lent mut
-// take of what the others hold, as the typing found them; args are the
-// call's operands, the receiver first, as passed.all lists them.
-func (m *formBorrows) passStores(e *ast.CallExpr, args []Operand) {
-	passed := m.checker.passed[e]
-	for _, p := range passed.borrowed {
-		m.storesInto(e, passed.all, args, p)
-	}
-}
-
-// storesInto gives each argument of the call e lent mut, whose
-// parameter may receive a value of the type parameter p, what the other
-// arguments that may bring one hold; and refuses an argument that holds
-// a mut borrow inside it beside one that brings a borrow, since the
-// store would go through a borrow the call cannot name. An argument
-// brings a borrow when its value lends a place or a temporary, followed
-// through the instructions that make it (formlends.go).
-func (m *formBorrows) storesInto(e *ast.CallExpr, args []passedArg, ops []Operand, p *TypeParam) {
-	c := m.checker
-	var givers []int // the indexes in args of the arguments that may bring a borrow
-	for i, a := range args {
-		if mayGive(a.decl, p, nil) && !isFuncLit(a.x) && i < len(ops) && m.bringsBorrow(ops[i], isBorrow(a.decl)) {
-			givers = append(givers, i)
-		}
-	}
-
-	for _, a := range args {
-		if !mayGive(a.decl, p, nil) {
-			continue
-		}
-
-		var others []int
-		for _, g := range givers {
-			if args[g].x != a.x {
-				others = append(others, g)
-			}
-		}
-
-		if len(others) == 0 {
-			continue
-		}
-
-		if r, ok := a.decl.(*Ref); ok && r.mut {
-			m.storeArg(e, a, args, ops, others)
-		} else if HoldsMutBorrow(a.inst) {
-			first := args[others[0]].x
-			c.errorf(a.x.Pos(), "cannot pass "+exprText(a.x)+" to "+exprText(e.Fun)+" beside "+exprText(first)+": "+exprText(a.x)+" holds a mut borrow, through which "+exprText(e.Fun)+" may store what "+exprText(first)+" holds")
-		}
-	}
-}
-
-// storeArg makes the place a lent mut, which a generic call may store
-// a value of the others' type parameter into, hold what each of them
-// holds. Only a place a variable owns can, as for Push on a slice of
-// borrows: through a borrow the holder is another function's. A borrow
-// of a temporary is never kept.
-func (m *formBorrows) storeArg(e *ast.CallExpr, a passedArg, args []passedArg, ops []Operand, others []int) {
-	c := m.checker
-	pl, kind := through(c.placeOf(a.x))
-	if kind == notPlace {
-		return // a temporary, dropped with the statement
-	}
-
-	if kind != placeOwned {
-		c.errorf(a.x.Pos(), "cannot keep a borrow in "+exprText(a.x)+": "+exprText(e.Fun)+" may store what "+exprText(args[others[0]].x)+" holds in it, where the checker cannot follow it")
-		return
-	}
-
-	for _, i := range others {
-		o := args[i]
-		if tmp := m.keptTemporary(ops, i, isBorrow(o.decl)); tmp != nil { // a parameter declared ref T keeps what the value lent holds
-			c.errorf(o.x.Pos(), keepTemporary(tmp))
-			continue
-		}
-
-		m.holdAll(pl.v, pl.path, placeType(pl), o.x.Pos()) // what the argument holds, which keptTemporary followed
+	if borrowed {
+		c.ownedParts(inst, e.Lparen)
 	}
 }
 
@@ -183,47 +60,48 @@ func genericSig(fn *Func) *Signature {
 	return decl
 }
 
-// passedArgs lists the receiver and the arguments of the call e with
-// their parameters' types as declared and in the call. A variadic
-// any parameter, which takes anything, mentions no type parameter.
-func passedArgs(e *ast.CallExpr, decl, inst *Signature) []passedArg {
-	var args []passedArg
-	if sel, ok := e.Fun.(*ast.SelectorExpr); ok && decl.recv != nil && inst.recv != nil {
-		args = append(args, passedArg{sel.X, decl.recv.typ, inst.recv.typ})
-	}
-
-	kind, each := decl.variadicArg()
-	instKind, instEach := inst.variadicArg()
-	spread := e.Ellipsis.IsValid()
-	for i, x := range e.Args {
-		if i >= decl.fixed() && kind == VariadicAny {
-			break
-		}
-
-		_, d, _, _ := argSlot(decl, i, spread, kind, each)
-		_, t, _, _ := argSlot(inst, i, spread, instKind, instEach)
-		if u, ok := unparen(x).(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) && isBorrow(d) {
-			x = u.X
-		}
-
-		args = append(args, passedArg{x, d, t})
-	}
-
-	return args
-}
-
 // isFuncLit reports whether e is a closure written out.
 func isFuncLit(e ast.Expr) bool {
 	_, ok := unparen(e).(*ast.FuncLit)
 	return ok
 }
 
+// bindingsOf returns what each type parameter of decl, the signature the
+// callee of e is declared with, stands for in the call, whose signature
+// is inst. A type argument met only behind a written borrow is read from
+// what the call was checked with, or from what the receiver implements
+// its trait with, since a borrow of a borrow is written as one.
+func (c *Checker) bindingsOf(e *ast.CallExpr, decl, inst *Signature) []binding {
+	var checked []binding
+	if args := c.typeArgsOf(e); len(args) == len(decl.tparams) {
+		for i, p := range decl.tparams {
+			checked = append(checked, binding{p: p, arg: args[i]})
+		}
+	}
+
+	return bindings(decl, inst, checked)
+}
+
+// typeArgsOf returns the type arguments the call e, or nil, was checked
+// with, written or inferred.
+func (c *Checker) typeArgsOf(e *ast.CallExpr) []Type {
+	if e == nil {
+		return nil
+	}
+
+	if id := calleeName(e.Fun); id != nil {
+		return c.info.Instances[id].TypeArgs
+	}
+
+	return nil
+}
+
 // bindings matches a declared signature against the signature it has
 // in a call and returns what each type parameter stands for, in the
-// order the parameters are met: the receiver's, the parameters', the
-// result's.
-func bindings(decl, inst *Signature) []binding {
-	var bs []binding
+// order the parameters are met: those known, the receiver's, the
+// parameters', the result's.
+func bindings(decl, inst *Signature, known []binding) []binding {
+	bs := known
 	if decl.recv != nil && inst.recv != nil {
 		bs = bind(decl.recv.typ, inst.recv.typ, bs)
 	}
@@ -234,7 +112,46 @@ func bindings(decl, inst *Signature) []binding {
 		}
 	}
 
-	return bind(decl.results, inst.results, bs)
+	bs = bind(decl.results, inst.results, bs)
+	for i := range bs {
+		if bs[i].behind {
+			if t := implementedWith(bs, bs[i].p); t != nil {
+				bs[i].arg, bs[i].behind = t, false
+			}
+		}
+	}
+
+	return bs
+}
+
+// implementedWith returns the type argument p of a trait stands for in
+// the trait another of the bindings implements, or nil.
+func implementedWith(bs []binding, p *TypeParam) Type {
+	for _, b := range bs {
+		for _, t := range b.p.bounds {
+			if t == nil {
+				continue
+			}
+
+			i := slices.Index(traitArgs(t), Type(p))
+			if i < 0 {
+				continue
+			}
+
+			given := listedArguments(b.arg, t)
+			if given == nil {
+				return nil
+			}
+
+			if n, ok := b.arg.(*Named); ok && len(n.targs) > 0 {
+				return subst(given[i], n.substitution())
+			}
+
+			return given[i]
+		}
+	}
+
+	return nil
 }
 
 // bind matches the declared type d against t, the same type with
@@ -247,16 +164,30 @@ func bind(d, t Type, bs []binding) []binding {
 
 	switch d := d.(type) {
 	case *TypeParam:
-		for _, b := range bs {
-			if b.p == d {
+		for i := range bs {
+			if bs[i].p == d {
+				if bs[i].behind {
+					bs[i].arg, bs[i].behind = t, false
+				}
+
 				return bs
 			}
 		}
 
-		return append(bs, binding{d, t})
+		return append(bs, binding{p: d, arg: t})
 	case *Ref:
-		if t, ok := t.(*Ref); ok {
+		t, ok := t.(*Ref)
+		if !ok {
+			return bs
+		}
+
+		p, bare := d.elem.(*TypeParam)
+		if !bare {
 			return bind(d.elem, t.elem, bs)
+		}
+
+		if !slices.ContainsFunc(bs, func(b binding) bool { return b.p == p }) {
+			bs = append(bs, binding{p: p, arg: t.elem, behind: true})
 		}
 	case *Pointer:
 		if t, ok := t.(*Pointer); ok {
@@ -310,79 +241,4 @@ func bind(d, t Type, bs []binding) []binding {
 	}
 
 	return bs
-}
-
-// reachesAny reports whether a value of type t may hold a value of one
-// of the type parameters ps.
-func reachesAny(t Type, ps []*TypeParam) bool {
-	for _, p := range ps {
-		if mayGive(t, p, nil) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// mayGive reports whether a value of type t may hold or give a value of
-// the type parameter p: t mentions p, or a type parameter in t has a
-// bound that does, so that the body reaches p through the bound's
-// methods; Self reaches its trait's parameters. seen ends a walk that
-// comes back to a parameter.
-func mayGive(t Type, p *TypeParam, seen []*TypeParam) bool {
-	found := false
-	walkTypes(t, func(t Type) {
-		q, ok := t.(*TypeParam)
-		if found || !ok {
-			return
-		}
-
-		if q == p {
-			found = true
-			return
-		}
-
-		for _, s := range seen {
-			if s == q {
-				return
-			}
-		}
-
-		seen = append(seen, q)
-		for _, b := range q.bounds {
-			if b != nil && boundReaches(b, p, seen) {
-				found = true
-				return
-			}
-		}
-	})
-
-	return found
-}
-
-// boundReaches reports whether the bound b gives a value of p: one of
-// its arguments reaches p, or, for the trait itself as Self's bound,
-// p is one of its parameters; and so for the traits it refines.
-func boundReaches(b *Trait, p *TypeParam, seen []*TypeParam) bool {
-	for _, a := range b.targs {
-		if mayGive(a, p, seen) {
-			return true
-		}
-	}
-
-	if b.targs == nil {
-		for _, q := range b.tparams {
-			if q == p {
-				return true
-			}
-		}
-	}
-
-	for _, r := range b.refines {
-		if r != nil && boundReaches(r, p, seen) {
-			return true
-		}
-	}
-
-	return false
 }

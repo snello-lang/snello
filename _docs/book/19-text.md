@@ -183,7 +183,7 @@ line := []byte("  key = value  ")
 if (k, v) := line.Trim().SplitOnce([]byte(" = ")) {
 	fmt.Println(string(k), string(v))   // key value
 }
-for field := range line.Fields() { ... } // key, =, value
+for _, field := range line.Fields() { ... } // key, =, value
 ```
 
 `Index` and `Contains` on a `[]byte` stay the slice's, of one byte, which is why the run's search is `Find`: `line.Index(ref '=')` and `line.Find([]byte("="))` give the same offset. A view a method lends borrows the slice, so the slice cannot change while it is held, as a view of a string cannot. `b.Text()` lends the bytes themselves as a `ref string`, with no copy, under the same borrow: a `Push` while the text is used is refused.
@@ -253,7 +253,7 @@ Each gives the pieces in order, each a borrow into the string, so nothing is cop
 flags := "e\u0301🇫🇷👍🏽"
 fmt.Println(len(flags), utf8.RuneCountInString(flags), segment.Count(segment.Grapheme, ref flags))
 // 19 6 3
-for w := range segment.Words("Hello, wörld! 3.14") {
+for _, w := range segment.Words("Hello, wörld! 3.14") {
     if segment.IsWord(w) {
         fmt.Printf("[%s]", w)
     }

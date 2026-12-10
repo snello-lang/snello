@@ -1,0 +1,24 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: Push, Insert, Extend and Copy keep what they are given in
+// their receiver, so on a slice whose elements hold a borrow none of
+// them is used as a value: a call through the value says nothing of
+// what the slice then holds, as a function that keeps a parameter is
+// refused as a value. Fix: call the method on the slice.
+
+package main
+
+import "fmt"
+
+func main() {
+	words := []ref string{}
+	push := words.Push // ERROR "cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing"
+	{
+		short := "short".Clone()
+		push(ref short)
+	}
+
+	fmt.Println(len(words))
+}

@@ -28,16 +28,27 @@ func TestEscapes(t *testing.T) {
 		{"func first(xs ref []int) ref int? { return None }\nfunc f(xs ref []int) ref int? { r := ref xs; return first(*r) }", nil}, // what r borrows is the parameter's
 		{"func f(xs ref []int) ref int? { r := ref xs; return (*r).First() }", nil},
 
-		// Owned data cannot hold a borrow, whatever carries it.
-		{"func f() { xs := []ref string{} }", []string{"a slice cannot hold a borrow"}},
-		{"func f() { xs := []Lexer{} }", []string{"a slice cannot hold Lexer: it holds a borrow"}},
+		// Owned data cannot hold a borrow: a map, a channel and a pointer.
 		{"func f() { m := map[string]ref int{} }", []string{"a map cannot hold a borrow"}},
+		{"func f() { m := map[string]Lexer{} }", []string{"a map cannot hold Lexer: it holds a borrow"}},
+		{"func f() { m := map[string][]ref int{} }", []string{"a map cannot hold a borrow"}},
 		{"func f() { ch := make(chan ref int) }", []string{"a channel cannot carry a borrow"}},
+		{"func f() { ch := make(chan []ref int) }", []string{"a channel cannot carry a borrow"}},
 		{"func f(p *ref int) {}", []string{"a pointer cannot hold a borrow"}},
-		{"func f(xs [2]ref int) {}", []string{"an array cannot hold a borrow"}},
-		{"func f(xs []ref int?) {}", []string{"a slice cannot hold a borrow"}},
-		{"func f() []ref int { return []ref int{} }", []string{"a slice cannot hold a borrow", "a slice cannot hold a borrow"}},
-		{"struct S { xs []Lexer }", []string{"a slice cannot hold Lexer: it holds a borrow"}},
+		{"func f(p *[]ref int) {}", []string{"a pointer cannot hold a borrow"}},
+		{"func f(s ref string) int { l := Lexer{src: s, pos: 0}; p := &l; return p.pos }", []string{"a pointer cannot hold Lexer: it holds a borrow"}},
+		{"func f(s ref string) int { xs := []ref string{s}; p := &xs; return len(*p) }", []string{"a pointer cannot hold a borrow"}},
+		{"var words []ref string", []string{"words cannot be a package variable: ref string is a borrow"}},
+		// A slice and an array of borrows hold what their elements borrow, and are borrows themselves.
+		{"func f() { xs := []ref string{}; print(len(xs)) }", nil},
+		{"func f() { xs := []Lexer{}; print(len(xs)) }", nil},
+		{"func f(xs [2]ref int) {}", nil},
+		{"func f(xs []mut int, ys [2]mut int) {}", nil},
+		{"func f(xs []ref int?) {}", nil},
+		{"func f() []ref int { return []ref int{} }", nil},
+		{"struct S { xs []Lexer }", nil},
+		{"func f() { var xs [2]ref int }", []string{"cannot declare xs without a value: [2]ref int has no zero value"}},
+		{"func f() { xs := make([]ref int, 3) }", []string{"make cannot fill a []ref int: ref int has no zero value"}},
 		{"struct S { l Lexer; o ref int? }", nil}, // a struct holding a borrow is a borrow, which is allowed
 		{"func f(s ref string) Lexer { return Lexer{src: s, pos: 0} }", nil},
 		{"func f(s ref string, n int) Lexer { return Lexer{src: s, pos: n} }", nil}, // a count beside the borrow carries none
@@ -117,6 +128,9 @@ func TestEscapes(t *testing.T) {
 		{"func f() { n := 0; g := func() { n += 1 }; xs := []func(){}; xs.Push(g) }", []string{"closure g captures n by borrow and cannot be stored"}},
 		{"func f() { n := 0; xs := []func(){func() { n += 1 }} }", []string{"closure captures n by borrow and cannot be stored"}},
 		{"func f() { n := 0; c := Cb{f: func() { n += 1 }} }", []string{"closure captures n by borrow and cannot be stored"}},
+		{"func f() { n := 0; p := &func() { n += 1 }; (*p)() }", []string{"closure captures n by borrow and cannot be stored"}}, // a pointer holds its value as a field does
+		{"func f() { n := 0; g := func() { n += 1 }; p := &g; (*p)() }", []string{"closure g captures n by borrow and cannot be stored"}},
+		{"func f() { p := &func() int { return 1 }; print((*p)()) }", nil},
 		{"func f() { c := Cb{f: func() {}}; c.f = func() {} }", nil},
 		{"func f() { n := 0; c := Cb{f: func() {}}; c.f = func() { n += 1 } }", []string{"closure captures n by borrow and cannot be stored"}},
 		{"func f() { n := 0; g := func() {}; g = func() { n += 1 }; g() }", []string{"a closure that borrows cannot be assigned with ="}}, // a variable, not owned data

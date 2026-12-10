@@ -512,9 +512,9 @@ A block's value, the value of an `if` or a `match` arm, must not borrow a variab
 ```go
 func blockValue(full bool) {
 	s := "outer".Clone()
-	x := if full { // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
+	x := if full {
 		t := "inner".Clone()
-		ref t
+		ref t // ERROR "cannot keep a borrow of t: t is dropped at the end of its block"
 	} else {
 		ref s
 	}
@@ -562,7 +562,7 @@ func chosen(c bool, p ref string) ref string {
 
 ### Deferred calls
 
-A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`.
+A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
 
 <!-- spec: declarations -->
 ```go
@@ -705,7 +705,7 @@ func held() {
 
 A struct with a field of a borrow type, an enum with such a variant, a tuple, option or result of a borrow, and a closure that captures by borrow, hold borrows, and each is a borrow: it obeys every rule of this section. Such a value may be made, lent and passed down, and returned by the rule for returned borrows, tied to the receiver or the one borrowed parameter.
 
-A value that holds a borrow cannot be held by owned data the compiler does not follow: a slice, a map, a channel and a pointer of one, written as a type, are refused, `a slice cannot hold a borrow`, `a slice cannot hold Lexer: it holds a borrow`, `a map cannot hold a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). The slices of borrows the library gives, as `Split` and `Fields` give, hold what their pieces borrow, as a struct with a `ref` field does.
+A value that holds a borrow cannot be held by owned data the compiler does not follow: a map, a channel and a pointer of one, written as a type, are refused, `a map cannot hold a borrow`, `a map cannot hold Lexer: it holds a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`, and so is the pointer `&` would make of one. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). A slice and an array of one are followed, and hold what their elements borrow, as a struct with a `ref` field does ([Slices and arrays of borrows](#slices-and-arrays-of-borrows)).
 
 <!-- spec: declarations -->
 ```go
@@ -722,9 +722,10 @@ func lexing() {
 	a := "1 + 2".Clone()
 	l := NewLexer(ref a)
 	print(l.Rest())
-	lexers := []Lexer{} // ERROR "a slice cannot hold Lexer: it holds a borrow"
-	borrows := []ref string{} // ERROR "a slice cannot hold a borrow"
+	lexers := []Lexer{l}
+	print(len(lexers))
 	byName := map[string]ref string{} // ERROR "a map cannot hold a borrow"
+	byLexer := map[string]Lexer{} // ERROR "a map cannot hold Lexer: it holds a borrow"
 	ch := make(chan ref string, 1) // ERROR "a channel cannot carry a borrow"
 	spawn show(l.Rest()) // ERROR "a spawned task cannot hold a borrow"
 }
@@ -736,7 +737,7 @@ func boxed(p *ref int) {} // ERROR "a pointer cannot hold a borrow"
 
 A store follows these rules where the compiler can follow it, and is refused where it cannot:
 
-- a value holds no borrow of its own data, `cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it`;
+- a value that borrows its own data neither moves nor changes that data while the borrow is used, `cannot move v: v.own is borrowed by v`;
 - a `mut` parameter is the caller's: nothing but a borrow of the parameter itself is stored in it, `cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name`, and a method stores in its receiver no borrow of the receiver's own data, `v is the caller's, which may change or free v.own while the borrow is kept`;
 - a type with a `Drop` reads what it borrows when it is dropped, so what it borrows must outlive it ([Drops](#drops)).
 
@@ -763,7 +764,71 @@ func (v mut V) pointAtOwn() {
 func itself() {
 	a := []int{7}
 	v := V{r: ref a, own: []int{1}}
-	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
+	v.r = ref v.own
+	v.own = []int{2} // ERROR "cannot assign to v.own: v.own is borrowed by v"
+	print(len(v.r))
+}
+```
+
+### Slices and arrays of borrows
+
+A slice or an array whose elements hold borrows, `[]ref T`, `[]mut T`, `[N]ref T` and `[N]mut T`, or one of a struct that holds a borrow, is written as any slice or array is. It owns its elements, the borrows, and not what they borrow: it borrows every owner its elements borrow, each until the slice is last used, and is a borrow itself, lent, returned and refused where any borrow is.
+
+- **A store adds.** A literal's elements, `Push`, `Insert`, `Extend`, `Copy` and `xs[i] = r`, into the slice, into a slice that is an element of another, or through a `mut` borrow of it, add what is stored to what the slice holds and take nothing away, since its elements are not told apart. None of the four methods is used as a value on such a slice, `cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing`. An element given back to its own slice, `xs.Push(xs[0])`, is read out before the slice is lent to the method. Giving the variable a new value lets go of what it held; `Clear`, `Pop`, `Truncate` and `Remove` do not.
+- **An element read out** of a slice of `ref` borrows, by index, `First`, `Last`, `Pop`, `Remove` or a range, holds what the slice holds and not the slice, so the slice may be changed while the element is used; so does a clone of the slice. A `mut` element taken out keeps the slice lent while it is used. A view, `xs[a:b]`, holds the slice as well.
+- **A range lends it.** A range by value over a slice or an array whose elements hold borrows consumes nothing: an element that is a borrow is handed out itself, and one that owns its value, a `[]ref string` in a `[][]ref string`, as a `ref` of it.
+- **`take` and `replace`.** The value they give holds what the place held, wherever the value goes, and the place holds what `replace` puts in it.
+- **Returned.** A method returns nothing read out of what another parameter's value holds, where it is read or kept in a local first: its returned borrow is tied to its receiver. A method whose result borrows its receiver is not used as a value, `cannot use First as a value: its result borrows its receiver, which a call through a value does not name`.
+- **Two regions.** A value of a declared type holds its borrows as two: the `mut` borrows it holds itself, whose places are lent while the value is used, and everything else, the `ref` borrows it holds and what is behind any borrow it holds. What is read out of any part of the second holds the whole of it, and a store into one part adds to it and lets go of nothing; giving the variable a new value lets go of what it held, and so does giving one to the only part that holds a borrow. What a `mut` borrow in a value points at holds what the value holds beside it, from where the value is made, since a method may put the one in the other. A value moved takes what it holds with it.
+- **Through a borrow.** A value that holds `ref` borrows read out of a place reached through a borrow, `*line`, `page.line` or `words.Pop()` with `line`, `page` and `words` borrows, by a read, `take`, `replace`, `Pop`, `Remove`, `First`, `Last` or `Clone`, holds what the place holds and not the place, as one read out of a variable does.
+- **`mut` elements.** A place is borrowed `mut` by one element at most. A range over a slice the function owns or holds `mut` that names its elements gives each as a `mut` borrow and lends the slice `mut` for the loop; reached through a `ref`, the elements are given as `ref`s ([range clauses](07-statements.md#range-clauses)).
+- **No zero value.** A borrow has none, so an array of borrows is declared with its elements, and `make` fills no slice of them.
+- **Across a call.** A function stores in a `mut []ref T` parameter, the caller's, no borrow of another parameter and nothing read out of what another parameter's value holds, `into.Push(from[0])`; a generic function says the tie in its signature, `func put<T>(xs mut []T, x T)`. A closure's body stores no borrow in a variable declared outside it, by an assignment or by any call that stores.
+
+<!-- spec: declarations -->
+```go
+func words(s ref string) []ref string {
+	out := []ref string{}
+	for _, w := range s.Fields() {
+		out.Push(w)
+	}
+
+	return out
+}
+
+func kept() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	{
+		two := "two".Clone()
+		views.Push(ref two) // ERROR "cannot keep a borrow of two in views: two is dropped at the end of its block"
+	}
+
+	print(len(views))
+}
+
+func changed() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	one = "two".Clone() // ERROR "cannot assign to one: one is borrowed by views"
+	print(len(views))
+}
+
+func add(views mut []ref string, word ref string) {
+	views.Push(word) // ERROR "cannot store a borrow of word in views: views is the caller's, and a signature cannot say that it borrows word"
+}
+
+func grown() {
+	one := "one".Clone()
+	views := []ref string{ref one}
+	head := views[0:1]
+	views.Push(ref one) // ERROR "cannot borrow views as mut: views is borrowed as ref by head"
+	print(len(head))
+}
+
+func empty() {
+	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value"
+	print(len(pair))
 }
 ```
 
@@ -807,13 +872,13 @@ func held() {
 A closure that borrows is used where it is made: bound with `:=`, called, or passed to a call. It is refused where the compiler would have to follow it from value to value:
 
 - returned, `closure captures n by borrow and cannot be returned`;
-- stored in owned data, a slice, a field or a tuple, `closure captures count by borrow and cannot be stored`;
+- stored in owned data, a slice, a field, a tuple or behind a pointer, `closure captures count by borrow and cannot be stored`;
 - chosen by an `if` or a `match`, or given out of a block, `a closure that borrows cannot be chosen by if or match, or come out of a block`;
 - copied to another variable, `a closure that borrows cannot be copied to another variable`, or assigned with `=`, `a closure that borrows cannot be assigned with =`;
 - spawned, `closure f captures s by borrow and cannot be spawned`;
 - passed to a parameter the called function keeps, `closure captures r by borrow and cannot be passed to store, which keeps f`.
 
-A function keeps a parameter whose type is a function type or a type parameter when its body, or a closure written in it, stores it in a field, an element or a map, puts it in a variant, returns it, sends it, spawns it, gives it to another variable, or passes it to a parameter that is kept; calling it keeps nothing. A function or method that keeps a parameter is only called by name, never used as a value, and a type's method keeps no more than its trait's declaration of the method keeps ([why](../design/04-borrows-ref-and-mut.md#a-closure-passed-to-a-function)).
+A function keeps a parameter whose type is a function type or a type parameter when its body, or a closure written in it, stores it in a field, an element or a map, puts it in a variant or behind a pointer, returns it, sends it, spawns it, gives it to another variable, or passes it to a parameter that is kept; calling it keeps nothing. A function or method that keeps a parameter is only called by name, never used as a value, and a type's method keeps no more than its trait's declaration of the method keeps ([why](../design/04-borrows-ref-and-mut.md#a-closure-passed-to-a-function)).
 
 A closure may not store a borrow in a variable declared outside it, `cannot store a borrow in r from inside a closure: r is declared outside it`, since what the closure borrows ends with each call.
 
@@ -884,8 +949,11 @@ A type argument may hold a borrow, `ref int` or a struct with a `ref` field, and
 1. **An instance holds what its type arguments hold.** An instance of a generic type over a type argument that holds a borrow holds that borrow, and is a value that holds borrows. A type argument that holds a borrow is refused where the instance would keep it out of the compiler's sight:
    - in a map, a channel or a pointer, in the instance's fields or in the signature of the function called, `a map cannot hold View: it holds a borrow`; a slice of one is followed;
    - by a generic body that makes a trait value of a value whose type mentions the type parameter, or captures one in a closure, or passes the parameter to a function that does, `hide's T cannot hold View: it holds a borrow, which hide hides in a trait value`;
-   - by a generic body that matches on the type parameter, `kind<View>: a match on T takes no type that holds a borrow: View does`.
-2. **A generic call passes borrows along.** The result of a call of a generic function or method with a type argument that holds a borrow holds what every argument of a type that holds a borrow holds, the receiver's included. An argument lent `mut` whose parameter mentions such a type parameter takes what the other arguments of that type parameter hold, since the body may store one in it: `cannot keep a borrow of t in b: t is dropped at the end of its block`.
+   - by a generic body that lends a function it is given a value of its own, or one that ends before what the function makes of it, for the type parameter the function's result mentions, `last's K cannot hold ref string: it holds a borrow, which last may make of something that ends first`;
+   - by a generic body that matches on the type parameter, however the body is reached, `kind's T cannot hold View: it holds a borrow, which kind matches on the type of`.
+
+   What a trait's default method does of these is asked where a type that takes the method lists the trait.
+2. **A generic call passes borrows along.** The result of a call of a generic function or method holds what the type parameters its type mentions hold in the arguments, what a bound of theirs gives, `I: iter.Iterator<T>`, and what a function it is given makes of the others, `f func(T) U`. A body that makes a value of one type parameter of another's in no such way is refused. An argument lent `mut` whose parameter mentions such a type parameter takes what the other arguments of that type parameter hold, since the body may store one in it: `cannot keep a borrow of t in b: t is dropped at the end of its block`.
 3. **An implementation keeps its trait's word.** Where a trait declares a result whose type mentions a type parameter that no borrow it writes leads to, `Next() T?`, an implementation's result holds only borrows stored inside its receiver and the parameters whose declared type mentions `Self` or the trait's parameters, reached through `ref` borrows: never a borrow of what the receiver owns, `o owns it, and Iterator<ref int>.Next returns only what o borrows`, nor the borrow a parameter is, nor a borrow reached through a `mut`. A call of such a method gives a result that holds what the receiver holds and does not borrow the receiver; a method that keeps no trait's word gives a result that borrows its receiver.
 4. **A bound may take a borrow.** `ref T` and `mut T` are types like any other in a list of type arguments, a bound's included. A trait value of a trait over a borrow, `iter.Iterator<ref int>` as a type, is refused, `a trait value cannot hold a borrow`.
 
@@ -970,6 +1038,25 @@ func shown() string {
 }
 ```
 
+What a function given to a generic one makes of a borrow may hold it. A body that lends the function what its caller lent it gives a result that holds that borrow, and one that lends it a value of its own takes no type argument that holds a borrow for the result:
+
+<!-- spec: declarations -->
+```go
+func lent<T, K>(x ref T, key func(ref T) K) K { return key(x) }
+
+func last<T, K>(x T, key func(ref T) K) K { return key(ref x) }
+
+func whole(s ref string) ref string { return s }
+
+func length(s ref string) int { return len(s) }
+
+func keys(s ref string) {
+	print(lent(s, whole))
+	print(last("a".Clone(), length))
+	print(last("a".Clone(), whole)) // ERROR "last's K cannot hold ref string: it holds a borrow, which last may make of something that ends first"
+}
+```
+
 A match on a type parameter is decided for each type argument a call gives it, and refuses one that holds a borrow at the call:
 
 <!-- spec: declarations -->
@@ -984,7 +1071,7 @@ func kind<T>(x ref T) int {
 }
 
 func viewed(v ref View) int {
-	return kind(v) // ERROR "kind<View>: a match on T takes no type that holds a borrow: View does"
+	return kind(v) // ERROR "kind's T cannot hold View: it holds a borrow, which kind matches on the type of"
 }
 ```
 
@@ -1177,6 +1264,7 @@ func held(m mut map[string]string) {
 
 Moves and borrows take effect in the order the program evaluates its expressions ([Expressions](06-expressions.md)), and the compiler checks them in that order ([why](../design/16-ownership-on-a-lowered-form.md)):
 
+- the operands of an operator are evaluated left to right; one that is a place and not Copy, `s` in `s + next(mut s)`, is read where it lies when the operator runs, so it is lent until then, `cannot borrow s as mut: s is borrowed as ref`, and a sum of several strings is one operator;
 - in a call, the receiver is read, the arguments are evaluated left to right, each `mut` argument is lent in its place among them, and the receiver is lent last, after the arguments;
 - in an assignment, the indexes and keys of its places are evaluated left to right, then its values left to right, then each store, where the rest of its place is reached; a value is made before it is stored, so `a, b = b, a` swaps;
 - a compound assignment reads its place, evaluates its value, and reaches the place again to store; one whose place is reached through an index trait evaluates the key, then the value, then calls `IndexMut` once and reads and stores through it, so a key that is a borrow stays lent while the value is evaluated, `cannot borrow name as mut: name is borrowed as ref`;

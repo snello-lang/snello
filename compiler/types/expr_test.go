@@ -138,7 +138,7 @@ func TestExprErrors(t *testing.T) {
 		{"func f(xs ref []Node, i NodeID) int { return xs[i].n }", nil},
 		{"func f(xs []int) int { return xs[\"a\"] }", []string{"index must be an integer, not string"}},
 		{"func f(s ref string) ref string { return s[1:2] }", nil},
-		{"func f(s ref string) int { n := 0; for l := range s.Lines() { if s[0].IsDigit() || l.Len() > 0 { n += 1 } }; return n }", nil},
+		{"func f(s ref string) int { n := 0; for _, l := range s.Lines() { if s[0].IsDigit() || l.Len() > 0 { n += 1 } }; return n }", nil},
 		{"func f(a int, b int) int { return min(a, b, 3) + max(1, b) }", nil},
 		{"func f(a f64) f64 { return min(a, 2) }", nil}, // the literal takes the type of a
 		{"func f(a int, b f64) int { return min(a, b) }", []string{"cannot use b (f64) as int in argument"}},
@@ -279,7 +279,7 @@ func TestExprErrors(t *testing.T) {
 		{"func f() { x := int(\"a\") }", []string{"cannot convert string to int"}},
 		{"func f(xs ref []Node) { for i, n := range xs { print(i, n.n) } }", nil},
 		{"func f(m map[string]int) { for k, v := range m { keep(k); print(v) } }", nil},
-		{"func f(s string) { for w := range s.Fields() { keep(w.ToLower()) } }", nil},
+		{"func f(s string) { for _, w := range s.Fields() { keep(w.ToLower()) } }", nil},
 		{"func f(x int) { for i := range x {} }", []string{"cannot range over a value of type int"}},
 		// A map ranged mut lends its values mut and its keys ref: a key changed in place would leave its entry where its old hash put it.
 		{"func f(m mut map[string]int) { for k, v := range mut m { *v += len(k) } }", nil},

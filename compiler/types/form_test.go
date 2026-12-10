@@ -71,3 +71,24 @@ func TestFormReach(t *testing.T) {
 		t.Errorf("order = %v, want %v", f.order, want)
 	}
 }
+
+// TestPathWithin checks which parts of a variable an assignment to a
+// part reaches.
+func TestPathWithin(t *testing.T) {
+	tests := []struct {
+		p, q string
+		want bool
+	}{
+		{"src", "src", true},
+		{"src.x", "src", true},
+		{"src", "", true}, // every part is inside the whole
+		{"srcs", "src", false},
+		{"src", "src.x", false},
+		{"a.b.c", "a.b", true},
+	}
+	for _, tt := range tests {
+		if got := pathWithin(tt.p, tt.q); got != tt.want {
+			t.Errorf("pathWithin(%q, %q) = %v, want %v", tt.p, tt.q, got, tt.want)
+		}
+	}
+}

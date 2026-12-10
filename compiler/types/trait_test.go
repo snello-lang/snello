@@ -152,7 +152,7 @@ func TestTraits(t *testing.T) {
 		{"trait Bad: Labeled { func (s ref Self) B() string { return s.label } }", []string{"cannot move s.label out of a borrow"}},
 		{"struct W<T> impl Labeled { v T }\nfunc f() { a := W<int>{v: 1, label: \"x\"}; b := W{v: 2, label: \"y\"}; print(a.label, b.label) }", nil},
 		{"struct Both impl Loud, Labeled {}\nfunc f() { b := Both{label: \"x\"}; print(b.label) }", nil}, // the field reached twice, kept once
-		{"struct H impl Kids { r ref int }", []string{"a slice cannot hold H: it holds a borrow"}},
+		{"struct H impl Kids { r ref int }", nil},                                                        // a slice of a type that holds a borrow holds it, and is a borrow
 		{"struct F impl Kids { n int }\nfunc f() { k := F{n: 1, kids: []F{}}; print(k.n) }", nil},
 		{"struct Tag impl Labeled { label int }", []string{"field label is also a field of Labeled"}},
 		{"struct Tag impl Labeled, Other {}", []string{"Tag gets a field label from both Other and Labeled"}},

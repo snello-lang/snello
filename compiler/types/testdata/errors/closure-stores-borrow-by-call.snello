@@ -1,0 +1,82 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a closure's body stores no borrow in a variable declared outside
+// it, by an assignment or by any call that stores: what the closure
+// borrows ends with each call, and nothing says the variable now holds
+// it. Fix: store in the function that owns the variable, or return what
+// is to be stored from the closure.
+
+package p
+
+func put<T>(xs mut []T, x T) {
+	xs.Push(x)
+}
+
+func pushed() int {
+	one := "one".Clone()
+	two := "two".Clone()
+	words := []ref string{ref one}
+	add := func() {
+		words.Push(ref two) // ERROR "cannot store a borrow in words from inside a closure: words is declared outside it"
+	}
+
+	add()
+	return len(words)
+}
+
+func extended() int {
+	one := "one".Clone()
+	two := "two".Clone()
+	words := []ref string{ref one}
+	more := []ref string{ref two}
+	add := func() {
+		words.Extend(ref more) // ERROR "cannot store a borrow in words from inside a closure: words is declared outside it"
+	}
+
+	add()
+	return len(words)
+}
+
+func through() int {
+	one := "one".Clone()
+	two := "two".Clone()
+	words := []ref string{ref one}
+	add := func() {
+		lent := mut words
+		lent[0] = ref two // ERROR "cannot store a borrow in words from inside a closure: words is declared outside it"
+	}
+
+	add()
+	return len(words)
+}
+
+func generic() int {
+	one := "one".Clone()
+	two := "two".Clone()
+	words := []ref string{ref one}
+	add := func() {
+		put<ref string>(mut words, ref two) // ERROR "cannot store a borrow in words from inside a closure: words is declared outside it"
+	}
+
+	add()
+	return len(words)
+}
+
+struct Holder {
+	words mut []ref string
+}
+
+func behind() int {
+	one := "one".Clone()
+	words := []ref string{ref one}
+	more := []ref string{ref one}
+	lent := Holder{words: mut more}
+	add := func() {
+		words.Push(lent.words[0]) // ERROR "cannot store a borrow in words from inside a closure: words is declared outside it"
+	}
+
+	add()
+	return len(words)
+}

@@ -160,10 +160,10 @@ func init() {
 	EqualVariant = NewVariant(token.NoPos, "Equal", Ordering, 1, nil)
 	GreaterVariant = NewVariant(token.NoPos, "Greater", Ordering, 2, nil)
 	Ordering.SetUnderlying(NewEnum([]*Variant{LessVariant, EqualVariant, GreaterVariant}))
-	Ordering.copyState, Ordering.borrowState, Ordering.sendState = copyYes, copyNo, copyYes // settled here: the type is shared by every check in the process, so no check writes to it
+	Ordering.copyState, Ordering.borrowState, Ordering.sendState = copyYes, heldNone, copyYes // settled here: the type is shared by every check in the process, so no check writes to it
 	def(Ordering.obj)
 	Align = NewNamed(NewTypeName(token.NoPos, "Align", nil), Typ[Int], []*Trait{TypeAttributeTrait})
-	Align.copyState, Align.borrowState, Align.sendState = copyYes, copyNo, copyYes
+	Align.copyState, Align.borrowState, Align.sendState = copyYes, heldNone, copyYes
 	def(Align.obj)
 	def(NewConst(token.NoPos, "CacheLine", Align, intConst(big.NewInt(CacheLineBytes))))
 	def(LessVariant)

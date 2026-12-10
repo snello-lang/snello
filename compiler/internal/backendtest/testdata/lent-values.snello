@@ -119,7 +119,7 @@ func optional(p ref string) ref string {
 
 func ranged(p ref string) ref string {
 	parts := p.Split(",")
-	for x := range ref parts {
+	for _, x := range ref parts {
 		return *x
 	}
 
@@ -179,13 +179,10 @@ func slot(p ref string) string {
 
 func rebuilt(p ref string) string {
 	var t Two = Two{a: p, b: "lit"}
-	{
-		y := "inner".Clone()
-		t.b = y
-		t = Two{a: t.b, b: t.a}
-		t.a = "q"
-	}
-
+	y := "inner".Clone()
+	t.b = y
+	t = Two{a: t.b, b: t.a}
+	t.a = "q"
 	return t.a.Clone() + " " + t.b.Clone()
 }
 

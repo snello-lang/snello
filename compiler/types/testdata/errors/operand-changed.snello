@@ -1,0 +1,42 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an operand that is a place, a string or a slice and not a copy,
+// is read where it lies when the operator or the call that takes it
+// runs: what comes after it among the operands neither changes nor
+// takes it. Fix: evaluate the later operand first, into a variable.
+
+package p
+
+import "fmt"
+
+func next(s mut string) string {
+	*s = "changed".Clone()
+	return "next".Clone()
+}
+
+func taken(s string) int {
+	return len(s)
+}
+
+func sum() {
+	s := "first".Clone()
+	fmt.Println(s + next(mut s)) // ERROR "cannot borrow s as mut: s is borrowed as ref"
+}
+
+func compared() bool {
+	s := "first".Clone()
+	return s == next(mut s) // ERROR "cannot borrow s as mut: s is borrowed as ref"
+}
+
+func printed() {
+	s := "first".Clone()
+	fmt.Println(s, taken(s)) // ERROR "cannot move s: s is borrowed"
+}
+
+func first() {
+	s := "first".Clone()
+	n := next(mut s)
+	fmt.Println(s + n)
+}

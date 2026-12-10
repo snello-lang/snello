@@ -2,10 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Rule: a value holds no borrow of its own data: a field that borrows
-// another field of the same value would point at data that changes or
-// goes with the value while the borrow is kept. Fix: keep an index, or
-// keep the borrow in a value of its own beside the owner.
+// Rule: a value that borrows its own data, a field that borrows another
+// field of the same value, stays where it is and keeps that data while
+// the borrow is used: it is not moved, and the field borrowed is not
+// changed. Fix: keep an index, or keep the borrow in a value of its own
+// beside the owner.
 
 package p
 
@@ -17,5 +18,15 @@ struct V {
 func main() {
 	a := []int{7}
 	v := V{r: ref a, own: []int{1}}
-	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: a value cannot borrow its own data, which changes or goes with it"
+	v.r = ref v.own
+	v.own = []int{2} // ERROR "cannot assign to v.own: v.own is borrowed by v"
+	print(len(v.r))
+}
+
+func moved() {
+	a := []int{7}
+	v := V{r: ref a, own: []int{1}}
+	v.r = ref v.own
+	w := v // ERROR "cannot move v: v.own is borrowed by v"
+	print(len(w.r))
 }

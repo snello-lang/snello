@@ -36,17 +36,6 @@ const (
 	placeIndexed
 )
 
-func (p place) text() string {
-	if p.path == "" {
-		return p.v.name
-	}
-
-	return p.v.name + "." + p.path
-}
-
-// within reports whether p is q or lies inside q.
-func (p place) within(q place) bool { return p.v == q.v && pathWithin(p.path, q.path) }
-
 // The messages of the move pass, which the pass over the tree and the
 // pass over the form both give, so that they say the same thing.
 
@@ -308,8 +297,16 @@ func (c *Checker) containerName(e ast.Expr) string {
 	for {
 		switch x := e.(type) {
 		case *ast.IndexExpr:
-			if _, isMap := c.placeType(x.X).Underlying().(*Map); isMap {
+			t := c.info.Types[x.X] // as the typing recorded it: the scopes are closed where the move pass asks
+			if t == nil {
+				t = c.placeType(x.X)
+			}
+
+			switch pointee(t).Underlying().(type) {
+			case *Map:
 				return "map"
+			case *Array:
+				return "array"
 			}
 
 			return "slice"

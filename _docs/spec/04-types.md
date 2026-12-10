@@ -84,7 +84,7 @@ ArrayType   = "[" ArrayLength "]" Type .
 ArrayLength = Expression .
 ```
 
-An array `[N]T` holds `N` values of its element type `T`, in order. The length is part of the type, and is a constant expression of an integer type whose value is at least zero ([Array lengths](03-constants.md#array-lengths)). The element type holds no borrow, `an array cannot hold a borrow`. An array is Copy when its element type is ([Copy types](08-ownership.md#copy-types)).
+An array `[N]T` holds `N` values of its element type `T`, in order. The length is part of the type, and is a constant expression of an integer type whose value is at least zero ([Array lengths](03-constants.md#array-lengths)). An array whose element type holds a borrow, `[2]ref string`, holds what its elements borrow and is a borrow itself, declared with its elements, since a borrow has no zero value ([Slices and arrays of borrows](08-ownership.md#slices-and-arrays-of-borrows)). An array is Copy when its element type is ([Copy types](08-ownership.md#copy-types)).
 
 ## Slice types
 
@@ -92,7 +92,7 @@ An array `[N]T` holds `N` values of its element type `T`, in order. The length i
 SliceType = "[" "]" Type .
 ```
 
-A slice `[]T` holds any number of values of its element type `T`, in order, and owns them; its length changes as it grows and shrinks. The element type of a slice a program writes holds no borrow, `a slice cannot hold a borrow` ([Values that hold borrows](08-ownership.md#values-that-hold-borrows)). A slice is not Copy.
+A slice `[]T` holds any number of values of its element type `T`, in order, and owns them; its length changes as it grows and shrinks. A slice whose element type holds a borrow, `[]ref T`, `[]mut T` or a slice of a struct that holds one, owns the borrows and not what they borrow: it holds what its elements borrow and is a borrow itself ([Slices and arrays of borrows](08-ownership.md#slices-and-arrays-of-borrows)). A slice is not Copy.
 
 ## Map types
 

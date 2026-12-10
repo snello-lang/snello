@@ -31,6 +31,7 @@ type TypeParam struct {
 	methods []*Func  // the bounds' methods as this parameter sees them, made on first use
 	fields  []*Var   // the bounds' fields as this parameter sees them, made on first use
 	hidden  *hiding  // where a body puts a value of it in a trait value or a closure, which would hide a borrow it holds (hide.go)
+	arm     bool     // declared by an arm of a match on a type, or the type of a part: what is matched on, and so this, holds no borrow
 }
 
 // NewTypeParam returns the index'th type parameter of a declaration,
@@ -38,6 +39,16 @@ type TypeParam struct {
 func NewTypeParam(obj *TypeName, index int) *TypeParam {
 	t := &TypeParam{obj: obj, index: index}
 	obj.typ = t
+	return t
+}
+
+// newArmParam is NewTypeParam for a type parameter no declaration has:
+// one an arm of a match on a type reads the matched one as or binds in a
+// shape, or the type of a part of it. A match on a type takes none that
+// holds a borrow (hideMatched).
+func newArmParam(obj *TypeName, index int) *TypeParam {
+	t := NewTypeParam(obj, index)
+	t.arm = true
 	return t
 }
 

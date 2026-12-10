@@ -7,7 +7,6 @@ package types
 import (
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
@@ -393,67 +392,6 @@ func (c *Checker) stored(lhs ast.Expr, x operand, op operand) {
 	}
 }
 
-// storeHolds records what the place p, of type t and reached as kind,
-// holds once a value is stored in it, by hold, given the part of p's
-// variable the value goes into, and what it lets go of: the part given
-// a value, a store through a borrow reaching what the borrow points to;
-// prefix is the part of the path that is a borrow, when one is, which
-// the store goes through.
-func (c *Checker) storeHolds(p place, kind placeKind, prefix string, t Type, hold func(part string), pos token.Pos) {
-	switch {
-	case kind == placeOwned && prefix != "":
-		part := prefix + ".*" + strings.TrimPrefix(p.path, prefix) // w.m.src = ref t, with w.m a mut borrow of h: h holds t
-		c.flowAssign(p.v, part)
-		hold(part)
-		c.flowThrough(p.v, prefix, part, pos)
-	case kind == placeOwned:
-		if dropReads(t) {
-			c.flowReplacedUse(p.v, pos) // the old value's Drop runs here and reads what it borrows
-		}
-
-		c.flowAssign(p.v, p.path) // the part given a value lets go of what it held
-		hold(p.path)              // h.src = ref t: h holds t
-	case kind == placeBorrowed:
-		part := joinPath("*", p.path) // m.src = ref t, through m := mut h: h holds t
-		c.flowAssign(p.v, part)
-		hold(part)
-		c.flowThrough(p.v, "", part, pos)
-	case kind == placeIndexed:
-		hold(p.path) // an element, of an index not known here, lets go of nothing
-	}
-}
-
-// closureStore reports, and refuses, a closure's body storing a borrow
-// in the place p of a variable from outside the closure, at pos.
-func (c *Checker) closureStore(p place, pos token.Pos) bool {
-	f := c.flow
-	if f.outer != token.NoPos && !p.v.global && p.v.pos != token.NoPos && p.v.pos < f.outer {
-		c.errorf(pos, "cannot store a borrow in "+p.v.name+" from inside a closure: "+p.v.name+" is declared outside it, and what the closure borrows ends with each call")
-		return true
-	}
-
-	return false
-}
-
-// refPrefix returns the part of p's path that names a borrow, w.m in
-// w.m.src with w.m a mut borrow, where a store through it is a store
-// into what it points to; "" for a path through no borrow.
-func refPrefix(p place) string {
-	if p.path == "" {
-		return ""
-	}
-
-	parts := strings.Split(p.path, ".")
-	for i := 1; i < len(parts); i++ {
-		prefix := strings.Join(parts[:i], ".")
-		if isBorrow(placeType(place{p.v, prefix})) {
-			return prefix
-		}
-	}
-
-	return ""
-}
-
 // target types the place an assignment writes, before the assignment's
 // value, which takes its type as a hint: the typing of the place is no
 // use of the value there, and whether it may be written is checked here.
@@ -728,153 +666,6 @@ func (c *Checker) deferStmt(s *ast.DeferStmt) {
 	c.expr(s.Call, nil)
 }
 
-// deferHolds records what the deferred call holds until the function
-// returns, by holder: what a deferred closure captures, the receiver,
-// and each argument, as deferHold and deferView say; rest are the
-// operands of the call's variadic arguments, checked last. partOf gives
-// the value the defer statement made that the i-th argument is a part
-// of, or nil.
-func (c *Checker) deferHolds(holder *Var, call *ast.CallExpr, sig *Signature, rest []operand, pos token.Pos, partOf func(i int) ast.Expr) {
-	switch fun := unparen(call.Fun).(type) {
-	case *ast.FuncLit:
-		for _, cap := range c.captured[fun] {
-			if cap.mode != byRef && cap.mode != byMut {
-				continue
-			}
-
-			if holdsBorrow(cap.v.typ) && !isBorrow(cap.v.typ) {
-				c.errorf(pos, "a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures "+cap.v.name+", which holds one")
-				continue
-			}
-
-			b := cap.borrow(holder, pos)
-			b.atExit = true // the closure reaches the variable when it runs, after every other use
-			c.flowLoan(b)
-		}
-	case *ast.Ident:
-		if c.closureExprBorrows(fun) {
-			c.errorf(pos, "a deferred call cannot call "+fun.Name+": it is a closure that borrows; defer the closure itself, func() { ... }()")
-		}
-	}
-
-	if sig == nil {
-		if id, ok := unparen(call.Fun).(*ast.Ident); ok {
-			if _, builtin := c.refersTo(id).(*Builtin); builtin {
-				for i, arg := range call.Args { // print(s), close(ch): saved when the defer runs, so what they read is held until the call does
-					c.deferView(holder, arg, partOf(i), pos)
-				}
-			}
-		}
-
-		return
-	}
-
-	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sig.recv != nil && holdsBorrow(sig.recv.typ) {
-		c.deferHold(holder, sig.recv.typ, sel.X, pos)
-	}
-
-	fixed := sig.fixed()
-	kind, each := sig.variadicArg()
-	for i, arg := range call.Args {
-		if i >= fixed && kind == VariadicAny {
-			if k := i - fixed; k < len(rest) && rest[k].mode != invalid {
-				c.deferView(holder, arg, partOf(i), pos) // fmt.Println(t) saves t as a view, any lent, whatever its type
-			}
-
-			continue
-		}
-
-		_, t, _, packed := argSlot(sig, i, call.Ellipsis.IsValid(), kind, each) // an argument of a variadic parameter of the program's is held as its element, or as the slice after ...
-		if packed {
-			continue // moved into the function's own slice, and held by nothing: one that borrows was refused as stored
-		}
-
-		if holdsBorrow(t) || isSignature(t) && c.closureExprBorrows(arg) {
-			c.deferHold(holder, t, arg, pos)
-		}
-	}
-}
-
-// deferHold records what a deferred call borrows through the receiver
-// or argument e, of type t. It may borrow only a whole variable: one
-// that holds no borrow, t in defer t.Add(5) or s in defer show(ref s),
-// which the call reaches when the function returns, after every other
-// use, so it is kept from being moved or dropped and free to be read
-// and changed until then; or a borrow variable, s in defer s.cleanup()
-// with s a mut receiver, which the call reads then, so it may not be
-// pointed elsewhere before, and what it points to is held as the
-// variable is. A literal or a constant outlives the function and is
-// held as it is. Anything else, an element, what a borrow points to, a
-// value that holds a borrow or a closure that borrows, is refused: what
-// it points into may move or die before the call runs.
-func (c *Checker) deferHold(holder *Var, t Type, e ast.Expr, pos token.Pos) {
-	x := unparen(e)
-	if lends(x) {
-		x = unparen(x.(*ast.UnaryExpr).X)
-	}
-
-	if c.static(x) { // a literal or a constant, which outlives the function: fmt.Printf's format
-		return
-	}
-
-	if id, ok := x.(*ast.Ident); ok && !isSignature(t) {
-		if p, kind := c.placeOf(id); kind == placeOwned {
-			switch {
-			case isBorrow(p.v.typ):
-				c.flowLoan(borrow{holder: holder, place: p, mut: isMut(p.v.typ), pos: pos, atExit: true, variable: true})
-				return
-			case !holdsBorrow(p.v.typ):
-				mut, _ := borrowIn(t)
-				c.flowLoan(borrow{holder: holder, place: p, mut: mut, pos: pos, atExit: true})
-				return
-			}
-		}
-	}
-
-	fix := "take the value, or call it before the function returns"
-	if isSignature(t) {
-		fix = "defer a closure that makes the call, func() { ... }()"
-	}
-
-	c.errorf(e.Pos(), "a deferred call borrows only a whole variable, one that is a borrow or holds none: "+exprText(e)+" is not one; "+fix)
-}
-
-// deferView records what a deferred call saves as a view when the
-// defer runs, an argument of the printing functions' ...ref any or of a
-// built-in, print(s), close(ch): the places it is lent from, a whole
-// variable among them, held until the function returns, so that none
-// is given a new value or moved away before then, which would free what
-// the saved view sees, unless its type is Copy and the saved value a
-// copy, which holds what the place holds when it holds a borrow; a view made for the call, s.Trim(), by its sources, since the
-// view is the call's own and nothing else reads it.
-// A call that reaches a variable when it runs holds it by deferHold
-// instead, which lets it change. A part of a value the defer statement
-// made, part, is refused: the statement drops the value before the call
-// reads it.
-func (c *Checker) deferView(holder *Var, e, part ast.Expr, pos token.Pos) {
-	if part != nil {
-		c.errorf(e.Pos(), "a deferred call reads what it prints when it runs, after the defer statement drops "+exprText(unparen(part))+": keep "+exprText(unparen(part))+" in a variable first, and print from it")
-		return
-	}
-
-	if p, kind := c.placeOf(unparen(e)); kind == placeOwned && !isBorrow(p.v.typ) {
-		switch t := placeType(p); {
-		case !IsCopy(t):
-			c.flowLoan(borrow{holder: holder, place: p, pos: pos}) // an owned place the saved view sees: s, t.name, xs[i]
-		case holdsBorrow(t):
-			c.flowCopy(holder, p.v, p.path, "", pos) // a Copy value saved is a copy, which owns nothing the place could free, but a borrow in it still points where it did: the call holds what the place holds, c.r of c := C{r: ref a}
-		}
-
-		return
-	}
-
-	c.sources(e, func(src ast.Expr, _, _ bool) {
-		if p, kind := through(c.placeOf(src)); kind != notPlace {
-			c.flowLoan(borrow{holder: holder, place: p, pos: pos})
-		}
-	})
-}
-
 // rangeTypes returns what the two range variables get for a value, or
 // false when the value cannot be ranged over.
 func rangeTypes(x operand) (key, val Type, ok bool) {
@@ -882,13 +673,9 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 	b := borrowOf(m)
 	switch t := base.Underlying().(type) {
 	case *Slice:
-		if isIterator(t) {
-			return lentPiece(t.elem, b), Typ[Invalid], true // one variable: the item, as for a channel
-		}
-
-		return Typ[Int], wrap(t.elem, b), true
+		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
 	case *Array:
-		return Typ[Int], wrap(lentPiece(t.elem, b), b), true
+		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
 	case *Map:
 		key := b
 		if b != nil && b.mut {
@@ -1030,38 +817,42 @@ func iteratorItem(x operand) (item Type, ok, shared bool) {
 	return fn.typ.(*Signature).results.(*Option).elem, true, m == borrowed
 }
 
-// isIterator reports whether a slice type stands for the iterator the
-// library's Fields and Split give, a slice of borrows, a type no
-// program can write.
-func isIterator(t *Slice) bool {
-	_, ok := t.elem.(*Ref)
-	return ok
+// lentFor gives how a range lends a slice or an array of elements of
+// type elem that it reaches as b, nil for one ranged by value: a
+// collection whose elements hold borrows is not consumed by the loop,
+// which lends it, so an element that owns its value, one that is not
+// Copy, is handed out as a ref of it, in the collection still, and
+// never as the value, which the collection would drop a second time. A
+// Copy element, a tuple or an option of views, is handed out as a copy,
+// as it is from any slice.
+func lentFor(elem Type, b *Ref) *Ref {
+	if b == nil && holdsBorrow(elem) && !isBorrow(elem) && !IsCopy(elem) {
+		return &Ref{nil, false}
+	}
+
+	return b
 }
 
-// lentPiece gives the element of type elem of a collection a range lends
-// as b, nil when it lends nothing: a mut borrow the collection holds is
-// lent on as a ref when the range reaches the collection through a ref,
-// since the collection still holds it and a second mut borrow of its
-// target would change what every reader of the collection sees. A range
-// over a place of its own that binds the mut borrows lends it mut, as
-// the lowering of the loop says.
-func lentPiece(elem Type, b *Ref) Type {
-	if r, ok := elem.(*Ref); ok && r.mut && b != nil && !b.mut {
+// piece gives what a range hands out for an element of type elem of a
+// slice or an array lent as b, nil when it lends nothing: an element
+// that is a borrow is handed out itself, a copy of a ref and the mut
+// borrow lent on, and any other element is borrowed as the collection
+// is. A mut borrow the collection holds is lent on as a ref when the
+// range reaches the collection through a ref, since the collection
+// still holds it and a second mut borrow of its target would change
+// what every reader of the collection sees. A range over a place of its
+// own that binds the mut borrows lends it mut, as the lowering of the
+// loop says.
+func piece(elem Type, b *Ref) Type {
+	r, ok := elem.(*Ref)
+	switch {
+	case !ok:
+		return wrap(elem, b)
+	case r.mut && b != nil && !b.mut:
 		return NewRef(r.elem, false)
 	}
 
 	return elem
-}
-
-// RangesPieces reports whether a range over a value of type t names each
-// piece with its one variable rather than each index: past its borrows
-// and pointers, t is a slice of borrows, the iterator Fields and Split
-// give. The backend asks it of the type as the program writes it, so a
-// generic body over a slice of T ranges by index whatever T stands for.
-func RangesPieces(t Type) bool {
-	base, _ := deref(operand{typ: t})
-	s, ok := base.Underlying().(*Slice)
-	return ok && isIterator(s)
 }
 
 // wrap gives an element the borrow of the collection it came from.

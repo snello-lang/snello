@@ -91,11 +91,11 @@ func TestSeveralValues(t *testing.T) {
 		{"func f(s string) { var r, x = ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string) { r, x := ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string, t string) { r := ref t; x := \"\"; r, x = ref s, take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(s string) { _, x := Lens{text: ref s}, take(s); print(x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(s string) { var _, x = Lens{text: ref s}, take(s); print(x) }", []string{"cannot move s: s is borrowed"}},
+		{"func f(s string) { _, x := Lens{text: ref s}, take(s); print(x) }", nil},
+		{"func f(s string) { var _, x = Lens{text: ref s}, take(s); print(x) }", nil},
 		{"func f(s string) { var g, x = func() { print(read(s)) }, take(s); g(); print(x) }", []string{"cannot move s: s is borrowed"}},
 		{"func f(s string) { var r, x = first(ref s), take(s); print(read(r), x) }", []string{"cannot move s: s is borrowed"}},
-		{"func f(k int) { var _, m = Count{n: mut k}, k; print(m) }", []string{"cannot use k: k is borrowed as mut"}},
+		{"func f(k int) { var _, m = Count{n: mut k}, k; print(m) }", nil},
 		{"func f(s string) { a, c := s, read(s); print(a, c) }", []string{"use of moved value s"}},
 		{"func f(s string) { var a, c = s, read(s); print(a, c) }", []string{"use of moved value s"}},
 		{"func f(s string) { var r, n = (ref s, 1); keep(s); print(read(r), n) }", []string{"cannot move s: s is borrowed by r"}},
@@ -228,16 +228,16 @@ func TestAssignOrder(t *testing.T) {
 		// What one value lends stays lent past the store, as several values' does: the place's call cannot take it.
 		{"func f() { v := []int{7}; w := 0; h := HI{r: ref w}; pickHI(mut h, growI(mut v)).r = ref v[0]; print(*h.r) }", []string{"cannot borrow v as mut: v is borrowed as ref"}},
 		// A compound assignment reads its place, then reaches it again to store, after the value.
-		{"func f(xs []int) { rows(mut xs)[0] += takenXs(xs) }", []string{"use of moved value xs"}},
-		{"func f() { b := B{n: 0, name: \"b\"}; pick(mut b, 0).n += takenB(b) }", []string{"use of moved value b"}},
-		{"func f(xs []int) { rows(mut xs)[0] += len(xs); print(xs) }", nil},
+		{"func f(xs []int) { rows(mut xs)[0] += takenXs(xs) }", []string{"cannot move xs: xs is borrowed"}},
+		{"func f() { b := B{n: 0, name: \"b\"}; pick(mut b, 0).n += takenB(b) }", []string{"cannot move b: b is borrowed"}},
+		{"func f(xs []int) { rows(mut xs)[0] += len(xs); print(xs) }", []string{"cannot use xs: xs is borrowed as mut"}},
 		// A path that leaves inside the place never reaches the store: what it drops or assigns is its own, and the path that goes on keeps its borrows.
 		{"func f(o int?) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, o ?? return, 0).n = 1; print(len(r), b.n) }", nil},
 		{"func f(c bool) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, if c { return } else { 3 }, 0).n = 1; print(len(r), b.n) }", nil},
 		{"func f(o int?) { xs := []int{1}; r := ref xs; b := B{n: 0, name: \"b\"}; pick2(mut b, o ?? return, 0).n = 1; xs.Push(2); print(len(r)) }", []string{"cannot borrow xs as mut: xs is borrowed as ref by r"}},
 		{"func f(c bool, t string) { s := \"a\".Clone(); r := ref s; b := B{n: 0, name: \"b\"}; pick2(mut b, if c { r = ref t; return } else { 3 }, 0).n = 1; s = \"b\".Clone(); print(read(r)) }", []string{"cannot assign to s: s is borrowed by r"}},
 		// A value's borrow of the place it is stored to is lent past the store, which writes what it borrows; and the value would hold a borrow of its own data.
-		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v = V{r: ref v.own, own: \"c\".Clone()}; print(read(v.r)) }", []string{"cannot assign to v: v.own is borrowed", "cannot store a borrow of v.own in v: a value cannot borrow its own data"}},
+		{"struct V { r ref string; own string }\nfunc f(a ref string) { v := V{r: a, own: \"b\".Clone()}; v = V{r: ref v.own, own: \"c\".Clone()}; print(read(v.r)) }", []string{"cannot assign to v: v.own is borrowed"}},
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+decls+tt.src)
@@ -251,5 +251,68 @@ func TestAssignOrder(t *testing.T) {
 				t.Errorf("%s:\n  got %q\n  want it to contain %q", tt.src, got[i], tt.want[i])
 			}
 		}
+	}
+}
+
+// TestPiece holds what a range hands out for an element: an element
+// that owns its value is borrowed as the collection is, a ref borrow is
+// copied out whatever lends the collection, and a mut borrow is lent on
+// as it is, or as a ref when the collection is reached through a ref.
+func TestPiece(t *testing.T) {
+	ref, mut := &Ref{nil, false}, &Ref{nil, true}
+	view, place := NewRef(Typ[String], false), NewRef(Typ[Int], true)
+	tests := []struct {
+		name string
+		elem Type
+		lent *Ref
+		want Type
+	}{
+		{"a value ranged by value", Typ[Int], nil, Typ[Int]},
+		{"a value through a ref", Typ[Int], ref, NewRef(Typ[Int], false)},
+		{"a value through a mut", Typ[Int], mut, NewRef(Typ[Int], true)},
+		{"a ref borrow by value", view, nil, view},
+		{"a ref borrow through a ref", view, ref, view},
+		{"a ref borrow through a mut", view, mut, view},
+		{"a mut borrow by value", place, nil, place},
+		{"a mut borrow through a mut", place, mut, place},
+		{"a mut borrow through a ref", place, ref, NewRef(Typ[Int], false)},
+	}
+	for _, tt := range tests {
+		if got := piece(tt.elem, tt.lent); !Identical(got, tt.want) {
+			t.Errorf("%s: piece gives %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestLentFor holds how a range lends a collection it reaches by value:
+// one whose elements own memory and hold borrows is lent, so that each
+// element is handed out as a ref, and any other is as it is reached, a
+// Copy element that holds a borrow among them, which is copied out.
+func TestLentFor(t *testing.T) {
+	views := NewSlice(NewRef(Typ[String], false))
+	lent := &Ref{nil, true}
+	tests := []struct {
+		name string
+		elem Type
+		by   *Ref
+		ref  bool // whether it is lent ref
+	}{
+		{"values by value", Typ[Int], nil, false},
+		{"ref borrows by value", NewRef(Typ[String], false), nil, false},
+		{"mut borrows by value", NewRef(Typ[Int], true), nil, false},
+		{"slices of borrows by value", views, nil, true},
+		{"options of a view by value", NewOption(NewRef(Typ[String], false)), nil, false},
+		{"tuples of a view by value", NewTuple(NewRef(Typ[String], false), Typ[Int]), nil, false},
+		{"tuples of a slice of views by value", NewTuple(views, Typ[Int]), nil, true},
+	}
+	for _, tt := range tests {
+		got := lentFor(tt.elem, tt.by)
+		if ref := got != nil && !got.mut; ref != tt.ref {
+			t.Errorf("%s: lent ref=%v, want ref=%v", tt.name, ref, tt.ref)
+		}
+	}
+
+	if got := lentFor(views, lent); got != lent {
+		t.Error("slices of borrows reached mut: not lent as reached")
 	}
 }

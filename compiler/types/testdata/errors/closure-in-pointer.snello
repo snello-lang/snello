@@ -1,0 +1,44 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a pointer holds its value as a field holds its own, so a
+// closure that borrows cannot be put behind one, written where the
+// pointer is made or passed to a function that puts its parameter
+// there: the pointer would carry the borrow past the local. Fix: let
+// the closure take what it needs as an argument, or call it where it
+// is made.
+
+package main
+
+import "fmt"
+
+func hold(run func() int) *func() int {
+	return &run
+}
+
+func written() {
+	keep := &func() int { return 0 }
+	{
+		name := "a local string".Clone()
+		size := func() int { return len(name) }
+		keep = &size // ERROR "closure size captures name by borrow and cannot be stored"
+	}
+
+	fmt.Println((*keep)())
+}
+
+func passed() {
+	keep := &func() int { return 0 }
+	{
+		name := "a local string".Clone()
+		keep = hold(func() int { return len(name) }) // ERROR "closure captures name by borrow and cannot be passed to hold, which keeps run: stored at"
+	}
+
+	fmt.Println((*keep)())
+}
+
+func main() {
+	written()
+	passed()
+}

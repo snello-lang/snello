@@ -153,7 +153,7 @@ func genericStore(p ref string) string {
 }
 
 func boundElement() string {
-	a, b := (ref made(), 1) // ERROR "cannot keep a borrow of made() in a: made() is dropped at the end of the statement"
+	a, b := (ref made(), 1) // ERROR "cannot keep a borrow of a temporary: made() is dropped when the statement ends"
 	fmt.Println(b)
 	return a.Clone()
 }
@@ -172,7 +172,7 @@ func ownField(p ref string) ref int {
 
 func rangedOver() string {
 	var keep ref string = "z"
-	for x := range made().Split(",") {
+	for _, x := range made().Split(",") {
 		keep = x // ERROR "cannot keep a borrow of made() in keep: made() is dropped at the end of the statement"
 	}
 
@@ -182,7 +182,7 @@ func rangedOver() string {
 func matchedThrough() string {
 	var keep ref string = "z"
 	match ref Pair(made(), "lit") {
-		Pair(x, y) => keep = *x, // ERROR "cannot keep a borrow of made() in keep: made() is dropped at the end of the statement"
+		Pair(x, y) => keep = *x, // ERROR "cannot keep a borrow of a temporary: made() is dropped when the statement ends"
 		Neither => {},
 	}
 

@@ -391,7 +391,7 @@ func (c *Checker) genericCall(e *ast.CallExpr, sig *Signature, obj Object, expec
 	in := newInference(sig.tparams)
 	if fn, ok := obj.(*Func); ok && fn.origin != nil {
 		if decl, ok := fn.Origin().typ.(*Signature); ok {
-			in.outer = bindings(decl, sig) // a bound may name the trait's or the type's parameters
+			in.outer = bindings(decl, sig, nil) // a bound may name the trait's or the type's parameters
 		}
 	}
 	if !c.explicit(in, e.TypeArgs, name, e.Fun) {

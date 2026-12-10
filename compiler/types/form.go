@@ -44,6 +44,18 @@ const (
 	OpLeave                 // a return, a ? that returns, a break or a continue: the deferred calls when it returns, the drops in Args, then the edge
 )
 
+// A dropWhy says where a value dies, for a message.
+type dropWhy uint8
+
+const (
+	dropBlock     dropWhy = iota // at the end of the block that declares it
+	dropPass                     // at the end of a pass of the loop that declares it
+	dropLeave                    // where a break or continue leaves its block
+	dropExit                     // at the end of the function's body, after the deferred calls that borrow the variable run
+	dropStatement                // a temporary a match or if-binding borrows from, where its statement ends
+	dropCondition                // a temporary an if's or a for's condition borrows from, once the condition is decided
+)
+
 // A Form is a function's body as the program evaluates it.
 type Form struct {
 	Vars   []*Var      // the body's variables, the parameters first, each once, by the index an Operand names
@@ -127,6 +139,8 @@ type Instr struct {
 	Mut     bool      // a borrow as mut
 	Capture bool      // a read, borrow or move a closure's making records for a variable it captures; for a mut borrow, no use of the value until the closure runs
 	Decl    bool      // a store that declares its variable, giving it its first value
+	Send    bool      // a call that sends Args[1] on the channel Args[0]: Expr is the value sent and not the call
+	Key     bool      // a range's store of its first variable: a map's key, or the first of a pair when there are two
 	Expr    ast.Expr
 	Pos     token.Pos
 	why     dropWhy // for a drop or a leave, where the value dies, which a message names
@@ -140,6 +154,7 @@ type Operand struct {
 	Var  int    // the index of the variable in the Form's Vars, or NoVar for a temporary
 	Temp int    // the temporary's number, when Var is NoVar
 	Path string // the parts after the variable, joined by dots
+	Read int    // for a value taken out of a place, one more than the index of the read or the move that took it; 0 for a place itself and a temporary
 }
 
 // Temp returns the operand naming temporary n.
@@ -282,4 +297,22 @@ func (f *Form) reach(work []int, seen []bool) ([]int, []bool) {
 
 	slices.Reverse(f.order)
 	return work, seen
+}
+
+// joinPath writes the part q of the part p of a variable.
+func joinPath(p, q string) string {
+	switch {
+	case p == "":
+		return q
+	case q == "":
+		return p
+	}
+
+	return p + "." + q
+}
+
+// pathWithin reports whether the part p of a variable is the part q or
+// inside it; every part is inside the whole, "".
+func pathWithin(p, q string) bool {
+	return q == "" || p == q || len(p) > len(q) && p[:len(q)] == q && p[len(q)] == '.'
 }

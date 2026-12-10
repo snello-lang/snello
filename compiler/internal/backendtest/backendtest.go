@@ -793,11 +793,11 @@ func main() {
 	fmt.Println("hé".ReplaceAll("", "-"), "abc".Replace("", "-", 2), "aaa".ReplaceAll("a", ""), "".ReplaceAll("", "x"))
 	fmt.Println(s.TrimPrefix("go, "), "|", s.TrimSuffix(", go"), "|", s.TrimPrefix("zz"), "|", " \t pad \n".TrimSpace(), "|")
 	fmt.Println(len(s.SplitN(", ", 0)), len(s.SplitN(", ", 1)), len(s.SplitN(", ", 2)), len(s.SplitN(", ", 9)), len("".SplitN(",", 3)), len("".SplitN("", 3)))
-	for p := range s.SplitN(", ", 2) {
+	for _, p := range s.SplitN(", ", 2) {
 		fmt.Println("[" + p + "]")
 	}
 
-	for p := range "héllo".SplitN("", 3) {
+	for _, p := range "héllo".SplitN("", 3) {
 		fmt.Println("[" + p + "]")
 	}
 
@@ -886,7 +886,7 @@ func main() {
 	}
 
 	counts := map[string]int{}
-	for w := range "a b a c a".Fields() {
+	for _, w := range "a b a c a".Fields() {
 		*counts.GetOrInsert(w.Clone(), 0) += 1
 	}
 
@@ -2011,7 +2011,8 @@ func main() {
 	fmt.Println(boxed)
 	if s := boxed.Source() { fmt.Println("source:", s) }
 	var sv fmt.Stringer = P{n: 3}
-	fmt.Println(sv, []fmt.Stringer{P{n: 4}}, Some(sv))
+	var held fmt.Stringer = P{n: 3}
+	fmt.Println(sv, []fmt.Stringer{P{n: 4}}, Some(held))
 }`,
 			Out: "load app.conf\nload app.conf: strconv.Atoi: parsing \"x\": invalid syntax\n" +
 				"outer: load app.conf: strconv.Atoi: parsing \"x\": invalid syntax\n" +
@@ -2099,10 +2100,11 @@ func main() {
 	fmt.Println(m, Some(m), []Money{m, Money{cents: 5}})
 	fmt.Println(fmt.Sprint(m, m))
 	t := Tag("x")
-	fmt.Printf("%v|%s|%6.2x|%-3q|%08d|%v\n", t, t, t, t, t, []Tag{t})
+	fmt.Printf("%v|%s|%6.2x|%-3q|%08d|%v\n", t, t, t, t, t, []Tag{Tag("x")})
 	var tv fmt.Formatter = Money{cents: 7}
 	fmt.Printf("[%6v]\n", tv)
-	fmt.Println(tv, Some(tv))
+	var held fmt.Formatter = Money{cents: 7}
+	fmt.Println(tv, Some(held))
 	e := Fail{code: 3}
 	fmt.Printf("%v|%+v|%s\n", e, e, e)
 	var b strings.Builder
@@ -3350,7 +3352,7 @@ func main() {
 		fs := s.Fields()
 		n := len(fs)
 		parts := []string{}
-		for f := range fs { parts.Push("[" + f + "]") }
+		for _, f := range fs { parts.Push("[" + f + "]") }
 		fmt.Printf("%q %d %s %q %q %q\n", s, n, strings.Join(ref parts, ""), s.Trim(), s.ToUpper(), s.ToLower())
 	}
 }

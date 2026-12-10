@@ -1,0 +1,22 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a slice of borrows borrows every owner its elements borrow, and
+// is not used past any of them. Fix: push a borrow of a value that lives
+// as long as the slice is used.
+
+package main
+
+import "fmt"
+
+func main() {
+	one := "one".Clone()
+	words := []ref string{ref one}
+	{
+		two := "two".Clone()
+		words.Push(ref two) // ERROR "cannot keep a borrow of two in words: two is dropped at the end of its block"
+	}
+
+	fmt.Println(*words[1])
+}

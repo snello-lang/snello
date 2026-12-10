@@ -49,6 +49,11 @@ func TestKeeps(t *testing.T) {
 			[]string{"cannot be passed to hold, which keeps f: stored at"}},
 		{"func hold(f func() string, ch chan<- func() string) { ch <- f }\nfunc f(ch chan<- func() string) { " + borrowing + "hold(" + closure + ", ch) }",
 			[]string{"cannot be passed to hold, which keeps f: sent at"}},
+		{"func hold(f func() string) *func() string { return &f }\nfunc f() { " + borrowing + "p := hold(" + closure + "); print((*p)()) }",
+			[]string{"cannot be passed to hold, which keeps f: stored at"}},
+		{"func box<T>(x T) *T { return &x }\nfunc f() { " + borrowing + "p := box(" + closure + "); print((*p)()) }",
+			[]string{"cannot be passed to box, which keeps x: stored at"}},
+		{"func hold(f func() string) *func() string { return &f }\nfunc f() { p := hold(func() string { return \"a\".Clone() }); print((*p)()) }", nil}, // a closure that borrows nothing may go behind a pointer
 		// A parameter passed on is kept when the one it is passed to is, wherever that function is declared.
 		{"func relay(k mut Keeper, f func() string) { store(mut k, f) }\nfunc f() { k := Keeper{f: func() string { return \"\".Clone() }}; " + borrowing + "relay(mut k, " + closure + ") }",
 			[]string{"cannot be passed to relay, which keeps f: passed to store, which keeps it at"}},

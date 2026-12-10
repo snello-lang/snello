@@ -1410,6 +1410,7 @@ func (c *Checker) checkImpls(f *ast.File) {
 				continue
 			}
 
+			c.implHides(n, listed, t.Pos())
 			c.deriveListed(n, listed, t.Pos()) // before the methods are required, since a derived one answers
 			if owner, why := c.refuseSealed(n, listed, reported); owner != nil {
 				if !slices.ContainsFunc(sealedOwners, func(o *Trait) bool { return o == owner || sameInstance(o, owner) }) {

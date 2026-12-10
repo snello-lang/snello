@@ -710,7 +710,7 @@ func main() {
 
 A reflecting function reaches the fields and variants its package can name: every field and variant of a type its package declares, the exported ones of another package's, and a blank field of any. A type that lists the predeclared trait `Reflect` opens all its fields and variants to every reflecting function, which may then read them and build a value of it; `Reflect` opens only the fields its type's package declares, so a type declared over another package's struct opens none of them. A type with a field or a variant a function cannot reach is refused where the function is used with it, `field buf of strings.Builder is not exported; export it, or list Reflect on strings.Builder`; nothing is passed over in silence. A field or variant reached is read as code written by hand would read it ([why](../design/11-reflection-at-compile-time.md#3-what-reflection-reaches)).
 
-A match on a type takes no type argument that holds a borrow, `a match on T takes no type that holds a borrow: View does`, and a loop over parts reaches no field that holds one, `field src of Decoder holds a borrow, ref string, which no type argument holds` ([borrows in generic code](08-ownership.md#borrows-in-generic-code)).
+A match on a type takes no type argument that holds a borrow, `kind's T cannot hold View: it holds a borrow, which kind matches on the type of`, and a loop over parts reaches no field that holds one, `field src of Decoder holds a borrow, ref string, which no type argument holds` ([borrows in generic code](08-ownership.md#borrows-in-generic-code)).
 
 <!-- spec: program -->
 ```go

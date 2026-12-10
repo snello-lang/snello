@@ -75,7 +75,7 @@ func first(xs ...ref string) ref string {
 
 The same holds inside a closure in the function, which cannot return a borrow of `xs` either. Return a copy, `xs[0].Clone()`, or take the value returned as a `ref` parameter of its own: since `xs` is never a returned borrow's source, a function returning one borrow may take it beside a `...ref` parameter, `func pick(d ref string, xs ...ref string) ref string`.
 
-There is no `...mut T`: a slice cannot hold several `mut` borrows apart. A function that changes several values takes a `mut []T`.
+There is no `...mut T`. A function that changes several values takes a `mut []T`, or a `[]mut T` its caller builds (chapter 6).
 
 ## Passing a slice on
 

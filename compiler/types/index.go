@@ -193,7 +193,12 @@ func (c *Checker) traitIndex(e *ast.IndexExpr, x operand) (operand, bool) {
 		mode = value
 	}
 
-	return operand{mode, sig.results.(*Ref).elem, nil, nil}, true
+	lent, ok := sig.results.(*Ref)
+	if !ok {
+		return invalidOperand, true // the implementation is refused for it where it is declared
+	}
+
+	return operand{mode, lent.elem, nil, nil}, true
 }
 
 // indexWrite marks each c[k] through an index trait in the place e,

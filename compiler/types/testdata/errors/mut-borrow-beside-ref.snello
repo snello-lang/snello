@@ -1,0 +1,55 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a value holds a mut borrow wherever in it the borrow is, after
+// a ref as before one: a struct, a tuple and a call's result that hold
+// both keep the place lent mut for as long as they are used, so no
+// second borrow of it is made meanwhile. Fix: end the use of the value
+// first, or read through the value.
+
+package main
+
+import "fmt"
+
+struct Both {
+	label ref string
+	out   mut []string
+}
+
+func wrap(out mut []string) Both {
+	return Both{label: "none", out: out}
+}
+
+func literal() {
+	label := "label".Clone()
+	names := []string{"first".Clone()}
+	both := Both{label: ref label, out: mut names}
+	first := ref names[0] // ERROR "cannot borrow names[0] as ref: names is already borrowed as mut by both"
+	both.out.Push("second".Clone())
+	fmt.Println(*first, *both.label)
+}
+
+func tuple() {
+	label := "label".Clone()
+	names := []string{"first".Clone()}
+	pair := (ref label, mut names)
+	first := ref names[0] // ERROR "cannot borrow names[0] as ref: names is already borrowed as mut by pair"
+	tag, out := pair
+	out.Push("second".Clone())
+	fmt.Println(*first, *tag)
+}
+
+func result() {
+	names := []string{"first".Clone()}
+	both := wrap(mut names)
+	first := ref names[0] // ERROR "cannot borrow names[0] as ref: names is already borrowed as mut by both"
+	both.out.Push("second".Clone())
+	fmt.Println(*first, *both.label)
+}
+
+func main() {
+	literal()
+	tuple()
+	result()
+}

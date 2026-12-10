@@ -5,6 +5,7 @@
 package types
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,14 +31,14 @@ func TestBorrows(t *testing.T) {
 		{"func f() { t := \"  lit  \".Trim(); print(t) }", nil},          // a literal lives for the whole program
 		{"func f() { s := \"x\"; n := s.Clone().Len(); print(n) }", nil}, // n borrows nothing
 		// The pieces Split, SplitN, Fields and Lines lend hold the string, and so do what is cloned from them and what is stored among them.
-		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); for p := range parts { s = \"c\".Clone(); print(p) } }", []string{"cannot assign to s: s is borrowed by the range loop"}},
-		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); x := \"\".Trim(); for p := range parts { x = p }; s = \"c\".Clone(); print(x) }", []string{"cannot assign to s: s is borrowed by x"}},
+		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); for _, p := range parts { s = \"c\".Clone(); print(p) } }", []string{"cannot assign to s: s is borrowed by the range loop"}},
+		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); x := \"\".Trim(); for _, p := range parts { x = p }; s = \"c\".Clone(); print(x) }", []string{"cannot assign to s: s is borrowed by x"}},
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); g := parts.First() ?? return; x := g; s = \"c\".Clone(); print(x) }", []string{"cannot assign to s: s is borrowed by x"}}, // a borrow copied holds what the borrow held
-		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); x := \"\".Trim(); for p := range ref parts { x = *p }; s = \"c\".Clone(); print(x) }", []string{"cannot assign to s: s is borrowed by x"}},
-		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); r := mut parts; { t := \"c\".Clone(); r.Push(t.Trim()) }; print(len(parts)) }", []string{"cannot keep a borrow in r: Push stores it where the checker cannot follow it"}},
-		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); for p := range parts { print(p) }; s = \"c\".Clone(); print(s) }", nil}, // the loop is done with the pieces
-		{"func f() { for i := 0; i < 2; i++ { xs := []int{1, i}; for x := range ref xs { print(x) } } }", nil},                              // a loop begun again in an outer loop's next pass holds nothing of the last
-		{"func f(ins ref []string) { for _, s := range ins { fs := s.Fields(); for w := range fs { print(w) } } }", nil},
+		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); x := \"\".Trim(); for _, p := range ref parts { x = *p }; s = \"c\".Clone(); print(x) }", []string{"cannot assign to s: s is borrowed by x"}},
+		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); r := mut parts; { t := \"c\".Clone(); r.Push(t.Trim()) }; print(len(parts)) }", []string{"cannot keep a borrow of t in parts: t is dropped at the end of its block"}},
+		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); for _, p := range parts { print(p) }; s = \"c\".Clone(); print(s) }", nil}, // the loop is done with the pieces
+		{"func f() { for i := 0; i < 2; i++ { xs := []int{1, i}; for x := range ref xs { print(x) } } }", nil},                                 // a loop begun again in an outer loop's next pass holds nothing of the last
+		{"func f(ins ref []string) { for _, s := range ins { fs := s.Fields(); for _, w := range fs { print(w) } } }", nil},
 		// A deferred call holds what a borrow it is given views, which a write to the place would free.
 		{"func show(x ref string) {}\nfunc f() { s := \"a\".Clone(); t := s.Trim(); defer show(t); s = \"c\".Clone() }", []string{"cannot assign to s: s is borrowed by the deferred call"}},
 		{"func f() { s := \"a\".Clone(); t := s.Trim(); defer fmt.Println(t); s = \"c\".Clone() }", []string{"cannot assign to s: s is borrowed by the deferred call"}},
@@ -60,7 +61,7 @@ func TestBorrows(t *testing.T) {
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); { t := \"c\".Clone(); parts.Insert(0, t.Trim()) }; print(len(parts)) }", []string{"cannot keep a borrow of t in parts: t is dropped at the end of its block"}},
 		{"func f() { s := \"a,b\".Clone(); t := \"c,d\".Clone(); parts := s.Split(\",\"); more := t.Split(\",\"); parts.Extend(ref more); parts.Push(t.Trim()); print(len(parts)) }", nil}, // both strings outlive the slice
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); print(len(parts)); s = \"c\".Clone(); print(s) }", nil},                                                                // the pieces are done with before s changes
-		{"func f() { for w := range \"a b\".Clone().Fields() { print(w) } }", nil},
+		{"func f() { for _, w := range \"a b\".Clone().Fields() { print(w) } }", nil},
 		{"func f() { if (k, v) := \"k=v\".Clone().SplitOnce(\"=\") { print(k); print(v) } }", nil},
 		{"func f() { print(\"  x \".Clone().Trim()) }", nil},
 
@@ -99,7 +100,7 @@ func TestBorrows(t *testing.T) {
 		{"func f() { xs := []int{1}; r := ref xs; for i := 0; i < 2; i += 1 { for j := 0; j < 2; j += 1 { xs.Push(1) }; print(r) } }", []string{"used at"}}, // and so is one in the outer loop's pass, after the inner loop
 		{"func f(xs mut []int) { for _, x := range xs { xs.Push(*x) } }", []string{"cannot borrow xs as mut: xs is already borrowed as mut by the range loop"}},
 		{"func f() { xs := []int{1}; for _, x := range ref xs { xs.Push(x) } }", []string{"cannot borrow xs as mut: xs is borrowed as ref by the range loop"}},
-		{"func f() { s := \"a b\"; for w := range s.Fields() { s = \"x\"; read(w) } }", []string{"cannot assign to s: s is borrowed by the range loop"}},
+		{"func f() { s := \"a b\"; for _, w := range s.Fields() { s = \"x\"; read(w) } }", []string{"cannot assign to s: s is borrowed by the range loop"}},
 		// Walking a chain: a borrow variable is re-pointed at a borrow derived from itself.
 		{"func f(n mut Node, v string) { cur := mut n.next; for { m := cur ?? { *cur = Some(&Node{value: v, next: None, n: 0}); return }; cur = mut m.next } }", nil},
 		{"func f(n mut Node) { a := mut n.next; b := mut n.next; print(a, b) }", []string{"cannot borrow n.next as mut: n.next is already borrowed as mut by a"}},
@@ -232,48 +233,146 @@ func TestLending(t *testing.T) {
 	}
 }
 
-// enumOf returns an enum of one variant, A, with one field of type t,
-// and a variant B with none.
-func enumOf(t Type) Type {
-	e := NewNamed(NewTypeName(token.NoPos, "E", nil), nil, nil)
-	a := NewVariant(token.NoPos, "A", e, 0, []*Var{NewField(token.NoPos, "", t)})
-	b := NewVariant(token.NoPos, "B", e, 1, nil)
-	e.SetUnderlying(NewEnum([]*Variant{a, b}))
-	return e
+// TestBorrowInItself walks a type that holds a borrow and a slice of
+// itself, a tree of views, and one that holds a mut borrow: the walk
+// ends where it meets the type again, with what the type holds.
+func TestBorrowInItself(t *testing.T) {
+	tree := func(mut bool) *Named {
+		obj := NewTypeName(token.NoPos, "Tree", nil)
+		n := NewNamed(obj, nil, nil)
+		n.underlying = NewStruct([]*Var{
+			NewField(token.NoPos, "kids", NewSlice(n)),
+			NewField(token.NoPos, "tok", NewRef(Typ[String], mut)),
+		})
+		return n
+	}
+
+	for _, mut := range []bool{false, true} {
+		n := tree(mut)
+		if got, ok := borrowIn(n); !ok || got != mut {
+			t.Errorf("borrowIn of a tree whose borrow is mut=%v: %v, %v", mut, got, ok)
+		}
+
+		if got := HoldsMutBorrow(n); got != mut {
+			t.Errorf("HoldsMutBorrow of a tree whose borrow is mut=%v: %v", mut, got)
+		}
+
+		if got := HoldsMutBorrow(NewSlice(n)); got != mut {
+			t.Errorf("HoldsMutBorrow of a slice of trees whose borrow is mut=%v: %v", mut, got)
+		}
+	}
 }
 
-// TestStarredPath checks that a path is written as its holder holds
-// what it reaches: a "*" for each borrow it goes through.
-func TestStarredPath(t *testing.T) {
-	str := Typ[String]
-	inner := NewStruct([]*Var{NewField(token.NoPos, "s", NewRef(str, false))})
-	keeper := NewStruct([]*Var{NewField(token.NoPos, "m", NewRef(inner, true))})
-	bag := NewStruct([]*Var{NewField(token.NoPos, "items", NewSlice(NewRef(inner, true)))})
-	holder := NewStruct([]*Var{NewField(token.NoPos, "o", NewOption(keeper))})
+// TestHeldByGroup asks what each of many types that all reach each
+// other holds, one of them holding a borrow or none: each type is
+// walked once, so a group that would take a walk per path through it
+// answers at once, and every type of it has the group's answer.
+func TestHeldByGroup(t *testing.T) {
+	const size = 40
+	for _, want := range []borrowHeld{heldNone, heldRef, heldMut} {
+		group := make([]*Named, size)
+		for i := range group {
+			group[i] = NewNamed(NewTypeName(token.NoPos, "S"+strconv.Itoa(i), nil), nil, nil)
+		}
+
+		for i, n := range group {
+			var fields []*Var
+			for j, other := range group {
+				if j != i {
+					fields = append(fields, NewField(token.NoPos, "to"+strconv.Itoa(j), NewSlice(other)))
+				}
+			}
+
+			if i == size-1 && want != heldNone {
+				fields = append(fields, NewField(token.NoPos, "view", NewRef(Typ[String], want == heldMut)))
+			}
+
+			n.underlying = NewStruct(fields)
+		}
+
+		for i, n := range group {
+			if got := heldBy(n, nil); got != want || n.borrowState != want {
+				t.Fatalf("type %d of a group that holds %v: %v, cached %v", i, want, got, n.borrowState)
+			}
+		}
+	}
+}
+
+// TestBorrowInAnyPart asks whether a value holds a mut borrow wherever
+// in it the borrow is, after a ref as before one: the answer is not
+// that of the first borrow met.
+func TestBorrowInAnyPart(t *testing.T) {
+	view, change := NewRef(Typ[String], false), NewRef(Typ[Int], true)
+	field := func(name string, typ Type) *Var { return NewField(token.NoPos, name, typ) }
 	tests := []struct {
-		name string
-		typ  Type
-		path string
-		want string
+		name    string
+		typ     Type
+		mut, ok bool
 	}{
-		{"a borrow variable", NewRef(bag, false), "items", "*.items"},
-		{"already through it", NewRef(bag, false), "*.items", "*.items"},
-		{"a borrow field", keeper, "m.s", "m.*.s"},
-		{"a borrow element, named up to the element", bag, "items.s", "items.*.s"},
-		{"a borrow element, its element named", bag, "items.[].s", "items.[].*.s"},
-		{"an option's value", holder, "o.m.s", "o.m.*.s"},
-		{"no borrow on the way", inner, "s", "s"},
-		{"a part not known", inner, "nope.s", "*.nope.s"}, // it, and what follows, may be behind a borrow
-		{"a variant's field", enumOf(keeper), "?A.?0.m.s", "?A.?0.m.*.s"},
-		{"a variant's field that is a borrow", enumOf(NewRef(inner, true)), "?A.?0.s", "?A.?0.*.s"},
-		{"a tuple's element", NewTuple(NewRef(inner, true), Typ[Int]), "?0.s", "?0.*.s"},
-		{"an option's value", NewOption(NewRef(inner, true)), "?Some.?0.s", "?Some.?0.*.s"},
-		{"the whole", keeper, "", ""},
+		{"no borrow", NewStruct([]*Var{field("n", Typ[Int])}), false, false},
+		{"refs alone", NewStruct([]*Var{field("a", view), field("b", view)}), false, true},
+		{"a mut first", NewStruct([]*Var{field("c", change), field("a", view)}), true, true},
+		{"a mut after a ref", NewStruct([]*Var{field("a", view), field("c", change)}), true, true},
+		{"a tuple with a mut last", NewTuple(view, Typ[Int], change), true, true},
+		{"a result whose error holds the mut", NewResult(view, change), true, true},
+		{"a slice of such a tuple", NewSlice(NewTuple(view, change)), true, true},
+		{"a struct in a struct", NewStruct([]*Var{field("a", view), field("in", NewStruct([]*Var{field("n", Typ[Int]), field("c", change)}))}), true, true},
 	}
 	for _, tt := range tests {
-		v := NewVar(token.NoPos, "v", tt.typ)
-		if got := starredPath(v, tt.path); got != tt.want {
-			t.Errorf("%s: starredPath(%q) = %q, want %q", tt.name, tt.path, got, tt.want)
+		if mut, ok := borrowIn(tt.typ); mut != tt.mut || ok != tt.ok {
+			t.Errorf("%s: borrowIn = %v, %v, want %v, %v", tt.name, mut, ok, tt.mut, tt.ok)
 		}
+
+		if got := HoldsMutBorrow(tt.typ); got != tt.mut {
+			t.Errorf("%s: HoldsMutBorrow = %v, want %v", tt.name, got, tt.mut)
+		}
+	}
+}
+
+// TestHoldsBorrowAcross asks whether each of two types that reach each
+// other through slices holds a borrow, one of them holding it, in both
+// orders and each alone: the one asked inside the other has no answer
+// until the outer one does, and is then asked again.
+func TestHoldsBorrowAcross(t *testing.T) {
+	pair := func() (section, part *Named) {
+		section = NewNamed(NewTypeName(token.NoPos, "Section", nil), nil, nil)
+		part = NewNamed(NewTypeName(token.NoPos, "Part", nil), nil, nil)
+		section.underlying = NewStruct([]*Var{
+			NewField(token.NoPos, "parts", NewSlice(part)),
+			NewField(token.NoPos, "title", NewRef(Typ[String], false)),
+		})
+		part.underlying = NewStruct([]*Var{NewField(token.NoPos, "sections", NewSlice(section))})
+		return section, part
+	}
+
+	orders := []struct {
+		name  string
+		first func(section, part *Named) *Named
+	}{
+		{"the holder first", func(section, part *Named) *Named { return section }},
+		{"the other first", func(section, part *Named) *Named { return part }},
+	}
+	for _, o := range orders {
+		section, part := pair()
+		if !holdsBorrow(o.first(section, part)) {
+			t.Errorf("%s: the first type asked holds no borrow", o.name)
+		}
+
+		if !holdsBorrow(section) || !holdsBorrow(part) {
+			t.Errorf("%s: Section holds %v, Part holds %v, want both", o.name, holdsBorrow(section), holdsBorrow(part))
+		}
+
+		if _, ok := borrowIn(part); !ok {
+			t.Errorf("%s: borrowIn finds no borrow in Part", o.name)
+		}
+	}
+
+	// Two types that reach each other and hold none: no is the answer of both.
+	left := NewNamed(NewTypeName(token.NoPos, "Left", nil), nil, nil)
+	right := NewNamed(NewTypeName(token.NoPos, "Right", nil), nil, nil)
+	left.underlying = NewStruct([]*Var{NewField(token.NoPos, "rights", NewSlice(right))})
+	right.underlying = NewStruct([]*Var{NewField(token.NoPos, "lefts", NewSlice(left))})
+	if holdsBorrow(left) || holdsBorrow(right) || left.borrowState != heldNone || right.borrowState != heldNone {
+		t.Errorf("two types that hold none: Left %v (%v), Right %v (%v)", holdsBorrow(left), left.borrowState, holdsBorrow(right), right.borrowState)
 	}
 }

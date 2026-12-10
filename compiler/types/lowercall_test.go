@@ -102,6 +102,18 @@ func TestLowerCalls(t *testing.T) {
   leave(o, s)
   ->
 `},
+		// replace(mut r, v) with r a borrow stores into what r points at, the place evaluated once.
+		{"func f(r mut string) { old := replace(mut r, \"z\"); print(old) }", `b0:
+  t0 = borrow mut r
+  t1 = make()
+  t2 = call(t0, t1)
+  store r.* <- t1
+  store old <- t2
+  read old
+  t3 = call(old)
+  leave(old)
+  ->
+`},
 	}
 	for _, tt := range tests {
 		if got := lowered(t, "package p\n"+decls+tt.src); got != tt.want {
