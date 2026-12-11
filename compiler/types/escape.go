@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -368,14 +369,21 @@ func (c *Checker) checkSources(name string, sig *Signature, pos token.Pos) {
 		return
 	}
 
+	var first *Var
 	var borrowed []string
+	var marks []scanner.Mark
 	for _, p := range sig.params {
 		if p.keep() {
 			return
 		}
 
 		if holdsBorrow(p.typ) && !p.lent() { // a variadic ...ref parameter is never the source
+			if first == nil {
+				first = p
+			}
+
 			borrowed = append(borrowed, p.name)
+			marks = append(marks, c.markOf(p.pos, "lent here"))
 		}
 	}
 
@@ -388,7 +396,10 @@ func (c *Checker) checkSources(name string, sig *Signature, pos token.Pos) {
 		count = strconv.Itoa(len(borrowed))
 	}
 
-	c.errorf(pos, name+" returns a borrow but has "+count+" borrowed parameters: write keep before each it may return, "+strings.Join(borrowed, " or "))
+	which := strings.Join(borrowed, " or ")
+	c.errorDetail(pos, name+" returns a borrow but has "+count+" borrowed parameters: write keep before each it may return, "+which, &scanner.Detail{
+		Head: name + " returns a borrow, and does not say whether of " + which, Marks: marks, Fix: "mark each it may return with keep, as in " + marked(first),
+	})
 }
 
 // captureModeOf is how a closure captures v given the strongest use it

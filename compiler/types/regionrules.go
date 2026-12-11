@@ -207,7 +207,7 @@ func (p *regionPass) decideClosures() {
 		switch {
 		case what == "":
 		case use.param != nil:
-			p.keeps = append(p.keeps, keepCall{use.param, use.callee, what, use.pos})
+			p.keeps = append(p.keeps, keepCall{use.param, use.callee, what, use.pos, ownedClosure})
 		case use.outside != nil:
 			p.broke(use.pos, "cannot store a borrow in "+use.outside.name+" from inside a closure: "+use.outside.name+" is declared outside it, and what the closure borrows ends with each call")
 		case use.made:

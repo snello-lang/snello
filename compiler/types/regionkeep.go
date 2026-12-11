@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -104,6 +105,25 @@ func (s *Signature) storesMut(i int, receiver, opaque bool) bool {
 	}
 
 	return false
+}
+
+// lendsMut reports whether a value of type t gives a mut borrow to whoever
+// holds it ref, as a lock gives its guard: by a method of its own, or of a
+// part of it. seen holds the types asked about on the way.
+func lendsMut(t Type, seen []*Named) bool {
+	n, ok := t.(*Named)
+	if !ok || slices.Contains(seen, n) {
+		return false
+	}
+
+	for _, m := range n.Methods() {
+		if sig, ok := m.typ.(*Signature); ok && sig.recv != nil && isBorrow(sig.recv.typ) && !isMut(sig.recv.typ) && HoldsMutBorrow(sig.results) {
+			return true
+		}
+	}
+
+	s, ok := n.Underlying().(*Struct)
+	return ok && slices.ContainsFunc(s.fields, func(f *Var) bool { return lendsMut(f.typ, append(seen, n)) })
 }
 
 // keeping gives tie each relation a parameter marked keep makes, with
@@ -203,8 +223,22 @@ func (c *Checker) keptByTypes(op operand, want Type, at int, arg ast.Expr) bool 
 		return false
 	}
 
-	c.keepCalls = append(c.keepCalls, keepCall{param, callee, exprText(arg) + " keeps " + marked + " after the call", arg.Pos()})
+	name := "the closure"
+	if _, written := unparen(arg).(*ast.FuncLit); !written {
+		name = exprText(arg)
+	}
+
+	c.keepCalls = append(c.keepCalls, keepCall{param, callee, name + " keeps " + marked + " after the call", arg.Pos(), "write keep in the function type " + callee + " takes"})
 	return true
+}
+
+// keepsBeyond reports that the method have marks a parameter keep where the
+// trait's want, whose own is unmarked, does not.
+func (c *Checker) keepsBeyond(kept, unmarked *Var, have, want string) {
+	c.errorDetail(kept.pos, have+" keeps "+kept.name+", and "+want+" does not say so: write keep there as well, or store a clone", &scanner.Detail{
+		Head: have + " keeps " + kept.name + ", and " + want + " does not say so", Label: "kept here",
+		Marks: []scanner.Mark{c.markOf(unmarked.pos, "not marked here")}, Fix: "store a clone, or write keep in the trait as well where it is yours",
+	})
 }
 
 // keepable checks the marks of the function type sig, once the types it

@@ -271,7 +271,7 @@ func (p *Parser) params(variant bool) []*ast.Param {
 			case variant:
 				p.error(p.pos, "keep is written on a parameter: a variant's field is kept as its type says")
 			case len(names) > 0:
-				p.error(p.pos, "keep comes before every name that shares the type: keep "+names[0].Name+", b ref T")
+				p.error(p.pos, "keep marks every name that shares the type: give "+names[0].Name+" a type of its own, "+names[0].Name+" ref T, keep b ref T")
 			default:
 				keep = p.pos
 			}

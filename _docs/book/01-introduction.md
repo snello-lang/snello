@@ -46,12 +46,22 @@ func main() {
 An enum holds one of several variants, each with its own data, and `match` takes it apart and must cover every one. A struct holds fields, and `Add` changes its canvas in place, which its `mut` receiver says. The loop takes the shapes by value, so they move out of the canvas: its name is still there, but the last line, which reads the shapes afterwards, is refused at compile time, before anything runs:
 
 ```
-shapes.snello:35:21: use of moved value canvas.shapes; moved at 30:23
+shapes.snello:35:21: use of moved value canvas.shapes
+
+  30 | for _, s := range canvas.shapes {    // the loop takes the shapes: they move out of the canvas
+     |                   ------------- moved here
+     ...
+  35 | fmt.Println(len(canvas.shapes))      // COMPILE ERROR "use of moved value canvas.shapes"
+     |                 ^^^^^^^^^^^^^ used here
+
+  fix: lend it where it moves, with ref
 ```
+
+Every error is told this way: what is wrong in one sentence, the lines it is about with each place marked, and what to write instead, where the compiler knows it.
 
 ## What a Snello program is made of
 
-A program is a package of functions, structs and enums. A struct holds fields; an enum holds one of several variants, each with its own data; `match` takes an enum apart and must handle every variant. A value has one owner at a time. Passing it to a function or storing it in a field moves it, and the old name is dead; copying is explicit, by `Clone`, except for the small values marked `Copy`, which copy silently. A function that only needs to look at a value takes it as `ref`; one that needs to change it in place takes it as `mut`; one that keeps it takes it by value. These three words, on the parameter and at the call site for `mut`, are the whole of what you write about ownership.
+A program is a package of functions, structs and enums. A struct holds fields; an enum holds one of several variants, each with its own data; `match` takes an enum apart and must handle every variant. A value has one owner at a time. Passing it to a function or storing it in a field moves it, and the old name is dead; copying is explicit, by `Clone`, except for the small values marked `Copy`, which copy silently. A function that only needs to look at a value takes it as `ref`; one that needs to change it in place takes it as `mut`; one that keeps it takes it by value. One that still uses a borrow after it returns, in its result or in what it was given to fill, says `keep`. These words, on the parameter and at the call site for `mut`, are the whole of what you write about ownership.
 
 Absence is a value of type `T?`, never a null. A failure is a `Result`, and `?` passes it up. A `Drop` method runs when a value's owner is done with it, so a file closes itself and a temporary directory removes itself, on every path out of a function, including a panic.
 

@@ -678,7 +678,7 @@ func (p *regionPass) lentAs(decl *Signature, params []regioned, receiver, opaque
 		loan := &p.loans[p.lent[a.Temp]]
 		switch {
 		case !isMut(params[source].typ):
-			if HoldsMutBorrow(decl.results) {
+			if HoldsMutBorrow(decl.results) || stored && lendsMut(pointee(params[source].typ), nil) {
 				loan.mut, loan.quiet = true, false
 			}
 		case !stored && !p.nodes[p.temporary(in.To.Temp)].holdsMut():

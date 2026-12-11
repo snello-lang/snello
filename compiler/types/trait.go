@@ -1241,8 +1241,8 @@ func (c *Checker) checkRedeclared(tr *Trait, fn *Func) {
 			return
 		}
 
-		if marked, _ := keptBeyond(hsig, wsig); marked != nil {
-			c.errorf(marked.pos, tr.obj.name+"."+fn.name+" keeps "+marked.name+", and "+owner.String()+"."+want.name+" does not say so: write keep there as well, or store a clone")
+		if marked, unmarked := keptBeyond(hsig, wsig); marked != nil {
+			c.keepsBeyond(marked, unmarked, tr.obj.name+"."+fn.name, owner.String()+"."+want.name)
 			return
 		}
 	}
@@ -1704,8 +1704,8 @@ func (c *Checker) checkSignature(n *Named, owner *Trait, want, have *Func, pos t
 	}
 
 	if sameMethod(hsig, wsig) {
-		if marked, _ := keptBeyond(hsig, wsig); marked != nil && have.origin == nil {
-			c.errorf(marked.pos, n.obj.name+"."+have.name+" keeps "+marked.name+", and "+owner.String()+"."+want.name+" does not say so: write keep there as well, or store a clone")
+		if marked, unmarked := keptBeyond(hsig, wsig); marked != nil && have.origin == nil {
+			c.keepsBeyond(marked, unmarked, n.obj.name+"."+have.name, owner.String()+"."+want.name)
 			return false
 		}
 

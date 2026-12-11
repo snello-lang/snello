@@ -220,7 +220,12 @@ var zones = sync.NewLazy(loadZones)            // zones.Get(): loadZones runs on
 What the compiler says to the three ways of changing one, an assignment, a `mut` lent to a function or a method, and a move out:
 
 ```
-main.snello:5:9: counter is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds
+main.snello:6:2: counter is a package variable, shared by every task
+
+  6 | counter = 1
+    | ^^^^^^^
+
+  fix: change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds
 ```
 
 A package variable whose initializer is a call, the last line above, is made once, on first use, by whichever task reaches it first; a task that reaches it while another is making it waits, and a variable never used is never made, so it costs nothing; a package variable cannot be named `_`, which nothing can use, so that its value would never be computed. An initializer that reads its own variable through another function is a panic naming it, `package variable a is read by its own initializer`, and an initializer is plain code: one that waits for another task would wait forever. A variable with a literal initializer is plain memory, as before. Nothing runs before `main`, so no package function may be named `init`, a name that says it runs first: `a package function cannot be named init: nothing runs before main`; give it another name and call it where it is needed, or let a package variable's initializer do the work. The standard streams are functions for the same rule, `os.Stdout()`, since a `Write` needs a `mut` and a package variable is never lent one: each call gives a fresh handle on the descriptor, and dropping it never closes the stream.

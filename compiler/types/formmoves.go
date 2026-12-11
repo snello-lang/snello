@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -248,11 +249,17 @@ func (m *formMoves) checkUse(in *Instr, store bool, b int) {
 			switch {
 			case store && moved.Place == p:
 			case within(p, moved.Place) && k > 0 && m.inLoop(b, k):
-				m.c.errorf(basePos(e), loopMovedMessage(m.text(moved.Place))) // moved on a previous pass of the loop this use is in, and not given a value since
+				m.c.errorDetail(basePos(e), loopMovedMessage(m.text(moved.Place)), &scanner.Detail{
+					Head: "use of moved value " + m.text(moved.Place), Label: "moved here in the last pass of the loop, and not given a value since", Fix: m.c.cloneFix(m.text(moved.Place), moved),
+				}) // moved on a previous pass of the loop this use is in, and not given a value since
 			case within(p, moved.Place):
-				m.c.errorf(basePos(e), movedMessage(m.text(moved.Place), m.c.lineCol(moved.Pos)))
+				m.c.errorDetail(basePos(e), movedMessage(m.text(moved.Place), m.c.lineCol(moved.Pos)), &scanner.Detail{
+					Head: "use of moved value " + m.text(moved.Place), Label: "used here", Marks: []scanner.Mark{{Pos: m.c.position(moved.Pos), Text: "moved here"}}, Fix: m.c.cloneFix(m.text(moved.Place), moved),
+				})
 			case !store && within(moved.Place, p):
-				m.c.errorf(basePos(e), partiallyMovedMessage(m.text(p), m.text(moved.Place), m.c.lineCol(moved.Pos)))
+				m.c.errorDetail(basePos(e), partiallyMovedMessage(m.text(p), m.text(moved.Place), m.c.lineCol(moved.Pos)), &scanner.Detail{
+					Head: "use of " + m.text(p) + ", whose part " + m.text(moved.Place) + " has moved", Label: "used whole here", Marks: []scanner.Mark{{Pos: m.c.position(moved.Pos), Text: "moved here"}}, Fix: m.c.cloneFix(m.text(moved.Place), moved),
+				})
 			default:
 				return true
 			}

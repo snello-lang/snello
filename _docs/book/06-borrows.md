@@ -430,12 +430,31 @@ A view costs two words whatever it views. `examples/tokens` is a tokenizer writt
 | Not expressible | Idiom instead |
 |---|---|
 | An owned value holding a borrow: `map[string]ref T`, `*Lexer`, a stored callback that captures a local | A slice of borrows, an iterator (a borrow-holding struct), indexes, or own the data |
+| A closure that returns a borrow of what it captured, `func() ref string { return ref w }` | Pass it as an argument, or write the code in place |
+| A closure that stores a borrow in a variable outside it | A loop, or return the borrow and store it outside |
+| A trait value of a type that holds a borrow, `show(View{s: ref s})` | A bound, `func show<N: Namer>(n ref N)` |
+| A deferred call on a part of a value, `defer l.lines.Push(x)` | `defer func() { l.lines.Push(x) }()` |
+| Two elements of one slice at once, `add(mut xs[0], ref xs[1])` | Copy one out first |
+| A method called while a field of its receiver is lent | Change the field in place, or a function of the fields it needs |
 | A self-referential struct | An arena with indexes (chapter 13) |
 | Lending a local to a spawned task | Move it in, or share it through `sync.Arc` (chapter 10) |
 
 ## What the compiler reports
 
-Every message about a live borrow ends with where it began and the use that keeps it alive: `by r at 16:5, used at 18:17`, or `by the range loop at 20:5` for a collection a loop is ranging over.
+A refusal is shown beside the program, each place marked: where the borrow was made, what may not be done while it is used, and the use that keeps it alive.
+
+```
+main.snello:7:2: cannot assign to name: name is borrowed by words
+
+  6 | words.Push(ref name)
+    | ---------- borrowed here
+  7 | name = "Bob".Clone()
+    | ^^^^ changed here
+  8 | print(len(words))
+    |           ----- still used here
+```
+
+An editor that shows no other place than the error's own is sent one line that names them, `by words at 6:2, used at 8:12`. The messages, and the program that shows each:
 
 | Message | Program |
 |---|---|

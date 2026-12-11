@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -39,6 +40,7 @@ type regionPass struct {
 	nodes     []regioned            // the variables, then the temporaries, then what the deferred calls hold
 	count     region                // the regions numbered so far
 	numbers   []region              // every region by its number, which the types' lists are runs of
+	detail    *scanner.Detail       // what the refusal being worded says beside its message
 	sourcesAt []int                 // the operands the result of the call being recorded may borrow from
 	arguments []regioned            // the types of the arguments of the call being recorded
 	wanted    []regioned            // ... and of its parameters

@@ -677,6 +677,23 @@ struct S { n string }
 func (s ref S) F(keep v Both) ref string { return ref v.own }`, ` fmt.Println(1) `, "cannot return a borrow of local v"},
 	{"what a receiver taken by value holds", `struct View { s ref string }
 func (v View) Take(x ref string) ref string { return v.s }`, ` fmt.Println(1) `, "write keep v"},
+	{"a lock lent again while its guard is stored", `func grab(guards mut []sync.Guard<int>, keep lock ref sync.Mutex<int>) {
+	guards.Push(lock.Lock())
+}`, `	lock := sync.NewMutex(1)
+	guards := []sync.Guard<int>{}
+	grab(mut guards, ref lock)
+	again := lock.Lock()
+	fmt.Println(len(guards), *again.Get())`, "cannot borrow lock as ref: lock is already borrowed as mut by guards"},
+	{"a method that keeps in its receiver, as a value", `struct Names {
+	all []ref string
+}
+
+func (n mut Names) Put(keep name ref string) {
+	n.all.Push(name)
+}`, `	names := Names{all: []ref string{}}
+	put := names.Put
+	put("a")
+	fmt.Println(len(names.all))`, "cannot use Put as a value: it keeps name"},
 }
 
 // TestKeepWord checks programs with parameters marked keep: those that are
@@ -686,6 +703,8 @@ func TestKeepWord(t *testing.T) {
 		imports := "\"fmt\""
 		if strings.Contains(tt.main, "iter.") {
 			imports = "(\n\"fmt\"\n\"iter\"\n)"
+		} else if strings.Contains(tt.main, "sync.") {
+			imports = "(\n\"fmt\"\n\"sync\"\n)"
 		}
 
 		src := "package main\n\nimport " + imports + "\n\n" + tt.decls + "\n\nfunc main() {\n" + tt.main + "\n}\n"

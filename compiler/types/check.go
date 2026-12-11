@@ -8,6 +8,7 @@ import (
 	"errors"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -535,7 +536,10 @@ func (c *Checker) restore(p walkPlace) {
 // that lists several types is checked once for each, from copies of
 // one body, and its mistakes are one each. Error paths may allocate
 // freely.
-func (c *Checker) errorf(pos token.Pos, msg string) {
+func (c *Checker) errorf(pos token.Pos, msg string) { c.errorDetail(pos, msg, nil) }
+
+// errorDetail is errorf with what a person shown the program is told.
+func (c *Checker) errorDetail(pos token.Pos, msg string, detail *scanner.Detail) {
 	at := c.position(pos)
 	for _, e := range c.errors {
 		if e.Pos == at && e.Msg == msg {
@@ -543,7 +547,11 @@ func (c *Checker) errorf(pos token.Pos, msg string) {
 		}
 	}
 
-	c.errors.Add(at, msg)
+	if detail != nil { // a declaration the compiler makes, or another package's read from what it exports, has no place to show
+		detail.Marks = slices.DeleteFunc(detail.Marks, func(m scanner.Mark) bool { return !m.Pos.IsValid() })
+	}
+
+	c.errors.AddDetail(at, msg, detail)
 }
 
 // position resolves pos through the file of the package it is in,
@@ -615,7 +623,7 @@ func (c *Checker) lookup(ident *ast.Ident) Object {
 		if ident.Name == "nil" {
 			c.errorf(ident.Pos(), "nil is not defined; an absent value is None")
 		} else {
-			c.errorf(ident.Pos(), "undefined: "+ident.Name)
+			c.undefined(ident, "undefined: "+ident.Name, c.namesNear())
 		}
 
 		return nil

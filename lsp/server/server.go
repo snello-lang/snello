@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/version"
@@ -53,6 +54,7 @@ type Server struct {
 	encoding        string
 	markup          string
 	hierarchical    bool
+	related         bool // the client shows the other places a diagnostic names
 	prepares        bool
 	documentChanges bool
 	folders         []string
@@ -279,6 +281,7 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 
 		s.hierarchical = d.DocumentSymbol != nil && d.DocumentSymbol.HierarchicalDocumentSymbolSupport
 		s.prepares = d.Rename != nil && d.Rename.PrepareSupport
+		s.related = d.Diagnostics != nil && d.Diagnostics.RelatedInformation
 	}
 
 	if w := p.Capabilities.Workspace; w != nil && w.WorkspaceEdit != nil {
@@ -370,7 +373,7 @@ func (s *Server) publishAll() {
 		for _, r := range s.reports[dir] {
 			for path, diags := range r {
 				for _, d := range diags {
-					if !slices.Contains(now[path], d) {
+					if !contains(now[path], d) {
 						now[path] = append(now[path], d)
 					}
 				}
@@ -395,7 +398,7 @@ func (s *Server) publishAll() {
 		}
 
 		slices.SortStableFunc(diags, compareDiagnostics)
-		if !slices.Equal(diags, s.published[path]) {
+		if !reflect.DeepEqual(diags, s.published[path]) {
 			s.publish(path, diags)
 			s.published[path] = diags
 		}
@@ -458,6 +461,11 @@ func (s *Server) exitCode() int {
 // logf writes a line about the server itself to its logs.
 func (s *Server) logf(format string, args ...any) {
 	fmt.Fprintf(s.logs, name+": "+format+"\n", args...)
+}
+
+// contains reports whether diags has the diagnostic d.
+func contains(diags []protocol.Diagnostic, d protocol.Diagnostic) bool {
+	return slices.ContainsFunc(diags, func(have protocol.Diagnostic) bool { return reflect.DeepEqual(have, d) })
 }
 
 // compareDiagnostics orders diagnostics by where they start, and then

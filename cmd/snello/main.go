@@ -43,6 +43,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/explain"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
@@ -468,18 +469,9 @@ func libraries(imp *importer.Importer) []lower.Library {
 	return lower.Libraries(imp.Packages())
 }
 
-// printErrors writes each error of a list on its own line.
-func printErrors(w io.Writer, err error) {
-	if list, ok := err.(scanner.ErrorList); ok {
-		for _, e := range list {
-			fmt.Fprintln(w, e)
-		}
-
-		return
-	}
-
-	fmt.Fprintln(w, err)
-}
+// printErrors writes each error of a list with the lines of the program it
+// is about.
+func printErrors(w io.Writer, err error) { explain.Write(w, err, os.ReadFile) }
 
 // readSource reads a Snello source file, reporting a failure to stderr.
 // The name must end in .snello: it keeps a stray file from being

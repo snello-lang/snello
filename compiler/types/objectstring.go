@@ -5,9 +5,10 @@
 package types
 
 import (
-	"github.com/snello-lang/snello/compiler/token"
 	"strconv"
 	"strings"
+
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // ObjectString returns the declaration of obj as the checker types it,

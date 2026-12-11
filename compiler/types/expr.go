@@ -417,8 +417,18 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 // used as a value when its result holds a borrow and its receiver is
 // one: the result is tied to the receiver, which a call through the
 // value does not name, a returned borrow being tied to what a call is
-// given.
+// given. So it does a method that keeps its receiver, or keeps in it what
+// it is given.
 func (c *Checker) resultOfReceiver(e *ast.SelectorExpr, sig *Signature) bool {
+	if sig.recv != nil { // what it stores in its receiver, or of it, a call through the value would not say
+		for i := range sig.operands(true) {
+			if v := sig.operand(i, true); v.keep() && sig.stores(i, true, true) && (i == 0 || takesBorrow(sig.recv.typ, true)) {
+				c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps "+v.name+", and a call through a value does not name the receiver")
+				return true
+			}
+		}
+	}
+
 	if sig.recv == nil || !isBorrow(sig.recv.typ) || !holdsBorrow(sig.results) {
 		return false
 	}
@@ -658,7 +668,7 @@ func (c *Checker) member(pkg *PkgName, sel *ast.Ident) Object {
 	}
 
 	if obj == nil {
-		c.errorf(sel.Pos(), "undefined: "+pkg.name+"."+sel.Name)
+		c.undefined(sel, "undefined: "+pkg.name+"."+sel.Name, pkg.exported())
 		return nil
 	}
 

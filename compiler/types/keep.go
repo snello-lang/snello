@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -54,6 +55,7 @@ type keepCall struct {
 	callee string
 	what   string // what the closure borrows, for the message
 	pos    token.Pos
+	fix    string // what to do instead
 }
 
 // A keepValue is a function or method used as a value, or a closure:
@@ -266,8 +268,9 @@ func (c *Checker) keepArg(op operand, i int, pos token.Pos) bool {
 
 // keepMessage writes the refusal of a closure that borrows, passed to
 // a parameter its callee keeps, and what to do instead.
-func (c *Checker) keepMessage(what, callee string, p *Var) string {
-	return what + " and cannot be passed to " + callee + ", which keeps " + p.name + ": " + p.keptBy.how + " at " + c.keptWhere(p) + "; pass a closure that borrows nothing, or give it what it needs by value"
+func (c *Checker) keepMessage(k *keepCall) string {
+	p := k.param
+	return k.what + " and cannot be passed to " + k.callee + ", which keeps " + p.name + ": " + p.keptBy.how + " at " + c.keptWhere(p) + "; " + k.fix
 }
 
 // keepValueOf records a function or method named without being called:
@@ -307,7 +310,15 @@ func (c *Checker) resolveKeeps() {
 
 	for _, k := range c.keepCalls {
 		if k.param.kept {
-			c.errorf(k.pos, c.keepMessage(k.what, k.callee, k.param))
+			detail := &scanner.Detail{
+				Head: k.what + ", and " + k.callee + " keeps it after the call", Label: "passed here",
+				Fix: k.fix,
+			}
+			if k.param.keptBy != nil {
+				detail.Marks = []scanner.Mark{{Pos: k.param.keptBy.at, Text: "kept here: " + k.param.keptBy.how}}
+			}
+
+			c.errorDetail(k.pos, c.keepMessage(&k), detail)
 		}
 	}
 

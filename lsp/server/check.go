@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/explain"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
@@ -124,7 +125,7 @@ func (r report) labelled(t platform.Target, hosted []report) report {
 	out := make(report)
 	for path, diags := range r {
 		for _, d := range diags {
-			if slices.ContainsFunc(hosted, func(h report) bool { return slices.Contains(h[path], d) }) {
+			if slices.ContainsFunc(hosted, func(h report) bool { return contains(h[path], d) }) {
 				continue
 			}
 
@@ -428,26 +429,56 @@ func (s *Server) reportOf(err error, srcs map[string][]byte, others []string) re
 			continue
 		}
 
-		src, ok := srcs[e.Pos.Filename]
-		if !ok {
-			src, _ = os.ReadFile(path) // a file the check read through no reader of the server's: what it holds now
+		d := protocol.Diagnostic{Range: s.wordAt(e.Pos, srcs), Message: e.Msg}
+		if s.related && e.Detail != nil { // a client that shows no other place is told the whole in the message
+			s.relate(&d, e, srcs)
 		}
 
-		start := min(e.Pos.Offset, len(src))
-		r.add(path, protocol.Diagnostic{
-			Range:   protocol.Range{Start: positionOf(src, start, s.encoding), End: positionOf(src, wordEnd(src, start), s.encoding)},
-			Message: e.Msg,
-		})
+		r.add(path, d)
 	}
 
 	return r
+}
+
+// relate says the error e in d as a person is told it beside the program:
+// one sentence, what to write, and each place with what is there, the
+// error's own among them.
+func (s *Server) relate(d *protocol.Diagnostic, e *scanner.Error, srcs map[string][]byte) {
+	head, fix := explain.Say(e)
+	d.Message = head
+	if fix != "" {
+		d.Message += "\n" + fix
+	}
+
+	places := e.Detail.Marks
+	if e.Detail.Label != "" {
+		places = append([]scanner.Mark{{Pos: e.Pos, Text: e.Detail.Label}}, places...)
+	}
+
+	for _, m := range places {
+		if m.Pos.IsValid() && filepath.IsAbs(m.Pos.Filename) {
+			at := protocol.Location{URI: s.uriOfPath(filepath.Clean(m.Pos.Filename)), Range: s.wordAt(m.Pos, srcs)}
+			d.Related = append(d.Related, protocol.Related{Location: at, Message: m.Text})
+		}
+	}
+}
+
+// wordAt is the range of the word at pos, in the source the check read.
+func (s *Server) wordAt(pos token.Position, srcs map[string][]byte) protocol.Range {
+	src, ok := srcs[pos.Filename]
+	if !ok {
+		src, _ = os.ReadFile(pos.Filename) // a file the check read through no reader of the server's: what it holds now
+	}
+
+	start := min(pos.Offset, len(src))
+	return protocol.Range{Start: positionOf(src, start, s.encoding), End: positionOf(src, wordEnd(src, start), s.encoding)}
 }
 
 // add adds d to the diagnostics of path, as an error with its source,
 // unless the same diagnostic is there already.
 func (r report) add(path string, d protocol.Diagnostic) {
 	d.Severity, d.Source = protocol.SeverityError, diagnosticSource
-	if !slices.Contains(r[path], d) {
+	if !contains(r[path], d) {
 		r[path] = append(r[path], d)
 	}
 }
