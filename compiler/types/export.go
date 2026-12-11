@@ -142,6 +142,7 @@ const (
 	varKept
 	varLent
 	varKeptBy
+	varKeep
 )
 
 // The flags of a function, one bit each.
@@ -1233,7 +1234,7 @@ func (w *exportWriter) variable(v *Var) {
 	for _, f := range [...]struct {
 		set  bool
 		flag uint64
-	}{{v.field, varField}, {v.global, varGlobal}, {v.kept, varKept}, {v.lent, varLent}, {v.keptBy != nil, varKeptBy}} {
+	}{{v.field, varField}, {v.global, varGlobal}, {v.kept, varKept}, {v.keep(), varKeep}, {v.lent(), varLent}, {v.keptBy != nil, varKeptBy}} {
 		if f.set {
 			flags |= f.flag
 		}

@@ -71,7 +71,7 @@ func TestRegionGenerics(t *testing.T) {
 		want string // in a message, "" for none
 	}{
 		// What is known of a type parameter says nothing of another region: a type that stands for it may hold no borrow.
-		{"func keep<T>(x ref T, out mut []ref T, f func(ref T) T) { out.Push(x) }\nfunc f() { out := []ref string{}; { s := \"a\".Clone(); keep(ref s, mut out, func(v ref string) string { return v.Clone() }) }; print(out[0]) }", "cannot store a borrow of x in out"},
+		{"func stow<T>(x ref T, out mut []ref T, f func(ref T) T) { out.Push(x) }\nfunc f() { out := []ref string{}; { s := \"a\".Clone(); stow(ref s, mut out, func(v ref string) string { return v.Clone() }) }; print(out[0]) }", "cannot store a borrow of x in out"},
 		{"struct View { s ref string }\nfunc h<T, U>(x T, d ref U, a func(T) ref U) ref U { return a(x) }\nfunc f() { z := \"z\"; r := ref z; { s := \"a\".Clone(); r = h<View, string>(View{s: ref s}, ref z, func(n View) ref string { return n.s }) }; print(r) }", "cannot return a borrow of local x"},
 		{"struct View { s ref string }\nfunc h<T, U>(x T, out mut []ref U, a func(T) ref U) { out.Push(a(x)) }\nfunc f() { out := []ref string{}; { s := \"a\".Clone(); h<View, string>(View{s: ref s}, mut out, func(n View) ref string { return n.s }) }; print(out[0]) }", "cannot store a borrow of x in out"},
 		{"func h<K, U>(x ref K, out mut []ref U, a func(ref K) ref U) { out.Push(a(x)) }\nfunc f() { out := []ref string{}; { s := \"a\".Clone(); h<string, string>(ref s, mut out, func(n ref string) ref string { return n }) }; print(out[0]) }", "cannot store a borrow of x in out"},

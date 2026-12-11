@@ -1,0 +1,34 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a call through a trait, a bound or a function value goes by what
+// that declaration says. A method keeps no more than its trait's does,
+// and a function that keeps an argument is not given where the type does
+// not say so. Fix: write keep in the trait, or in the function type.
+
+package p
+
+trait Sink {
+	func (s mut Self) Put(item ref string)
+}
+
+struct Names impl Sink {
+	all []ref string
+}
+
+func (n mut Names) Put(keep item ref string) { // ERROR "Names.Put keeps item, and Sink.Put does not say so: write keep there as well, or store a clone"
+	n.all.Push(item)
+}
+
+func add(words mut []ref string, keep word ref string) {
+	words.Push(word)
+}
+
+func run(f func(mut []ref string, ref string), words mut []ref string) {
+	f(words, "a")
+}
+
+func use(words mut []ref string) {
+	run(add, words) // ERROR "cannot use add (func(mut []ref string, keep ref string)) as func(mut []ref string, ref string) in argument"
+}

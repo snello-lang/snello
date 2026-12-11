@@ -18,7 +18,7 @@ func consume(r Res) {
 	fmt.Println("consume", r.name)
 }
 
-func keep(s string) {
+func taken(s string) {
 	fmt.Println("kept", s)
 }
 
@@ -46,7 +46,7 @@ func spawned() {
 func looped() {
 	for i := 0; i < 2; i++ {
 		s := fmt.Sprintf("pass %d", i)
-		func() { keep(s) }()
+		func() { taken(s) }()
 	}
 }
 
@@ -64,9 +64,9 @@ func main() {
 	r := make("now".Clone())
 	func() { consume(r) }()
 	s := "paren".Clone()
-	(func() { keep(s) })()
+	(func() { taken(s) })()
 	t := "nested".Clone()
-	func() { func() { keep(t) }() }()
+	func() { func() { taken(t) }() }()
 	deferred()
 	spawned()
 	looped()

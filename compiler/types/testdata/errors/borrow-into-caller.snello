@@ -3,10 +3,10 @@
 // license that can be found in the LICENSE file.
 
 // Rule: a mut parameter belongs to the caller. A function may change
-// it, but not store in it a borrow of anything but itself: the caller
-// cannot see from the signature that it now borrows the argument, and
-// would free it while the parameter still points at it. Take the value
-// by value and own it, or return it.
+// it, but stores in it no borrow of another parameter, unless that one is
+// marked keep: the caller would not know that it is still used, and would
+// free it while the mut parameter points at it. Fix: write keep, as
+// renamed does, or take the value and own it.
 
 package p
 
@@ -16,5 +16,9 @@ struct Label {
 }
 
 func rename(l mut Label, name ref string) {
-	l.text = name // ERROR "cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name"
+	l.text = name // ERROR "cannot store a borrow of name in l: l is the caller's, and the signature does not say that it may hold name: write keep name"
+}
+
+func renamed(l mut Label, keep name ref string) {
+	l.text = name
 }

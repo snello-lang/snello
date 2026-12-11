@@ -11,7 +11,7 @@ struct Line {
 	text ref string
 }
 
-func keep(s ref string) int {
+func consume(s ref string) int {
 	line := Line{text: s}
 	p := &line // ERROR "a pointer cannot hold Line: it holds a borrow"
 	return len(p.text)

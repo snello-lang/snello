@@ -386,6 +386,9 @@ var handledErrors = map[string]bool{
 	"defer-stores-borrow.snello":    true,
 	"operator-keeps-operand.snello": true,
 	"spawn-takes-closure.snello":    true,
+	"kept-borrow-outlived.snello":   true,
+	"keep-nothing-lent.snello":      true,
+	"keep-beyond-trait.snello":      true,
 }
 
 func TestNegativePrograms(t *testing.T) {

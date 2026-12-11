@@ -7,6 +7,7 @@ package types
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -55,10 +56,10 @@ const (
 type returnSource int8
 
 const (
-	sourceMay            returnSource = iota
-	sourceLent                        // a variadic ...ref parameter, lent for the call alone
-	sourceDies                        // taken by value: it dies at return
-	sourceBesideReceiver              // a parameter of a method whose returned borrow is tied to its receiver
+	sourceMay      returnSource = iota
+	sourceLent                  // a variadic ...ref parameter, lent for the call alone
+	sourceDies                  // taken by value: it dies at return
+	sourceUnmarked              // a parameter not marked keep, where the result borrows the receiver or those that are
 )
 
 // heldWalks keeps the walks done for the next asking, as flows keeps
@@ -351,30 +352,43 @@ func (c *Checker) resolvePending() {
 	}
 
 	c.pendingKeys = nil
+	for _, sig := range c.pendingKeeps {
+		c.checkKeeps("", sig, true)
+	}
+
+	c.pendingKeeps = nil
 }
 
-// checkSources checks a signature that returns a borrow against rule
-// 3: the borrow is tied to the receiver when that is a borrow, and
-// otherwise to the only parameter that holds one.
+// checkSources checks a signature that returns a borrow: a caller must
+// know what it is of. The receiver when that is lent, the only parameter
+// that holds a borrow, or those marked keep; with several and none
+// marked, the signature does not say.
 func (c *Checker) checkSources(name string, sig *Signature, pos token.Pos) {
-	if !holdsBorrow(sig.results) || sig.recv != nil && isBorrow(sig.recv.typ) {
+	if !holdsBorrow(sig.results) || sig.recv != nil && (isBorrow(sig.recv.typ) || sig.recv.keep()) {
 		return
 	}
 
-	n := 0
+	var borrowed []string
 	for _, p := range sig.params {
-		if holdsBorrow(p.typ) && !p.lent { // a variadic ...ref parameter is never the source
-			n++
+		if p.keep() {
+			return
+		}
+
+		if holdsBorrow(p.typ) && !p.lent() { // a variadic ...ref parameter is never the source
+			borrowed = append(borrowed, p.name)
 		}
 	}
 
-	switch n {
-	case 0, 1: // with none, every return of a borrow is of a local and reported there
-	case 2:
-		c.errorf(pos, name+" returns a borrow but has two borrowed parameters")
-	default:
-		c.errorf(pos, name+" returns a borrow but has "+strconv.Itoa(n)+" borrowed parameters")
+	if len(borrowed) < 2 { // with none, every return of a borrow is of a local and reported there
+		return
 	}
+
+	count := "two"
+	if len(borrowed) > 2 {
+		count = strconv.Itoa(len(borrowed))
+	}
+
+	c.errorf(pos, name+" returns a borrow but has "+count+" borrowed parameters: write keep before each it may return, "+strings.Join(borrowed, " or "))
 }
 
 // captureModeOf is how a closure captures v given the strongest use it
@@ -495,7 +509,7 @@ func (c *Checker) calleeOf(e *ast.CallExpr) Object {
 // a type parameter's type is the source.
 func borrowedParam(sig *Signature) int {
 	for i, p := range sig.params {
-		if holdsBorrow(p.typ) && !p.lent {
+		if holdsBorrow(p.typ) && !p.lent() {
 			return i
 		}
 	}
@@ -513,14 +527,18 @@ func borrowedParam(sig *Signature) int {
 // its receiver or a parameter, and why not.
 func mayReturn(sig *Signature, v *Var) returnSource {
 	switch {
-	case v.lent:
+	case v.lent():
 		return sourceLent
 	case sig.recv == v && isBorrow(v.typ):
 		return sourceMay
-	case sig.recv == v || !holdsBorrow(v.typ):
+	case !holdsBorrow(v.typ):
 		return sourceDies
-	case sig.recv != nil && isBorrow(sig.recv.typ):
-		return sourceBesideReceiver
+	case v.keep():
+		return sourceMay
+	case sig.recv == v:
+		return sourceUnmarked
+	case sig.recv != nil && isBorrow(sig.recv.typ), slices.ContainsFunc(sig.params, func(p *Var) bool { return p.keep() }):
+		return sourceUnmarked
 	}
 
 	return sourceMay

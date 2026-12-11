@@ -14,7 +14,7 @@ package p
 import "fmt"
 
 func last(into mut []ref string, word ref string) {
-	defer into.Push(word) // ERROR "cannot store a borrow of word in into: into is the caller's, and a signature cannot say that it borrows word"
+	defer into.Push(word) // ERROR "cannot store a borrow of word in into: into is the caller's, and the signature does not say that it may hold word: write keep word"
 }
 
 func later<T>(into mut []T, word T) {

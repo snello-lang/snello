@@ -19,7 +19,7 @@ struct Res impl Drop { name string }
 
 func (r mut Res) Drop() { fmt.Println("drop", r.name) }
 
-func keep(s string) {}
+func consume(s string) {}
 
 struct Slot { v string? }
 
@@ -61,7 +61,7 @@ func early(xs []string) int {
 func main() {
 	s := "a".Clone()
 	if len(s) > 0 {
-		keep(s)
+		consume(s)
 	} else {
 		fmt.Println(s)
 	} // moved on one path only
@@ -87,10 +87,10 @@ func main() {
 	fmt.Println(len(rs))
 
 	t := "t".Clone()
-	func() { keep(t) }() // called where it is written: the closure takes t, and runs once
+	func() { consume(t) }() // called where it is written: the closure takes t, and runs once
 
 	u := "u".Clone()
-	defer keep(u) // moved into the deferred call
+	defer consume(u) // moved into the deferred call
 
 	acc := ""
 	for i := 0; i < 3; i += 1 {

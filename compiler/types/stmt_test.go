@@ -25,8 +25,8 @@ func TestRangeString(t *testing.T) {
 		{"func f(s string) { for _, r := range s[1:] { print(r) } }", nil},
 		{"func f(s string) { for _, r := range s { var b byte = r; print(b) } }", []string{"cannot use r (rune) as byte in declaration"}},
 		{"func f(s string) { for _, r := range s { s = \"x\"; print(r) } }", []string{"cannot assign to s: s is borrowed by the range loop"}},
-		{"func f(s string) { for _, r := range s { print(r); keep(s) } }", []string{"s moved in a previous iteration of the loop", "cannot move s: s is borrowed by the range loop"}},
-		{"func f(s string) { for _, r := range s { print(r); keep(s); break } }", nil}, // no pass comes round to read s again
+		{"func f(s string) { for _, r := range s { print(r); stow(s) } }", []string{"s moved in a previous iteration of the loop", "cannot move s: s is borrowed by the range loop"}},
+		{"func f(s string) { for _, r := range s { print(r); stow(s); break } }", nil}, // no pass comes round to read s again
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+tt.src)
@@ -98,7 +98,7 @@ func TestSeveralValues(t *testing.T) {
 		{"func f(k int) { var _, m = Count{n: mut k}, k; print(m) }", nil},
 		{"func f(s string) { a, c := s, read(s); print(a, c) }", []string{"use of moved value s"}},
 		{"func f(s string) { var a, c = s, read(s); print(a, c) }", []string{"use of moved value s"}},
-		{"func f(s string) { var r, n = (ref s, 1); keep(s); print(read(r), n) }", []string{"cannot move s: s is borrowed by r"}},
+		{"func f(s string) { var r, n = (ref s, 1); stow(s); print(read(r), n) }", []string{"cannot move s: s is borrowed by r"}},
 		{"func f(s string) { a := \"old\"; r := ref s; a, r = \"new\", ref a; print(read(r)) }", []string{"cannot assign to a: a is borrowed"}}, // a place a value borrows keeps its value to the statement's end
 		{"func f(s string) { a := \"old\"; a, r := \"new\", ref a; print(read(r)) }", []string{"cannot assign to a: a is borrowed"}},
 		{"func f(xs []int) { var r, q ref []int = xs, grown(mut xs); print(r, q) }", []string{"cannot borrow xs as mut: xs is borrowed as ref"}}, // a place given where a borrow is wanted is lent
@@ -193,7 +193,7 @@ func TestAssignOrder(t *testing.T) {
 		{"func f(p *Node) { *p = eaten(p) }", []string{"use of moved value p"}},
 		{"func f(p *Node) { n := 0; *p, n = Node{}, counted(p); print(n) }", []string{"use of moved value p"}},
 		{"func f(s string) { n := 0; *first(mut s), n = \"z\", taken(s); print(n) }", []string{"use of moved value s"}},
-		{"func f(v []string) { r := mut v[0]; *r = \"z\"; keep(v[0].Clone()) }", nil},
+		{"func f(v []string) { r := mut v[0]; *r = \"z\"; stow(v[0].Clone()) }", nil},
 		{"func f(xs []int, i int) { xs[i], i = 7, 1; print(xs, i) }", nil},
 		// An index is evaluated before the value, so a value that takes what it reads comes after the read; a key the map keeps is taken as it is read.
 		{"func f(r mut int, ys []int) { ys[*r] = pairEat((r, 1)); print(ys) }", nil},

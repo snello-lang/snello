@@ -67,12 +67,12 @@ A move on one path counts on every path after they join, and a move inside a loo
 ```go
 s := "hello"
 if len(s) > 3 {
-    keep(s)
+    consume(s)
 }
 fmt.Println(s)                        // ERROR "use of moved value s"
 
 for i := 0; i < 3; i += 1 {
-    keep(s)                           // ERROR "s moved in a previous iteration of the loop"
+    consume(s)                           // ERROR "s moved in a previous iteration of the loop"
 }
 ```
 

@@ -76,7 +76,7 @@ Five things make relations, and nothing else does:
 - **A borrow**, `ref p` or `mut p`, makes a loan of `p` in the region of the borrow it gives. A borrow of a place behind a borrow, `mut r.f`, also keeps that borrow's region, back to the first `ref` on the way (RFC 2094, "Reborrow constraints").
 - **A value given**: an assignment, a declaration, a return, a field of a literal, a pattern's binding, a range's variable, a captured variable.
 - **A call**: the callee's signature is taken with a fresh region for each in it, each argument is given to its parameter, and the result is given from its type. `Push` is `func <T>(xs mut []T, x T)` and needs no rule of its own; nor do `Extend`, `Insert`, `Pop`, `take`, `replace`, `Map`, an operator, a `Drop`, or the `Next` a range calls.
-- **A signature**: the result's regions are those of its source, the receiver or the one borrowed parameter, as the rule for returned borrows has it.
+- **A signature**: the result's regions are those of its sources, the receiver, the one borrowed parameter or those marked `keep`, as the rule for returned borrows has it; and the regions of a parameter marked `keep` go into those of each other parameter that takes a borrow, both ways where what is kept may be written through.
 - **A type's shape**: what is behind a borrow outlives the borrow.
 
 ## Deciding
@@ -111,7 +111,7 @@ The second is bounded: a body that asks more than a fixed amount of work of it k
 
 ## The caller's side
 
-A parameter is a variable of the body like any other, given its value where the body begins, so a body may point it elsewhere. The regions of what it is given are the caller's: each is live through the whole body, and none is known to outlive another but by its type's shape. A relation the body makes between two of them that is not known is refused where it is made. That one check gives every refusal across a call:
+A parameter is a variable of the body like any other, given its value where the body begins, so a body may point it elsewhere. The regions of what it is given are the caller's: each is live through the whole body, and none is known to outlive another but by its type's shape. A relation the body makes between two of them that is not known is refused where it is made. A parameter marked `keep` makes the relation known, to the body and at each call alike. That one check gives every refusal across a call:
 
 | Program | The relation |
 |---|---|
@@ -170,7 +170,6 @@ Snello writes no lifetime, so a signature says less than Rust's can, and these a
 | `last(a, key)` with a key that returns a borrow `a` holds, and not one of `a` | `func(ref View) ref string` says only that it returns what it is lent | `key func(T) K` |
 | `f(v)` with an `f func(View) ref string` that returns a literal, used after `v` ends | the signature says it may be of `v` | a result of its own type |
 | `xs.Map(func(x T) U { return x.Into() })` in a generic body, with `T: Into<U>` and a `U` that holds a borrow | a body relies on no bound for what a function value makes, which may be any of that type | a loop that calls `x.Into()` |
-| `iter.Over(ref xs).Reduce(func(a ref string, b ref string) ref string { ... })`, returning the longer of the two | a function returns a borrow of one parameter, and the signature cannot say which | `iter.Over(ref xs).MaxBy(func(a ref string, b ref string) Ordering { return len(a).Cmp(len(b)) })`, which says which is the greater and returns neither |
 | `q(p(x))` in a generic body, with `p func(A) ref string`, `q func(ref string) C` and a `C` that holds a borrow | the borrow between the two is of no type parameter, so nothing says that `C` may hold what `x` does | `p func(A) B` and `q func(B) C`, which name it |
 | `h := func() U { return f(x) }` in a generic body, with a `U` that holds a borrow | a closure's signature says nothing of what it captures | `return f(x)`, or a closure that takes `x` |
 

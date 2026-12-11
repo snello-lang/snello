@@ -328,15 +328,15 @@ func TestRegionPaths(t *testing.T) {
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 0}; { t := \"b\".Clone(); h = Holder{src: ref t, n: 1} }; print(h.n) }", []string{"cannot keep a borrow of t in h"}},
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 0}; s = \"c\"; print(h.n) }", []string{"cannot assign to s: s is borrowed by h"}},
 		// A mut parameter is the caller's: a signature cannot say it now borrows anything but itself.
-		{"func g(h mut Holder) { t := \"b\".Clone(); h.src = ref t }", []string{"cannot store a borrow of t in h: h is the caller's, and a signature cannot say that it borrows t"}},
+		{"func g(h mut Holder) { t := \"b\".Clone(); h.src = ref t }", []string{"cannot store a borrow of t in h: h is the caller's, and t is dropped when the function returns"}},
 		{"func g(h mut Holder, s ref string) { h.src = s }", []string{"cannot store a borrow of s in h: h is the caller's"}},
 		{"func g(h mut Holder) { h.src = h.src }", nil}, // what it held already
 		{"func g(h mut Holder) { h.n = 2 }", nil},
 		// Branches are exact: an access collides only with what is live on its own path.
 		{"func f() { s := \"a\".Clone(); r := ref s; if cond() { s = \"b\".Clone() } else { print(r) } }", nil},
 		{"func f() { s := \"a\".Clone(); r := ref s; if cond() { s = \"b\".Clone() }; print(r) }", []string{"cannot assign to s: s is borrowed by r at 17:30, used at 17:79"}},
-		{"func f() { s := \"a\".Clone(); r := ref s; match cond() { true => keep(s), false => print(r) } }", nil},
-		{"func f(o string?) { s := \"a\".Clone(); r := ref s; x := o ?? { keep(s); return }; print(r); print(x) }", nil}, // the side that leaves never reaches the use
+		{"func f() { s := \"a\".Clone(); r := ref s; match cond() { true => stow(s), false => print(r) } }", nil},
+		{"func f(o string?) { s := \"a\".Clone(); r := ref s; x := o ?? { stow(s); return }; print(r); print(x) }", nil}, // the side that leaves never reaches the use
 		// A borrow given another value lets go of the old one; a branch that does not give it one keeps it.
 		{"func f() { s := \"a\".Clone(); z := \"z\"; r := ref s; r = ref z; s = \"b\".Clone(); print(r) }", nil},
 		{"func f() { s := \"a\".Clone(); z := \"z\"; r := ref s; if cond() { r = ref z }; s = \"b\".Clone(); print(r) }", []string{"cannot assign to s: s is borrowed by r"}},
@@ -430,7 +430,7 @@ func TestRegionModel(t *testing.T) {
 
 		// A copy of a ref borrow holds what it held: the source may be given another without freeing it.
 		{"func g(p ref string) ref string { z := \"z\".Clone(); r := ref z; q := r; r = p; print(r); return q }", []string{"cannot return a borrow of local z"}},
-		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; q := r; r = ref z; keep(s); print(q, r) }", []string{"cannot move s: s is borrowed by q"}},
+		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; q := r; r = ref z; stow(s); print(q, r) }", []string{"cannot move s: s is borrowed by q"}},
 		{"func f() { s := \"a\"; r := ref s; { h := Holder{src: ref s, n: 0}; r = h.src }; print(r) }", nil}, // r holds s, which outlives h
 		{"func f() { s := \"a\".Clone(); r := ref s; q := r; r = ref s; s = \"b\".Clone(); print(r) }", []string{"cannot assign to s: s is borrowed by r"}},
 		// A borrow read through another keeps what it points to lent, not the variable: the variable may point elsewhere.
@@ -438,10 +438,10 @@ func TestRegionModel(t *testing.T) {
 		{"func f(m mut map[string]string, n mut map[string]string) { r := ref m; x := r.Get(\"a\"); r = ref n; m.Remove(\"a\"); print(x) }", []string{"cannot borrow m as mut: m is borrowed as ref by x"}},
 		{"func f(m mut map[string]string) { r := mut m; x := r.Get(\"a\"); r.Remove(\"a\"); print(x) }", []string{"cannot borrow r as mut: r is borrowed as ref by x"}},
 		// A guard that fails goes on to the next arm, with what it did.
-		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; n := 1; match n { 1 if (if n == 1 { r = ref z; false } else { false }) => print(1), _ => keep(z) }; print(r) }", []string{"cannot move z: z is borrowed by r"}},
-		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; n := 1; match { (if n == 1 { r = ref z; false } else { false }) => print(1), n > 0 => keep(z), _ => {} }; print(r) }", []string{"cannot move z: z is borrowed by r"}},
+		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; n := 1; match n { 1 if (if n == 1 { r = ref z; false } else { false }) => print(1), _ => stow(z) }; print(r) }", []string{"cannot move z: z is borrowed by r"}},
+		{"func f() { s := \"a\".Clone(); z := \"z\".Clone(); r := ref s; n := 1; match { (if n == 1 { r = ref z; false } else { false }) => print(1), n > 0 => stow(z), _ => {} }; print(r) }", []string{"cannot move z: z is borrowed by r"}},
 		// A match that binds a part by value consumes its value before any arm.
-		{"func f() { o := Some(\"p\".Clone()); r := ref o; n := 1; match o { Some(x) if n == 0 => keep(x), Some(y) => { keep(y); print(r) }, None => {} } }", []string{"cannot move o: o is borrowed by r"}},
+		{"func f() { o := Some(\"p\".Clone()); r := ref o; n := 1; match o { Some(x) if n == 0 => stow(x), Some(y) => { stow(y); print(r) }, None => {} } }", []string{"cannot move o: o is borrowed by r"}},
 		// A value carried out of a block or an arm holds what the block's names held.
 		{"func f() { s := \"a\"; x := if cond() { t := \"b\".Clone(); ref t } else { ref s }; print(x) }", []string{"cannot keep a borrow of t: t is dropped at the end of its block"}},
 		{"func f() { s := \"a\"; x := match cond() { true => { t := \"b\".Clone(); ref t }, false => ref s }; print(x) }", []string{"cannot keep a borrow of t: t is dropped at the end of its block"}},
@@ -455,11 +455,11 @@ func TestRegionModel(t *testing.T) {
 		{"func f() { s := \"a\"; r := ref s; g := func() { print(r) }; { t := \"b\".Clone(); r = ref t }; g() }", []string{"cannot assign to r: r is borrowed by g"}},
 		// A closure assigned with = holds what it captures, as one bound with := does.
 		{"func f() { g := func() {}; { t := \"b\".Clone(); g = func() { print(t) } }; g() }", []string{"a closure that borrows cannot be assigned with ="}},
-		{"func f() { s := \"a\".Clone(); g := func() {}; g = func() { print(s) }; keep(s); g() }", []string{"a closure that borrows cannot be assigned with ="}},
+		{"func f() { s := \"a\".Clone(); g := func() {}; g = func() { print(s) }; stow(s); g() }", []string{"a closure that borrows cannot be assigned with ="}},
 		// A range loop's borrowed elements keep the collection lent, past a break; a loop over nothing runs none of its body.
 		{"func f(xs []string) { for _, x := range ref xs { drain(xs); print(x); break } }", []string{"cannot move xs: xs is borrowed by x"}},
 		{"func f(xs mut []int) { for _, x := range xs { xs.Clear(); print(*x); break } }", []string{"cannot borrow xs as mut: xs is already borrowed as mut by x"}},
-		{"func f(xs []string) { s := \"a\".Clone(); z := \"z\"; r := ref s; keep(s); for _, x := range ref xs { r = ref z }; print(r) }", []string{"cannot move s: s is borrowed by r"}},
+		{"func f(xs []string) { s := \"a\".Clone(); z := \"z\"; r := ref s; stow(s); for _, x := range ref xs { r = ref z }; print(r) }", []string{"cannot move s: s is borrowed by r"}},
 		// A store through a mut borrow is a store into what it points to, and lets go of what it held, when the borrow has one place it may point to.
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 0}; { t := \"b\".Clone(); m := mut h; m.src = ref t }; print(h.src) }", []string{"cannot keep a borrow of t in h: t is dropped at the end of its block"}},
 		{"func f() { s := \"a\"; z := \"z\"; h := Holder{src: ref s, n: 0}; m := mut h; m.src = ref z; print(h.src) }", nil},
@@ -476,8 +476,8 @@ func TestRegionModel(t *testing.T) {
 		{"func g(h mut Holder, t ref string) { h.src = t }", []string{"cannot store a borrow of t in h: h is the caller's"}},
 		// A deferred call holds what it borrows until the function returns.
 		{"func f() { { t := \"b\".Clone(); defer read(ref t) } }", []string{"cannot keep a borrow of t in the deferred call: t is dropped at the end of its block", "and the deferred call runs when the function returns"}},
-		{"func f() { s := \"a\".Clone(); defer read(s); keep(s) }", []string{"cannot move s: s is borrowed by the deferred call"}},
-		{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); keep(s) }", []string{"cannot move s: s is borrowed by the deferred call"}},
+		{"func f() { s := \"a\".Clone(); defer read(s); stow(s) }", []string{"cannot move s: s is borrowed by the deferred call"}},
+		{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); stow(s) }", []string{"cannot move s: s is borrowed by the deferred call"}},
 		{"func f() { s := \"a\".Clone(); defer read(ref s) }", nil},
 		{"func f() int { c := Count{n: 1, name: \"c\"}; defer bump(mut c); c.n += 1; s := ref c; return s.n }", nil}, // a whole variable is reached only when the call runs
 		{"func f() { c := Count{n: 1, name: \"c\"}; defer bump(mut c); keep2(c) }", []string{"cannot move c: c is borrowed by the deferred call"}},
@@ -504,9 +504,9 @@ func TestRegionModel(t *testing.T) {
 		{"func f() { s := \"a\"; r := ref s; { t := \"b\".Clone(); r = ref t; defer read(r) } }", []string{"cannot keep a borrow of t in the deferred call: t is dropped at the end of its block"}},
 		// A closure that borrows is used where it is made: bound with :=, called, or passed to a call.
 		{"func f() { s := \"a\"; g := if cond() { func() { print(s) } } else { func() {} }; g() }", []string{"a closure that borrows cannot be chosen by if or match, or come out of a block"}},
-		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; g(); keep(s) }", nil},
+		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; g(); stow(s) }", nil},
 		{"func f(xs mut []int) { n := 0; apply(func() { n += 1 }) }", nil},
-		{"func f() { s := \"a\".Clone(); r := ref s; func() { keep(s) }(); print(r) }", []string{"cannot move s: s is borrowed by r"}}, // a closure that moves what it captures moves it where it is made
+		{"func f() { s := \"a\".Clone(); r := ref s; func() { stow(s) }(); print(r) }", []string{"cannot move s: s is borrowed by r"}}, // a closure that moves what it captures moves it where it is made
 		// A deferred call borrows only whole variables that hold no borrow.
 		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer func() { print(h.n) }() }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures h, which holds one"}},
 		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; defer g() }", []string{"a deferred call cannot call g: it is a closure that borrows"}},
@@ -612,7 +612,7 @@ func TestRegionModel(t *testing.T) {
 		{"struct KS { m mut []int }\nstruct Q { xs []int }\nstruct MS { m mut map[string]int }\nfunc f() { xs := []int{1}; push := xs.Push; e := ref xs[0]; push(2); print(*e) }", []string{"cannot borrow xs[0] as ref: xs is already borrowed as mut by push"}},
 		{"struct In { s ref string }\nstruct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { t := \"t\".Clone(); h := In{s: ref t}; bb := oneOf<mut In>(mut h); for i, p := range bb.items { print(i, p.s) }; for i := range bb.items { print(i) } }", nil},
 		{"struct Bag<T> { items []T }\nfunc oneOf<T>(a T) Bag<T> { return Bag<T>{items: []T{a}} }\nfunc f() { xs := []int{1}; inner := oneOf<mut []int>(mut xs); outer := oneOf<Bag<mut []int>>(inner); for _, m := range outer.items[0].items { m.Push(2) }; print(len(outer.items)) }", nil},
-		{"struct It { buf []int; i int }\nfunc (it mut It) Next() int? { it.buf = []int{it.i + 100}; if it.i >= 3 { return None }; it.i += 1; return Some(it.i) }\nfunc f() { its := []It{It{buf: []int{7}, i: 0}}; z := 0; var keep ref int = ref z; for x := range its[0] { keep = ref its[0].buf[0]; print(x) }; print(*keep) }", []string{"cannot borrow its[0].buf[0] as ref: its is already borrowed as mut by the range loop"}},
+		{"struct It { buf []int; i int }\nfunc (it mut It) Next() int? { it.buf = []int{it.i + 100}; if it.i >= 3 { return None }; it.i += 1; return Some(it.i) }\nfunc f() { its := []It{It{buf: []int{7}, i: 0}}; z := 0; var stow ref int = ref z; for x := range its[0] { stow = ref its[0].buf[0]; print(x) }; print(*stow) }", []string{"cannot borrow its[0].buf[0] as ref: its is already borrowed as mut by the range loop"}},
 		{"func pusher(xs mut []int) func(int) { return xs.Push }", []string{"xs.Push borrows its receiver xs and cannot be returned"}},
 		{"struct HP { p func(int) }\nfunc keepIt(f func(int)) HP { return HP{p: f} }\nfunc f() { xs := []int{1}; h := HP{p: xs.Push}; v := ref xs[0]; h.p(2); print(*v) }", []string{"xs.Push borrows its receiver xs and cannot be stored"}},
 		{"func f() { xs := []int{1}; t := (xs.Push, 1); v := ref xs[0]; print(*v); _ = t }", []string{"xs.Push borrows its receiver xs and cannot be stored"}},

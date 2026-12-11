@@ -32,7 +32,7 @@ func (c ref Items) Iter() Walk { return Walk{items: c, i: 0} }
 func (w mut Walk) Next() (int, ref string)? { if w.i >= len(w.items.xs) { return None }
 w.i++
 return Some((w.i-1, ref w.items.xs[w.i-1])) }
-func keep(s string) {}
+func stow(s string) {}
 func guarded(m ref sync.Mutex<int>) {}
 `
 
@@ -108,7 +108,7 @@ func runRegionTests(t *testing.T, tests []regionTest) {
 var regionFormTests = []regionTest{
 	// A borrow and what its place may not meet while it is used.
 	{"func f() { s := \"a\".Clone(); r := ref s; print(s, r) }", nil},
-	{"func f() { s := \"a\".Clone(); r := ref s; keep(s); print(r) }", []string{"s lent, s moved"}},
+	{"func f() { s := \"a\".Clone(); r := ref s; stow(s); print(r) }", []string{"s lent, s moved"}},
 	{"func f() { s := \"a\".Clone(); r := ref s; s = \"b\".Clone(); print(r) }", []string{"s lent, s changed"}},
 	{"func f() { n := Node{value: \"a\"}; r := mut n; print(n.n); r.n = 1 }", []string{"n lent, n.n read"}},
 	{"func f() { n := Node{value: \"a\"}; r := mut n.value; n.n = 1; *r = \"b\".Clone() }", nil}, // another part
@@ -196,15 +196,15 @@ func TestRegionBorrows(t *testing.T) {
 		{"func f() int { z := 7; r := ref z; for _, x := range mkw().Items() { r = x }; return *r }", []string{"cannot keep a borrow of mkw() in r: mkw() is dropped at the end of the statement that begins at"}},
 		{"func f() { z := \"z\"; r := ref z; if match mkb().First() { Some(v) => { r = v; true }, None => false } { print(r) } }", []string{"cannot keep a borrow of mkb() in r: mkb() is dropped after the condition that begins at"}},
 		{"func f() { g := func(h mut Two) { h.src = ref h.a }; _ = g }", []string{"cannot store a borrow of h.a in h: h is the caller's"}},
-		{"func f(t string) { g := func(s ref string) ref string { return s }; r := g(ref t); keep(t); print(r) }", []string{"cannot move t: t is borrowed by r"}},
+		{"func f(t string) { g := func(s ref string) ref string { return s }; r := g(ref t); stow(t); print(r) }", []string{"cannot move t: t is borrowed by r"}},
 		{"func f() int { outer := func() int { t := \"b\".Clone(); k := func() int { return len(t) }; inner := func() func() int { return k }; return inner()() }; return outer() }", []string{"closure k captures t by borrow and cannot be returned"}},
-		{"func f(c bool, s string) { if c { return } else { return }; r := ref s; keep(s); print(r) }", nil},
+		{"func f(c bool, s string) { if c { return } else { return }; r := ref s; stow(s); print(r) }", nil},
 		{"func f() { xs := []int{1, 2, 3}; print(xs[0:1], grow(mut xs)) }", []string{"cannot borrow xs as mut: xs is borrowed as ref at"}},
-		{"func f(n int, s string) { r := ref s; for i := 0; i < 2; i += 1 { match n { 1 => print(1), _ => print(2) }; print(r); keep(s) } }", []string{"s moved in a previous iteration of the loop", "cannot move s: s is borrowed by r at 31:27, used in the next pass of the loop at"}},
+		{"func f(n int, s string) { r := ref s; for i := 0; i < 2; i += 1 { match n { 1 => print(1), _ => print(2) }; print(r); stow(s) } }", []string{"s moved in a previous iteration of the loop", "cannot move s: s is borrowed by r at 31:27, used in the next pass of the loop at"}},
 		{"func f(s string) (ref string)? { if v := mkb3().Pick(ref s) { return Some(v) }; return None }", []string{"cannot return a borrow of local s"}}, // s is taken by value: it dies when f returns
 		{"func f(s ref string) (ref string)? { if v := mkb3().Pick(s) { return Some(v) }; return None }", nil},
 		// A binding through a borrow reads the borrow stored in the part, of the part's own type, or borrows the part, of a borrow of it.
-		{"func f() string { var keep ref string = \"z\"; for _, x := range give(\"a,b\").Split(\",\") { keep = x }; return keep.Clone() }", []string{"cannot keep a borrow of give(...) in keep: give(...) is dropped at the end of the statement"}},
+		{"func f() string { var stow ref string = \"z\"; for _, x := range give(\"a,b\").Split(\",\") { stow = x }; return stow.Clone() }", []string{"cannot keep a borrow of give(...) in stow: give(...) is dropped at the end of the statement"}},
 		{"func f(p ref string) ref string { for _, x := range p.Split(\",\") { return x }; return p }", nil},
 		{"func f(p ref string) ref string { parts := p.Split(\",\"); for _, x := range ref parts { return *x }; return p }", nil},
 		{"func f(p ref string) ref string { o := Some(p); r := ref o; return match r { Some(x) => x, None => p } }", nil},
@@ -212,7 +212,7 @@ func TestRegionBorrows(t *testing.T) {
 		{"func f(p ref string) ref string { t := (p, 1); r := ref t; a, b := *r; return a }", nil},
 		// A borrow a call takes holds what its place holds, which a later argument may not change.
 		{"struct Row2 { name string }\nstruct L2 { r ref Row2; n int }\nfunc change(r mut Row2) int { r.name = \"z\".Clone(); return 0 }\nfunc show(r ref Row2, n int) { print(r.name) }\nfunc f() { row := Row2{name: \"a\".Clone()}; l := L2{r: ref row, n: 1}; show(l.r, change(mut row)) }", []string{"cannot borrow row as mut: row is borrowed as ref"}},
-		{"func f() string { var keep ref string = \"z\"; var other ref string = \"z\"; { s := \"m\".Clone(); x := ref s; keep, other = *x, \"q\" }; return keep.Clone() + other.Clone() }", []string{"cannot keep a borrow of s in keep: s is dropped at the end of its block"}},
+		{"func f() string { var stow ref string = \"z\"; var other ref string = \"z\"; { s := \"m\".Clone(); x := ref s; stow, other = *x, \"q\" }; return stow.Clone() + other.Clone() }", []string{"cannot keep a borrow of s in stow: s is dropped at the end of its block"}},
 		{"func f<T>(s string) T? { return match T { struct => Some(T{ for f := range fields(T) { [f]: match f.type { string => s, _ => f.default ?? return None } } }), _ => None } }", []string{"s moved in a previous iteration of the loop"}},
 		{"func f<T>(v mut T, w T) { match T { enum => match v { for c := range variants(T) => { *v = w } }, _ => {} } }", []string{"cannot assign to *v: v is borrowed by the arm written for each variant"}},
 		{"func f<T>(s string) T? { return match T { struct => Some(T{ for f := range fields(T) { [f]: match f.type { func() int => func() int { return len(s) }, _ => f.default ?? return None } } }), _ => None } }", []string{"closure captures s by borrow and cannot be stored", "a closure that borrows cannot be chosen by if or match"}},

@@ -97,7 +97,7 @@ Where Snello differs is in what it leaves out, and this is the bet the compiler'
 
 | In Rust | In Snello |
 |---|---|
-| Lifetime annotations, `fn f<'a>(x: &'a T, y: &T) -> &'a U`, say which input a returned borrow comes from where the elision rules, the receiver or the only borrowed input, do not decide | None. The elision rules are the only rule: a returned borrow comes from the receiver or from the only borrowed parameter; a function where that is ambiguous is refused, and you return a clone or an index instead |
+| Lifetime annotations, `fn f<'a>(x: &'a T, y: &T) -> &'a U`, say which input a returned borrow comes from where the elision rules, the receiver or the only borrowed input, do not decide | None to name. A returned borrow comes from the receiver or from the only borrowed parameter; anywhere else, returned or stored, the parameter is marked with one word, `keep a, b ref T` |
 | A borrow is a first-class value: it can live in a struct, a `Vec`, a channel, and the type system tracks its lifetime through all of them | A borrow lives inside one function and cannot be stored, sent or captured by a task; a long-lived structure that points into another uses an arena with indices (chapter 13) |
 | `&x`, `&mut x` at every call site; `x.method()` borrows implicitly | `f(x)` lends for reading with no keyword, `f(mut x)` for writing; `ref` and `mut` on the parameter say the rest |
 | Programs that need a lifetime are written with one | Those programs are refused; the eight core programs of the design compile, run and free everything without one |

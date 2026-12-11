@@ -16,7 +16,7 @@ var regionDeferTests = []regionTest{
 	{"func f(r mut Items) ref string { defer func() { r.clear() }(); return ref r.xs[0] }", []string{"r.*.xs.[] lent, r lent mut"}},
 	{"func f(r mut Items) int { defer r.clear(); return len(r.xs) }", nil},
 	{"func f(r mut Items, c bool) ref string { if c { return ref r.xs[0] }; defer r.clear(); return \"a\" }", nil}, // no path from the first return reaches the defer
-	{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); keep(s) }", []string{"s lent, s moved"}},
+	{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); stow(s) }", []string{"s lent, s moved"}},
 	{"func f() { n := Node{value: \"a\"}; defer func() { print(n.n) }(); n.n = 2 }", nil},
 	{"func f() { defer print(Node{value: \"a\".Clone()}.value) }", []string{"Node{...}.value lent, Node{...} dropped"}},
 	// ... wherever the defer stands: a loop comes back to a way out written before it.
@@ -33,7 +33,7 @@ var regionDeferTests = []regionTest{
 	// One that prints reads a variable lent to it where it runs, so the variable may be changed before.
 	{"func f() { s := \"a\".Clone(); defer print(ref s); s = \"b\".Clone() }", nil},
 	{"func f() { xs := []int{1}; defer print(ref xs); xs.Push(2) }", nil},
-	{"func f() { s := \"a\".Clone(); defer print(ref s); keep(s) }", []string{"s lent, s moved"}},
+	{"func f() { s := \"a\".Clone(); defer print(ref s); stow(s) }", []string{"s lent, s moved"}},
 }
 
 // TestRegionDefer checks what the pass refuses of a deferred call.

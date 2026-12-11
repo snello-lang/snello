@@ -271,7 +271,7 @@ The methods every program reaches for beside those above, on Snello's terms:
 #### On `map[K]V`
 
 - **`GetOrInsert(k, v) mut V`**: the value at `k`, inserting `v` first when `k` is absent; `k` and `v` are dropped when the key is there. One hash and one probe, the slot the table finds or makes.
-- **`Retain(keep func(ref K, mut V) bool)`**: `keep` called once per entry in insertion order, every entry it refuses dropped, the rest in their order; Rust's `retain`, Go's `maps.DeleteFunc`. A predeclared method, since dropping an entry during a walk needs the entry's place, which only the runtime has.
+- **`Retain(predicate func(ref K, mut V) bool)`**: `predicate` called once per entry in insertion order, every entry it refuses dropped, the rest in their order; Rust's `retain`, Go's `maps.DeleteFunc`. A predeclared method, since dropping an entry during a walk needs the entry's place, which only the runtime has.
 - **How `Retain` walks.** One pass over the entries' places, as a range walks them, each entry refused unlinked at its place from the slot its stored hash leads to, its key and value dropped: no key hashed or compared, and nothing moved. The backend writes the walk for the map's type and calls `keep` directly, so the runtime makes no call through a pointer it does not own.
 
 #### On options, results, integers and tuples
@@ -353,7 +353,7 @@ A double-ended queue, the collection a Go programmer writes as a slice in the fi
 - **`Insert(i, v)` and `Remove(i) T?` move the shorter side of the ring**, at most half the elements, as Rust's `VecDeque` does, in block moves round the ring: one helper moves a run of places to a run of places, each block as long as both runs lie straight in the buffer, from the back when the move toward the back is shorter than the run and from the front otherwise, so an element is read before its slot is written.
 - **No panics on an index.** `Insert` clamps an index past either end, as Python's `insert` does, since the library panics on no mistake a caller can make, and `Remove` gives `None`.
 - **`Rotate(n)`** turns the deque `n` places toward the back, Java's and Python's one signed method, `n` taken modulo the length, by moving the fewer elements, the `n` or the rest, into the free slots round the ring; a full ring moves none, its head alone moving.
-- **The rest.** `Truncate(n)` drops from the back, `Retain(keep)` drops in place, nothing moved up to the first element refused and each kept element moved once after it, Rust's `retain`, `Extend` takes an iterator of owned elements, `IterMut` lends each element for changing, listing no trait since its items tie to the walk, which the trait's word forbids, and `Contains` and `Index`, the slice's pair, are functions, since they ask `T` to be `Eq`.
+- **The rest.** `Truncate(n)` drops from the back, `Retain(predicate)` drops in place, nothing moved up to the first element refused and each kept element moved once after it, Rust's `retain`, `Extend` takes an iterator of owned elements, `IterMut` lends each element for changing, listing no trait since its items tie to the walk, which the trait's word forbids, and `Contains` and `Index`, the slice's pair, are functions, since they ask `T` to be `Eq`.
 
 **References.** Rust's `VecDeque`; Java's and Python's `rotate`.
 

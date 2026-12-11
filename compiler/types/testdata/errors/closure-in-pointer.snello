@@ -18,24 +18,24 @@ func hold(run func() int) *func() int {
 }
 
 func written() {
-	keep := &func() int { return 0 }
+	saved := &func() int { return 0 }
 	{
 		name := "a local string".Clone()
 		size := func() int { return len(name) }
-		keep = &size // ERROR "closure size captures name by borrow and cannot be stored"
+		saved = &size // ERROR "closure size captures name by borrow and cannot be stored"
 	}
 
-	fmt.Println((*keep)())
+	fmt.Println((*saved)())
 }
 
 func passed() {
-	keep := &func() int { return 0 }
+	saved := &func() int { return 0 }
 	{
 		name := "a local string".Clone()
-		keep = hold(func() int { return len(name) }) // ERROR "closure captures name by borrow and cannot be passed to hold, which keeps run: stored at"
+		saved = hold(func() int { return len(name) }) // ERROR "closure captures name by borrow and cannot be passed to hold, which keeps run: stored at"
 	}
 
-	fmt.Println((*keep)())
+	fmt.Println((*saved)())
 }
 
 func main() {

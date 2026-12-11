@@ -54,7 +54,7 @@ func TestBorrows(t *testing.T) {
 		{"struct H impl Copy { p ref string }\nfunc f() { s := \"a\".Clone(); h := H{p: s.Trim()}; rh := ref h; h2 := *rh; h = H{p: \"lit\"}; print(h2.p, h.p) }", nil}, // h2 holds s, as a copy of h would, and h is free
 		{"struct H impl Copy { p ref string }\nfunc f() { s := \"a\".Clone(); h := H{p: s.Trim()}; rh := ref h; h2 := *rh; s = \"c\".Clone(); print(h2.p) }", []string{"cannot assign to s: s is borrowed by h2"}},
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); s = \"c\".Clone(); print(len(parts)) }", []string{"cannot assign to s: s is borrowed by parts"}},
-		{"func f() { s := \"a,b\".Clone(); parts := s.SplitN(\",\", 2); keep(s); print(len(parts)) }", []string{"cannot move s: s is borrowed by parts"}},
+		{"func f() { s := \"a,b\".Clone(); parts := s.SplitN(\",\", 2); stow(s); print(len(parts)) }", []string{"cannot move s: s is borrowed by parts"}},
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); cp := parts.Clone(); s = \"c\".Clone(); print(len(cp)) }", []string{"cannot assign to s: s is borrowed by cp"}},
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); { t := \"c,d\".Clone(); more := t.Split(\",\"); parts.Extend(ref more) }; print(len(parts)) }", []string{"cannot keep a borrow of t in parts: t is dropped at the end of its block"}},
 		{"func f() { s := \"a,b\".Clone(); parts := s.Split(\",\"); { t := \"c\".Clone(); parts.Push(t.Trim()) }; print(len(parts)) }", []string{"cannot keep a borrow of t in parts: t is dropped at the end of its block"}},
@@ -84,7 +84,7 @@ func TestBorrows(t *testing.T) {
 		{"func f(p mut Pair) { a := mut p.a; b := mut p.a; *a = \"x\"; *b = \"y\" }", []string{"cannot borrow p.a as mut: p.a is already borrowed as mut by a"}},
 		// The owner is frozen while it lends.
 		{"func f() { s := \"a\"; r := ref s; s = \"b\"; read(r) }", []string{"cannot assign to s: s is borrowed by r"}},
-		{"func f() { s := \"a\"; r := ref s; keep(s); read(r) }", []string{"cannot move s: s is borrowed by r"}},
+		{"func f() { s := \"a\"; r := ref s; stow(s); read(r) }", []string{"cannot move s: s is borrowed by r"}},
 		{"func f() { x := 1; r := ref x; x += 1; print(r) }", []string{"cannot assign to x: x is borrowed by r"}},
 		{"func f() { n := Node{value: \"a\", next: None, n: 0}; r := ref n.value; n.n = 1; read(r) }", nil},
 		{"func f() { n := Node{value: \"a\", next: None, n: 0}; r := ref n.value; n.value = \"b\"; read(r) }", []string{"cannot assign to n.value: n.value is borrowed by r"}},
@@ -118,8 +118,8 @@ func TestBorrows(t *testing.T) {
 		{"func (n mut Node) Bump() { n.n += 1 }\nfunc (n ref Node) Twice() { n.Bump() }", []string{"cannot borrow n as mut: n is a ref receiver"}},
 		{"func (n mut Node) Bump() { n.n += 1 }\nfunc f(n mut Node) { n.Bump() }", nil},
 		// Matching through a borrow: the bindings hold it; a Copy part of a place is copied.
-		{"func f(st mut State) { match st { Failed(r) => { *st = Closed; keep(r.Clone()) }, _ => {} } }", []string{"cannot assign to *st: st is borrowed by r"}},
-		{"func f(st ref State) { match st { Failed(r) => keep(r.Clone()), _ => {} } }", nil},
+		{"func f(st mut State) { match st { Failed(r) => { *st = Closed; stow(r.Clone()) }, _ => {} } }", []string{"cannot assign to *st: st is borrowed by r"}},
+		{"func f(st ref State) { match st { Failed(r) => stow(r.Clone()), _ => {} } }", nil},
 		{"func f(t mut Tree) { if n := t.nodes[0].next { t.nodes.Push(Node{value: \"a\", next: None, n: n.n }) } }", nil}, // n's last use is an argument, before the receiver is borrowed
 		{"func f(t mut Tree) { if n := t.nodes[0].next { t.nodes.Push(Node{value: \"a\", next: None, n: 0 }); n.n = 1 } }", []string{"cannot borrow t.nodes as mut: t.nodes is already borrowed as mut by n"}},
 		{"func f() { xs := []int{1}; r := ref xs; xs.Push(len(r)) }", nil},
@@ -187,8 +187,8 @@ func TestLending(t *testing.T) {
 		want []string
 	}{
 		// mut lends what an owned value or a mut borrow reaches, never what a ref borrow does.
-		{"func f(s ref string) { t := take(mut s); keep(t) }", []string{"cannot borrow s as mut: s is a ref borrow"}},
-		{"func f() { s := \"a\"; r := ref s; t := take(mut r); keep(t) }", []string{"cannot borrow r as mut: r is a ref borrow"}},
+		{"func f(s ref string) { t := take(mut s); stow(t) }", []string{"cannot borrow s as mut: s is a ref borrow"}},
+		{"func f() { s := \"a\"; r := ref s; t := take(mut r); stow(t) }", []string{"cannot borrow r as mut: r is a ref borrow"}},
 		{"func f(xs ref []int) { grow(mut xs) }", []string{"cannot borrow xs as mut: xs is a ref borrow"}},
 		{"func f(xs ref []int) { sort(mut xs[0:1]) }", []string{"cannot borrow xs[0:1] as mut: it is a slice of xs, reached through a ref borrow"}},
 		{"func f(t ref Tree) { touch(mut t.nodes[1:]) }", []string{"cannot borrow t.nodes[1:] as mut: it is a slice of t.nodes, reached through a ref borrow"}},

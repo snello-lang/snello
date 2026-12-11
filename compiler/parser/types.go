@@ -244,6 +244,7 @@ func (p *Parser) parseFuncType() *ast.FuncType {
 //	(T, U)               two unnamed params: Type T, Type U
 //	(from, to NodeID)    two named params, both with Type NodeID
 //	(x int, f func(T))   two named params
+//	(keep a, b ref T)    two named params, both marked keep
 //
 // A group of names shares one Type node, so (from, to NodeID) yields
 // two Param values whose Type fields point at the same NamedType.
@@ -263,7 +264,21 @@ func (p *Parser) params(variant bool) []*ast.Param {
 	names := buf[:0]
 
 	var params []*ast.Param
+	keep := token.NoPos // where the word keep stands before the names held back
 	for p.tok != token.RPAREN && p.tok != token.EOF {
+		if p.tok == token.KEEP {
+			switch {
+			case variant:
+				p.error(p.pos, "keep is written on a parameter: a variant's field is kept as its type says")
+			case len(names) > 0:
+				p.error(p.pos, "keep comes before every name that shares the type: keep "+names[0].Name+", b ref T")
+			default:
+				keep = p.pos
+			}
+
+			p.next()
+		}
+
 		if p.tok == token.IDENT && p.peek() == token.COMMA {
 			names = append(names, p.parseIdent())
 			p.next()
@@ -276,15 +291,20 @@ func (p *Parser) params(variant bool) []*ast.Param {
 			dots := p.parseDots()
 			typ := p.parseType()
 			for _, name := range names {
-				params = append(params, &ast.Param{Name: name, Dots: dots, Type: typ})
+				params = append(params, &ast.Param{Name: name, Keep: keep, Dots: dots, Type: typ})
 			}
 		} else {
-			params = appendTypeParams(params, names)
+			if len(names) > 0 { // types, the first of them alone marked
+				params = appendTypeParams(params, names, keep)
+				keep = token.NoPos
+			}
+
 			group = len(params)
 			dots := p.parseDots()
-			params = append(params, &ast.Param{Dots: dots, Type: p.parseType()})
+			params = append(params, &ast.Param{Keep: keep, Dots: dots, Type: p.parseType()})
 		}
 
+		keep = token.NoPos
 		if p.tok == token.AT { // a variant's field takes attributes as a struct's does; a function's parameter takes none
 			at := p.pos
 			attrs := p.readAttrs()
@@ -305,7 +325,7 @@ func (p *Parser) params(variant bool) []*ast.Param {
 		p.next()
 	}
 
-	params = appendTypeParams(params, names)
+	params = appendTypeParams(params, names, keep)
 	p.expect(token.RPAREN)
 	for i, param := range params {
 		if param.Dots.IsValid() && i < len(params)-1 {
@@ -331,10 +351,12 @@ func (p *Parser) parseDots() token.Pos {
 // appendTypeParams adds one unnamed parameter per held-back identifier,
 // each identifier being a type name after all. For (T, U) it turns the
 // held identifiers T and U into Param{Type: NamedType T} and
-// Param{Type: NamedType U}.
-func appendTypeParams(params []*ast.Param, names []*ast.Ident) []*ast.Param {
+// Param{Type: NamedType U}. A keep before them marks the first, as it
+// marks the one type it is written before.
+func appendTypeParams(params []*ast.Param, names []*ast.Ident, keep token.Pos) []*ast.Param {
 	for _, name := range names {
-		params = append(params, &ast.Param{Type: &ast.NamedType{Name: name}})
+		params = append(params, &ast.Param{Keep: keep, Type: &ast.NamedType{Name: name}})
+		keep = token.NoPos
 	}
 
 	return params

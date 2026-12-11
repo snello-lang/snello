@@ -205,6 +205,10 @@ func (c *Checker) args(e *ast.CallExpr, sig *Signature) {
 
 		p, pt, at, packed := argSlot(sig, i, e.Ellipsis.IsValid(), kind, each)
 		op := c.expr(arg, paramHint(pt))
+		if c.keptByTypes(op, pt, at, arg) {
+			op.typ = pt
+		}
+
 		if !c.fits(op, pt, arg.Pos(), "argument") {
 			continue
 		}
@@ -436,7 +440,11 @@ func (c *Checker) genericCall(e *ast.CallExpr, sig *Signature, obj Object, expec
 	inst := in.apply(sig).(*Signature)
 	instKind, instEach := inst.variadicArg()
 	for i, op := range ops {
-		_, want, _, _ := argSlot(inst, i, spread, instKind, instEach)
+		_, want, at, _ := argSlot(inst, i, spread, instKind, instEach)
+		if c.keptByTypes(op, want, at, e.Args[i]) {
+			op.typ = want
+		}
+
 		c.fits(op, want, e.Args[i].Pos(), "argument")
 	}
 

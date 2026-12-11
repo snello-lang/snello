@@ -8,12 +8,12 @@ package p
 
 import "fmt"
 
-func keep(s string) {}
+func consume(s string) {}
 
 func main() {
 	s := "a"
 	r := ref s
-	keep(s) // ERROR "cannot move s: s is borrowed"
+	consume(s) // ERROR "cannot move s: s is borrowed"
 	fmt.Println(r)
 }
 

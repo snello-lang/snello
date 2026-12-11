@@ -44,8 +44,8 @@ func TestVariadicParams(t *testing.T) {
 			got = elem.String()
 		}
 
-		if last.Type().String() != tt.param || kind != tt.kind || got != tt.elem || last.lent != tt.lent {
-			t.Errorf("%s: parameter %s, kind %d, element %q, lent %v; want %s, %d, %q, %v", tt.fn, last.Type(), kind, got, last.lent, tt.param, tt.kind, tt.elem, tt.lent)
+		if last.Type().String() != tt.param || kind != tt.kind || got != tt.elem || last.lent() != tt.lent {
+			t.Errorf("%s: parameter %s, kind %d, element %q, lent %v; want %s, %d, %q, %v", tt.fn, last.Type(), kind, got, last.lent(), tt.param, tt.kind, tt.elem, tt.lent)
 		}
 	}
 }

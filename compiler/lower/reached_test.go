@@ -111,10 +111,10 @@ struct Tile impl Shape {
 	n int
 }
 func (t ref Tile) Area() int { return t.n }
-func keep(s ref Shape) int { return 1 }
+func stow(s ref Shape) int { return 1 }
 func main() {
 	var s Shape = Tile{n: 3}
-	print(keep(ref s))
+	print(stow(ref s))
 }`)
 	reached := Reached(info, nil, []*ast.File{f}, false)
 	names := map[string]bool{}

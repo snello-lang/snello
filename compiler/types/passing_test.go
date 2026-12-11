@@ -91,7 +91,7 @@ func TestPassing(t *testing.T) {
 		{"func f() View? { t := \"a\".Clone(); return Back(View{s: ref t}) }", []string{"cannot return a borrow of local t"}},
 		{"struct Slot<T> { v T }\nfunc set<T>(c mut Slot<T>, x T) { c.v = x }\nfunc mk() string { return \"m\".Clone() }\nfunc f(p ref string) int { c := Slot<ref string>{v: p}; set(mut c, mk()); return len(c.v) }", []string{"cannot keep a borrow of a temporary: mk() is dropped when the statement ends"}}, // a value made here, which the store would keep
 		{"func f() { s := \"a\".Clone(); o := View{s: ref s}; { t := \"b\".Clone(); Into(mut o, View{s: ref t}) }; print(o.s.Len()) }", []string{"cannot keep a borrow of t in o: t is dropped at the end of its block"}},
-		{"func f(o mut View, s ref string) { Into(o, View{s: s}) }", []string{"cannot store a borrow of s in o: o is the caller's, and a signature cannot say that it borrows s"}},
+		{"func f(o mut View, s ref string) { Into(o, View{s: s}) }", []string{"cannot store a borrow of s in o: o is the caller's, and the signature does not say that it may hold s: write keep s"}},
 		{"func f() { c := Cell<ref string>{v: None}; t := \"t\".Clone(); r := ref t; Put<ref string>(Sink<ref string>{c: mut c}, r); print(c.v) }", nil},
 		{"func f() { s := \"a\".Clone(); r := Id<ref string>(ref s.Clone()); print(*r) }", []string{"cannot keep a borrow of a temporary: s.Clone() is dropped when the statement ends"}}, // ref of a temporary is the value a bare T takes
 		{"struct Peek impl Drop { s ref string }\nfunc (p mut Peek) Drop() { print(p.s.Len()) }\nfunc Many<T>(x T) []T { return []T{x} }\nfunc f() { t := \"a\".Clone(); xs := Many(Peek{s: ref t}); consume(t) }", []string{"cannot move t: t is borrowed by xs"}},
@@ -155,7 +155,7 @@ func TestIterRefusals(t *testing.T) {
 		refusal{"func f() { d := ints(); n := 0; fmt.Println(d.Iter().Map(func(x ref int) int { n += *x; return n }).Count()) }", "closure captures n by borrow and cannot be passed to Map, which keeps f"},
 		refusal{"func f() { d := ints(); fmt.Println(d.Iter().Filter(func(x ref int) bool { d.PushBack(1); return true }).Count()) }", "cannot borrow d as mut: d is borrowed as ref"}, // the iterator borrows d for the call, which the closure would change; the closure is refused as a kept borrow too
 		refusal{"func f() { d := ints(); it := d.Iter().Filter(even); if v := d.GetMut(0) { *v = 2 }; fmt.Println(it.Count()) }", "cannot borrow d as mut: d is borrowed as ref by it"},
-		refusal{"struct Keyed<T> { m map[int]T }\nfunc keep<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }\nfunc f() { d := ints(); fmt.Println(keep(d.Iter())) }", "a map cannot hold deque.Iter<int>: it holds a borrow"},
+		refusal{"struct Keyed<T> { m map[int]T }\nfunc stow<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }\nfunc f() { d := ints(); fmt.Println(stow(d.Iter())) }", "a map cannot hold deque.Iter<int>: it holds a borrow"},
 	)
 
 	for _, tt := range tests {

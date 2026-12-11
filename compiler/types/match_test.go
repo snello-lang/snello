@@ -25,20 +25,20 @@ func TestMatchConditions(t *testing.T) {
 		{"func f(x int) int { return match { x => 1, _ => 2 } }", []string{"cannot use x (int) as bool in condition"}},
 		{"func f(x int) int { return match { x > 0 => 1, _ => \"a\" } }", []string{"match branches have different types: int and string"}},
 		// The arms are a branch set, as an if and else if chain is.
-		{"func f(c bool) { s := \"a\"; match { c => keep(s), _ => {} }; keep(s) }", []string{"use of moved value s"}},
-		{"func f(c bool) { s := \"a\"; match { c => keep(s), _ => keep(s) } }", nil},
-		{"func f(c bool) { s := \"a\"; keep(s); match { c => s = \"b\", _ => s = \"c\" }; keep(s) }", nil},
-		{"func f(c bool) { s := \"a\"; keep(s); match { c => s = \"b\", _ => {} }; keep(s) }", []string{"use of moved value s"}}, // one arm gives it back, the other does not
+		{"func f(c bool) { s := \"a\"; match { c => stow(s), _ => {} }; stow(s) }", []string{"use of moved value s"}},
+		{"func f(c bool) { s := \"a\"; match { c => stow(s), _ => stow(s) } }", nil},
+		{"func f(c bool) { s := \"a\"; stow(s); match { c => s = \"b\", _ => s = \"c\" }; stow(s) }", nil},
+		{"func f(c bool) { s := \"a\"; stow(s); match { c => s = \"b\", _ => {} }; stow(s) }", []string{"use of moved value s"}}, // one arm gives it back, the other does not
 		// A condition or a guard moves nothing: it runs even when its arm is not taken.
-		{"func f() { s := \"a\"; match { len(s) > 9 => keep(s), _ => keep(s) } }", nil}, // len reads
-		{"func f() { s := \"a\"; match { eat(s) => {}, _ => keep(s) } }", []string{"cannot move s in the condition of a match arm: it runs whether or not its arm is taken; lend it with ref"}},
+		{"func f() { s := \"a\"; match { len(s) > 9 => stow(s), _ => stow(s) } }", nil}, // len reads
+		{"func f() { s := \"a\"; match { eat(s) => {}, _ => stow(s) } }", []string{"cannot move s in the condition of a match arm: it runs whether or not its arm is taken; lend it with ref"}},
 		{"func f(o string?) { match o { Some(v) if eat(v) => {}, _ => {} } }", []string{"cannot move v in a match guard: it runs whether or not its arm is taken; lend it with ref"}},
-		{"func f(o string?) { match o { Some(v) if read(v) > 0 => keep(v), _ => {} } }", nil}, // a guard lends
+		{"func f(o string?) { match o { Some(v) if read(v) > 0 => stow(v), _ => {} } }", nil}, // a guard lends
 		// A name the guard declares is its own to move: it does not outlive the guard.
-		{"func f() { match { (func() bool { t := \"x\"; keep(t); return true })() => {}, _ => {} } }", nil},
-		{"func f(c bool) { match { (if c { t := \"x\"; keep(t); true } else { false }) => {}, _ => {} } }", nil},
+		{"func f() { match { (func() bool { t := \"x\"; stow(t); return true })() => {}, _ => {} } }", nil},
+		{"func f(c bool) { match { (if c { t := \"x\"; stow(t); true } else { false }) => {}, _ => {} } }", nil},
 		{"func f() { match { (match Some(\"x\".Clone()) { Some(v) => eat(v), None => false }) => {}, _ => {} } }", nil}, // the inner match's v is made and moved inside the condition
-		{"func f(o string?) { match o { Some(v) if (func() bool { t := \"x\"; keep(t); return true })() => keep(v), _ => {} } }", nil},
+		{"func f(o string?) { match o { Some(v) if (func() bool { t := \"x\"; stow(t); return true })() => stow(v), _ => {} } }", nil},
 		{"func f(o string?) { match { (match o { Some(v) => eat(v), None => false }) => {}, _ => {} } }", []string{"cannot move o in the condition of a match arm"}}, // the inner match takes o, declared outside
 		{"func f(p Pair) { match { eat(p.a) => {}, _ => {} } }", []string{"cannot move p.a in the condition of a match arm"}},
 		{"func f(o string?, s string) { match { (o ?? s).Len() > 0 => {}, _ => {} } }", []string{"cannot move o", "cannot move s"}},

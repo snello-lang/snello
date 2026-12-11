@@ -1,0 +1,116 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Parameters marked keep: a borrow stored in an argument, in a receiver
+// and through a trait's bound; one returned that comes from either of two
+// arguments, and from one of them alone while the other goes first; a
+// receiver stored in an argument; function values and closures that keep;
+// a deferred call that keeps; and a value changed once nothing holds it.
+package main
+
+import "fmt"
+
+struct Lexer {
+	text ref string
+}
+
+func (l mut Lexer) Reset(keep text ref string) {
+	l.text = text
+}
+
+struct Own {
+	name string
+}
+
+func (keep o ref Own) Put(words mut []ref string) {
+	words.Push(ref o.name)
+}
+
+trait Sink {
+	func (s mut Self) Put(keep item ref string)
+}
+
+struct Names impl Sink {
+	all []ref string
+}
+
+func (n mut Names) Put(keep item ref string) {
+	n.all.Push(item)
+}
+
+struct Total impl Sink {
+	length int
+}
+
+func (t mut Total) Put(item ref string) {
+	t.length += len(item)
+}
+
+func fill<S: Sink>(s mut S, keep a, b ref string) {
+	s.Put(a)
+	s.Put(b)
+}
+
+func add(words mut []ref string, keep word ref string) {
+	words.Push(word)
+}
+
+func later(words mut []ref string, keep word ref string) {
+	defer add(words, word)
+	words.Push("first")
+}
+
+func longest(keep a, b ref string) ref string {
+	return if len(a) >= len(b) { a } else { b }
+}
+
+func find(keep words mut []string, word ref string) ref string {
+	for i := 0; i < len(words); i++ {
+		if words[i] == *word {
+			return ref words[i]
+		}
+	}
+
+	words.Push(word.Clone())
+	return ref words[len(words)-1]
+}
+
+func apply(f func(mut []ref string, keep ref string), words mut []ref string, keep word ref string) {
+	f(words, word)
+}
+
+func main() {
+	one := "one".Clone()
+	three := "three".Clone()
+	words := []ref string{}
+	add(mut words, ref one)
+	later(mut words, ref three)
+	apply(add, mut words, ref one)
+	apply(func(all mut []ref string, keep w ref string) { all.Push(w) }, mut words, ref three)
+	for _, w := range ref words {
+		fmt.Println(*w)
+	}
+
+	fmt.Println(*longest(ref one, ref three))
+	lexer := Lexer{text: ref one}
+	lexer.Reset(ref three)
+	names := Names{all: []ref string{}}
+	total := Total{length: 0}
+	fill(mut names, ref one, lexer.text)
+	fill(mut total, ref one, ref three)
+	own := Own{name: "own".Clone()}
+	own.Put(mut names.all)
+	fmt.Println(*lexer.text, len(names.all), *names.all[2], total.length)
+
+	held := []string{"a".Clone()}
+	found := ref held[0]
+	{
+		word := "b".Clone()
+		found = find(mut held, ref word)
+	}
+
+	fmt.Println(*found, len(held))
+	one = "changed".Clone()
+	fmt.Println(one)
+}

@@ -231,7 +231,7 @@ Which closure may consume what it captures, and so capture it by move, and where
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func apply(f func(int) int, v int) int { return f(v) }
 
@@ -244,9 +244,9 @@ func closures() int {
 	bump := func(n int) { total += n }
 	bump(add(1))
 	label := "done".Clone()
-	defer func() { keep(label) }()
+	defer func() { consume(label) }()
 	held := "held".Clone()
-	again := func() { keep(held) } // ERROR "cannot move held out of a closure, which may run more than once"
+	again := func() { consume(held) } // ERROR "cannot move held out of a closure, which may run more than once"
 	return apply(add, 2) + count() + total
 }
 ```
@@ -419,7 +419,7 @@ The last parameter of a function may be variadic, `...T` or `...ref T` ([Functio
 - For `...T`, each argument is assigned to `T` and moved, unless Copy, into a new slice of type `[]T` the function owns.
 - For `...ref T`, each argument is assigned to `ref T` and lent for the call, an owned value lent with no `ref` written, and the function receives a `ref []T` of their values.
 
-After the last argument, `...` passes a slice itself as the variadic parameter, `Sum(nums...)`: a `[]T` moved to a `...T` parameter, and a `[]T` lent, or a `ref []T`, to a `...ref T` one. The slice is then the only argument after the fixed ones, `wrong number of arguments: have 3 with ..., want 2: 1 fixed argument, then the slice`. A call of a function with no variadic parameter takes no `...`, `cannot use ... in a call of keep: it has no variadic parameter`, nor does a call of a built-in function, a variant or a conversion, `cannot use ... in a call of len: the built-in len takes its arguments one by one`. A `...` written after an argument that is not the last is refused, `can only use ... with the final argument` ([why](../design/00-syntax-conventions.md#variadic-functions)).
+After the last argument, `...` passes a slice itself as the variadic parameter, `Sum(nums...)`: a `[]T` moved to a `...T` parameter, and a `[]T` lent, or a `ref []T`, to a `...ref T` one. The slice is then the only argument after the fixed ones, `wrong number of arguments: have 3 with ..., want 2: 1 fixed argument, then the slice`. A call of a function with no variadic parameter takes no `...`, `cannot use ... in a call of consume: it has no variadic parameter`, nor does a call of a built-in function, a variant or a conversion, `cannot use ... in a call of len: the built-in len takes its arguments one by one`. A `...` written after an argument that is not the last is refused, `can only use ... with the final argument` ([why](../design/00-syntax-conventions.md#variadic-functions)).
 
 <!-- spec: declarations -->
 ```go
@@ -427,7 +427,7 @@ func sum(xs ...int) int { return len(xs) }
 
 func join(separator ref string, parts ...ref string) string { return separator.Clone() }
 
-func keep(s string) {}
+func consume(s string) {}
 
 func variadic() {
 	nums := []int{1, 2}
@@ -442,9 +442,9 @@ func variadic() {
 	_ = joined
 	_ = passed
 	mixed := join(", ", word, words...) // ERROR "wrong number of arguments: have 3 with ..., want 2: 1 fixed argument, then the slice"
-	keep(word...) // ERROR "cannot use ... in a call of keep: it has no variadic parameter"
+	consume(word...) // ERROR "cannot use ... in a call of consume: it has no variadic parameter"
 	length := len(words...) // ERROR "cannot use ... in a call of len: the built-in len takes its arguments one by one"
-	keep(word, word) // ERROR "wrong number of arguments: have 2, want 1"
+	consume(word, word) // ERROR "wrong number of arguments: have 2, want 1"
 }
 ```
 
@@ -470,7 +470,7 @@ func empty<T>() []T { return []T{} }
 
 func scale<T>(xs ref []T, by T) T { return by }
 
-func keep(s string) {}
+func consume(s string) {}
 
 func generic() {
 	values := []f64{1.5}
@@ -487,7 +487,7 @@ func generic() {
 	unknown := empty() // ERROR "cannot infer the type parameter T of empty: give it, empty<...>"
 	value := first // ERROR "cannot use the generic function first without calling it"
 	extra := pair<int, string, bool>(1, "a") // ERROR "pair takes 2 type arguments"
-	keep<int>("a".Clone()) // ERROR "keep is not generic and takes no type arguments"
+	consume<int>("a".Clone()) // ERROR "consume is not generic and takes no type arguments"
 }
 ```
 

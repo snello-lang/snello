@@ -1,0 +1,24 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: keep is written on a parameter that holds a borrow, where the
+// function has somewhere to keep it: its result, or a mut argument that
+// can hold a borrow. Anywhere else it would say nothing. Fix: leave the
+// word out.
+
+package p
+
+func count(keep n int) int { // ERROR "keep is for a borrow: n is int, and nothing is lent there"
+	return n
+}
+
+func show(keep text ref string) { // ERROR "show has nowhere to keep text: it returns no borrow, and no mut argument holds one"
+	print(len(text))
+}
+
+func last(keep words ...ref string) ref string { // ERROR "keep is not written on a variadic ...ref parameter"
+	return "none"
+}
+
+func unnamed(keep ref string) {} // ERROR "a parameter marked keep needs a name of its own"

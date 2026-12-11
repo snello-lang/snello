@@ -211,8 +211,7 @@ enum Ordering {
 // declaration, func f(v ref T), and may be at the call, f(ref x). Any
 // number of ref borrows of a value may live at once, and nothing may
 // change the value while one does. A borrow lives inside one function,
-// is never stored or sent, and is returned only from the receiver or
-// the only borrowed parameter.
+// is never sent, and is stored or returned as keep says.
 
 // mut T is an exclusive borrow of a T: lent to change for as long as
 // the borrow is used, while its owner keeps it. It is written at the
@@ -220,8 +219,16 @@ enum Ordering {
 // f(mut x), since a change is worth a word; a borrow passed on and a
 // receiver take no keyword. While a value is borrowed mut, nothing else
 // may look at it, its owner included. A borrow lives inside one
-// function, is never stored or sent, and is returned only from the
-// receiver or the only borrowed parameter.
+// function, is never sent, and is stored or returned as keep says.
+
+// keep before a parameter says that what is lent there may still be used
+// after the call returns: func add(words mut []ref string, keep w ref
+// string) may store w in words, and func longest(keep a, b ref string)
+// ref string may return either. The caller then keeps what it lent in
+// place for as long as the result, or the argument that may hold it, is
+// used. Without the word the loan ends with the call, but for a borrow
+// returned from the receiver or from the only borrowed parameter, which
+// needs none. It makes nothing live longer.
 
 // x? yields the value inside x and returns early with the absent or
 // failed case when there is none. The function's result type says
@@ -1045,15 +1052,15 @@ func (m mut map[K]V) GetOrInsert(k K, v V) mut V
 // set's Iter does, from 0 and from each place found plus one.
 func (m ref map[K]V) Entry(i int) (int, ref K, ref V)?
 
-// Retain calls keep once for each entry, in insertion order, and drops
-// every entry for which keep returns false; the entries that stay keep
-// their order. keep is given the key lent and the value lent mut, so it
-// may change a value that stays. The map holds keep for the call alone.
+// Retain calls predicate once for each entry, in insertion order, and drops
+// every entry for which predicate returns false; the entries that stay keep
+// their order. predicate is given the key lent and the value lent mut, so it
+// may change a value that stays. The map holds predicate for the call alone.
 // No key is hashed or compared: an entry dropped is taken out at its
 // place.
 //
 //	counts.Retain(func(word ref string, n mut int) bool { return *n > 1 })
-func (m mut map[K]V) Retain(keep func(ref K, mut V) bool)
+func (m mut map[K]V) Retain(predicate func(ref K, mut V) bool)
 
 // Clone returns another handle on the same channel, of the same
 // direction, to hand to another task: a channel handle is owned,

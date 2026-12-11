@@ -227,6 +227,7 @@ type Checker struct {
 	// spawn statement is starting.
 	declared     bool
 	pending      []pendingStore
+	pendingKeeps []*Signature               // the function types that mark a parameter keep, met then
 	pendingOwned []pendingStore             // the instances ownedParts was asked about then, elem the type
 	captured     map[*ast.FuncLit][]capture // what each closure captures, read off its form when it is lowered
 	moves        *formMoves                 // the scratch of the move pass over the form, reused across bodies (formmoves.go)

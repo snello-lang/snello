@@ -1240,6 +1240,11 @@ func (c *Checker) checkRedeclared(tr *Trait, fn *Func) {
 			c.errorf(fn.pos, "method "+tr.obj.name+"."+fn.name+" has the wrong signature for "+owner.obj.name+": have "+receiverText(hsig)+methodText(fn.name, hsig)+", want "+receiverText(wsig)+methodText(fn.name, wsig))
 			return
 		}
+
+		if marked, _ := keptBeyond(hsig, wsig); marked != nil {
+			c.errorf(marked.pos, tr.obj.name+"."+fn.name+" keeps "+marked.name+", and "+owner.String()+"."+want.name+" does not say so: write keep there as well, or store a clone")
+			return
+		}
 	}
 }
 
@@ -1307,6 +1312,9 @@ func (c *Checker) traitMethod(m *ast.FuncDecl) *Func {
 	}
 
 	recv := NewVar(m.Recv.Pos(), m.Recv.Name.Name, c.typ(m.Recv.Type))
+	if m.Recv.Keep.IsValid() {
+		recv.loan = loanKeep
+	}
 	params, variadic := c.params(m.Params)
 	sig := NewSignature(recv, params, c.results(m.Results))
 	sig.tparams = tparams
@@ -1314,6 +1322,7 @@ func (c *Checker) traitMethod(m *ast.FuncDecl) *Func {
 	fn := NewFunc(m.Name.Pos(), m.Name.Name, sig)
 	c.recordDef(m.Name, fn)
 	c.checkSources(m.Name.Name, sig, m.Name.Pos())
+	c.checkKeeps(m.Name.Name, sig, true)
 	return fn
 }
 
@@ -1358,6 +1367,7 @@ func (c *Checker) traitFunc(m *ast.FuncDecl) *Func {
 	fn.static = true
 	c.recordDef(m.Name, fn)
 	c.checkSources(m.Name.Name, sig, m.Name.Pos())
+	c.checkKeeps(m.Name.Name, sig, true)
 	return fn
 }
 
@@ -1694,6 +1704,11 @@ func (c *Checker) checkSignature(n *Named, owner *Trait, want, have *Func, pos t
 	}
 
 	if sameMethod(hsig, wsig) {
+		if marked, _ := keptBeyond(hsig, wsig); marked != nil && have.origin == nil {
+			c.errorf(marked.pos, n.obj.name+"."+have.name+" keeps "+marked.name+", and "+owner.String()+"."+want.name+" does not say so: write keep there as well, or store a clone")
+			return false
+		}
+
 		c.keepImpls = append(c.keepImpls, keepImpl{have, want}) // it may keep no more than the trait's declaration
 		c.noteWord(have, owner, want)
 		return true

@@ -43,10 +43,10 @@ func Map<T, U>(l List<T>, f func(T) U) List<U> {
 // rest are dropped. A borrowing Filter that returned List<ref T> is
 // rejected by the compiler, because a List is an owned struct and cannot
 // hold borrows. To filter without consuming, collect indices instead.
-func Filter<T>(l List<T>, keep func(ref T) bool) List<T> {
+func Filter<T>(l List<T>, predicate func(ref T) bool) List<T> {
 	out := List<T>{}
 	for _, v := range l.items {
-		if keep(ref v) {
+		if predicate(ref v) {
 			out.Push(v)
 		}
 	}

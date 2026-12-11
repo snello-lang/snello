@@ -247,7 +247,7 @@ func TestTraits(t *testing.T) {
 		{"struct V impl Neg { x int }\nfunc (a V) Neg() V { return V{x: -a.x} }\nfunc f(a V) V { return -a }", nil},
 		{"struct V { x int }\nfunc f(a V) V { return -a }", []string{"operator - is not defined on V"}},
 		{"struct V { x int }\nfunc f(a V, b V) V { return a + b }", []string{"operator + is not defined on V"}},
-		{"struct M impl Add { s string }\nfunc (a M) Add(o M) M { return a }\nfunc f(a M, b M) { c := a + b; keep(c.s); keep(a.s) }", []string{"use of moved value a"}}, // a non-Copy operand moves
+		{"struct M impl Add { s string }\nfunc (a M) Add(o M) M { return a }\nfunc f(a M, b M) { c := a + b; stow(c.s); stow(a.s) }", []string{"use of moved value a"}}, // a non-Copy operand moves
 		{"struct M impl Add { s string }\nfunc (a M) Add(o M) M { return a }\nfunc f(a ref M, b M) M { return a + b }", []string{"cannot move a out of a borrow"}},
 		{"struct M impl Add { s string }\nfunc (a M) Add(o M) M { return a }\nfunc f(a mut M, b M) M { return a.Add(b) }", []string{"cannot move a out of a borrow"}}, // a value receiver through a borrow: the same for a method
 		{"struct M impl Add { s string }\nfunc (a M) Add(o M) M { return a }\nfunc f(a ref M, b ref M) bool { return a.s == b.s }", nil},                              // reading through it is fine
@@ -292,7 +292,7 @@ func TestTraits(t *testing.T) {
 
 		// Wrong lists and uses.
 		{"struct X impl Blob {}", []string{"Blob is not a trait"}},
-		{"struct X impl keep {}", []string{"keep is not a trait"}},
+		{"struct X impl stow {}", []string{"stow is not a trait"}},
 		{"struct X impl Nope {}", []string{"undefined: Nope"}},
 		{"func f<T: Blob>() {}", []string{"Blob is not a trait"}},
 		{"trait Twice: Blob {}", []string{"Blob is not a trait"}},

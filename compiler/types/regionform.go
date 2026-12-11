@@ -39,6 +39,7 @@ type regionPass struct {
 	nodes     []regioned            // the variables, then the temporaries, then what the deferred calls hold
 	count     region                // the regions numbered so far
 	numbers   []region              // every region by its number, which the types' lists are runs of
+	sourcesAt []int                 // the operands the result of the call being recorded may borrow from
 	arguments []regioned            // the types of the arguments of the call being recorded
 	wanted    []regioned            // ... and of its parameters
 	throughs  []throughBorrow       // the borrows each place found is reached through, in runs
@@ -374,6 +375,7 @@ func (p *regionPass) number() {
 			}
 		}
 
+		p.keeping(p.sig, p.params, p.sig.recv != nil, p.sig.relays(), p.knows)
 		before := p.count
 		p.result = p.resultOf(p.sig, p.params, p.sig.recv != nil, p.env, p.bodyWord(), p.knows)
 		p.result.outlives(p.knows, p.knows)

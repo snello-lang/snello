@@ -19,8 +19,8 @@ trait Iterator<T> {
 	func (it Self) Map<U>(f func(T) U) MapIter<Self, T, U> {
 		return MapIter{inner: it, f: f}
 	}
-	func (it Self) Filter(keep func(ref T) bool) FilterIter<Self, T> {
-		return FilterIter{inner: it, keep: keep}
+	func (it Self) Filter(predicate func(ref T) bool) FilterIter<Self, T> {
+		return FilterIter{inner: it, predicate: predicate}
 	}
 	func (it mut Self) Collect() []T {
 		out := []T{}
@@ -52,14 +52,14 @@ struct MapIter<I: Iterator<T>, T, U> impl Iterator<U> {
 func (m mut MapIter<I, T, U>) Next() U? { return m.inner.Next().Map(m.f) }
 
 struct FilterIter<I: Iterator<T>, T> impl Iterator<T> {
-	inner I
-	keep  func(ref T) bool
+	inner     I
+	predicate func(ref T) bool
 }
 
 func (f mut FilterIter<I, T>) Next() T? {
 	for {
 		v := f.inner.Next() ?? return None
-		if f.keep(ref v) {
+		if f.predicate(ref v) {
 			return Some(v)
 		}
 	}

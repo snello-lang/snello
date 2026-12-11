@@ -235,7 +235,7 @@ _ = word
 FunctionType = "func" Parameters [ Result ] .
 ```
 
-A function type is the type of a function value: the types of its parameters, each with its `ref` or `mut` where it borrows, the form of a variadic last parameter, and its result type. A function with no result has the result `()`, and several results are one tuple, `func() (int, string)`. Parameter names may be written in a function type, `func(x int) int`, and are no part of it.
+A function type is the type of a function value: the types of its parameters, each with its `ref` or `mut` where it borrows and its `keep` where it is kept, the form of a variadic last parameter, and its result type. A function with no result has the result `()`, and several results are one tuple, `func() (int, string)`. Parameter names may be written in a function type, `func(x int) int`, and are no part of it.
 
 The last parameter may be variadic, in one of two forms ([why](../design/00-syntax-conventions.md#variadic-functions)): `...T`, which the function receives as an owned `[]T`, and `...ref T`, which it receives as a `ref []T` lent for the call. `...mut T` is refused, `a variadic parameter is ...T or ...ref T, not ...mut T`, and so is `...` before any parameter but the last, `can only use ... with the final parameter`. A variadic function's type is its own: `func(...int) int` is not `func([]int) int`.
 
@@ -421,7 +421,7 @@ type Node struct { value int } // ERROR "a struct or enum declaration is spelled
 Two types are *identical* when they are the same type:
 
 - A named type is identical only to itself: two declarations declare two types, however alike they are written. An instance of a generic type is identical to an instance of the same declaration whose type arguments are identical, pairwise. `byte` is `u8`, and `rune` is `i32`.
-- Two type literals are identical when they are of the same form and their parts are identical: arrays of the same length and identical elements; slices, pointers and options of identical elements; maps of identical keys and identical values; channels of the same direction and identical elements; borrows of the same kind, `ref` or `mut`, of identical targets; tuples of as many elements, identical in order; results of identical value and error types; function types of as many parameters, of identical types in order, with the same variadic form and identical results, whatever the parameters' names.
+- Two type literals are identical when they are of the same form and their parts are identical: arrays of the same length and identical elements; slices, pointers and options of identical elements; maps of identical keys and identical values; channels of the same direction and identical elements; borrows of the same kind, `ref` or `mut`, of identical targets; tuples of as many elements, identical in order; results of identical value and error types; function types of as many parameters, each marked `keep` in both or in neither, of identical types in order, with the same variadic form and identical results, whatever the parameters' names.
 
 ## Assignability
 
@@ -430,7 +430,7 @@ A value of type `V` is *assignable* to a place of type `T`, a variable, a field,
 1. `V` and `T` are identical;
 2. `V` and `T` have identical underlying types and at least one of them is not a named type, so a `[]string` goes where a `type Names []string` is wanted, and back;
 3. `V` is a channel type of both directions, or a type declared over one, and `T` a channel type of the same element in one direction; and a `ref` of the one where a `ref` of the other is wanted;
-4. `V` is `mut E` and `T` is `ref E`;
+4. `V` is `mut E` and `T` is `ref E`, or `V` and `T` are function types that differ in this alone, that `T` marks `keep` a parameter `V` does not;
 5. `T` is `ref E` and `V` is assignable to `E`: the value is lent to the place, as [Borrows](08-ownership.md#borrows) gives;
 6. `T` is `ref E` and `V` is `*E`, `ref *E` or `mut *E`, or `T` is `mut E` and `V` is `mut *E`: what the pointer holds is lent;
 7. `T` is `ref U`, `V` is `ref D` or `mut D`, `D` is a declared type, and `U`, its underlying type, is not a named type: the declared value is read as its underlying type;

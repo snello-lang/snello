@@ -171,22 +171,22 @@ func ownField(p ref string) ref int {
 }
 
 func rangedOver() string {
-	var keep ref string = "z"
+	var saved ref string = "z"
 	for _, x := range made().Split(",") {
-		keep = x // ERROR "cannot keep a borrow of made() in keep: made() is dropped at the end of the statement"
+		saved = x // ERROR "cannot keep a borrow of made() in saved: made() is dropped at the end of the statement"
 	}
 
-	return keep.Clone()
+	return saved.Clone()
 }
 
 func matchedThrough() string {
-	var keep ref string = "z"
+	var saved ref string = "z"
 	match ref Pair(made(), "lit") {
-		Pair(x, y) => keep = *x, // ERROR "cannot keep a borrow of a temporary: made() is dropped when the statement ends"
+		Pair(x, y) => saved = *x, // ERROR "cannot keep a borrow of a temporary: made() is dropped when the statement ends"
 		Neither => {},
 	}
 
-	return keep.Clone()
+	return saved.Clone()
 }
 
 func fromClosure(p ref string) int {
@@ -212,26 +212,26 @@ func deferred() {
 }
 
 func readThrough() string {
-	var keep ref string = "z"
+	var saved ref string = "z"
 	{
 		s := made()
 		x := ref s
-		keep = *x // ERROR "cannot keep a borrow of s in keep: s is dropped at the end of its block"
+		saved = *x // ERROR "cannot keep a borrow of s in saved: s is dropped at the end of its block"
 	}
 
-	return keep.Clone()
+	return saved.Clone()
 }
 
 func readThroughSeveral() string {
-	var keep ref string = "z"
+	var saved ref string = "z"
 	var other ref string = "z"
 	{
 		s := made()
 		x := ref s
-		keep, other = *x, "q" // ERROR "cannot keep a borrow of s in keep: s is dropped at the end of its block"
+		saved, other = *x, "q" // ERROR "cannot keep a borrow of s in saved: s is dropped at the end of its block"
 	}
 
-	return keep.Clone() + other.Clone()
+	return saved.Clone() + other.Clone()
 }
 
 func returnedThrough() ref string {

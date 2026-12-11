@@ -73,10 +73,26 @@ type Var struct {
 	field  bool
 	global bool  // a package variable: reached from every task, so never assigned, lent as mut or moved out of (borrow.go, access)
 	kept   bool  // a parameter whose argument the callee keeps: Push stores its element, or a body that stores it (keep.go)
-	lent   bool  // a variadic ...ref parameter, whose arguments the caller lays out for the call alone: no borrow of it leaves the function, from its body or a closure's
+	loan   loan  // how long what is lent to a parameter may be used
 	def    int32 // a struct field's default, 1 + its index in its package's defaults, or 0 for none: an index fits beside the flags, so no variable grows
 	keptBy *keptBy
 }
+
+// A loan says how long what is lent to a parameter may be used, where the
+// parameter itself says so.
+type loan int8
+
+const (
+	loanPlain    loan = iota // as the rule for a result says
+	loanVariadic             // a variadic ...ref parameter, whose arguments the caller lays out for the call alone: no borrow of it leaves the function, from its body or a closure's
+	loanKeep                 // marked keep: it may still be used after the call returns
+)
+
+// lent reports whether v is a variadic ...ref parameter.
+func (v *Var) lent() bool { return v.loan == loanVariadic }
+
+// keep reports whether v is a parameter or a receiver marked keep.
+func (v *Var) keep() bool { return v.loan == loanKeep }
 
 // A keptBy says how a body keeps a parameter and where, as the
 // declaring package's files place it, for a message; nil for a

@@ -98,17 +98,17 @@ func TestFormMoves(t *testing.T) {
 		src  string
 		want []string
 	}{
-		{"func f(s string) { func() { spawn func() { print(1) }(); keep(s) }(); print(len(s)) }", []string{"use of moved value s; moved at 16:63"}},
+		{"func f(s string) { func() { spawn func() { print(1) }(); stow(s) }(); print(len(s)) }", []string{"use of moved value s; moved at 16:63"}},
 		{"func f(s string) { n := pick(s)[idx(s)]; print(n) }", []string{"use of moved value s; moved at 16:30"}},
-		{"func f(s string) { for i := 0; i < 2; i += 1 { keep(s) }; print(len(s)) }", []string{"s moved in a previous iteration of the loop", "use of moved value s"}},
-		{"func f(s string, xs []int) { for _, x := range xs { keep(s); print(x) }; print(len(s)) }", []string{"s moved in a previous iteration of the loop", "use of moved value s"}},
-		{"func f(s string) { for { keep(s); break }; print(len(s)) }", []string{"use of moved value s"}},
+		{"func f(s string) { for i := 0; i < 2; i += 1 { stow(s) }; print(len(s)) }", []string{"s moved in a previous iteration of the loop", "use of moved value s"}},
+		{"func f(s string, xs []int) { for _, x := range xs { stow(s); print(x) }; print(len(s)) }", []string{"s moved in a previous iteration of the loop", "use of moved value s"}},
+		{"func f(s string) { for { stow(s); break }; print(len(s)) }", []string{"use of moved value s"}},
 		{"func f(n int, s string) int { r := match n { 1 if take(s) > 0 => 1, _ => 2 }; return r + len(s) }", []string{"cannot move s in a match guard", "use of moved value s"}},
 		{"func f(n int, s string) int { return match n { 1 if take(s) > 0 => 1, _ => len(s) } }", []string{"cannot move s in a match guard"}},
 		{"func f(s string) { spawn func(v string) { print(v) }(s); print(len(s)) }", []string{"use of moved value s"}},
 		{"func f(s string) { spawn func() { print(s) }(); print(len(s)) }", []string{"use of moved value s"}},
-		{"func f(s string) { func() { print(len(s)); keep(s) }(); print(len(s)) }", []string{"use of moved value s; moved at 16:49"}},
-		{"func f() { s := \"a\".Clone(); keep(s); g := func() { print(len(s)); s = \"b\".Clone() }; g() }", []string{"use of moved value s; moved at 16:35"}},
+		{"func f(s string) { func() { print(len(s)); stow(s) }(); print(len(s)) }", []string{"use of moved value s; moved at 16:49"}},
+		{"func f() { s := \"a\".Clone(); stow(s); g := func() { print(len(s)); s = \"b\".Clone() }; g() }", []string{"use of moved value s; moved at 16:35"}},
 	}
 	for _, tt := range tests {
 		got := checkErrors(t, prelude+decls+tt.src)

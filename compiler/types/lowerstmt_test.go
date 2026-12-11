@@ -17,7 +17,7 @@ import "testing"
 // range over a value a call made, dropped where the loop ends and on a
 // return out of the body, before the names the return drops.
 func TestLowerStatements(t *testing.T) {
-	const decls = "func keep(s string) {}\nfunc mk() string { return \"a\".Clone() }\n"
+	const decls = "func stow(s string) {}\nfunc mk() string { return \"a\".Clone() }\n"
 	tests := []struct{ src, want string }{
 		{"func f(c bool) { for r := range mk() { if c { return }; print(r) }; print(1) }", `b0:
   t0 = call()
@@ -72,13 +72,13 @@ b4:
   t6 = call(t5)
   -> b1
 `},
-		{"func f(s string) { defer keep(s) }", `b0:
+		{"func f(s string) { defer stow(s) }", `b0:
   move s
   defer(s)
   leave(s)
   ->
 `},
-		{"func f(o string?) { if v := o { keep(v) } else { print(1) } }", `b0:
+		{"func f(o string?) { if v := o { stow(v) } else { print(1) } }", `b0:
   move o
   -> b1 b3
 b1:
@@ -95,7 +95,7 @@ b3:
   t2 = call(t1)
   -> b2
 `},
-		{"func f() { for i := 0; i < 2; i += 1 { n := \"a\".Clone(); if i == 0 { break }; keep(n) } }", `b0:
+		{"func f() { for i := 0; i < 2; i += 1 { n := \"a\".Clone(); if i == 0 { break }; stow(n) } }", `b0:
   t0 = make()
   store i <- t0
   -> b1
@@ -132,7 +132,7 @@ b6:
   drop n
   -> b4
 `},
-		{"func f(s string) { var a, _ = s, 1; keep(a) }", `b0:
+		{"func f(s string) { var a, _ = s, 1; stow(a) }", `b0:
   move s
   t0 = make(s)
   t1 = make()
@@ -142,7 +142,7 @@ b6:
   leave(a, s)
   ->
 `},
-		{"func f(c chan string, w string) { for v := range c { keep(v) }; for r := range w { print(r) } }", `b0:
+		{"func f(c chan string, w string) { for v := range c { stow(v) }; for r := range w { print(r) } }", `b0:
   t0 = borrow mut c
   -> b1
 b1 (head):

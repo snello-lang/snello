@@ -251,6 +251,11 @@ func WriteParams(b *strings.Builder, ps []*Param) {
 			b.WriteString(", ")
 		}
 
+		if p.Keep.IsValid() {
+			b.WriteString(token.KEEP.String())
+			b.WriteString(" ")
+		}
+
 		if p.Name != nil {
 			b.WriteString(p.Name.Name)
 			b.WriteString(" ")

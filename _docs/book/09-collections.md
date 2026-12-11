@@ -46,7 +46,7 @@ The `slices` package adds what these do not, as functions over a slice lent, `re
 | `slices.IndexBy(ref xs, f)`, `slices.ContainsBy(ref xs, f)` | The position of the first element `f` says yes to, as `int?`, and whether there is one |
 | `slices.Min(ref xs)`, `slices.Max(ref xs)` | The least and the greatest element by `Cmp`, as `ref T?` |
 | `slices.Equal(ref xs, ref ys)` | Whether two slices hold the same elements in the same order |
-| `slices.Retain(mut xs, keep)` | Drops the elements `keep` refuses, in place, keeping the order |
+| `slices.Retain(mut xs, predicate)` | Drops the elements `predicate` refuses, in place, keeping the order |
 | `slices.Dedup(mut xs)` | Drops each element equal to the one before it, so a sorted slice holds each value once |
 | `slices.Fill(mut xs, ref v)` | Sets every element to a clone of `v` |
 | `slices.Concat(ref a, ref b, ...)`, `slices.Repeat(ref xs, n)` | A new slice of clones of the elements, joined, or repeated `n` times; `Repeat` gives `([]T)?`, `None` for a negative `n` or one no memory could hold |
@@ -140,7 +140,7 @@ The methods say what happens to the entry:
 | `m.GetOrInsert(k, v)` | The value under `k` as a `mut V`, storing `v` first when the key is absent; one lookup either way, and `k` and `v` are dropped when the key is there |
 | `m.Remove(k)` | Takes the entry out and returns its value as `V?` |
 | `m.Contains(k)` | Whether the key is there |
-| `m.Retain(keep)` | Calls `keep(ref k, mut v)` once per entry, in order, and drops every entry it returns false for; a kept value may be changed |
+| `m.Retain(predicate)` | Calls `predicate(ref k, mut v)` once per entry, in order, and drops every entry it returns false for; a kept value may be changed |
 | `m.Clone()` | A new map with a clone of every entry; its keys and values must be `Clone` |
 
 `GetOrInsert` is the counter's method when `m[k] += 1` will not do, a value with no zero value or one to build only once: `*groups.GetOrInsert(key, 0) += 1`.
@@ -163,7 +163,7 @@ The `maps` package walks and fills a map: `maps.Keys(ref m)` and `maps.Values(re
 
 Two collections of the standard library stand beside the slice and the map. A `deque.Deque<T>` is a queue with two ends: `PushBack` and `PopFront` make a queue, `PushBack` and `PopBack` a stack, and `Front`, `Back` and `Get` read without removing. Each takes constant time, a push amortized over the doubling of the buffer, since the elements lie in a ring over one buffer, where a slice used as a queue moves every remaining element down on each `Remove(0)`. A deque has no zero value, since it frees its buffer when it goes: one comes from `deque.New<T>()`, or from `deque.WithCapacity<T>(n)`, which gives `None` for a room no memory could hold: `deque.WithCapacity<int>(100) ?? deque.New<int>()`. A deque prints as `deque[a b c]` and a set as `set[a b c]`.
 
-The middle is reached too: `d.Insert(i, v)` and `d.Remove(i)` move the shorter side of the ring, at most half the elements, where a slice moves everything after `i`; an `i` past either end clamps for `Insert` and gives `None` for `Remove`. `d.Rotate(n)` turns the deque `n` places toward the back, the last `n` elements coming round to the front, a negative `n` the other way, by moving the fewer elements; a full ring moves none. `d.Truncate(n)` keeps the first `n`, `d.Retain(keep)` drops the elements `keep` refuses in one pass, `d.Extend(mut it)` adds an iterator's items at the back, and `deque.Contains(ref d, ref v)` and `deque.Index(ref d, ref v)` find an element by `Eq`, functions since they ask more of `T` than the type does. A range over the deque lent `mut` changes the elements in place: `for v := range mut d { *v *= 2 }`.
+The middle is reached too: `d.Insert(i, v)` and `d.Remove(i)` move the shorter side of the ring, at most half the elements, where a slice moves everything after `i`; an `i` past either end clamps for `Insert` and gives `None` for `Remove`. `d.Rotate(n)` turns the deque `n` places toward the back, the last `n` elements coming round to the front, a negative `n` the other way, by moving the fewer elements; a full ring moves none. `d.Truncate(n)` keeps the first `n`, `d.Retain(predicate)` drops the elements `keep` refuses in one pass, `d.Extend(mut it)` adds an iterator's items at the back, and `deque.Contains(ref d, ref v)` and `deque.Index(ref d, ref v)` find an element by `Eq`, functions since they ask more of `T` than the type does. A range over the deque lent `mut` changes the elements in place: `for v := range mut d { *v *= 2 }`.
 
 ```go
 queue := deque.New<NodeID>()
@@ -175,7 +175,7 @@ for {
 ```
 
 A `set.Set<T>` holds each value once, for a `T` that is `Eq` and `Hash` as a map's key is. `Insert` adds a value and reports whether it was new, `Contains` asks, `Remove` takes one out and reports whether it was there, and `set.From(xs)` makes one from a slice. It is a map of the values to nothing, as Go writes `map[T]struct{}`, so it costs what the map costs.
-`set.FromIter(mut it)` and `s.Extend(mut it)` take the items of an iterator of owned values, and `s.Retain(keep)` drops the values `keep` refuses.
+`set.FromIter(mut it)` and `s.Extend(mut it)` take the items of an iterator of owned values, and `s.Retain(predicate)` drops the values `predicate` refuses.
 
 The algebra changes a set in place by another set, which it takes and uses up, moving the values and copying nothing: `a.Union(b)` adds `b`'s values, `a.Intersection(b)` keeps only the values `b` holds too, `a.Difference(b)` removes the values `b` holds, and `a.SymmetricDifference(b)` leaves the values held by exactly one of the two. After the call `b` is gone; to keep it, give a copy, `a.Union(set.Clone(ref b))`, so the one copy a program pays is written where it is paid. `a.IsSubset(ref b)`, `a.IsSuperset(ref b)` and `a.IsDisjoint(ref b)` compare two sets and change neither. A walk over what two sets share is a loop: `for v := range b.Iter() { if a.Contains(v) { ... } }`.
 

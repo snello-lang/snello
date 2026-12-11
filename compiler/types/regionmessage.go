@@ -38,6 +38,7 @@ func (p *regionPass) report() {
 
 	slices.SortStableFunc(p.faults, inReading)
 	loans, places, unsaid := map[int]bool{}, map[token.Pos]bool{}, token.NoPos
+	unsaidWhy := "cannot keep this borrow: what it is of may change or end while it is used"
 	for i := range p.faults {
 		f := &p.faults[i]
 		if f.loan >= 0 && (loans[f.loan] || p.follows(f) || len(loans) > 0 && p.heldByItself(f)) {
@@ -47,6 +48,10 @@ func (p *regionPass) report() {
 		pos, message := p.worded(f)
 		if message == "" { // told of by another refusal, as a signature with two borrowed parameters is
 			unsaid = pos
+			if v := p.ofParameter(f); v != nil {
+				unsaidWhy = "cannot return a borrow of local " + v.name // taken by value, so it dies at return
+			}
+
 			continue
 		}
 
@@ -70,8 +75,23 @@ func (p *regionPass) report() {
 	}
 
 	if unsaid != token.NoPos && len(p.checker.errors) == 0 { // a refusal is never lost for want of a word
-		p.checker.errorf(unsaid, "cannot keep this borrow: what it is of may change or end while it is used")
+		p.checker.errorf(unsaid, unsaidWhy)
 	}
+}
+
+// ofParameter returns the parameter or the receiver whose own storage the
+// loan of the fault is of, or nil.
+func (p *regionPass) ofParameter(f *regionFault) *Var {
+	if f.loan < 0 {
+		return nil
+	}
+
+	place := p.loans[f.loan].place
+	if place.node >= len(p.form.Vars) || pathReaches(place.path) || !p.isParam(p.form.Vars[place.node]) {
+		return nil
+	}
+
+	return p.form.Vars[place.node]
 }
 
 // inReading orders two refusals as a reader meets them, those of a loan
@@ -374,6 +394,10 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	case (i < 0 || p.steps[step].returns) && temporary:
 		return pos, "cannot return a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	case i < 0 || p.steps[step].returns:
+		if v := p.form.Vars[loan.place.node]; p.isParam(v) && !pathReaches(loan.place.path) && mayReturn(p.sig, v) == sourceUnmarked {
+			return pos, "cannot return a borrow of local " + v.name // of the value itself, which dies at return, whatever is marked
+		}
+
 		return pos, p.returnsText(p.form.Vars[loan.place.node], loan.place)
 	case p.captured(p.form.Vars[i]):
 		return pos, storedOutside(p.form.Vars[i])
@@ -383,7 +407,7 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 		return pos, "cannot keep a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	}
 
-	return pos, storedInCallers(name, p.form.Vars[i].name)
+	return pos, "cannot store a borrow of " + name + " in " + p.form.Vars[i].name + ": " + p.form.Vars[i].name + " is the caller's, and " + name + " is dropped when the function returns"
 }
 
 // asStored returns the relation from from to to, of two of the caller's
@@ -441,11 +465,24 @@ func (p *regionPass) givenAway(from, to region) (token.Pos, string) {
 		return pos, "cannot store what " + name + " borrows in another part of it: " + name + " is the caller's, and a signature cannot say that the one outlives the other"
 	}
 
-	return pos, storedInCallers(p.form.Vars[source].name, p.form.Vars[target].name)
+	return pos, p.storedInCallers(p.form.Vars[source], p.form.Vars[target])
 }
 
-func storedInCallers(what, in string) string {
-	return "cannot store a borrow of " + what + " in " + in + ": " + in + " is the caller's, and a signature cannot say that it borrows " + what
+// storedInCallers words a borrow of what, of the caller's, stored in
+// another value of the caller's, which the signature says where what is
+// marked keep and in takes a borrow.
+func (p *regionPass) storedInCallers(what, in *Var) string {
+	refused := "cannot store a borrow of " + what.name + " in " + in.name + ": " + in.name + " is the caller's, "
+	unmarked := p.isParam(what) && holdsBorrow(what.typ) && !what.lent() && !what.keep()
+	if unmarked && isSignature(in.typ) { // what a function the body is given stores it in, of a type parameter's type, which the function's names first
+		return "cannot keep a borrow of " + what.name + " after the call: the signature does not say that it is kept: write keep " + what.name
+	}
+
+	if unmarked && takesBorrow(in.typ, p.sig.relays()) {
+		return refused + "and the signature does not say that it may hold " + what.name + ": write keep " + what.name
+	}
+
+	return refused + "and a signature cannot say that it borrows " + what.name
 }
 
 func storedOutside(v *Var) string {
@@ -458,7 +495,7 @@ func (p *regionPass) returnsText(v *Var, place regionPlace) string {
 	switch {
 	case v.global:
 		return "cannot return a borrow of " + v.name + ": a returned borrow is tied to the receiver or a borrowed parameter"
-	case v.lent:
+	case v.lent():
 		return lentReturn(v)
 	case p.captured(v):
 		return "cannot return a borrow of " + v.name + " from a closure: " + v.name + " is captured, and a closure's returned borrow is tied to its parameters"
@@ -471,14 +508,18 @@ func (p *regionPass) returnsText(v *Var, place regionPlace) string {
 	switch mayReturn(p.sig, v) {
 	case sourceMay:
 		if p.form.closure != token.NoPos {
-			return "cannot return a borrow of " + v.name + ": a closure's returned borrow is tied to its one borrowed parameter, and this one has two"
+			return "cannot return a borrow of " + v.name + ": a closure's returned borrow is tied to its first borrowed parameter, or to those marked keep: write keep " + v.name
 		}
 
 		return "" // the signature has two such parameters, which is refused where it is written
 	case sourceLent:
 		return lentReturn(v)
-	case sourceBesideReceiver:
-		return "cannot return a borrow of " + v.name + ": a method's returned borrow is tied to its receiver"
+	case sourceUnmarked:
+		if p.sig.recv != nil && isBorrow(p.sig.recv.typ) {
+			return "cannot return a borrow of " + v.name + ": a method's returned borrow is tied to its receiver, or to what is marked keep: write keep " + v.name
+		}
+
+		return "cannot return a borrow of " + v.name + ": the returned borrow is tied to what is marked keep: write keep " + v.name
 	}
 
 	return "cannot return a borrow of local " + v.name
