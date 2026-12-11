@@ -219,19 +219,20 @@ func TestReportOf(t *testing.T) {
 		t.Errorf("a panic in the check: %v", err)
 	}
 
+	file := filepath.Join(t.TempDir(), "a.snello") // absolute on every system
 	src := []byte("xs := f()\nxs.Push(1)\n")
-	refused := scanner.ErrorList{{Pos: token.Position{Filename: "/a.snello", Offset: 10, Line: 2, Column: 1}, Msg: "cannot borrow xs at 1:1", Detail: &scanner.Detail{
-		Head: "cannot borrow xs", Label: "lent mut here", Fix: "write it twice", Marks: []scanner.Mark{{Pos: token.Position{Filename: "/a.snello", Line: 1, Column: 1}, Text: "borrowed here"}},
+	refused := scanner.ErrorList{{Pos: token.Position{Filename: file, Offset: 10, Line: 2, Column: 1}, Msg: "cannot borrow xs at 1:1", Detail: &scanner.Detail{
+		Head: "cannot borrow xs", Label: "lent mut here", Fix: "write it twice", Marks: []scanner.Mark{{Pos: token.Position{Filename: file, Line: 1, Column: 1}, Text: "borrowed here"}},
 	}}}
-	r = s.reportOf(refused, map[string][]byte{"/a.snello": src}, nil)
-	if d := r["/a.snello"]; len(d) != 1 || d[0].Message != "cannot borrow xs at 1:1" || len(d[0].Related) != 0 {
+	r = s.reportOf(refused, map[string][]byte{file: src}, nil)
+	if d := r[file]; len(d) != 1 || d[0].Message != "cannot borrow xs at 1:1" || len(d[0].Related) != 0 {
 		t.Errorf("an error with its detail, to a client that shows no other place: %+v", d)
 	}
 
 	s.related = true
-	r = s.reportOf(refused, map[string][]byte{"/a.snello": src}, nil)
-	if d := r["/a.snello"]; len(d) != 1 || d[0].Message != "cannot borrow xs\nwrite it twice" || len(d[0].Related) != 2 || d[0].Related[0].Message != "lent mut here" || d[0].Related[1].Message != "borrowed here" ||
-		d[0].Related[1].Location.URI != "file:///a.snello" || d[0].Related[1].Location.Range.End.Character != 2 {
+	r = s.reportOf(refused, map[string][]byte{file: src}, nil)
+	if d := r[file]; len(d) != 1 || d[0].Message != "cannot borrow xs\nwrite it twice" || len(d[0].Related) != 2 || d[0].Related[0].Message != "lent mut here" || d[0].Related[1].Message != "borrowed here" ||
+		d[0].Related[1].Location.URI != uriOf(file) || d[0].Related[1].Location.Range.End.Character != 2 {
 		t.Errorf("an error with its detail: %+v", d)
 	}
 
