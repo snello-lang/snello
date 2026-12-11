@@ -203,7 +203,7 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 			l.keep(x.Fun, "spawned", x.Fun.Pos()) // the task runs the closure value: one that borrows cannot go; a closure written here moves what it captures instead
 		}
 
-		if p, ok := l.placeOf(x.Fun); ok { // a closure held in a variable or a field is read
+		if p, ok := l.placeRead(x.Fun); ok { // a closure held in a variable or a field is read
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x.Fun, Pos: x.Fun.Pos()})
 		} else {
 			called := l.called
@@ -221,6 +221,7 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 		recv, recvExpr = k.sig.recv, sel.X
 		l.argStack = append(l.argStack, Operand{}) // the receiver's place among the operands, filled once it is lent
 		if p, ok := l.placeOf(sel.X); ok && isBorrow(recv.typ) {
+			l.keys(sel.X)
 			recvPlace = p
 			l.emit(Instr{Op: OpRead, Place: p, Expr: sel.X, Pos: sel.X.Pos()}) // the receiver is read before the arguments, and lent after them
 		} else {

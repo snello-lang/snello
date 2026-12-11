@@ -88,14 +88,14 @@ The price of naming no lifetime. Each has an idiom the examples use.
 
 | Not expressible | Idiom instead | Example |
 |---|---|---|
-| An owned value holding a borrow: `map[string]ref T`, `*Lexer`, a stored callback capturing a local | A slice of borrows, an iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
+| An owned value holding a borrow: `*Lexer`, `chan ref T`, a stored callback capturing a local | A slice or a map of borrows, an iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
 | A closure returning a borrow of what it captured | Pass it as an argument, or write the code in place | |
 | A deferred call on a part of a value | Defer a closure that makes the call | |
 | A trait value of a type that holds a borrow | A bound on a type parameter | |
 | A self-referential struct | An arena with indices | 01, 15 |
 | Lending a local to a spawned task | Move it in, or share through `Arc` | 02, 03 |
 
-Three of these could be followed with nothing written, since the type or the place shows the borrow: a map of borrows, a closure's borrow of what it captured, and a deferred call on a part. The checker does not follow them. The others are refused because nothing in the type shows the borrow, or because the same form is unsafe for other values.
+Two of these could be followed with nothing written, since the type or the place shows the borrow: a closure's borrow of what it captured, and a deferred call on a part. The checker does not follow them. The others are refused because nothing in the type shows the borrow, or because the same form is unsafe for other values.
 
 ## No value is empty
 

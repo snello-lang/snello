@@ -54,3 +54,18 @@ func TestExtendFromIter() {
 	maps.Extend(mut m, mut iter.Over(ref none).Map(func(v ref int) (string, int) { return ("x".Clone(), *v) }))
 	expect.Equal(ref len(m), ref 4)
 }
+
+// The walks of a map of borrows give the borrows it holds, and a map of
+// borrows is made and filled as any other.
+func TestBorrows() {
+	text := "b a b".Clone()
+	words := text.Split(" ")
+	counts := map[ref string]int{}
+	for _, word := range words {
+		counts[word] += 1
+	}
+
+	expect.Equal(ref fmt.Sprint(maps.Keys(ref counts).Collect(), maps.Values(ref counts).Count()), "[b a] 2")
+	lengths := maps.FromIter(mut iter.Over(ref words).Map(func(word ref string) (ref string, int) { return (word, len(word)) }))
+	expect.Equal(ref fmt.Sprint(lengths), "map[b:1 a:1]")
+}

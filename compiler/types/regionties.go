@@ -381,6 +381,9 @@ func lentTo(f *Signature) (lent []Type, any bool) {
 		case *Result:
 			walk(t.val)
 			walk(t.err)
+		case *Map:
+			walk(t.key)
+			walk(t.value)
 		case *Tuple:
 			for _, e := range t.elems {
 				walk(e)

@@ -276,14 +276,16 @@ func hasInfo(t Type, info BasicInfo) bool {
 }
 
 // comparable reports whether == is defined on t: every basic type,
-// option, enum, pointer and tuple of comparable parts, a declared type
-// listing Eq and a type parameter bounded by it; not slices, maps or
-// functions, nor a struct that does not list Eq.
+// option, enum, pointer, ref and tuple of comparable parts, a declared
+// type listing Eq and a type parameter bounded by it; not slices, maps,
+// functions or mut borrows, nor a struct that does not list Eq.
 func comparable(t Type) bool { return comparableBy(t, EqTrait) }
 
 // hashable reports whether a value of type t can be a map key: the
 // comparable types but the floats, with Hash in place of Eq for a
-// declared type's list and a type parameter's bounds.
+// declared type's list and a type parameter's bounds. A ref hashes as
+// what it borrows, which nothing changes while the map holds the key; a
+// mut borrow could change its key where it lies.
 func hashable(t Type) bool { return comparableBy(t, HashTrait) }
 
 // comparableBy walks t as comparable does, asking a declared type and a
@@ -313,6 +315,8 @@ func comparableBy(t Type, trait *Trait) bool {
 		return true
 	case *Pointer:
 		return comparableBy(u.elem, trait)
+	case *Ref:
+		return !u.mut && comparableBy(u.elem, trait)
 	case *Tuple:
 		for _, e := range u.elems {
 			if !comparableBy(e, trait) {

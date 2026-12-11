@@ -621,7 +621,7 @@ func (l *lowering) selectStmt(s *ast.SelectStmt) {
 		switch comm := cc.Comm.(type) {
 		case *ast.SendStmt:
 			l.channel(comm.Chan)
-			if p, ok := l.placeOf(comm.Value); ok { // read now, taken by the case alone when it is the one chosen
+			if p, ok := l.placeRead(comm.Value); ok { // read now, taken by the case alone when it is the one chosen
 				l.emit(Instr{Op: OpRead, Place: p, Expr: comm.Value, Pos: comm.Value.Pos()})
 				v = p
 			} else {

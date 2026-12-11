@@ -82,6 +82,8 @@ func regionCount(t Type, env *regionEnv) int {
 		return regionCount(t.elem, env)
 	case *Result:
 		return regionCount(t.val, env) + regionCount(t.err, env)
+	case *Map:
+		return regionCount(t.key, env) + regionCount(t.value, env)
 	case *Tuple:
 		count := 0
 		for _, e := range t.elems {
@@ -142,6 +144,8 @@ func fillRegions(t Type, env *regionEnv, hold, data region, out []region) []regi
 		return fillRegions(t.elem, env, hold, data, out)
 	case *Result:
 		return fillRegions(t.err, env, hold, data, fillRegions(t.val, env, hold, data, out))
+	case *Map:
+		return fillRegions(t.value, env, hold, data, fillRegions(t.key, env, hold, data, out))
 	case *Tuple:
 		for _, e := range t.elems {
 			out = fillRegions(e, env, hold, data, out)
@@ -336,7 +340,7 @@ func (r regioned) variantPart(name string, i int) (regioned, bool) {
 }
 
 // element is the type of an element of a slice or an array; false for
-// any other type, and for a map, which holds no borrow.
+// any other type, a map among them, whose key and value are its entry.
 func (r regioned) element() (regioned, bool) {
 	r = r.underlying()
 	switch t := r.typ.(type) {
@@ -347,6 +351,18 @@ func (r regioned) element() (regioned, bool) {
 	}
 
 	return regioned{}, false
+}
+
+// entry is the types of a key and a value of a map; false for any other
+// type.
+func (r regioned) entry() (key, value regioned, ok bool) {
+	r = r.underlying()
+	t, ok := r.typ.(*Map)
+	if !ok {
+		return regioned{}, regioned{}, false
+	}
+
+	return r.part(t.key, 0), r.part(t.value, regionCount(t.key, r.env)), true
 }
 
 // target is what a borrow points at, with whether the borrow is mut and
@@ -392,6 +408,9 @@ func (r regioned) everyArgument(t Type, f func(region)) {
 	case *Result:
 		r.everyArgument(t.val, f)
 		r.everyArgument(t.err, f)
+	case *Map:
+		r.everyArgument(t.key, f)
+		r.everyArgument(t.value, f)
 	case *Tuple:
 		for _, e := range t.elems {
 			r.everyArgument(e, f)
@@ -489,6 +508,14 @@ func relateWays(from, to regioned, both bool, flow func(from, to region)) {
 		}
 	}
 
+	if key, value, ok := from.entry(); ok {
+		if k, v, ok := to.entry(); ok {
+			relateWays(key, k, both, flow)
+			relateWays(value, v, both, flow)
+			return
+		}
+	}
+
 	switch a := from.typ.(type) {
 	case *Signature:
 		if len(from.regions) > 0 && len(to.regions) > 0 {
@@ -572,6 +599,10 @@ func (r regioned) everyHeldMut(f func(region)) {
 	case *Result:
 		r.part(t.val, 0).everyHeldMut(f)
 		r.part(t.err, regionCount(t.val, r.env)).everyHeldMut(f)
+	case *Map:
+		key, value, _ := r.entry()
+		key.everyHeldMut(f)
+		value.everyHeldMut(f)
 	case *Tuple:
 		for i := range t.elems {
 			e, _ := r.tupleElement(i)
@@ -607,6 +638,10 @@ func (r regioned) everyBehind(f func(region)) {
 	case *Result:
 		r.part(t.val, 0).everyBehind(f)
 		r.part(t.err, regionCount(t.val, r.env)).everyBehind(f)
+	case *Map:
+		key, value, _ := r.entry()
+		key.everyBehind(f)
+		value.everyBehind(f)
 	case *Tuple:
 		for i := range t.elems {
 			e, _ := r.tupleElement(i)
@@ -645,6 +680,10 @@ func (r regioned) everyWritten(f func(region)) {
 	case *Result:
 		r.part(t.val, 0).everyWritten(f)
 		r.part(t.err, regionCount(t.val, r.env)).everyWritten(f)
+	case *Map:
+		key, value, _ := r.entry()
+		key.everyWritten(f)
+		value.everyWritten(f)
 	case *Tuple:
 		for i := range t.elems {
 			e, _ := r.tupleElement(i)
@@ -686,6 +725,10 @@ func (r regioned) outlives(flow, lend func(from, to region)) {
 	case *Result:
 		r.part(t.val, 0).outlives(flow, lend)
 		r.part(t.err, regionCount(t.val, r.env)).outlives(flow, lend)
+	case *Map:
+		key, value, _ := r.entry()
+		key.outlives(flow, lend)
+		value.outlives(flow, lend)
 	case *Tuple:
 		skip := 0
 		for _, e := range t.elems {
@@ -828,8 +871,8 @@ func (w *varianceWalk) use(t Type, n *Named, v *regionVariance, invariant bool) 
 	case *Chan:
 		w.use(t.elem, n, v, true)
 	case *Map:
-		w.use(t.key, n, v, true)
-		w.use(t.value, n, v, true)
+		w.use(t.key, n, v, invariant)
+		w.use(t.value, n, v, invariant)
 	case *Result:
 		w.use(t.val, n, v, invariant)
 		w.use(t.err, n, v, invariant)

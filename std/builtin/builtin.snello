@@ -182,7 +182,9 @@ enum Ordering {
 // a slice: it is not sliced, pushed to or ranged over.
 
 // map[K]V is a map: one value of V for each key of K, which is Eq and
-// Hash. It owns its keys and values. A literal lists its entries, or
+// Hash. It owns its keys and values. Either may be a borrow,
+// map[ref string]int, and the map then borrows what its keys and values
+// borrow for as long as it is used. A literal lists its entries, or
 // none, map[string]int{}, and make(map[K]V) is the empty one. m[k] = v
 // stores a value, making the entry when the key is new, and m[k] reads
 // one: a key that is not there gives the value type's zero value and
@@ -1055,7 +1057,8 @@ func (m ref map[K]V) Entry(i int) (int, ref K, ref V)?
 // Retain calls predicate once for each entry, in insertion order, and drops
 // every entry for which predicate returns false; the entries that stay keep
 // their order. predicate is given the key lent and the value lent mut, so it
-// may change a value that stays. The map holds predicate for the call alone.
+// may change a value that stays; a value that is a borrow is given as it is.
+// The map holds predicate for the call alone.
 // No key is hashed or compared: an entry dropped is taken out at its
 // place.
 //

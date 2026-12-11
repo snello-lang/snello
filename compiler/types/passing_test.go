@@ -79,11 +79,11 @@ func TestPassing(t *testing.T) {
 		{"func f() { xs := []int{1, 2}; m := Walk{xs: ref xs, i: 0}.Map(func(x ref int) int { return *x }); print(m.Collect()) }", nil},
 		{"func f() { xs := []int{1}; m := Walk{xs: ref xs, i: 0}.Map(func(x ref int) int { return *x }); xs.Push(2); print(m.Collect()) }", []string{"cannot borrow xs as mut: xs is borrowed as ref by m"}},
 		{"func f() { ys := []int{1}; m := Walk{xs: ref ys, i: 0}.Map(func(x ref int) int { return *x }); { xs := []int{1}; m = Walk{xs: ref xs, i: 0}.Map(func(x ref int) int { return *x }) }; print(m.Collect()) }", []string{"cannot keep a borrow of xs in m: xs is dropped at the end of its block"}},
-		{"func f(s ref string) { k := Keys(View{s: s}); print(k) }", []string{"a map cannot hold View: it holds a borrow"}},
-		{"func f(s ref string) { var k Keyed<View>; print(k) }", []string{"a map cannot hold View: it holds a borrow"}},
+		{"func f(s ref string) { k := Keys(View{s: s}); print(len(k.m)) }", nil},
+		{"func f() { s := \"a\".Clone(); k := Keys(View{s: ref s}); s = \"b\".Clone(); print(len(k.m)) }", []string{"cannot assign to s: s is borrowed by k"}},   // a map in an instance holds what the type argument holds
 		{"func f() { xs := []int{1}; rs := Walk{xs: ref xs, i: 0}.Collect(); xs = []int{2}; print(rs) }", []string{"cannot assign to xs: xs is borrowed by rs"}}, // rs holds what the temporary held, not the temporary
 		{"func f() { xs := []int{1}; w := Walk{xs: ref xs, i: 0}; rs := w.Collect(); w = Walk{xs: ref xs, i: 0}; print(rs, w.i) }", nil},
-		{"struct Outer2 { k Late<View> }\nstruct Late<T> { m map[int]T }", []string{"a map cannot hold View: it holds a borrow"}}, // an instance named before its declaration
+		{"struct Outer2 { k Late<View> }\nstruct Late<T> { m *T }", []string{"a pointer cannot hold View: it holds a borrow"}}, // an instance named before its declaration
 
 		// A generic call passes what its arguments hold to its result and to an argument lent mut.
 		{"func f(s ref string) { v := Id(View{s: s}); print(v) }", nil},
@@ -144,9 +144,9 @@ func TestIterRefusals(t *testing.T) {
 	tests = append(tests,
 		refusal{"func f() { e := ints(); it := e.Iter().Map(twice); { d := ints(); it = d.Iter().Map(twice) }; fmt.Println(it.Count()) }", "cannot keep a borrow of d in it: d is dropped at the end of its block"},
 		refusal{"func f() iter.Filter<deque.Iter<int>, ref int> { d := ints(); return d.Iter().Filter(even) }", "cannot return a borrow of local d"},
-		refusal{"func f() { d := ints(); hs := map[int]Holder{}; fmt.Println(hs, d.Len()) }", "a map cannot hold Holder: it holds a borrow"},                                                                                 // a struct holding an adapter holds its borrow
+		refusal{"func f() { hs := map[int]Holder{}; { d := ints(); hs[1] = Holder{it: d.Iter().Map(twice)} }; fmt.Println(len(hs)) }", "cannot keep a borrow of d in hs: d is dropped at the end of its block"},              // a struct holding an adapter holds its borrow
 		refusal{"func f() { its := []iter.Take<deque.Iter<int>, ref int>{}; { d := ints(); its.Push(d.Iter().Take(1)) }; fmt.Println(len(its)) }", "cannot keep a borrow of d in its: d is dropped at the end of its block"}, // a slice of adapters holds what each borrows
-		refusal{"func f() { m := map[int]iter.Skip<deque.Iter<int>, ref int>{}; fmt.Println(m) }", "a map cannot hold iter.Skip<deque.Iter<int>, ref int>: it holds a borrow"},
+		refusal{"func f() { m := map[int]iter.Skip<deque.Iter<int>, ref int>{}; { d := ints(); m.Insert(1, d.Iter().Skip(1)) }; fmt.Println(len(m)) }", "cannot keep a borrow of d in m: d is dropped at the end of its block"},
 		refusal{"func f() { c := make(chan iter.Skip<deque.Iter<int>, ref int>); fmt.Println(c) }", "a channel cannot carry iter.Skip<deque.Iter<int>, ref int>: it holds a borrow"},
 		refusal{"func f() { d := ints(); it := d.Iter().Skip(0); spawn func() { fmt.Println(it.Count()) }() }", "cannot spawn with it"},
 		refusal{"func f() { d := ints(); var s fmt.Stringer = d.Iter().Skip(0); fmt.Println(s) }", "cannot use"},
@@ -155,7 +155,7 @@ func TestIterRefusals(t *testing.T) {
 		refusal{"func f() { d := ints(); n := 0; fmt.Println(d.Iter().Map(func(x ref int) int { n += *x; return n }).Count()) }", "closure captures n by borrow and cannot be passed to Map, which keeps f"},
 		refusal{"func f() { d := ints(); fmt.Println(d.Iter().Filter(func(x ref int) bool { d.PushBack(1); return true }).Count()) }", "cannot borrow d as mut: d is borrowed as ref"}, // the iterator borrows d for the call, which the closure would change; the closure is refused as a kept borrow too
 		refusal{"func f() { d := ints(); it := d.Iter().Filter(even); if v := d.GetMut(0) { *v = 2 }; fmt.Println(it.Count()) }", "cannot borrow d as mut: d is borrowed as ref by it"},
-		refusal{"struct Keyed<T> { m map[int]T }\nfunc stow<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }\nfunc f() { d := ints(); fmt.Println(stow(d.Iter())) }", "a map cannot hold deque.Iter<int>: it holds a borrow"},
+		refusal{"struct Keyed<T> { m *T }\nfunc stow<T>(v T) Keyed<T> { return Keyed<T>{m: &v} }\nfunc f() { d := ints(); fmt.Println(stow(d.Iter())) }", "a pointer cannot hold deque.Iter<int>: it holds a borrow"},
 	)
 
 	for _, tt := range tests {

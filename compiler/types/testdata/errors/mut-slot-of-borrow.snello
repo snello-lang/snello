@@ -1,0 +1,64 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a mut borrow of a place that holds a ref, an element of a slice
+// of borrows or a map's value, keeps its container lent mut while it is
+// used, as a mut borrow of any other element does: the container cannot
+// grow under it, and what is stored through it is held by the container.
+// Fix: write through the slot before the container is changed again, and
+// store a borrow of what lives as long as the container.
+
+package main
+
+import "fmt"
+
+func firstMut<T>(xs mut []T) mut T {
+	return mut xs[0]
+}
+
+func grown() {
+	base, other := "base".Clone(), "other".Clone()
+	words := []ref string{ref base}
+	slot := firstMut(mut words)
+	words.Push(ref base) // ERROR "cannot borrow words as mut: words is already borrowed as mut by slot"
+	*slot = ref other
+	fmt.Println(words)
+}
+
+func inserted() {
+	base, other := "base".Clone(), "other".Clone()
+	names := map[int]ref string{}
+	slot := names.GetOrInsert(1, ref base)
+	names.Insert(2, ref base) // ERROR "cannot borrow names as mut: names is already borrowed as mut by slot"
+	*slot = ref other
+	fmt.Println(names)
+}
+
+func found() {
+	base, other := "base".Clone(), "other".Clone()
+	names := map[int]ref string{1: ref base}
+	slot := names.GetMut(1) ?? return
+	names.Insert(2, ref base) // ERROR "cannot borrow names as mut: names is already borrowed as mut by slot"
+	*slot = ref other
+	fmt.Println(names)
+}
+
+func stored() {
+	base := "base".Clone()
+	names := map[int]ref string{}
+	{
+		short := "short".Clone()
+		slot := names.GetOrInsert(1, ref base)
+		*slot = ref short // ERROR "cannot keep a borrow of short in names: short is dropped at the end of its block"
+	}
+
+	fmt.Println(names)
+}
+
+func main() {
+	grown()
+	inserted()
+	found()
+	stored()
+}

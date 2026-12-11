@@ -768,7 +768,7 @@ func count(keep n int) {} // ERROR "keep is for a borrow"
 
 A struct with a field of a borrow type, an enum with such a variant, a tuple, option or result of a borrow, and a closure that captures by borrow, hold borrows, and each is a borrow: it obeys every rule of this section. Such a value may be made, lent and passed down, and returned by the rule for [returned borrows](#returned-borrows).
 
-A value that holds a borrow cannot be held by owned data the compiler does not follow: a map, a channel and a pointer of one, written as a type, are refused, `a map cannot hold a borrow`, `a map cannot hold Lexer: it holds a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`, and so is the pointer `&` would make of one. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). A slice and an array of one are followed, and hold what their elements borrow, as a struct with a `ref` field does ([Slices and arrays of borrows](#slices-and-arrays-of-borrows)).
+A value that holds a borrow cannot be held by owned data the compiler does not follow: a channel and a pointer of one, written as a type, are refused, `a channel cannot carry a borrow`, `a channel cannot carry Lexer: it holds a borrow`, `a pointer cannot hold a borrow`, and so is the pointer `&` would make of one. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). A slice, an array and a map of one are followed, and hold what their elements, or their keys and values, borrow, as a struct with a `ref` field does ([Slices and arrays of borrows](#slices-and-arrays-of-borrows), [Maps of borrows](#maps-of-borrows)).
 
 <!-- spec: declarations -->
 ```go
@@ -787,9 +787,10 @@ func lexing() {
 	print(l.Rest())
 	lexers := []Lexer{l}
 	print(len(lexers))
-	byName := map[string]ref string{} // ERROR "a map cannot hold a borrow"
-	byLexer := map[string]Lexer{} // ERROR "a map cannot hold Lexer: it holds a borrow"
+	byName := map[string]Lexer{"a": l}
+	print(len(byName))
 	ch := make(chan ref string, 1) // ERROR "a channel cannot carry a borrow"
+	lexing := make(chan Lexer, 1) // ERROR "a channel cannot carry Lexer: it holds a borrow"
 	spawn show(l.Rest()) // ERROR "a spawned task cannot hold a borrow"
 }
 
@@ -892,6 +893,63 @@ func grown() {
 func empty() {
 	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value"
 	print(len(pair))
+}
+```
+
+### Maps of borrows
+
+A map whose key type or value type holds a borrow, `map[ref string]int`, `map[string]ref User`, `map[ref string][]ref User`, or a map of a struct that holds one, is written as any map is. It borrows every owner its keys and its values borrow, each until the map is last used, and is a borrow itself, lent, returned and refused where any borrow is. The rules of [slices of borrows](#slices-and-arrays-of-borrows) are its rules:
+
+- **A key** is a `ref`, or holds one, and never a `mut` borrow, through which it could be changed where it lies. It is compared and hashed by what it borrows, which nothing changes while the map is used.
+- **A store adds.** A literal's entries, `Insert`, `GetOrInsert`, `m[k] = v` and a store through `GetMut` add what they store to what the map holds, and `Remove` and `Retain` take nothing away. The key is added by whatever makes an entry: `m[k] = v`, `m[k] op= v`, a write to a part of `m[k]`, a method called on it that takes its receiver `mut`, and `mut m[k]`.
+- **A look-up keeps nothing.** `Get`, `GetMut`, `Contains`, `Remove` and a read of `m[k]` compare the key they are given, which may end before the map.
+- **A value read out** that is a borrow, by `Get`, `Remove` or a range, and a key that is one, given by a range, hold what the map holds and not the map, as an element of a slice does. A value with no zero value, a `ref` among them, is read with `Get` ([Map types](04-types.md#map-types)).
+- **A range lends it.** A range by value over a map that holds borrows consumes nothing: a key or a value that is a borrow is handed out itself, and one that owns its value, the `string` of a `map[string]ref User`, as a `ref` of it. The predicate of `Retain` takes a value that is a borrow as that borrow.
+
+<!-- spec: declarations -->
+```go
+struct User {
+	name string
+	city string
+}
+
+func tally(text ref string) map[ref string]int {
+	counts := map[ref string]int{}
+	for _, word := range text.Split(" ") {
+		counts[word] += 1
+	}
+
+	return counts
+}
+
+func looked(counts ref map[ref string]int) int {
+	word := "the".Clone()
+	return counts.Get(ref word) ?? 0
+}
+
+func named() {
+	users := []User{{name: "Ann", city: "Paris"}}
+	byName := map[string]ref User{}
+	for _, user := range ref users {
+		byName[user.name.Clone()] = user
+	}
+
+	users.Push(User{name: "Bob", city: "Rome"}) // ERROR "cannot borrow users as mut: users is borrowed as ref by byName"
+	print(len(byName))
+}
+
+func keyed() {
+	counts := map[ref string][]int{}
+	{
+		word := "a".Clone()
+		counts[ref word].Push(1) // ERROR "cannot keep a borrow of word in counts: word is dropped at the end of its block"
+	}
+
+	print(len(counts))
+}
+
+func mark(counts mut map[ref string]int, word ref string) {
+	counts[word] = 1 // ERROR "cannot store a borrow of word in counts: counts is the caller's, and the signature does not say that it may hold word: write keep word"
 }
 ```
 
@@ -1010,7 +1068,7 @@ func pointer() {
 A type argument may hold a borrow, `ref int` or a struct with a `ref` field, and a bound may take one, `I: iter.Iterator<ref int>`. A generic body is checked once, for every type argument; four rules follow a borrow through it, with nothing written and nothing checked when the program runs ([why](../design/00-syntax-conventions.md#a-type-argument-that-holds-a-borrow)).
 
 1. **An instance holds what its type arguments hold.** An instance of a generic type over a type argument that holds a borrow holds that borrow, and is a value that holds borrows. A type argument that holds a borrow is refused where the instance would keep it out of the compiler's sight:
-   - in a map, a channel or a pointer, in the instance's fields or in the signature of the function called, `a map cannot hold View: it holds a borrow`; a slice of one is followed;
+   - in a channel or a pointer, in the instance's fields or in the signature of the function called, `a pointer cannot hold View: it holds a borrow`; a slice and a map of one are followed;
    - by a generic body that makes a trait value of a value whose type mentions the type parameter, or captures one in a closure, or passes the parameter to a function that does, `hide's T cannot hold View: it holds a borrow, which hide hides in a trait value`;
    - by a generic body that lends a function it is given a value of its own, or one that ends before what the function makes of it, for the type parameter the function's result mentions, `last's K cannot hold ref string: it holds a borrow, which last may make of something that ends first`;
    - by a generic body that matches on the type parameter, however the body is reached, `kind's T cannot hold View: it holds a borrow, which kind matches on the type of`.
@@ -1026,9 +1084,9 @@ import "iter"
 
 struct View { s ref string }
 
-struct Keyed<T> { m map[int]T }
+struct Boxed<T> { held *T }
 
-func keyed<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }
+func boxed<T>(v T) Boxed<T> { return Boxed<T>{held: &v} }
 
 struct Bag<T> { items []T }
 
@@ -1062,7 +1120,7 @@ func summed() int {
 
 func mapped() {
 	s := "a".Clone()
-	k := keyed(View{s: ref s}) // ERROR "a map cannot hold View: it holds a borrow"
+	b := boxed(View{s: ref s}) // ERROR "a pointer cannot hold View: it holds a borrow"
 }
 
 func added() {

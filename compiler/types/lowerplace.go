@@ -53,18 +53,71 @@ func (l *lowering) place(e ast.Expr, indexed bool) Operand {
 // first, as the program evaluates them before an assignment's values;
 // the variables the place is reached through are not read, only
 // written to. A key is taken: the map keeps it with the value stored.
-func (l *lowering) indexes(e ast.Expr) { l.eachIndex(e, func(i ast.Expr) { l.value(i, nil) }) }
+func (l *lowering) indexes(e ast.Expr) {
+	l.eachIndex(e, func(x *ast.IndexExpr) {
+		if m := l.borrowsKeys(x); m != nil {
+			l.keepKey(x, l.value(x.Index, m.key))
+		} else {
+			l.value(x.Index, nil)
+		}
+	})
+}
 
 // keys evaluates the indexes and keys inside the place e that is read,
 // the inner first; a key is read, never taken: the lookup compares it
-// and leaves it where it is.
-func (l *lowering) keys(e ast.Expr) { l.eachIndex(e, func(i ast.Expr) { l.read(i) }) }
+// and leaves it where it is. One that holds a borrow is remembered, for
+// keepKeys.
+func (l *lowering) keys(e ast.Expr) {
+	l.eachIndex(e, func(x *ast.IndexExpr) {
+		key := l.read(x.Index)
+		if l.borrowsKeys(x) != nil {
+			l.bases = append(l.bases, reached{x.Index, key})
+		}
+	})
+}
 
-// eachIndex calls f with each index and key inside the place e, the
+// keepKeys stores the keys inside the place e, lent mut once keys
+// evaluated them, in the maps they are of: an entry lent mut is made
+// when the map has none, and keeps its key.
+func (l *lowering) keepKeys(e ast.Expr) {
+	l.eachIndex(e, func(x *ast.IndexExpr) {
+		if l.borrowsKeys(x) == nil {
+			return
+		}
+
+		if key, ok := l.reachedValue(x.Index); ok {
+			l.keepKey(x, key)
+		}
+	})
+}
+
+// keepKey stores key, the key of the entry x, in x's map.
+func (l *lowering) keepKey(x *ast.IndexExpr, key Operand) {
+	if p, ok := l.placeOf(x.X); ok {
+		l.store(l.through(p, x.X, mapKey), key, x.Index)
+	}
+}
+
+// borrowsKeys is the map x is an entry of when its keys hold a borrow,
+// which an entry made for x keeps; nil otherwise.
+func (l *lowering) borrowsKeys(x *ast.IndexExpr) *Map {
+	t := pointee(l.typeOf(x.X))
+	if t == nil {
+		return nil
+	}
+
+	if m, ok := t.Underlying().(*Map); ok && holdsBorrow(m.key) {
+		return m
+	}
+
+	return nil
+}
+
+// eachIndex calls f with each index expression inside the place e, the
 // inner first; the key of an index trait's call, which only an
-// assignment's place holds, is passed as the call passes it and held
-// until the call is made, where the store reaches the place.
-func (l *lowering) eachIndex(e ast.Expr, f func(ast.Expr)) {
+// assignment's place holds, is passed as the call passes it, once, and
+// held until the call is made, where the store reaches the place.
+func (l *lowering) eachIndex(e ast.Expr, f func(*ast.IndexExpr)) {
 	switch x := e.(type) {
 	case *ast.ParenExpr:
 		l.eachIndex(x.X, f)
@@ -72,12 +125,18 @@ func (l *lowering) eachIndex(e ast.Expr, f func(ast.Expr)) {
 		l.eachIndex(x.X, f)
 	case *ast.UnaryExpr:
 		l.eachIndex(x.X, f)
+	case *ast.SliceExpr:
+		l.eachIndex(x.X, f)
 	case *ast.IndexExpr:
 		l.eachIndex(x.X, f)
-		f(x.Index)
+		f(x)
 	case *ast.CallExpr:
-		if x.Indexed {
-			l.eachIndex(x.Fun.(*ast.SelectorExpr).X, f)
+		if !x.Indexed {
+			return
+		}
+
+		l.eachIndex(x.Fun.(*ast.SelectorExpr).X, f)
+		if _, passed := l.reachedValue(x.Args[0]); !passed {
 			l.bases = append(l.bases, reached{x.Args[0], l.passArg(x, l.c.calledBy(x), 0, x.Args[0], 0, nil)})
 		}
 	}
@@ -105,6 +164,19 @@ func (l *lowering) reachedValue(e ast.Expr) (Operand, bool) {
 	}
 
 	return Operand{}, false
+}
+
+// placeRead is placeOf for a place that is read or lent: the indexes and
+// keys inside it are evaluated here, once, as the program evaluates
+// them before it reaches the place; an assignment's place evaluates its
+// own (indexes).
+func (l *lowering) placeRead(e ast.Expr) (Operand, bool) {
+	p, ok := l.placeOf(e)
+	if ok {
+		l.keys(e)
+	}
+
+	return p, ok
 }
 
 // placeOf returns the operand of a place expression: a variable, with

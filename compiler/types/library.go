@@ -239,6 +239,10 @@ func elementHas(t Type, tr *Trait) bool {
 		return elementHas(inner.elem, tr) // a slice compares and clones as its elements do, a slice of views among them
 	}
 
+	if inner, ok := t.Underlying().(*Map); ok && tr == CloneTrait {
+		return elementHas(inner.key, tr) && elementHas(inner.value, tr) // a map clones as its keys and values do
+	}
+
 	return implements(t, tr) || (tr == CloneTrait || tr == CopyTrait) && IsCopy(t)
 }
 
@@ -261,7 +265,12 @@ func mapMethod(t *Map, name string) *Signature {
 	case "Entry":
 		return reads([]*Var{param("i", Typ[Int])}, NewOption(NewTuple(Typ[Int], ref(t.key), ref(t.value))))
 	case "Retain":
-		keep := NewSignature(nil, []*Var{param("k", ref(t.key)), param("v", NewRef(t.value, true))}, Typ[Bool])
+		value := t.value
+		if !isBorrow(value) { // one that is a borrow is given as it is: mut of a borrow is no type a program writes
+			value = NewRef(value, true)
+		}
+
+		keep := NewSignature(nil, []*Var{param("k", ref(t.key)), param("v", value)}, Typ[Bool])
 		return changes([]*Var{param("keep", keep)}, Unit)
 	}
 

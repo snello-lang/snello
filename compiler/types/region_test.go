@@ -57,6 +57,10 @@ func TestRegionCount(t *testing.T) {
 		{"Out<ref string>", 1},
 		{"Both<ref string, mut Line>", 4},
 		{"func(ref string) int", 0},
+		{"map[string]int", 0},
+		{"map[ref string]int", 1},
+		{"map[ref string][]mut Line", 4},
+		{"Out<map[int]ref string>", 1},
 	}
 	for _, tt := range tests {
 		typ := regionParams(t, "func f(a "+tt.typ+") { print(1) }")[0]
@@ -82,6 +86,8 @@ func TestRelate(t *testing.T) {
 		{"mut Out<ref string>", "mut Out<ref string>", "0>2 1>3 3>1"}, // and written
 		{"ref ref string", "ref string", "0>1"},                       // a ref of a ref is one borrow, of what it points at
 		{"(ref string, int, ref string)", "(ref string, int, ref string)", "0>2 1>3"},
+		{"map[ref string]ref string", "map[ref string]ref string", "0>2 1>3"}, // key to key, value to value
+		{"mut map[ref string]int", "mut map[ref string]int", "0>2 1>3 3>1"},   // written through: both
 	}
 	for _, tt := range tests {
 		params := regionParams(t, "func f(a "+tt.from+", b "+tt.to+") { print(1) }")

@@ -48,7 +48,7 @@ func (c *Checker) typ(e ast.Type) Type {
 		return NewArray(elem, c.arrayLen(e.Len))
 	case *ast.MapType:
 		key, value := c.typ(e.Key), c.typ(e.Value)
-		if c.storable(key, "a map", e.Pos()) && c.storable(value, "a map", e.Pos()) && c.keyable(key, e.Key.Pos()) {
+		if c.keyable(key, e.Key.Pos()) {
 			return NewMap(key, value)
 		}
 	case *ast.ChanType:

@@ -115,6 +115,7 @@ func (l *lowering) methodValue(e ast.Expr) (*ast.SelectorExpr, *Var) {
 func (l *lowering) receiverOf(sel *ast.SelectorExpr, recv *Var) Operand {
 	r, lent := recv.typ.(*Ref)
 	if p, ok := l.placeOf(sel.X); ok && lent {
+		l.keys(sel.X)
 		l.emit(Instr{Op: OpRead, Place: p, Expr: sel.X, Pos: sel.X.Pos()})
 		return l.lendAs(p, sel.X, l.refOf(l.typeOf(sel.X), r), sel.X.Pos())
 	}
@@ -158,13 +159,9 @@ func (l *lowering) view(x *ast.SliceExpr, mut bool, pos token.Pos) Operand {
 
 // placeOrPart returns the operand of a place: a variable with its path,
 // or a part of a value made here, a field or an element of a call's
-// result, as a place of the temporary that holds the value. The indexes
-// and keys inside a place that is read are evaluated here, once, as the
-// program evaluates them before it reaches the place; an assignment's
-// place evaluates its own (indexes).
+// result, as a place of the temporary that holds the value.
 func (l *lowering) placeOrPart(e ast.Expr) (Operand, bool) {
-	if p, ok := l.placeOf(e); ok {
-		l.keys(e)
+	if p, ok := l.placeRead(e); ok {
 		return p, true
 	}
 
@@ -275,9 +272,14 @@ func (l *lowering) lendAs(p Operand, e ast.Expr, ref *Ref, pos token.Pos) Operan
 	return tmp
 }
 
-// borrowInto writes the borrow of the place p into the temporary tmp.
+// borrowInto writes the borrow of the place p, written as e, into the
+// temporary tmp.
 func (l *lowering) borrowInto(tmp, p Operand, e ast.Expr, pos token.Pos) {
 	ref := l.f.Temps[tmp.Temp].Type.(*Ref)
+	if ref.mut {
+		l.keepKeys(e)
+	}
+
 	l.derives(tmp, p)
 	l.ownWhole(p)
 	l.emit(Instr{Op: OpBorrow, Place: p, To: tmp, Mut: ref.mut, Expr: e, Pos: pos})
@@ -324,6 +326,10 @@ func (l *lowering) unary(x *ast.UnaryExpr, want Type) Operand {
 	case token.REF, token.MUT:
 		if p, ok := l.placeOrPart(x.X); ok { // a borrow of a part of a value made here is of what the statement holds
 			tmp := l.temp(l.typeOf(x), true, x)
+			if x.Op == token.MUT {
+				l.keepKeys(x.X)
+			}
+
 			l.derives(tmp, p)
 			l.ownWhole(p)
 			l.emit(Instr{Op: OpBorrow, Place: p, To: tmp, Mut: x.Op == token.MUT, Expr: x.X, Pos: x.X.Pos()})
@@ -409,10 +415,17 @@ func (l *lowering) read(e ast.Expr) Operand {
 // left to right, each given to its field or element.
 func (l *lowering) composite(x *ast.CompositeLit) Operand {
 	start := len(l.argStack)
+	var key Type // what a map's key is given to
+	if t := l.typeOf(x); t != nil {
+		if m, ok := t.Underlying().(*Map); ok {
+			key = m.key
+		}
+	}
+
 	for i, elt := range x.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			if _, isName := kv.Key.(*ast.Ident); !isName || l.c.info.Types[kv.Key] != nil {
-				l.argStack = append(l.argStack, l.value(kv.Key, nil)) // a map's key is a value; a struct's field name is not
+				l.argStack = append(l.argStack, l.value(kv.Key, key)) // a map's key is a value; a struct's field name is not
 			}
 
 			l.argStack = append(l.argStack, l.keptValue(kv.Value, "stored", l.slotType(x, i, kv.Key)))

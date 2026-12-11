@@ -1,0 +1,46 @@
+3 2 0 true 5
+1 true 1
+the 30
+cat 10
+and 20
+dog 10
+30 map[cat:10 and:20 dog:10]
+3 4
+Rome 2
+Paris 3
+true
+Paris Ann
+Paris Cid
+Rome Bob
+Ann 4
+true {Cid Paris 3}
+Cid
+1 true
+1
+nobody
+one Ann
+many 1 true
+map[a:[1 2] b:[4]]
+map[a:map[b:4]] map[a:map[b:9]]
+false b
+10 0
+5
+true false
+map[b:2 a:1]
+1 0
+2 2
+set[b a] false
+a 1
+c 1
+true false 1
+0
+6 111
+k value
+one value
+2
+map[one:value] map[value:[1 2]] [value value other] 0
+3
+[1 2 3 4]
+dropped kept
+1
+dropped replacing

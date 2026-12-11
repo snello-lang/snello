@@ -213,12 +213,19 @@ var handledErrors = map[string]bool{
 	"closure-used-where-made.snello":     true,
 	"defer-borrows-whole.snello":         true,
 	// Escaping borrows.
-	"borrow-in-map.snello":        true,
-	"borrow-struct-in-map.snello": true,
-	"closure-stored.snello":       true,
-	"callback-kept.snello":        true,
-	"push-through-borrow.snello":  true,
-	"pointer-of-borrow.snello":    true,
+	"closure-stored.snello":      true,
+	"callback-kept.snello":       true,
+	"push-through-borrow.snello": true,
+	"pointer-of-borrow.snello":   true,
+	// A map of borrows.
+	"map-of-borrows-outlives.snello":      true,
+	"map-of-borrowed-keys.snello":         true,
+	"map-of-borrows-owner-changed.snello": true,
+	"map-of-borrows-escapes.snello":       true,
+	"mut-borrow-as-key.snello":            true,
+	"mut-slot-of-borrow.snello":           true,
+	// The index inside a place.
+	"index-moves.snello": true,
 	// A slice and an array of borrows.
 	"slice-of-borrows-outlives.snello":       true,
 	"slice-of-borrows-owner-changed.snello":  true,

@@ -1,0 +1,53 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the index or the key inside a place is evaluated before the place
+// is reached, whatever is done with it, and what it moves is moved: before
+// a method called on the element, a closure held in it, and a value a
+// select sends. Fix: clone what the index takes, or lend it.
+
+package main
+
+import "fmt"
+
+struct Box {
+	items []int
+}
+
+func take(text string) int { return len(text) - 1 }
+
+func called() {
+	one, two, three := "a".Clone(), "b".Clone(), "c".Clone()
+	lists := [][]int{{1}}
+	boxes := []Box{{items: []int{1}}}
+	lists[take(one)].Push(2)
+	boxes[take(two)].items.Push(2)
+	fmt.Println(lists[take(three)].Contains(1))
+	fmt.Println(one)   // ERROR "use of moved value one"
+	fmt.Println(two)   // ERROR "use of moved value two"
+	fmt.Println(three) // ERROR "use of moved value three"
+}
+
+func held() {
+	name := "a".Clone()
+	calls := []func(){func() { fmt.Println("called") }}
+	calls[take(name)]()
+	fmt.Println(name) // ERROR "use of moved value name"
+}
+
+func sent() {
+	name := "a".Clone()
+	values := []int{1}
+	out := make(chan int, 1)
+	select {
+	case out <- values[take(name)]:
+		fmt.Println(name) // ERROR "use of moved value name"
+	}
+}
+
+func main() {
+	called()
+	held()
+	sent()
+}

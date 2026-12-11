@@ -39,3 +39,26 @@ func TestRuneOperands(t *testing.T) {
 		}
 	}
 }
+
+// TestBorrowsCompared checks that a ref is Eq and Hash where what it
+// borrows is, by itself and as a part, and a mut borrow never is.
+func TestBorrowsCompared(t *testing.T) {
+	view, change, number := NewRef(Typ[String], false), NewRef(Typ[String], true), NewRef(Typ[Float64], false)
+	tests := []struct {
+		typ      Type
+		eq, hash bool
+	}{
+		{view, true, true},
+		{change, false, false},
+		{number, true, false},
+		{NewRef(NewSlice(Typ[Int]), false), false, false},
+		{NewOption(view), true, true},
+		{NewTuple(view, Typ[Int]), true, true},
+		{NewTuple(change, Typ[Int]), false, false},
+	}
+	for _, tt := range tests {
+		if eq, hash := comparable(tt.typ), hashable(tt.typ); eq != tt.eq || hash != tt.hash {
+			t.Errorf("%s is Eq %v and Hash %v, want %v and %v", tt.typ, eq, hash, tt.eq, tt.hash)
+		}
+	}
+}

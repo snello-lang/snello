@@ -1,0 +1,67 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an entry made for a borrowed key keeps the key, whatever makes the
+// entry: a literal, a write to m[k], to a part of it or to an entry
+// inside it, a method called on it, and lending it mut. Fix: declare the
+// key's owner where it lives as long as the map, or look the key up, with
+// Get or a read of m[k], which keeps nothing.
+
+package main
+
+import "fmt"
+
+struct Page {
+	hits int
+}
+
+func add(list mut []int) { list.Push(1) }
+
+func written() {
+	counts, sums, pages := map[ref string]int{}, map[ref string]int{}, map[ref string]Page{}
+	nested := map[string]map[ref string]int{}
+	{
+		one := "one".Clone()
+		fmt.Println(counts[ref one], counts.Get(ref one) ?? 0)
+		counts[ref one] = 1              // ERROR "cannot keep a borrow of one in counts: one is dropped at the end of its block"
+		sums[ref one] += 1               // ERROR "cannot keep a borrow of one in sums: one is dropped at the end of its block"
+		pages[ref one].hits = 1          // ERROR "cannot keep a borrow of one in pages: one is dropped at the end of its block"
+		nested["a".Clone()][ref one] = 1 // ERROR "cannot keep a borrow of one in nested: one is dropped at the end of its block"
+	}
+
+	fmt.Println(counts, sums, len(pages), nested)
+}
+
+func literal() {
+	counts := map[ref string]int{}
+	{
+		one := "one".Clone()
+		counts = map[ref string]int{ref one: 1} // ERROR "cannot keep a borrow of one in counts: one is dropped at the end of its block"
+	}
+
+	fmt.Println(counts)
+}
+
+func lent() {
+	called, given, looped, viewed := map[ref string][]int{}, map[ref string][]int{}, map[ref string][]int{}, map[ref string][]int{}
+	{
+		one := "one".Clone()
+		called[ref one].Push(1)                 // ERROR "cannot keep a borrow of one in called: one is dropped at the end of its block"
+		add(mut given[ref one])                 // ERROR "cannot keep a borrow of one in given: one is dropped at the end of its block"
+		for _, n := range mut looped[ref one] { // ERROR "cannot keep a borrow of one in looped: one is dropped at the end of its block"
+			*n = 1
+		}
+
+		view := mut viewed[ref one][0:] // ERROR "cannot keep a borrow of one in viewed: one is dropped at the end of its block"
+		fmt.Println(len(view))
+	}
+
+	fmt.Println(called, given, looped, viewed)
+}
+
+func main() {
+	written()
+	literal()
+	lent()
+}

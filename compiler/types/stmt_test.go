@@ -291,28 +291,34 @@ func TestPiece(t *testing.T) {
 func TestLentFor(t *testing.T) {
 	views := NewSlice(NewRef(Typ[String], false))
 	lent := &Ref{nil, true}
+	slice := func(elem Type) Type { return NewSlice(elem) }
 	tests := []struct {
 		name string
+		in   func(elem Type) Type // the collection of elem
 		elem Type
 		by   *Ref
 		ref  bool // whether it is lent ref
 	}{
-		{"values by value", Typ[Int], nil, false},
-		{"ref borrows by value", NewRef(Typ[String], false), nil, false},
-		{"mut borrows by value", NewRef(Typ[Int], true), nil, false},
-		{"slices of borrows by value", views, nil, true},
-		{"options of a view by value", NewOption(NewRef(Typ[String], false)), nil, false},
-		{"tuples of a view by value", NewTuple(NewRef(Typ[String], false), Typ[Int]), nil, false},
-		{"tuples of a slice of views by value", NewTuple(views, Typ[Int]), nil, true},
+		{"values by value", slice, Typ[Int], nil, false},
+		{"ref borrows by value", slice, NewRef(Typ[String], false), nil, false},
+		{"mut borrows by value", slice, NewRef(Typ[Int], true), nil, false},
+		{"slices of borrows by value", slice, views, nil, true},
+		{"options of a view by value", slice, NewOption(NewRef(Typ[String], false)), nil, false},
+		{"tuples of a view by value", slice, NewTuple(NewRef(Typ[String], false), Typ[Int]), nil, false},
+		{"tuples of a slice of views by value", slice, NewTuple(views, Typ[Int]), nil, true},
+		{"owned keys of a map by value", func(key Type) Type { return NewMap(key, Typ[Int]) }, Typ[String], nil, false},
+		{"owned keys of a map of borrows by value", func(key Type) Type { return NewMap(key, views.Elem()) }, Typ[String], nil, true},
+		{"owned values under borrowed keys by value", func(value Type) Type { return NewMap(views.Elem(), value) }, NewSlice(Typ[Int]), nil, true},
+		{"numbers under borrowed keys by value", func(value Type) Type { return NewMap(views.Elem(), value) }, Typ[Int], nil, false},
 	}
 	for _, tt := range tests {
-		got := lentFor(tt.elem, tt.by)
+		got := lentFor(tt.in(tt.elem), tt.elem, tt.by)
 		if ref := got != nil && !got.mut; ref != tt.ref {
 			t.Errorf("%s: lent ref=%v, want ref=%v", tt.name, ref, tt.ref)
 		}
 	}
 
-	if got := lentFor(views, lent); got != lent {
+	if got := lentFor(slice(views), views, lent); got != lent {
 		t.Error("slices of borrows reached mut: not lent as reached")
 	}
 }

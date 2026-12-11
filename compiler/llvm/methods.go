@@ -693,12 +693,7 @@ func (e *Emitter) mapMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Map
 		e.branch(isNull.s, done, some)
 		e.label(some)
 		opt := lower.ValueType(rt).Underlying().(*types.Option)
-		got := found
-		if depth(opt.Elem()) == 0 { // the value itself, not a borrow of the entry
-			got = e.load(e.irType(t.Value(), x.Pos()), found.s)
-		}
-
-		e.storeOption(out, opt, got, x.Pos())
+		e.storeOption(out, opt, e.elementRef(found.s, t.Value(), x.Pos()), x.Pos())
 		e.jump(done)
 		e.label(done)
 		return e.load(e.irType(rt, x.Pos()), out)
@@ -726,16 +721,7 @@ func (e *Emitter) mapMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Map
 		k := e.elem(e.irType(t.Key(), x.Pos()), keys.s, at.s)
 		v := e.elem(e.irType(t.Value(), x.Pos()), vals.s, at.s)
 		item := lower.ValueType(e.typeOf(x)).Underlying().(*types.Option).Elem()
-		pair := item.Underlying().(*types.Tuple)
-		kv, vv := value{"ptr", k}, value{"ptr", v}
-		if depth(pair.At(1)) == 0 { // a ref of a string or a slice is the view itself, not an address
-			kv = e.load(e.irType(t.Key(), x.Pos()), k)
-		}
-
-		if depth(pair.At(2)) == 0 {
-			vv = e.load(e.irType(t.Value(), x.Pos()), v)
-		}
-
+		kv, vv := e.elementRef(k, t.Key(), x.Pos()), e.elementRef(v, t.Value(), x.Pos())
 		tup := e.insert(value{e.irType(item, x.Pos()), "zeroinitializer"}, at, 0)
 		tup = e.insert(tup, kv, 1)
 		tup = e.insert(tup, vv, 2)
@@ -750,8 +736,9 @@ func (e *Emitter) mapMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Map
 		e.rt("sn_map_clone", "void", m, mt, value{"ptr", out})
 		return e.load("%sn_map", out)
 	case "Retain":
-		keep := e.spill(e.valueTo(x.Args[0], e.typeOf(x.Args[0])))
-		e.inst("call void @" + e.mapRetain(t, x.Pos()) + "(ptr " + p + ", ptr " + keep + ")")
+		predicate := e.typeOf(x.Args[0])
+		keep := e.spill(e.valueTo(x.Args[0], predicate))
+		e.inst("call void @" + e.mapRetain(t, predicate.Underlying().(*types.Signature), x.Pos()) + "(ptr " + p + ", ptr " + keep + ")")
 		return unit
 	}
 
@@ -760,30 +747,32 @@ func (e *Emitter) mapMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Map
 }
 
 // mapRetain writes the function that walks a map's live entries in
-// order, gives each to keep, the key as a ref parameter is passed and
-// the value at its address, and takes out at its place each entry keep
+// order, gives each to keep, of type predicate, the key and the value as
+// its parameters take them, and takes out at its place each entry keep
 // refuses: the runtime drops the key and the value and frees the slot,
-// with no key hashed or compared again.
-func (e *Emitter) mapRetain(t *types.Map, pos token.Pos) string {
+// with no key hashed or compared again. A value that is a borrow is
+// taken as it is or, in a generic function, at its address, and each has
+// a function of its own.
+func (e *Emitter) mapRetain(t *types.Map, predicate *types.Signature, pos token.Pos) string {
 	name := "sn_mapretain_" + lower.Mangle(t)
+	if depth(predicate.Params()[1].Type()) == depth(t.Value()) {
+		name += "_borrowed"
+	}
+
 	if e.state[name] {
 		return name
 	}
 
 	e.state[name] = true
-	keep := types.NewSignature(nil, []*types.Var{types.NewVar(token.NoPos, "k", types.NewRef(t.Key(), false)), types.NewVar(token.NoPos, "v", types.NewRef(t.Value(), true))}, types.Typ[types.Bool])
-	pair := e.irType(keep, pos)
+	pair := e.irType(predicate, pos)
 	mt := e.mapType(t, pos)
 	e.helper(name, "void", []string{"ptr %m", "ptr %keep"}, func() {
 		fn := e.load("ptr", e.gep(pair, "%keep", 0))
 		box := e.gep(pair, "%keep", 1)
 		e.eachEntry("%m", t, pos, func(i, k, v string) {
-			kv := value{"ptr", k}
-			if viewed(t.Key()) { // the function takes a ref of a string or a slice as the view itself
-				kv = e.load(e.irType(t.Key(), pos), k)
-			}
-
-			kept := e.op("call i1 "+fn.s+"(ptr "+box+", "+kv.typed()+", ptr "+v+")", "i1")
+			kv := e.boundItem(k, t.Key(), predicate.Params()[0].Type(), pos)
+			vv := e.boundItem(v, t.Value(), predicate.Params()[1].Type(), pos)
+			kept := e.op("call i1 "+fn.s+"(ptr "+box+", "+kv.typed()+", "+vv.typed()+")", "i1")
 			remove, next := e.block("retain.remove"), e.block("retain.next")
 			e.branch(kept.s, next, remove)
 			e.label(remove)
