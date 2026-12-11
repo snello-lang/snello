@@ -992,7 +992,7 @@ func (e *Emitter) deferStmt(s *ast.DeferStmt) {
 		case !e.lentReceiver(fun):
 			save(fun.X)
 		default:
-			recv = lower.Variable(e.info, fun.X)
+			recv = lower.FieldRoot(e.info, fun.X)
 			if recv == nil {
 				e.unsupported(fun.X.Pos(), "a deferred call's receiver that is not a variable")
 				return

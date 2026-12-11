@@ -562,7 +562,7 @@ func chosen(c bool, p ref string) ref string {
 
 ### Deferred calls
 
-A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. It is checked as the same call made in place is: what its signature says it may keep, it keeps. A variable lent to it is read when it runs: `defer fmt.Println(ref s)` prints what `s` holds as the function returns. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
+A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. It is checked as the same call made in place is: what its signature says it may keep, it keeps. A variable lent to it is read when it runs: `defer fmt.Println(ref s)` prints what `s` holds as the function returns. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow, or a field of one reached through fields alone, none of them a pointer or a borrow, `defer l.lines.Push(x)`, which it reaches where it runs as it reaches the variable; a borrow of an element, of what a pointer points at or of any other part of a value is refused, `a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`. The variables are dropped there the last declared first, and each deferred call runs, the last first, after the variables declared after its `defer` statement are dropped and before those declared before it, so what it reaches holds no borrow of a later one: `defer show(r)`, then `r.inner = mut later` with `later` declared after the `defer`, is `cannot keep a borrow of later in the deferred call: later is dropped at the end of its block`.
 
 <!-- spec: declarations -->
 ```go
@@ -572,7 +572,7 @@ func showText(s ref string) {}
 
 func deferred() {
 	xs := []int{1, 2}
-	defer show(ref xs[0]) // ERROR "a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one"
+	defer show(ref xs[0]) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref xs[0] is not one"
 	{
 		t := "inner".Clone()
 		defer showText(ref t) // ERROR "cannot keep a borrow of t in the deferred call: t is dropped at the end of its block"

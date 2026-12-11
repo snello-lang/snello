@@ -86,7 +86,8 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | 6. The `ref` borrows a value holds in two parts or more, and what is behind its `mut` ones, are one region: what is read out of any part holds what the whole holds, a part given another lets go of nothing, and what a `mut` borrow in the value points at takes what the value holds where the value is built, whatever is later done with it | value-one-region |
 | 5. A value holds a `mut` borrow wherever in it the borrow is, after a `ref` as before one, in a literal, a tuple and a call's result | mut-borrow-beside-ref |
 | 6. A closure stores no borrow in a variable outside it, by an assignment or by any call that stores, `Push`, `Extend`, a generic function or a store through a `mut` borrow of it | closure-stores-borrow, closure-stores-borrow-by-call |
-| 6. A deferred call borrows only whole variables, one that holds no borrow or a borrow variable, and keeps them until the function returns | defer-borrows-whole, defer-outlives-block |
+| 6. A deferred call borrows only whole variables, one that holds no borrow or a borrow variable, or a field of one, and keeps them until the function returns, when it reaches them | defer-borrows-whole, defer-outlives-block, defer-part-moved |
+| The variables declared after a defer are dropped before its call runs, which reaches no borrow of one | defer-later-dropped |
 | 6. A deferred call is checked as any call is, by its signature: it stores no borrow the function was given in what another parameter points at | defer-stores-borrow |
 | 6. `j += k` through a type's own operator is a call of it, and `j` holds what `k` borrows | operator-keeps-operand |
 | What is given for a parameter marked `keep` stays lent while the result, or a `mut` argument that can hold it, is used | kept-borrow-outlived |

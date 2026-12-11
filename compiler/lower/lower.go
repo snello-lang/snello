@@ -313,17 +313,39 @@ func Variable(info *types.Info, e ast.Expr) *types.Var {
 	return nil
 }
 
+// FieldRoot returns the variable a chain of fields is reached from,
+// v.a.b, through parentheses, or nil for any other expression.
+func FieldRoot(info *types.Info, e ast.Expr) *types.Var {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+			continue
+		case *ast.SelectorExpr:
+			if v, ok := info.Uses[x.Sel].(*types.Var); ok && v.IsField() {
+				e = x.X
+				continue
+			}
+
+			return nil
+		}
+
+		return Variable(info, e)
+	}
+}
+
 // DeferredLent returns, for each argument of a deferred call, the local
-// variable the call lends it from, or nil: a whole variable passed to a
-// ref parameter, with ref or without, a variadic ...ref one's included,
-// and after ... a slice lent to one, or written ref v among the
-// arguments of a call that prints. The deferred call reaches such a
-// variable when it runs, through its address, which the record of the
-// defer keeps: what the variable holds then is what the call reads,
-// since the checker lets the variable be read and given a new value in
-// between and only refuses moving it away. A ref lends its value, so a
-// copy taken when the defer ran would read a value the variable had
-// since dropped.
+// variable the call lends it from, or nil: a whole variable or a field of
+// one passed to a ref parameter, with ref or without, a variadic ...ref
+// one's included, and after ... a slice lent to one, or written ref v
+// among the arguments of a call that prints. The deferred call reaches
+// such a variable when it runs, through its address, which the record of
+// the defer keeps, and the field through the variable: what they hold
+// then is what the call reads, since the checker lets them be read and
+// given a new value in between and only refuses moving them away. A ref
+// lends its value, so a copy taken when the defer ran would read a value
+// since dropped. A mut argument is an address already, taken when the
+// defer runs, of a place the checker keeps where it is.
 func DeferredLent(info *types.Info, call *ast.CallExpr) []*types.Var {
 	var params []*types.Var // none for a builtin, whose every argument is printed
 	kind := types.VariadicAny
@@ -345,7 +367,7 @@ func DeferredLent(info *types.Info, call *ast.CallExpr) []*types.Var {
 			lends = ok && !r.Mut()
 		}
 
-		v := Variable(info, unborrowed(a))
+		v := FieldRoot(info, unborrowed(a))
 		if !lends || v == nil || v.Pkg() != nil || v.IsField() {
 			continue
 		}

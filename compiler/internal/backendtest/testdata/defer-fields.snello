@@ -1,0 +1,57 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A deferred call on a field: a method of a field and a field lent to a
+// ref parameter, of a local and through a mut parameter, reach the field
+// where the call runs, after the function gave it new values; a field of
+// a field; and the calls running last first, at a return and at the end.
+package main
+
+import "fmt"
+
+struct Log {
+	lines []string
+	name  string
+	count int
+}
+
+struct Server {
+	log  Log
+	port int
+}
+
+func show(label ref string, text ref string) {
+	fmt.Println(label, text)
+}
+
+func (s mut Server) Serve(fail bool) int {
+	defer s.log.lines.Push("closed".Clone())
+	defer show("serving", ref s.log.name)
+	s.log.name = "busy".Clone()
+	s.log.lines.Push("opened".Clone())
+	if fail {
+		s.log.name = "failed".Clone()
+		return 1
+	}
+
+	s.log.count += 1
+	return 0
+}
+
+func local() {
+	log := Log{lines: []string{}, name: "start".Clone(), count: 0}
+	defer show("local", ref log.name)
+	defer fmt.Println("lines", ref log.lines)
+	defer log.lines.Push("never shown".Clone())
+	log.name = "renamed".Clone()
+	log.lines.Push("one".Clone())
+	log.lines.Push("two".Clone())
+}
+
+func main() {
+	server := Server{log: Log{lines: []string{}, name: "idle".Clone(), count: 0}, port: 80}
+	fmt.Println(server.Serve(false), server.log.lines, server.log.name, server.log.count)
+	fmt.Println(server.Serve(true), server.log.lines, server.log.name)
+	local()
+}

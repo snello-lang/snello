@@ -305,7 +305,8 @@ func (p *regionPass) heldBy(v *Var) string {
 
 // defersWhole refuses what a deferred call may not borrow. It runs where
 // the function returns, so it borrows only a variable that is there
-// then: a whole one that holds no borrow, or a borrow variable.
+// then, a whole one that holds no borrow or a borrow variable, or a
+// field of one reached through fields alone.
 func (p *regionPass) defersWhole(in *Instr) {
 	c := p.checker
 	call, ok := in.Expr.(*ast.CallExpr)
@@ -318,7 +319,7 @@ func (p *regionPass) defersWhole(in *Instr) {
 		for _, captured := range c.captured[fun] {
 			if lent := captured.mode == byRef || captured.mode == byMut; lent && holdsBorrow(captured.v.typ) && !isBorrow(captured.v.typ) {
 				p.refusedDefers = append(p.refusedDefers, call)
-				p.broke(in.Pos, "a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures "+captured.v.name+", which holds one")
+				p.broke(in.Pos, "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: the closure captures "+captured.v.name+", which holds one")
 			}
 		}
 	case *ast.Ident:
@@ -350,9 +351,40 @@ func (p *regionPass) defersWhole(in *Instr) {
 	}
 }
 
+// fieldRoot is the variable a chain of fields is reached from, v.a.b,
+// when the chain reaches each field inside the value before it: no
+// field after the variable is a pointer or a borrow, through which the
+// field would be another value's.
+func (c *Checker) fieldRoot(e ast.Expr) (*ast.Ident, bool) {
+	for {
+		switch x := unparen(e).(type) {
+		case *ast.Ident:
+			return x, true
+		case *ast.SelectorExpr:
+			v, field := c.info.Uses[x.Sel].(*Var)
+			if !field || !v.field {
+				return nil, false
+			}
+
+			if _, root := unparen(x.X).(*ast.Ident); !root {
+				switch c.info.Types[x.X].(type) {
+				case *Pointer, *Ref:
+					return nil, false
+				}
+			} else if _, ok := c.info.Types[x.X].(*Pointer); ok {
+				return nil, false
+			}
+
+			e = x.X
+		default:
+			return nil, false
+		}
+	}
+}
+
 // defersVariable refuses the receiver or the argument e of the deferred
-// call, lent as t, when it is not a whole variable, a literal or a
-// constant.
+// call, lent as t, when it is not a whole variable, a field of one, a
+// literal or a constant.
 func (p *regionPass) defersVariable(call *ast.CallExpr, t Type, e ast.Expr) {
 	x := unparen(e)
 	if lends(x) {
@@ -363,7 +395,7 @@ func (p *regionPass) defersVariable(call *ast.CallExpr, t Type, e ast.Expr) {
 		return
 	}
 
-	if id, ok := x.(*ast.Ident); ok && !isSignature(t) {
+	if id, ok := p.checker.fieldRoot(x); ok && !isSignature(t) {
 		if q, kind := p.checker.placeOf(id); kind == placeOwned && (isBorrow(q.v.typ) || !holdsBorrow(q.v.typ)) {
 			return
 		}
@@ -375,5 +407,5 @@ func (p *regionPass) defersVariable(call *ast.CallExpr, t Type, e ast.Expr) {
 	}
 
 	p.refusedDefers = append(p.refusedDefers, call)
-	p.broke(e.Pos(), "a deferred call borrows only a whole variable, one that is a borrow or holds none: "+exprText(e)+" is not one; "+fix)
+	p.broke(e.Pos(), "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: "+exprText(e)+" is not one; "+fix)
 }

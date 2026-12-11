@@ -63,7 +63,7 @@ type regionLoan struct {
 	mut      bool
 	eased    int           // when not 0, the call it is lent mut to, whose result only reads: past it, it is as one lent ref
 	quiet    bool          // of a place reached through a ref, which nothing may change: no access collides with it
-	atExit   bool          // a deferred call's, of a whole variable: only moving or dropping the variable before the function returns collides
+	atExit   bool          // a deferred call's, of a whole variable or a field of one: only moving or dropping it before the function returns collides
 	pointed  bool          // ... of a borrow variable, which the call reads its borrow from when it runs: pointing the variable elsewhere collides too
 	deferred *ast.CallExpr // the deferred call it is lent to, or nil
 	captures bool          // a closure made takes it, of a variable the closure reaches
