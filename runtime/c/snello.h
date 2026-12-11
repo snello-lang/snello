@@ -147,6 +147,7 @@ typedef struct sn_lazy {
 void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name);
 _Noreturn void sn_exit(int code);
 _Noreturn void sn_bounds(int64_t i, int64_t len);
+_Noreturn void sn_slot_empty(int64_t i, int64_t len);
 
 // A []byte is the one slice type the runtime names, since the library's
 // reading and writing functions take one; its layout is every slice's.
@@ -519,16 +520,16 @@ void sn_init(int argc, char **argv);
 
 void sn_slice_make(sn_slice *out, int64_t len, int64_t cap, size_t size);
 void *sn_alloc_elems(int64_t n, size_t size);
-// A block of slots may carry SN_SLOT_WORDS words of its holder's before
-// its first slot, which sn_alloc_slots makes and sn_free_slots frees by
-// the first slot's address; sn_slot_word is the i-th word's place.
+// A block of slots carries words of its holder's before its first slot,
+// as many as the holder asks, SN_SLOT_WORDS for a deque's or a btree's,
+// which sn_alloc_slots makes and sn_free_slots frees by the first slot's
+// address. The word just before the first slot says how far the block
+// starts before it, and the holder's words lie before that, the i-th at
+// sn_slot_word(p, i), so that a word is found without the count of them.
 #define SN_SLOT_WORDS 4
-#define SN_SLOT_HEADER                                                                                                 \
-    ((size_t)(SN_SLOT_WORDS + 1) * sizeof(int64_t)) // the holder's words and, before them, the word that says how far
-                                                    // the block starts before the first slot
-void *sn_alloc_slots(int64_t n, size_t size, size_t align);
+void *sn_alloc_slots(int64_t n, size_t size, size_t align, int64_t words);
 void sn_free_slots(void *p);
-static inline SN_NODEBUG int64_t *sn_slot_word(void *p, int64_t i) { return (int64_t *)p - SN_SLOT_WORDS + i; }
+static inline SN_NODEBUG int64_t *sn_slot_word(void *p, int64_t i) { return (int64_t *)p - 2 - i; }
 void sn_slice_push(sn_slice *s, const void *v, size_t size);
 bool sn_slice_pop(sn_slice *s, void *out, size_t size);
 void sn_slice_insert(sn_slice *s, int64_t i, const void *v, size_t size);

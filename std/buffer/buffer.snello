@@ -1,0 +1,439 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package buffer is the checked storage a container is built on: a
+// Buffer of slots, each empty or full, one bit a slot saying which. A
+// container puts a value into an empty slot, takes it out of a full
+// one, lends it, moves a run of full slots to empty ones and grows the
+// buffer, each checked, so no value is read from an empty slot, dropped
+// twice or written over without being dropped. A slot is reached two
+// ways. b[i] and Remove are for a slot the container's own rules say is
+// full, and end the program at an empty slot or one past either end, as
+// xs[i] ends it past a slice's end. Every other operation answers: an
+// empty slot or an index past either end is None, a value that is not
+// stored is given back, and a Move, a MoveFrom or a Grow that cannot be
+// done returns false and changes nothing.
+//
+// The bits and the count of full slots lie in words before the first
+// slot, so a buffer is one allocation and one pointer.
+package buffer
+
+import (
+	"iter"
+	"math/bits"
+)
+
+// The words before a buffer's first slot: the count of full slots, then
+// the bits, a word for each 64 slots.
+const countWord = 0
+const firstBits = 1
+const slotsAWord = 64
+
+// A Buffer is a run of slots of T, each empty or full. A full slot holds
+// a value the buffer owns; an empty one holds nothing. It has no zero
+// value, since it frees its slots: New makes one.
+struct Buffer<T> impl Drop, IndexMut<int, T> {
+	elemType [0]*T // holds nothing: it gives the buffer its elements' type, so that it is Send as they are, and a pointer, so that a type may hold a Buffer of itself
+	buf      int   // the first slot, 0 for a buffer of no slots
+	n        int   // the slots
+}
+
+// Full walks the full slots of a buffer in index order, each with its
+// index.
+struct Full<T> impl iter.Iterator<(int, ref T)> {
+	b     ref Buffer<T>
+	word  int           // the word of bits being walked
+	found int           // its bits not given yet
+}
+
+// New returns a buffer of n slots, all empty, or None for a count below
+// zero or one whose bytes no address reaches.
+func New<T>(n int) Buffer<T>? {
+	if n < 0 || !rawFits<T>(n) {
+		return None
+	}
+
+	if n == 0 {
+		return Some(Empty<T>())
+	}
+
+	return Some(Buffer<T>{elemType: [0]*T{}, buf: rawAlloc<T>(n, wordsFor(n)), n: n})
+}
+
+// Empty returns a buffer of no slots, which allocates nothing until it
+// grows.
+func Empty<T>() Buffer<T> {
+	return Buffer<T>{elemType: [0]*T{}, buf: 0, n: 0}
+}
+
+// Len returns the number of slots.
+func (b ref Buffer<T>) Len() int {
+	return b.n
+}
+
+// Count returns the number of full slots.
+func (b ref Buffer<T>) Count() int {
+	if b.n == 0 {
+		return 0
+	}
+
+	return rawWord(b.buf, countWord)
+}
+
+// IsFull reports whether slot i holds a value: false for a slot past
+// either end.
+func (b ref Buffer<T>) IsFull(i int) bool {
+	return i >= 0 && i < b.n && b.bit(i)
+}
+
+// Insert moves v into the empty slot i and returns None, or gives v back
+// when the slot is full or past either end.
+//
+//	_ = b.Insert(0, "a".Clone()) // None: stored
+func (b mut Buffer<T>) Insert(i int, v T) T? {
+	if i < 0 || i >= b.n || b.bit(i) {
+		return Some(v)
+	}
+
+	rawPut<T>(b.buf, i, v)
+	b.setBit(i)
+	rawSetWord(b.buf, countWord, rawWord(b.buf, countWord)+1)
+	return None
+}
+
+// Take moves the value out of slot i, which is empty after, or returns
+// None when the slot is empty or past either end.
+func (b mut Buffer<T>) Take(i int) T? {
+	if !b.IsFull(i) {
+		return None
+	}
+
+	b.clearBit(i)
+	rawSetWord(b.buf, countWord, rawWord(b.buf, countWord)-1)
+	return Some(rawTake<T>(b.buf, i))
+}
+
+// Remove moves the value out of slot i, which is empty after: Take for a
+// slot the container's rules say is full, ending the program as b[i]
+// does when it is past either end or empty, as a slice's Remove ends it
+// at an index past its end.
+func (b mut Buffer<T>) Remove(i int) T {
+	b.check(i)
+	b.clearBit(i)
+	rawSetWord(b.buf, countWord, rawWord(b.buf, countWord)-1)
+	return rawTake<T>(b.buf, i)
+}
+
+// Get lends the value in slot i, or returns None when the slot is empty
+// or past either end. The buffer stays lent while the value is.
+func (b ref Buffer<T>) Get(i int) ref T? {
+	if !b.IsFull(i) {
+		return None
+	}
+
+	return Some(rawRef<T>(b.buf, i, b))
+}
+
+// GetMut lends the value in slot i for changing, or returns None when
+// the slot is empty or past either end.
+func (b mut Buffer<T>) GetMut(i int) mut T? {
+	if !b.IsFull(i) {
+		return None
+	}
+
+	return Some(rawMut<T>(b.buf, i, b))
+}
+
+// Index lends the value in slot i, which b[i] reads. A container uses it
+// for a slot its own rules say is full: an index past either end ends the
+// program as xs[i] past a slice's end does, and so does an empty slot;
+// Get is for a slot that may be empty.
+func (b ref Buffer<T>) Index(i int) ref T {
+	b.check(i)
+	return rawRef<T>(b.buf, i, b)
+}
+
+// IndexMut lends the value in slot i for changing, which b[i] = v and a
+// mut method called on b[i] go through, ending the program as Index does.
+func (b mut Buffer<T>) IndexMut(i int) mut T {
+	b.check(i)
+	return rawMut<T>(b.buf, i, b)
+}
+
+// Slice lends the n full slots from i as a slice, their bits checked
+// once, or returns None when one of them is empty or past the end.
+func (b ref Buffer<T>) Slice(i int, n int) (ref []T)? {
+	if i < 0 || n < 0 || n > b.n-i || !b.runIs(i, n, true) {
+		return None
+	}
+
+	return Some(rawSlice<T>(b.buf, i, n, b))
+}
+
+// Move moves the n full slots from from into the n slots from to, which
+// are empty but where the two runs overlap, and returns true; it returns
+// false, and moves nothing, when a slot of the first run is empty, one
+// of the second outside the first is full, or either run reaches past
+// the end.
+func (b mut Buffer<T>) Move(from int, to int, n int) bool {
+	if from < 0 || to < 0 || n < 0 || n > b.n-from || n > b.n-to {
+		return false
+	}
+
+	if n == 0 || from == to {
+		return b.runIs(from, n, true)
+	}
+
+	vacant := match {
+		to+n <= from || from+n <= to => b.runIs(to, n, false),
+		to < from => b.runIs(to, from-to, false),
+		_ => b.runIs(from+n, to-from, false),
+	}
+
+	if !vacant || !b.runIs(from, n, true) {
+		return false
+	}
+
+	rawMove<T>(b.buf, to, b.buf, from, n)
+	b.setRun(from, n, false)
+	b.setRun(to, n, true)
+	return true
+}
+
+// MoveFrom moves the n full slots from from of src into the n empty
+// slots from to of b, and returns true; it returns false, and moves
+// nothing, when a slot of src's run is empty, one of b's is full, or
+// either run reaches past its buffer's end.
+func (b mut Buffer<T>) MoveFrom(src mut Buffer<T>, from int, to int, n int) bool {
+	if from < 0 || to < 0 || n < 0 || n > src.n-from || n > b.n-to {
+		return false
+	}
+
+	if n == 0 {
+		return true
+	}
+
+	if !src.runIs(from, n, true) || !b.runIs(to, n, false) {
+		return false
+	}
+
+	rawMove<T>(b.buf, to, src.buf, from, n)
+	src.setRun(from, n, false)
+	b.setRun(to, n, true)
+	rawSetWord(src.buf, countWord, rawWord(src.buf, countWord)-n)
+	rawSetWord(b.buf, countWord, rawWord(b.buf, countWord)+n)
+	return true
+}
+
+// Grow makes the buffer n slots long, the full slots kept at their
+// indices, and returns true; it returns false, and changes nothing, when
+// n is not above Len() or its bytes reach no address.
+func (b mut Buffer<T>) Grow(n int) bool {
+	if n <= b.n || !rawFits<T>(n) {
+		return false
+	}
+
+	grown := rawAlloc<T>(n, wordsFor(n))
+	if b.n > 0 {
+		rawMove<T>(grown, 0, b.buf, 0, b.n)
+		for w := 0; w < wordsFor(b.n); w++ {
+			rawSetWord(grown, w, rawWord(b.buf, w))
+		}
+
+		rawFree(b.buf)
+	}
+
+	b.buf = grown
+	b.n = n
+	return true
+}
+
+// Clear drops what every full slot holds, leaving every slot empty.
+func (b mut Buffer<T>) Clear() {
+	if b.Count() == 0 {
+		return
+	}
+
+	for w := 0; w < wordsFor(b.n)-firstBits; w++ {
+		found := rawWord(b.buf, firstBits+w)
+		for found != 0 {
+			i := w*slotsAWord + bits.TrailingZeros64(u64(found))
+			found &= found - 1
+			_ = rawTake<T>(b.buf, i)
+		}
+
+		rawSetWord(b.buf, firstBits+w, 0)
+	}
+
+	rawSetWord(b.buf, countWord, 0)
+}
+
+// Drop drops what the full slots hold and frees the buffer.
+func (b mut Buffer<T>) Drop() {
+	b.Clear()
+	if b.n > 0 {
+		rawFree(b.buf)
+	}
+}
+
+// Full returns a walk over the full slots in index order, each with its
+// index.
+//
+//	for i, v := range b.Full() { use(i, v) }
+func (b ref Buffer<T>) Full() Full<T> {
+	return Full<T>{b: b, word: -1, found: 0}
+}
+
+// Next lends the next full slot with its index, or returns None once
+// every one has been given.
+func (it mut Full<T>) Next() (int, ref T)? {
+	for it.found == 0 {
+		it.word++
+		if it.word*slotsAWord >= it.b.n {
+			return None
+		}
+
+		it.found = rawWord(it.b.buf, firstBits+it.word)
+	}
+
+	i := it.word*slotsAWord + bits.TrailingZeros64(u64(it.found))
+	it.found &= it.found - 1
+	return Some((i, rawRef<T>(it.b.buf, i, it.b)))
+}
+
+// check ends the program when slot i is past either end or empty.
+func (b ref Buffer<T>) check(i int) {
+	if i < 0 || i >= b.n {
+		rawBounds(i, b.n)
+	}
+
+	if !b.bit(i) {
+		rawEmpty(i, b.n)
+	}
+}
+
+// bit reports whether slot i, within the buffer, is full.
+func (b ref Buffer<T>) bit(i int) bool {
+	return rawWord(b.buf, firstBits+i/slotsAWord)>>(i%slotsAWord)&1 != 0
+}
+
+// setBit marks slot i full.
+func (b mut Buffer<T>) setBit(i int) {
+	w := firstBits + i/slotsAWord
+	rawSetWord(b.buf, w, rawWord(b.buf, w)|1<<(i%slotsAWord))
+}
+
+// clearBit marks slot i empty.
+func (b mut Buffer<T>) clearBit(i int) {
+	w := firstBits + i/slotsAWord
+	rawSetWord(b.buf, w, rawWord(b.buf, w)&^(1<<(i%slotsAWord)))
+}
+
+// runIs reports whether each of the n slots from i, within the buffer, is
+// full when full says so and empty when not, a word of bits at a time.
+func (b ref Buffer<T>) runIs(i int, n int, full bool) bool {
+	for n > 0 {
+		at := i % slotsAWord
+		k := min(n, slotsAWord-at)
+		mask := runMask(at, k)
+		word := rawWord(b.buf, firstBits+i/slotsAWord) & mask
+		if full && word != mask || !full && word != 0 {
+			return false
+		}
+
+		i += k
+		n -= k
+	}
+
+	return true
+}
+
+// setRun marks the n slots from i, within the buffer, full when full says
+// so and empty when not.
+func (b mut Buffer<T>) setRun(i int, n int, full bool) {
+	for n > 0 {
+		at := i % slotsAWord
+		k := min(n, slotsAWord-at)
+		mask := runMask(at, k)
+		w := firstBits + i/slotsAWord
+		word := rawWord(b.buf, w)
+		if full {
+			rawSetWord(b.buf, w, word|mask)
+		} else {
+			rawSetWord(b.buf, w, word&^mask)
+		}
+
+		i += k
+		n -= k
+	}
+}
+
+// runMask is the bits from at, k of them, of a word.
+func runMask(at int, k int) int {
+	if k == slotsAWord {
+		return -1
+	}
+
+	return (1<<k - 1) << at
+}
+
+// wordsFor is the words before a buffer of n slots: the count and the
+// bits.
+func wordsFor(n int) int {
+	return firstBits + (n+slotsAWord-1)/slotsAWord
+}
+
+// rawAlloc makes a buffer of n slots of T with words words before them,
+// zero at first, and returns the first slot's address. The compiler
+// writes it, for this package alone.
+func rawAlloc<T>(n int, words int) int
+
+// rawFits reports whether a buffer of n slots of T, with its bits, can be
+// counted in the address space. The compiler writes it.
+func rawFits<T>(n int) bool
+
+// rawFree frees the buffer of slots at p. The compiler writes it.
+func rawFree(p int)
+
+// rawWord returns the word i before the buffer p's first slot. The
+// compiler writes it.
+func rawWord(p int, i int) int
+
+// rawSetWord sets the word i before the buffer p's first slot to v. The
+// compiler writes it.
+func rawSetWord(p int, i int, v int)
+
+// rawPut moves v into the slot i of the buffer p, which holds nothing.
+// The compiler writes it.
+func rawPut<T>(p int, i int, v T)
+
+// rawTake moves the value out of the slot i of the buffer p, which holds
+// one. The compiler writes it.
+func rawTake<T>(p int, i int) T
+
+// rawRef lends the value in the slot i of the buffer p, the borrow the
+// buffer's. The compiler writes it.
+func rawRef<T>(p int, i int, b ref Buffer<T>) ref T
+
+// rawMut lends the value in the slot i of the buffer p for changing, the
+// borrow the buffer's. The compiler writes it.
+func rawMut<T>(p int, i int, b mut Buffer<T>) mut T
+
+// rawSlice lends the n slots from i of the buffer p, each holding a
+// value, as a slice, the borrow the buffer's. The compiler writes it.
+func rawSlice<T>(p int, i int, n int, b ref Buffer<T>) ref []T
+
+// rawBounds ends the program at an index past either end of a buffer of
+// n slots, with the message of an index past a slice's end. The compiler
+// writes it.
+func rawBounds(i int, n int)
+
+// rawEmpty ends the program at the index of an empty slot of a buffer of
+// n slots. The compiler writes it.
+func rawEmpty(i int, n int)
+
+// rawMove moves n values from the run of slots at si of the buffer src
+// to the run at di of the buffer dst, which holds nothing but where the
+// runs overlap. The compiler writes it.
+func rawMove<T>(dst int, di int, src int, si int, n int)

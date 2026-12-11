@@ -92,13 +92,25 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		"sync.slotLock", "sync.slotUnlock", "sync.inPlace":
 		return e.atomicCall(x, rawName(key))
 	case "deque.rawFits":
-		return e.fitsCall(x, slotHeaderMost) // a block of slots carries its header before them, up to a cache line
+		return e.fitsCall(x, slotHeaderMost, 0) // a block of slots carries its header before them, up to a cache line
 	case "slices.rawFits":
-		return e.fitsCall(x, 0)
+		return e.fitsCall(x, 0, 0)
+	case "buffer.rawFits":
+		return e.fitsCall(x, slotHeaderMost, 1) // a block's header holds a bit a slot as well, counted as a byte to stay below its words
 	case "deque.rawAlloc", "deque.rawFree", "deque.rawPut", "deque.rawTake", "deque.rawRef", "deque.rawMut", "deque.rawMove",
 		"btree.rawAlloc", "btree.rawFree", "btree.rawPut", "btree.rawTake", "btree.rawRef", "btree.rawMut", "btree.rawMove",
-		"btree.rawWord", "btree.rawSetWord":
+		"btree.rawWord", "btree.rawSetWord",
+		"buffer.rawAlloc", "buffer.rawFree", "buffer.rawPut", "buffer.rawTake", "buffer.rawRef", "buffer.rawMut", "buffer.rawMove",
+		"buffer.rawWord", "buffer.rawSetWord", "buffer.rawSlice":
 		return e.rawCall(x, rawName(key))
+	case "buffer.rawBounds", "buffer.rawEmpty": // b[i] past the end, or of an empty slot: the program ends as at xs[i] past a slice's end
+		fn := map[string]string{"buffer.rawBounds": "sn_bounds", "buffer.rawEmpty": "sn_slot_empty"}[key]
+		args := e.operands(x.Args, []types.Type{types.Typ[types.Int], types.Typ[types.Int]})
+		e.declare(fn, "declare void @"+fn+"(i64, i64)")
+		e.inst("call void @" + fn + "(" + args[0].typed() + ", " + args[1].typed() + ")")
+		e.inst("unreachable")
+		e.label(e.block("after." + fn)) // what follows is never reached
+		return unit
 	case "testing.Logf", "expect.Failf": // the format read at compile time as fmt's are, the line handed to the unformatted function with the place of this call
 		fn := e.info.Uses[x.Fun.(*ast.SelectorExpr).Sel].(*types.Func)
 		e.locate(x, fn)
@@ -556,14 +568,14 @@ func (e *Emitter) wideOp(x *ast.CallExpr, op string) value {
 // quotient the compiler computes from the size it knows, so that no
 // product wraps. A package asks it before it allocates for a count its
 // caller gave, and returns None where the runtime would refuse.
-func (e *Emitter) fitsCall(x *ast.CallExpr, header int64) value {
+func (e *Emitter) fitsCall(x *ast.CallExpr, header, perSlot int64) value {
 	t, ok := e.primitiveType(x)
 	if !ok {
 		return unit
 	}
 
 	limit := int64(math.MaxInt64) - header
-	if size := e.size(t); size > 0 {
+	if size := e.size(t) + perSlot; size > 0 {
 		limit /= size
 	}
 
@@ -574,20 +586,23 @@ func (e *Emitter) fitsCall(x *ast.CallExpr, header int64) value {
 }
 
 // rawCall writes a primitive of a block of slots of the element type,
-// held by a deque as its buffer or by a btree as a node, as its
-// address, each slot holding an element or nothing. The package knows
-// which: the deque's head and count, and a node's count, name the slots
-// that hold one, so a slot is written only when it holds nothing, read
-// only when it holds one, and the elements are moved, not copied. The
-// key is the primitive's name, the same in both packages. A block
-// carries slotWords words of its holder's before its slots, which
-// rawWord reads and rawSetWord writes, a node's count and its other
-// blocks. rawAlloc makes a block of n slots, n above zero, and rawFree
+// held by a deque as its buffer, by a btree as a node or by a
+// buffer.Buffer, as its address, each slot holding an element or
+// nothing. The package knows which: the deque's head and count, a
+// node's count and a buffer's bits name the slots that hold one, so a
+// slot is written only when it holds nothing, read only when it holds
+// one, and the elements are moved, not copied. The key is the
+// primitive's name, the same in each package. A block carries words of
+// its holder's before its slots, slotWords of them for a deque's and a
+// btree's and as many as buffer asks for its count and bits, which
+// rawWord reads and rawSetWord writes. rawAlloc makes a block of n
+// slots, and rawFree
 // frees one; rawPut moves an element into a slot and rawTake moves one
 // out; rawRef and rawMut lend the element in a slot, as a map's Get and
 // GetMut lend an entry, the borrow tied to the owner; rawMove moves n
-// elements from one run of slots to another as one block. The element
-// type is the call's type argument.
+// elements from one run of slots to another as one block; rawSlice
+// lends a run of slots as a slice, a view of them. The element type is
+// the call's type argument.
 func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 	ints := func(n int) []types.Type {
 		out := make([]types.Type, n)
@@ -604,8 +619,8 @@ func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 		return unit
 	}
 
-	word := func(p, i value) string { // the i-th word of the block's header, before its slots
-		before := e.op("sub i64 "+i.s+", "+strconv.Itoa(slotWords), "i64")
+	word := func(p, i value) string { // the i-th word of the block's header, counted back from the one just before its slots
+		before := e.op("sub i64 -2, "+i.s, "i64")
 		return e.elem("i64", at(p).s, before.s)
 	}
 
@@ -628,8 +643,13 @@ func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 	size := e.sizeOf(t)
 	switch key {
 	case "rawAlloc":
-		n := e.operands(x.Args, ints(1))[0]
-		p := e.rt("sn_alloc_slots", "ptr", n, size, value{"i64", strconv.FormatInt(e.align(t), 10)}) // the count checked against the address space before the product; the header's words before the slots, at the elements' alignment
+		args := e.operands(x.Args, ints(len(x.Args)))
+		words := value{"i64", strconv.Itoa(slotWords)} // a deque's and a btree's, or as many as slots asks
+		if len(args) > 1 {
+			words = args[1]
+		}
+
+		p := e.rt("sn_alloc_slots", "ptr", args[0], size, value{"i64", strconv.FormatInt(e.align(t), 10)}, words) // the count checked against the address space before the product; the header's words before the slots, at the elements' alignment
 		return e.op("ptrtoint ptr "+p.s+" to i64", "i64")
 	case "rawPut":
 		args := e.operands(x.Args, []types.Type{types.Typ[types.Int], types.Typ[types.Int], t})
@@ -638,6 +658,12 @@ func (e *Emitter) rawCall(x *ast.CallExpr, key string) value {
 	case "rawTake":
 		args := e.operands(x.Args, ints(2))
 		return e.load(ir, e.elem(ir, at(args[0]).s, args[1].s)) // the slot holds nothing from here on, which the deque's count says
+	case "rawSlice": // a view of the run of n slots from i, lent as a slice of them, the borrow the owner's
+		args := e.operands(x.Args[:3], ints(3))
+		run := e.elem(ir, at(args[0]).s, args[1].s)
+		view := e.insert(value{"%sn_slice", "zeroinitializer"}, value{"ptr", run}, 0)
+		view = e.insert(view, args[2], 1)
+		return e.insert(view, value{"i64", snView}, 2) // a view owns nothing, as one of an array or a slice
 	case "rawRef", "rawMut":
 		args := e.operands(x.Args[:2], ints(2))
 		slot := e.elem(ir, at(args[0]).s, args[1].s)

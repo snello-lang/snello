@@ -89,6 +89,13 @@ _Noreturn void sn_bounds(int64_t i, int64_t len) {
     sn_panic_numbers("index out of range [%lld] with length %lld", i, len);
 }
 
+// sn_slot_empty ends the program at b[i] of a buffer.Buffer whose slot i is
+// in range and holds nothing, as sn_bounds ends it at an index past the
+// end: the container's own invariant is broken.
+_Noreturn void sn_slot_empty(int64_t i, int64_t len) {
+    sn_panic_numbers("index [%lld] names an empty slot of %lld", i, len);
+}
+
 // sn_slice_grow makes room for at least need elements, doubling as Snello's
 // Push amortizes to constant time. A slice laid out in a caller's frame,
 // SN_CALLER, always moves to a buffer of its own, of at least its length,

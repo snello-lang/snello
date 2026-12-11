@@ -182,6 +182,24 @@ func TestSlotWords(t *testing.T) {
 	}
 }
 
+// TestBufferNatives writes buffer's natives: the allocation with the
+// count of words before the slots, which the buffer's bits need, the
+// view of a run of slots, the two ends of b[i], and the count of slots a
+// buffer's bytes reach, counting a byte a slot for its bits.
+func TestBufferNatives(t *testing.T) {
+	const src = "package main\nimport (\n\t\"buffer\"\n\t\"fmt\"\n)\nfunc main() {\n\tb := buffer.New<int>(5) ?? return\n\t_ = b.Insert(1, 7)\n\tfmt.Println(b[1], b.Slice(1, 1))\n}\n"
+	module, err := emit(t, "buffer", src, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"@sn_alloc_slots(i64", "@sn_bounds(", "@sn_slot_empty(", "insertvalue %sn_slice", ", " + strconv.FormatInt((math.MaxInt64-slotHeaderMost)/9, 10)} {
+		if !bytes.Contains(module, []byte(want)) {
+			t.Errorf("no %s in the module of a program over a buffer", want)
+		}
+	}
+}
+
 // rawFits is written as a comparison with the largest count of the
 // element type's size the address space holds, after the block's
 // header: a slice's elements have none, a deque's slots the words of
