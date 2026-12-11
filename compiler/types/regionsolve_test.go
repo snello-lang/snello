@@ -481,8 +481,8 @@ func TestRegionModel(t *testing.T) {
 		{"func f() { s := \"a\".Clone(); defer read(ref s) }", nil},
 		{"func f() int { c := Count{n: 1, name: \"c\"}; defer bump(mut c); c.n += 1; s := ref c; return s.n }", nil}, // a whole variable is reached only when the call runs
 		{"func f() { c := Count{n: 1, name: \"c\"}; defer bump(mut c); keep2(c) }", []string{"cannot move c: c is borrowed by the deferred call"}},
-		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer show(mut h); h.n = 2 }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: mut h is not one"}}, // what h borrows would be read when the call runs
-		{"func f() { xs := []int{1}; defer peek(ref xs[0]); grow(mut xs) }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one"}},               // an element may move before then
+		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer show(mut h); h.n = 2 }", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: mut h is not one"}}, // what h borrows would be read when the call runs
+		{"func f() { xs := []int{1}; defer peek(ref xs[0]); grow(mut xs) }", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref xs[0] is not one"}},               // an element may move before then
 		{"struct G { a string }\nfunc of(a string) G { return G{a: a} }\nfunc f() { defer fmt.Println(of(\"d\".Clone()).a) }", []string{"a deferred call reads what it prints when it runs, after the defer statement drops of(...): keep of(...) in a variable first"}},
 		{"struct G { a string }\nfunc of(a string) G { return G{a: a} }\nfunc f() { g := of(\"d\".Clone()); defer fmt.Println(g.a) }", nil},
 		{"const shown = \"%v %v\\n\"\nfunc f() { g := \"x\".Clone(); defer fmt.Printf(\"%v\\n\", g); defer fmt.Printf(shown, g, 1) }", nil},                                                                                                                                                                                                                             // a format, a literal or a constant, outlives the function
@@ -508,9 +508,9 @@ func TestRegionModel(t *testing.T) {
 		{"func f(xs mut []int) { n := 0; apply(func() { n += 1 }) }", nil},
 		{"func f() { s := \"a\".Clone(); r := ref s; func() { stow(s) }(); print(r) }", []string{"cannot move s: s is borrowed by r"}}, // a closure that moves what it captures moves it where it is made
 		// A deferred call borrows only whole variables that hold no borrow.
-		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer func() { print(h.n) }() }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures h, which holds one"}},
+		{"func f() { s := \"a\"; h := Holder{src: ref s, n: 1}; defer func() { print(h.n) }() }", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: the closure captures h, which holds one"}},
 		{"func f() { s := \"a\".Clone(); g := func() { print(s) }; defer g() }", []string{"a deferred call cannot call g: it is a closure that borrows"}},
-		{"func f() { s := \"a\".Clone(); defer apply(func() { print(s) }) }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none", "defer a closure that makes the call"}},
+		{"func f() { s := \"a\".Clone(); defer apply(func() { print(s) }) }", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none", "defer a closure that makes the call"}},
 		{"func f() { s := \"a\"; g := match cond() { true => func() { print(s) }, false => func() {} }; g() }", []string{"a closure that borrows cannot be chosen by if or match, or come out of a block"}},
 		{"func f() { c := Count{n: 1, name: \"c\"}; defer func() { print(c.n) }(); c.n = 2 }", nil},
 		// Each arm of a match makes its own accesses.

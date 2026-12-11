@@ -15,6 +15,6 @@ func show(x ref int) {}
 
 func main() {
 	xs := []int{1, 2}
-	defer show(ref xs[0]) // ERROR "a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one"
+	defer show(ref xs[0]) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref xs[0] is not one"
 	xs.Push(3)
 }

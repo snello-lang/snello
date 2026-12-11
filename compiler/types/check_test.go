@@ -212,6 +212,8 @@ var handledErrors = map[string]bool{
 	"borrow-out-of-block.snello":         true,
 	"closure-used-where-made.snello":     true,
 	"defer-borrows-whole.snello":         true,
+	"defer-part-moved.snello":            true,
+	"defer-later-dropped.snello":         true,
 	// Escaping borrows.
 	"closure-stored.snello":      true,
 	"callback-kept.snello":       true,

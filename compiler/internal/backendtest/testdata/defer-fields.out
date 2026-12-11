@@ -1,0 +1,6 @@
+serving busy
+0 [opened closed] busy 1
+serving failed
+1 [opened closed opened closed] failed
+lines [one two never shown]
+local renamed

@@ -1,0 +1,76 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a deferred call on a field reaches the field where the function
+// returns, as one on the whole variable does: until then the field may be
+// read and given a new value, and neither it nor its variable is moved,
+// dropped or, for a borrow variable, pointed elsewhere. An element, and a
+// field reached through a pointer or a borrow, are not reached so. Fix: move the value
+// after the function returns, or defer a closure that makes the call.
+
+package main
+
+import "fmt"
+
+struct Log {
+	lines []string
+	name  string
+}
+
+struct Box {
+	log *Log
+}
+
+func show(text ref string) {
+	fmt.Println(text)
+}
+
+func consume(log Log) {
+	fmt.Println(log.name)
+}
+
+func movedField() {
+	log := Log{lines: []string{}, name: "a".Clone()}
+	defer show(ref log.name)
+	taken := log.name // ERROR "cannot move log.name: log.name is borrowed by the deferred call"
+	fmt.Println(taken)
+}
+
+func movedWhole() {
+	log := Log{lines: []string{}, name: "a".Clone()}
+	defer log.lines.Push("b".Clone())
+	consume(log) // ERROR "cannot move log: log.lines is borrowed by the deferred call"
+}
+
+func inner() {
+	{
+		log := Log{lines: []string{}, name: "a".Clone()}
+		defer show(ref log.name) // ERROR "cannot keep a borrow of log in the deferred call"
+	}
+}
+
+func pointed(log mut Log, other mut Log) {
+	defer show(ref log.name)
+	log = other // ERROR "cannot assign to log: log.name is borrowed by the deferred call"
+}
+
+func element() {
+	logs := []Log{{lines: []string{}, name: "a".Clone()}}
+	defer show(ref logs[0].name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref logs[0].name is not one"
+	logs.Push(Log{lines: []string{}, name: "b".Clone()})
+}
+
+func pointer() {
+	box := Box{log: &Log{lines: []string{}, name: "a".Clone()}}
+	defer show(ref box.log.name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref box.log.name is not one"
+	box.log = &Log{lines: []string{}, name: "b".Clone()}
+}
+
+func main() {
+	pointer()
+	movedField()
+	movedWhole()
+	inner()
+	element()
+}

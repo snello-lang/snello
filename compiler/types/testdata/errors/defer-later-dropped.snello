@@ -1,0 +1,83 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the variables declared after a defer are dropped before its call
+// runs, the last first, so the call reaches no borrow of one of them,
+// through the variable it borrows, a field of it, or what its closure
+// captures. Fix: declare the variable before the defer.
+
+package main
+
+import "fmt"
+
+struct Log {
+	name string
+}
+
+struct Holder {
+	inner mut Log
+}
+
+struct Viewer {
+	inner ref Log
+}
+
+struct Wrap {
+	holder Holder
+}
+
+func showHolder(holder ref Holder) {
+	fmt.Println(holder.inner.name)
+}
+
+func showViewer(viewer ref Viewer) {
+	fmt.Println(viewer.inner.name)
+}
+
+func showWrap(wrap ref Wrap) {
+	fmt.Println(wrap.holder.inner.name)
+}
+
+func whole() {
+	first := Log{name: "first".Clone()}
+	holder := Holder{inner: mut first}
+	place := mut holder
+	defer showHolder(place)
+	later := Log{name: "later".Clone()}
+	place.inner = mut later // ERROR "cannot keep a borrow of later in the deferred call: later is dropped at the end of its block"
+}
+
+func viewed() {
+	first := Log{name: "first".Clone()}
+	viewer := Viewer{inner: ref first}
+	place := mut viewer
+	defer showViewer(place)
+	later := Log{name: "later".Clone()}
+	place.inner = ref later // ERROR "cannot keep a borrow of later in the deferred call: later is dropped at the end of its block"
+}
+
+func field() {
+	first := Log{name: "first".Clone()}
+	wrap := Wrap{holder: Holder{inner: mut first}}
+	place := mut wrap
+	defer showWrap(place)
+	later := Log{name: "later".Clone()}
+	place.holder = Holder{inner: mut later} // ERROR "cannot keep a borrow of later in the deferred call: later is dropped at the end of its block"
+}
+
+func captured() {
+	first := Log{name: "first".Clone()}
+	holder := Holder{inner: mut first}
+	place := mut holder
+	defer func() { fmt.Println(place.inner.name) }()
+	later := Log{name: "later".Clone()}
+	place.inner = mut later // ERROR "cannot keep a borrow of later in the deferred call: later is dropped at the end of its block"
+}
+
+func main() {
+	whole()
+	viewed()
+	field()
+	captured()
+}

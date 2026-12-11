@@ -34,6 +34,44 @@ var regionDeferTests = []regionTest{
 	{"func f() { s := \"a\".Clone(); defer print(ref s); s = \"b\".Clone() }", nil},
 	{"func f() { xs := []int{1}; defer print(ref xs); xs.Push(2) }", nil},
 	{"func f() { s := \"a\".Clone(); defer print(ref s); stow(s) }", []string{"s lent, s moved"}},
+	// A field of such a variable is reached where the call runs, as the variable is.
+	{"func f() { n := Node{value: \"a\".Clone()}; defer print(ref n.value); n.value = \"b\".Clone(); n.n = 2 }", nil},
+	{"func f(r mut Items) { defer r.xs.Push(\"a\".Clone()); r.xs.Push(\"b\".Clone()); print(len(r.xs)) }", nil},
+	{"func f() { n := Node{value: \"a\".Clone()}; defer print(ref n.value); stow(n.value) }", []string{"n.value lent, n.value moved"}},
+	{"func f() { n := Node{value: \"a\".Clone()}; defer print(ref n.value); m := n; print(m.n) }", []string{"n.value lent, n moved"}},
+	{"func f(r mut Items, o mut Items) { defer r.xs.Push(\"a\".Clone()); r = o }", []string{"r.*.xs lent, r changed"}},
+	{"func f(r mut Items) ref string { defer r.xs.Clear(); return ref r.xs[0] }", []string{"r.*.xs.[] lent, r.*.xs lent mut"}},
+	// The variables declared after a defer are dropped before its call runs.
+	{"func f() { a := Node{value: \"a\".Clone()}; l := Line{text: ref a.value}; r := mut l; defer print(r.text); b := Node{value: \"b\".Clone()}; r.text = ref b.value }", []string{"b.value lent, b dropped"}},
+	{"func f() { a := Node{value: \"a\".Clone()}; b := Node{value: \"b\".Clone()}; l := Line{text: ref a.value}; r := mut l; defer print(r.text); r.text = ref b.value }", nil},
+	{"func f() { n := Node{value: \"a\".Clone()}; defer print(ref n.value); later := Node{value: \"b\".Clone()}; n.value = later.value.Clone() }", nil},
+}
+
+// TestDeferredPath holds the places a deferred call reaches where it
+// runs: a variable, what a borrow variable points at, and a field of
+// either, and nothing through an element, a pointer or a variant.
+func TestDeferredPath(t *testing.T) {
+	tests := []struct {
+		path           string
+		fields, behind bool
+	}{
+		{"", true, false},
+		{"lines", true, false},
+		{"log.lines", true, false},
+		{"*", true, true},
+		{"*.log.lines", true, true},
+		{"[]", false, false},
+		{"xs.[].name", false, false},
+		{"*.xs.[]", false, true},
+		{"box.^.name", false, false},
+		{"slot.?0", false, false},
+		{"*.inner.*", false, true},
+	}
+	for _, tt := range tests {
+		if fields, behind := deferredPath(tt.path); fields != tt.fields || behind != tt.behind {
+			t.Errorf("deferredPath(%q) = %v, %v, want %v, %v", tt.path, fields, behind, tt.fields, tt.behind)
+		}
+	}
 }
 
 // TestRegionDefer checks what the pass refuses of a deferred call.

@@ -90,12 +90,12 @@ The price of naming no lifetime. Each has an idiom the examples use.
 |---|---|---|
 | An owned value holding a borrow: `*Lexer`, `chan ref T`, a stored callback capturing a local | A slice or a map of borrows, an iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
 | A closure returning a borrow of what it captured | Pass it as an argument, or write the code in place | |
-| A deferred call on a part of a value | Defer a closure that makes the call | |
+| A deferred call on an element, or on a field through a pointer | Defer a closure that makes the call | |
 | A trait value of a type that holds a borrow | A bound on a type parameter | |
 | A self-referential struct | An arena with indices | 01, 15 |
 | Lending a local to a spawned task | Move it in, or share through `Arc` | 02, 03 |
 
-Two of these could be followed with nothing written, since the type or the place shows the borrow: a closure's borrow of what it captured, and a deferred call on a part. The checker does not follow them. The others are refused because nothing in the type shows the borrow, or because the same form is unsafe for other values.
+One of these could be followed with nothing written: a closure's borrow of what it captured, which the closure's body shows. It is not followed. A function a closure is given to sees only its type, so a closure that returned such a borrow could only be called where it is written: a limit of its own to learn, for a case written in one line otherwise. A deferred call on a field of a variable is followed, since the call reaches the field where it runs as it reaches the variable; one on an element is not, the slice moving its elements as it grows. The others are refused because nothing in the type shows the borrow, or because the same form is unsafe for other values.
 
 ## No value is empty
 

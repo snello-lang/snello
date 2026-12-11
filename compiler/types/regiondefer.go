@@ -4,37 +4,67 @@
 
 package types
 
-import "github.com/snello-lang/snello/compiler/ast"
+import (
+	"strings"
+
+	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/token"
+)
 
 // Deferred calls: one holds what it is given from its defer until the
 // function returns, and reaches what it borrows there, at every way out
 // a path from the defer leads to.
 
-// leave records a way out: the deferred calls run when the body is left,
-// then each drop in turn.
+// leave records a way out: what the body holds is dropped, the last
+// declared first, and each deferred call runs, the last first, before
+// the drops of what was declared before its defer statement and after
+// those of what was declared after it, as the program runs them.
 func (p *regionPass) leave(in *Instr) {
-	if in.why == dropExit {
-		p.begin(in.Pos)
-		for _, n := range p.deferred {
-			p.use(n)
+	if in.why != dropExit {
+		for _, o := range in.Args {
+			p.begin(in.Pos)
+			p.drops(o, in.why, in.Pos)
 		}
 
-		for i := range p.loans { // a deferred call reaches what it borrows now
-			if loan := &p.loans[i]; loan.atExit && p.leads(p.blockOf(loan.step), p.block) {
-				kind := accessRead
-				if loan.mut {
-					kind = accessLent
-				}
-
-				p.use(loan.place.node)
-				p.access(loan.place, kind, loan.expr, loan.pos)
-			}
-		}
+		return
 	}
 
+	next := len(p.deferred) - 1 // the deferred calls left to run, the last made first
 	for _, o := range in.Args {
+		at := len(p.steps) // a temporary is made after every defer statement
+		if !o.IsTemp() {
+			at = p.declared[o.Var]
+		}
+
+		for ; next >= 0 && p.deferAt[next] > at; next-- {
+			p.runsDeferred(next, in.Pos)
+		}
+
 		p.begin(in.Pos)
 		p.drops(o, in.why, in.Pos)
+	}
+
+	for ; next >= 0; next-- {
+		p.runsDeferred(next, in.Pos)
+	}
+}
+
+// runsDeferred records the k-th deferred call running at a way out: what
+// it holds is used, and it reaches what it borrows now.
+func (p *regionPass) runsDeferred(k int, pos token.Pos) {
+	p.begin(pos)
+	p.use(p.deferred[k])
+	call, _ := p.defersSeen[k].Expr.(*ast.CallExpr)
+	for i := range p.loans {
+		if loan := &p.loans[i]; loan.atExit && loan.deferred == call && p.leads(p.blockOf(loan.step), p.block) {
+			kind := accessRead
+			if loan.mut {
+				kind = accessLent
+			}
+
+			p.use(loan.place.node)
+			p.access(loan.place, kind, loan.expr, loan.pos)
+		}
 	}
 }
 
@@ -98,8 +128,9 @@ func (p *regionPass) defers(i int, in *Instr) {
 		if a.IsTemp() && a.Path == "" && p.lent[a.Temp] >= 0 {
 			loan := &p.loans[p.lent[a.Temp]]
 			loan.deferred, _ = in.Expr.(*ast.CallExpr)
-			loan.atExit = loan.place.path == "" || loan.place.path == "*" && loan.place.node < len(p.form.Vars)
-			if loan.atExit && loan.place.path == "*" {
+			fields, behind := deferredPath(loan.place.path)
+			loan.atExit = loan.place.node < len(p.form.Vars) && fields
+			if loan.atExit && behind {
 				loan.pointed, loan.quiet = true, false
 			}
 		}
@@ -122,6 +153,7 @@ func (p *regionPass) defers(i int, in *Instr) {
 
 	p.nodes = append(p.nodes, held)
 	p.deferred = append(p.deferred, len(p.nodes)-1)
+	p.deferAt = append(p.deferAt, p.step())
 	if x, ok := in.Expr.(*ast.CallExpr); ok { // it is a call like any other, and what its signature says it may keep is held from here
 		p.callExpr(i, x, in, regioned{typ: Unit})
 	}
@@ -153,4 +185,21 @@ func (p *regionPass) capturesAtExit(i int, closure Operand) {
 // not read.
 func (p *regionPass) movedOut(o Operand) bool {
 	return o.Read > 0 && p.form.Instrs[o.Read-1].Op == OpMove
+}
+
+// deferredPath reports whether path names a variable, what a borrow
+// variable points at, or a field of either, reached through fields
+// alone, and whether it is behind the borrow.
+func deferredPath(path string) (fields, behind bool) {
+	if path == "*" || strings.HasPrefix(path, "*.") {
+		behind, path = true, strings.TrimPrefix(strings.TrimPrefix(path, "*"), ".")
+	}
+
+	for _, part := range strings.Split(path, ".") {
+		if strings.ContainsAny(part, "*[]^?") {
+			return false, behind
+		}
+	}
+
+	return true, behind
 }

@@ -33,10 +33,10 @@ var regionRuleTests = []regionTest{
 	{"func f() { s := \"a\".Clone(); g := func() { print(s) }; h := func() func() { return g }; h()() }", []string{"closure g captures s by borrow and cannot be returned"}},
 	{"func f() { k := func() {}; h := func() { s := \"a\".Clone(); k = func() { print(s) } }; h(); k() }", []string{"cannot store a borrow in k from inside a closure: k is declared outside it, and what the closure borrows ends with each call"}},
 	// A deferred call borrows whole variables.
-	{"func f() { xs := []int{1}; defer show(ref xs[0]) }\nfunc show(n ref int) {}", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: ref xs[0] is not one; take the value, or call it before the function returns"}},
+	{"func f() { xs := []int{1}; defer show(ref xs[0]) }\nfunc show(n ref int) {}", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref xs[0] is not one; take the value, or call it before the function returns"}},
 	{"func f() { xs := []int{1}; defer show(ref xs) }\nfunc show(xs ref []int) {}", nil},
 	{"func f() { s := \"a\".Clone(); g := func() { print(s) }; defer g() }", []string{"a deferred call cannot call g: it is a closure that borrows; defer the closure itself, func() { ... }()"}},
-	{"func f(s ref string) { l := Line{text: s}; defer func() { print(l.text) }() }", []string{"a deferred call borrows only a whole variable, one that is a borrow or holds none: the closure captures l, which holds one"}},
+	{"func f(s ref string) { l := Line{text: s}; defer func() { print(l.text) }() }", []string{"a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: the closure captures l, which holds one"}},
 }
 
 // TestRegionRules checks the rules no region decides, with the whole

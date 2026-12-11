@@ -81,6 +81,8 @@ type regionPass struct {
 	vacant    []region        // the regions of those that hold no borrow whatever they stand for
 	lendings  []lending       // the flows that let a type parameter's values hold what a function is lent
 	deferred  []int
+	deferAt   []int             // the step of each deferred call's defer statement
+	declared  []int             // per variable, the step it was last declared at, -1 for one the body is given
 	heads     map[int][]int     // per loop head, the borrows its loop holds for every pass
 	lentLater map[ast.Expr]bool // the places a borrow is made of, by the expression that names each
 
@@ -209,7 +211,11 @@ func (p *regionPass) reset(c *Checker, f *Form, sig *Signature) {
 	p.lendings, p.vacant = p.lendings[:0], p.vacant[:0]
 	p.flows, p.loans, p.endOf, p.loops = p.flows[:0], p.loans[:0], p.endOf[:0], false
 	p.universal, p.known, p.named = p.universal[:0], p.known[:0], p.named[:0]
-	p.params, p.result, p.deferred = p.params[:0], regioned{}, p.deferred[:0]
+	p.params, p.result, p.deferred, p.deferAt = p.params[:0], regioned{}, p.deferred[:0], p.deferAt[:0]
+	p.declared = slices.Grow(p.declared[:0], len(f.Vars))[:len(f.Vars)]
+	for i := range p.declared {
+		p.declared[i] = -1
+	}
 	p.faults, p.precision, p.envsUsed, p.lively = p.faults[:0], 0, 0, false
 	p.closures, p.keeps, p.defersSeen, p.denied = p.closures[:0], p.keeps[:0], p.defersSeen[:0], nil
 	p.refusedClosures, p.refusedDefers, p.closureRefused = p.refusedClosures[:0], p.refusedDefers[:0], false
@@ -791,6 +797,10 @@ func (p *regionPass) stores(i int, in *Instr) {
 	}
 
 	to := p.place(in.Place)
+	if in.Decl && !in.Place.IsTemp() && in.Place.Path == "" {
+		p.declared[in.Place.Var] = p.step()
+	}
+
 	p.storesClosure(in, to)
 	item, ranged := p.ranged(in.To)
 	if ranged {

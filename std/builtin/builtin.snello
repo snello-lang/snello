@@ -389,8 +389,9 @@ enum Ordering {
 // defer f(x) runs the call when the enclosing function ends, by a
 // return, after the result is computed, or by a panic. The arguments
 // are evaluated where the defer stands, but a variable lent to a ref
-// parameter is read as it is when the call runs. Several deferred calls
-// run last first.
+// parameter, or a field of one, is read as it is when the call runs, as
+// is a receiver lent, defer log.lines.Push(x). Several deferred calls run
+// last first.
 
 // select { cases } waits for the first of several channel operations
 // that can proceed and runs that case; with a default it does not wait.

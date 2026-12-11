@@ -52,6 +52,35 @@ func main() {
 	}
 }
 
+// TestFieldRoot finds the variable a chain of fields is reached from,
+// through parentheses, and nothing through an element or a call.
+func TestFieldRoot(t *testing.T) {
+	f, info := checkSource(t, `package main
+struct Inner { n int }
+struct Box { inner Inner }
+func box() Box { return Box{inner: Inner{n: 1}} }
+func main() {
+	b := box()
+	xs := []Box{b}
+	_ = b.inner.n
+	_ = (b.inner).n
+	_ = b
+	_ = xs[0].inner
+	_ = box().inner
+}`)
+	body := f.Decls[len(f.Decls)-1].(*ast.FuncDecl).Body.List
+	for i, want := range []string{"b", "b", "b", "", ""} {
+		got := ""
+		if v := FieldRoot(info, body[2+i].(*ast.AssignStmt).Rhs[0]); v != nil {
+			got = v.Name()
+		}
+
+		if got != want {
+			t.Errorf("statement %d: FieldRoot = %q, want %q", 2+i, got, want)
+		}
+	}
+}
+
 // TestClonesAsBytes copies an element as its bytes only when its clone
 // is them: a Copy type that writes no Clone, nor any type inside it.
 func TestClonesAsBytes(t *testing.T) {
@@ -275,6 +304,7 @@ func TestDeferredLent(t *testing.T) {
 	f, info := checkSource(t, `package main
 func one(a ref string, b string, c mut int) {}
 func many(xs ...ref string) {}
+struct Box { name string }
 func main() {
 	s, t := "s".Clone(), "t".Clone()
 	u := "u".Clone()
@@ -282,6 +312,8 @@ func main() {
 	defer one(s, t, mut n)
 	defer many(u, ref u)
 	defer print(ref s, u, mut m)
+	b := Box{name: "b".Clone()}
+	defer one(ref b.name, "x".Clone(), mut n)
 }`)
 	var calls []*ast.CallExpr
 	for _, st := range f.Decls[len(f.Decls)-1].(*ast.FuncDecl).Body.List {
@@ -290,7 +322,7 @@ func main() {
 		}
 	}
 
-	for i, want := range [][]string{{"s", "", ""}, {"u", "u"}, {"s", "", ""}} {
+	for i, want := range [][]string{{"s", "", ""}, {"u", "u"}, {"s", "", ""}, {"b", "", ""}} {
 		lent := DeferredLent(info, calls[i])
 		for j, name := range want {
 			got := ""
