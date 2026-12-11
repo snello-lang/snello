@@ -5,21 +5,21 @@
 // Rule: a variadic ...T parameter is an owned slice the arguments move
 // into, so an argument that is not Copy is gone after the call, as one
 // passed to any parameter by value is; a slice passed on with ... moves
-// whole. Fix: pass a clone, keep(s.Clone()), or take the arguments as
+// whole. Fix: pass a clone, consume(s.Clone()), or take the arguments as
 // ...ref T, which only lends them.
 
 package p
 
-func keep(parts ...string) {}
+func consume(parts ...string) {}
 
 func f() {
 	s := "a".Clone()
-	keep(s, "b".Clone())
+	consume(s, "b".Clone())
 	print(s) // ERROR "use of moved value s"
 }
 
 func g() {
 	xs := []string{"a".Clone()}
-	keep(xs...)
+	consume(xs...)
 	print(xs) // ERROR "use of moved value xs"
 }

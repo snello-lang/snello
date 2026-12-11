@@ -17,6 +17,7 @@ import (
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/scanner"
+	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/lsp/protocol"
 )
@@ -216,6 +217,22 @@ func TestReportOf(t *testing.T) {
 	err := s.guard(func() error { panic("an index out of range") })
 	if err == nil || !strings.Contains(err.Error(), "an index out of range") {
 		t.Errorf("a panic in the check: %v", err)
+	}
+
+	src := []byte("xs := f()\nxs.Push(1)\n")
+	refused := scanner.ErrorList{{Pos: token.Position{Filename: "/a.snello", Offset: 10, Line: 2, Column: 1}, Msg: "cannot borrow xs at 1:1", Detail: &scanner.Detail{
+		Head: "cannot borrow xs", Label: "lent mut here", Fix: "write it twice", Marks: []scanner.Mark{{Pos: token.Position{Filename: "/a.snello", Line: 1, Column: 1}, Text: "borrowed here"}},
+	}}}
+	r = s.reportOf(refused, map[string][]byte{"/a.snello": src}, nil)
+	if d := r["/a.snello"]; len(d) != 1 || d[0].Message != "cannot borrow xs at 1:1" || len(d[0].Related) != 0 {
+		t.Errorf("an error with its detail, to a client that shows no other place: %+v", d)
+	}
+
+	s.related = true
+	r = s.reportOf(refused, map[string][]byte{"/a.snello": src}, nil)
+	if d := r["/a.snello"]; len(d) != 1 || d[0].Message != "cannot borrow xs\nwrite it twice" || len(d[0].Related) != 2 || d[0].Related[0].Message != "lent mut here" || d[0].Related[1].Message != "borrowed here" ||
+		d[0].Related[1].Location.URI != "file:///a.snello" || d[0].Related[1].Location.Range.End.Character != 2 {
+		t.Errorf("an error with its detail: %+v", d)
 	}
 
 	list := scanner.ErrorList{{Msg: "no position"}}

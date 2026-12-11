@@ -422,7 +422,7 @@ func substVars(vs []*Var, m map[*TypeParam]Type) []*Var {
 // substVar copies a variable, a field or a parameter, with its type
 // substituted; whether a parameter keeps its argument carries over.
 func substVar(v *Var, m map[*TypeParam]Type) *Var {
-	return &Var{object: object{name: v.name, typ: subst(v.typ, m), pos: v.pos, pkg: v.pkg}, field: v.field, kept: v.kept, lent: v.lent, def: v.def}
+	return &Var{object: object{name: v.name, typ: subst(v.typ, m), pos: v.pos, pkg: v.pkg}, field: v.field, kept: v.kept, loan: v.loan, def: v.def}
 }
 
 // substFunc copies a method with its signature substituted, remembering

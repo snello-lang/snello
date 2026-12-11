@@ -1384,7 +1384,12 @@ func (r *exportReader) variable(v *Var) {
 	v.field = flags&varField != 0
 	v.global = flags&varGlobal != 0
 	v.kept = flags&varKept != 0
-	v.lent = flags&varLent != 0
+	switch {
+	case flags&varKeep != 0:
+		v.loan = loanKeep
+	case flags&varLent != 0:
+		v.loan = loanVariadic
+	}
 	def := r.count() // an index into the defaults, each of a byte at least
 	v.def = int32(def)
 	if flags&varKeptBy != 0 {

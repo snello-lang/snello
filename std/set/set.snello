@@ -165,14 +165,14 @@ func (s mut Set<T>) SymmetricDifference(o Set<T>) {
 	}
 }
 
-// Retain calls keep once for each value, in insertion order, and drops
-// every value for which keep returns false; the values that stay keep
-// their order. keep is given the value lent, and held for the call
+// Retain calls predicate once for each value, in insertion order, and drops
+// every value for which predicate returns false; the values that stay keep
+// their order. predicate is given the value lent, and held for the call
 // alone.
 //
 //	s.Retain(func(v ref int) bool { return *v > 0 })
-func (s mut Set<T>) Retain(keep func(ref T) bool) {
-	s.m.Retain(func(v ref T, _ mut ()) bool { return keep(v) })
+func (s mut Set<T>) Retain(predicate func(ref T) bool) {
+	s.m.Retain(func(v ref T, _ mut ()) bool { return predicate(v) })
 }
 
 // IsSubset reports whether o holds every value of s; an empty set is a

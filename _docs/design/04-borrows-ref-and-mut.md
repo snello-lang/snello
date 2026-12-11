@@ -46,10 +46,10 @@ At a call site `mut` is always written and `ref` may be left out: an owned value
 ## The rules
 
 1. **A borrow lives from its creation to its last use, inside one function.** A borrow passed to a callee ends when the callee returns. A borrow bound to a local, `n := ref t.nodes[id]`, ends at the last use of `n` on any path the function can take. The compiler computes this; nothing is written.
-2. **A borrow cannot be stored in owned data or sent.** It cannot be put in a field of an owned struct, captured by a closure that is stored, placed in a channel, or captured by `spawn`, or passed to a function that keeps it. A struct or closure that holds a borrow is itself a borrow (see below).
+2. **A borrow cannot be stored in owned data or sent.** It cannot be put in a field of an owned struct, captured by a closure that is stored, placed in a channel, or captured by `spawn`, or passed to a function that keeps it without saying so. A struct or closure that holds a borrow is itself a borrow (see below).
 3. **A borrow may be returned only when its source is unambiguous.** The compiler ties a returned borrow to exactly one input:
    - the receiver, for a method with a `ref` or `mut` receiver: `func (s ref Stack<T>) Peek() ref T?`;
-   - otherwise the only borrowed parameter: `func Trim(s ref string) ref string`. A function with two borrowed inputs and a borrowed output is rejected: `func Longest(a ref string, b ref string) ref string` cannot be written; return a clone or an index instead. At the call site, the input borrow is extended to the last use of the returned one. This is exactly the rule Rust applies when no lifetime is written; Snello has no syntax for the cases it does not cover.
+   - otherwise the only borrowed parameter: `func Trim(s ref string) ref string`. For any other, the signature marks the parameter `keep` (below): `func Longest(keep a, b ref string) ref string`. At the call site, the input borrow is extended to the last use of the returned one. With nothing marked, this is exactly the rule Rust applies when no lifetime is written.
 4. **Any number of `ref`, or exactly one `mut`.** While a value is borrowed `mut`, no other borrow of it exists and the owner cannot touch it. While it is borrowed `ref`, any number of other `ref` borrows may exist, but no `mut` and no mutation by the owner.
 5. **A borrow can be passed on, narrower or equal.** A `mut T` can be passed to a function wanting `ref T` or `mut T`. A `ref T` can only be passed on as `ref T`. A borrow of a borrow is a borrow of its target: `ref r` of a `ref T` and `ref m` of a `mut T` are `ref T`, a copy of the borrow, as C++ collapses a reference to a reference, and `mut` of a borrow is refused, since it would widen a `ref` or give a second `mut` of one value. A borrow of a field or element can be derived from a borrow of the whole: from `t mut Tree`, `mut t.nodes[i]`. What a `ref` reaches is read only all the way down, a `mut` borrow or an owned pointer held in a field it reaches among it, whichever way the write goes: with `r ref K` and `K`'s `m` a `mut` borrow, `r.m.s = x` and `*r.m = x` are refused, `cannot assign to r.m.s through a ref borrow`, `(*r.m).Push(x)` with `m` a `mut` borrow of a slice, `cannot borrow (*r.m) as mut through a ref borrow`, and so is passing `r.m` as itself where a `mut` borrow is wanted, `cannot borrow r.m as mut through a ref borrow`, since a value shared through `r` could otherwise be changed behind every other reader. The checker keeps this rule once, on the lowered form's stores and `mut` borrows (`16-ownership-on-a-lowered-form.md`), and nowhere in the typing walk, so that it holds for every construct, written or still to come. A borrow variable may be reassigned to a borrow derived from itself.
 6. **The owner outlives every borrow.** Guaranteed by rules 1 to 3: a borrow never leaves the function that can see its owner, except by rule 3, where it rides on an input borrow the caller already holds.
@@ -62,18 +62,40 @@ Two more decisions came with the checker. **What a pattern binds through a borro
 
 **A local dies at the end of its block**, as a temporary dies at the end of its statement. Every variable is dropped where the block, loop body, clause or arm that declares it ends, last declared first. A borrow of it may be held by a variable declared outside that block, but not used after the block ends: `cannot keep a borrow of t in r: t is dropped at the end of its block at 13:5, used at 14:18`. The checker decides this, and every other question of whether a borrow is live, along the paths the function can take, not by the order of its lines (`10-borrow-checking.md`). Refusals follow where a path cannot be followed, each as Rust refuses it when no lifetime is written: a block's value may not borrow the block's own local; a function may not store in a `mut` parameter a borrow of anything but the parameter itself, since the caller cannot see it; a closure may not store a borrow in a variable outside it; a closure that borrows is used where it is made, bound with `:=`, called or passed to a call; and a deferred call borrows only whole variables, one that holds no borrow, which may not be moved or dropped before it runs, when the function returns, or a borrow variable, which may not be pointed elsewhere before then, and whose place may not be given a new value, which would free what the view the call saved sees. A type with a `Drop` uses what it borrows when it is dropped, so what it borrows must outlive it.
 
-So Snello has lifetimes. It infers every one of them and rejects the programs where inference is ambiguous, instead of asking for an annotation. Rules 2 and 3 are what make inference always possible: a borrow never outlives the function it was created in, except by riding on one input borrow.
+So Snello has lifetimes, and a program never names one. Inside a function the compiler works out every one of them. Across a call it reads the signature alone, where one word says what the types do not.
+
+## A borrow kept after the call
+
+`keep` before a parameter says that what is lent there may still be used after the call returns: the function may return it, or store it in a parameter or a receiver that can hold a borrow. The caller keeps what it lent in place while the result, or whichever argument may hold it, is used.
+
+| Considered | Why not |
+|---|---|
+| Refuse every such function | It refuses everyday code that is right: the longer of two strings, a helper that fills the caller's slice, a setter of a `ref` field |
+| Work it out from the body | A caller is then checked by code it does not see, a change to a body breaks callers in silence, and each way to run a body needs an answer of its own: a drop, an operator, a deferred call, a closure, a trait value |
+| Take every result to borrow every argument, and every store to happen | It refuses right programs the caller cannot explain: a key that is only compared is held as long as what was found by it |
+| Name lifetimes, as Rust does | More can be said, and everyone who reads a signature must learn the names, the bounds between them and where they spread: a struct that holds a borrow carries one everywhere it is written |
+| **One word on the parameter** | It says what a caller needs and names nothing |
+
+What one word cannot say is which of two arguments holds what is kept, so a caller counts it held by each that could. Where that is too much, a type parameter says it exactly, `func move<T: Copy>(from mut []T, to mut []T)`.
+
+The word is reserved, as `ref` and `mut` are, so it has one meaning wherever it is read. It is refused where it would say nothing, on what is not a borrow or where the function has nowhere to keep it, so that a mark seen is always a promise. Nothing is marked that need not be: the receiver and the only borrowed parameter are the sources a reader expects, and two parameters of one `T` say it by their types.
+
+The checker reads the mark by one function (`keeping` and `callSources`, `../../compiler/types/regionkeep.go`), which the body relies on and each call makes, so that neither can say less than the other. Clang marks the argument too, `lifetime_capture_by`, as a warning for C++; Swift marks a closure stored for later, `@escaping`.
 
 ## What cannot be written
 
-The price of never annotating. Each has an idiom the examples use.
+The price of naming no lifetime. Each has an idiom the examples use.
 
 | Not expressible | Idiom instead | Example |
 |---|---|---|
-| A function returning one of two borrowed inputs | Return a clone, or an index | |
 | An owned value holding a borrow: `map[string]ref T`, `*Lexer`, a stored callback capturing a local | A slice of borrows, an iterator (a borrow-holding struct), indices, or own the data | 10, 18 |
+| A closure returning a borrow of what it captured | Pass it as an argument, or write the code in place | |
+| A deferred call on a part of a value | Defer a closure that makes the call | |
+| A trait value of a type that holds a borrow | A bound on a type parameter | |
 | A self-referential struct | An arena with indices | 01, 15 |
 | Lending a local to a spawned task | Move it in, or share through `Arc` | 02, 03 |
+
+Three of these could be followed with nothing written, since the type or the place shows the borrow: a map of borrows, a closure's borrow of what it captured, and a deferred call on a part. The checker does not follow them. The others are refused because nothing in the type shows the borrow, or because the same form is unsafe for other values.
 
 ## No value is empty
 
@@ -104,7 +126,7 @@ Why it keeps every guarantee: the rule only refuses. A program the checker accep
 
 - **A choice at every signature.** Go developers write `T` or `*T` by habit; Snello asks which of three things the function does. The default is easy, `ref` for reading, `mut` for changing, by value for keeping, but it is a decision Go does not ask for.
 - **Some Go patterns need restructuring.** Holding a `mut` borrow of one slice element while mutating another is rejected, so code copies the needed values out first (`../../examples/lru/lru.snello`). Two mutable borrows of one struct's different fields are allowed; two of the same slice are not, because the compiler cannot prove the indices differ.
-- **Borrow-holding structs and closures.** A struct with a `ref` or `mut` field, and a closure that captures by borrow, are themselves borrows and obey every rule above. A `Lexer` holding `src ref string` is legal for the duration of a parse (the parser example); storing it in owned data or sending it is not. Returning one follows rule 3 like any borrow: tied to the receiver or to the only borrowed parameter. That is how `text.Fields()` returns an iterator that borrows its receiver, and why `NewLexer(src ref string) Lexer` is legal while `NewLexer(src ref string, name ref string) Lexer` is not. (an earlier draft said a borrow-holding struct could never be returned.)
+- **Borrow-holding structs and closures.** A struct with a `ref` or `mut` field, and a closure that captures by borrow, are themselves borrows and obey every rule above. A `Lexer` holding `src ref string` is legal for the duration of a parse (the parser example); storing it in owned data or sending it is not. Returning one follows rule 3 like any borrow. That is how `text.Fields()` returns an iterator that borrows its receiver, and why `NewLexer(src ref string) Lexer` needs no mark while `NewLexer(keep src ref string, name ref string) Lexer` says which of the two the lexer holds. (an earlier draft said a borrow-holding struct could never be returned.)
 
 ## A closure passed to a function
 
@@ -119,7 +141,7 @@ This keeps rule 2 across a call with nothing written in the source and nothing d
 
 ## Choosing, in one line
 
-Reading it: `ref`. Changing it: `mut`. Keeping it, sending it, or consuming it: by value.
+Reading it: `ref`. Changing it: `mut`. Still using the borrow after the call: `keep`. Owning it, sending it, or consuming it: by value.
 
 ## Precedent
 

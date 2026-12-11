@@ -141,18 +141,18 @@ func TestReplaceAndTake(t *testing.T) {
 		want []string
 	}{
 		{"func f(n mut Node) { m := Node{value: \"b\", next: None, n: 0}; old := replace(mut n.next, Some(&m)); print(old) }", nil},
-		{"func f() { s := \"a\"; t := replace(mut s, \"b\"); keep(t); keep(s) }", nil}, // the place holds a value after
-		{"func f() { s := \"a\"; t := \"b\"; u := replace(mut s, t); keep(u); keep(t) }", []string{"use of moved value t"}},
-		{"func f(xs mut []string) { old := replace(mut xs[0], \"z\"); keep(old) }", nil},
-		{"func slot(k string) int { return 0 }\nfunc f(xs mut []string) { k := \"k\".Clone(); old := replace(mut xs[slot(k)], \"z\"); keep(old) }", nil}, // the place is evaluated once: its index moves k once
-		{"func f(n ref Node) { old := replace(mut n.value, \"z\"); keep(old) }", []string{"cannot borrow n.value as mut through a ref borrow"}},
-		{"func f(n mut Node) { old := replace(n.value, \"z\"); keep(old) }", []string{"replace moves a value out of a place written mut: replace(mut x.f, v)"}},
+		{"func f() { s := \"a\"; t := replace(mut s, \"b\"); stow(t); stow(s) }", nil}, // the place holds a value after
+		{"func f() { s := \"a\"; t := \"b\"; u := replace(mut s, t); stow(u); stow(t) }", []string{"use of moved value t"}},
+		{"func f(xs mut []string) { old := replace(mut xs[0], \"z\"); stow(old) }", nil},
+		{"func slot(k string) int { return 0 }\nfunc f(xs mut []string) { k := \"k\".Clone(); old := replace(mut xs[slot(k)], \"z\"); stow(old) }", nil}, // the place is evaluated once: its index moves k once
+		{"func f(n ref Node) { old := replace(mut n.value, \"z\"); stow(old) }", []string{"cannot borrow n.value as mut through a ref borrow"}},
+		{"func f(n mut Node) { old := replace(n.value, \"z\"); stow(old) }", []string{"replace moves a value out of a place written mut: replace(mut x.f, v)"}},
 		{"func f(n mut Node) { old := replace(mut n.n); print(old) }", []string{"replace takes a place and a value: replace(mut place, v)"}},
 		{"func f(n mut Node) { old := replace(mut n.n, \"a\"); print(old) }", []string{"cannot use"}},
-		{"func g() string { return \"a\" }\nfunc f() { old := replace(mut g(), \"b\"); keep(old) }", []string{"replace needs a place, a variable or a field, element or *p of one: g() is not one"}},
+		{"func g() string { return \"a\" }\nfunc f() { old := replace(mut g(), \"b\"); stow(old) }", []string{"replace needs a place, a variable or a field, element or *p of one: g() is not one"}},
 		{"func f() { const c = 3; old := replace(mut c, 4); print(old) }", []string{"replace needs a place"}},
 		{"func f(s string) { old := replace(mut s[0], 65); print(old) }", []string{"replace needs a place"}},
-		{"func g() string { return \"a\" }\nfunc f() { old := take(mut g()); keep(old) }", []string{"take needs a place, a variable or a field, element or *p of one: g() is not one"}},
+		{"func g() string { return \"a\" }\nfunc f() { old := take(mut g()); stow(old) }", []string{"take needs a place, a variable or a field, element or *p of one: g() is not one"}},
 		{"func f(n mut Node) { x := take(mut n.next); print(x) }", nil},
 	}
 	for _, tt := range tests {

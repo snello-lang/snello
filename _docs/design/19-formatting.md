@@ -125,7 +125,7 @@ for i := 0; i < len(xs); i++ {
 }
 
 if Some((key, value)) := it.Next() {
-	keep(key, value)
+	consume(key, value)
 }
 
 select {

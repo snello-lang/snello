@@ -231,7 +231,7 @@ func (c *Checker) variantPat(p *ast.VariantPat, t Type, b *Ref) pat {
 		} else if v = variantNamed(t, path.Name); v != nil {
 			c.recordUse(path, v) // the scrutinee's enum has it, as the enum's own package would
 		} else {
-			c.errorf(path.Pos(), "undefined: "+path.Name)
+			c.undefined(path, "undefined: "+path.Name, c.namesNear())
 		}
 	case *ast.SelectorExpr:
 		if id, ok := path.X.(*ast.Ident); ok { // io.NotFound(...): a variant through its package

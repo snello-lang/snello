@@ -7,8 +7,8 @@
 // whether it is returned where it is read or kept in a local first: a
 // field, the value behind the borrow, an element, a clone. The caller
 // would take the result for a borrow of the receiver, and free what it
-// points at while using it. Fix: make the value the receiver, or
-// return an owned copy.
+// points at while using it. Fix: mark the parameter keep, make the value
+// the receiver, or return an owned copy.
 
 package main
 

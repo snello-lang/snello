@@ -16,13 +16,24 @@ var regionDeferTests = []regionTest{
 	{"func f(r mut Items) ref string { defer func() { r.clear() }(); return ref r.xs[0] }", []string{"r.*.xs.[] lent, r lent mut"}},
 	{"func f(r mut Items) int { defer r.clear(); return len(r.xs) }", nil},
 	{"func f(r mut Items, c bool) ref string { if c { return ref r.xs[0] }; defer r.clear(); return \"a\" }", nil}, // no path from the first return reaches the defer
-	{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); keep(s) }", []string{"s lent, s moved"}},
+	{"func f() { s := \"a\".Clone(); defer func() { print(s) }(); stow(s) }", []string{"s lent, s moved"}},
 	{"func f() { n := Node{value: \"a\"}; defer func() { print(n.n) }(); n.n = 2 }", nil},
 	{"func f() { defer print(Node{value: \"a\".Clone()}.value) }", []string{"Node{...}.value lent, Node{...} dropped"}},
 	// ... wherever the defer stands: a loop comes back to a way out written before it.
 	{"func f(r mut Items) ref string { for i := 0; i < 2; i++ { if i == 0 { defer r.clear() } else { return ref r.xs[0] } }; return \"z\" }", []string{"r.*.xs.[] lent, r.* lent mut"}},
 	{"func f(r mut Items) ref string { for i := 0; i < 2; i++ { if i > 0 { return ref r.xs[0] }; defer func() { r.clear() }() }; return \"z\" }", []string{"r.*.xs.[] lent, r lent mut"}},
 	{"func f(r mut Items) ref string { for i := 0; i < 2; i++ { defer r.clear() }; return \"z\" }", nil},
+	// It is a call like any other: what its signature says it may keep is held from the defer.
+	{"func later(into mut []ref string, w ref string) { defer into.Push(w) }", []string{"what w borrows is given to into"}},
+	{"func add<T>(into mut []T, w T) { into.Push(w) }\nfunc later(into mut []ref string, w ref string) { defer add(into, w) }", []string{"what w borrows is given to into"}},
+	{"func add<T>(into mut []T, w T) { into.Push(w) }\nfunc later<T>(into mut []T, w T) { defer add(into, w) }\nfunc f() { words := []ref string{}; { w := \"w\".Clone(); later(mut words, ref w) }; print(len(words)) }", []string{"w lent, w dropped"}},
+	{"func add(into mut []string, w string) { into.Push(w) }\nfunc f() int { xs := []string{}; defer add(mut xs, \"b\".Clone()); return len(xs) }", nil},
+	{"func later(into mut []ref string) { first := into[0]; defer into.Push(first) }", nil},
+	{"func later(into mut []ref string) { s := \"a\".Clone(); defer into.Push(ref s) }", []string{"s lent, s dropped"}},
+	// One that prints reads a variable lent to it where it runs, so the variable may be changed before.
+	{"func f() { s := \"a\".Clone(); defer print(ref s); s = \"b\".Clone() }", nil},
+	{"func f() { xs := []int{1}; defer print(ref xs); xs.Push(2) }", nil},
+	{"func f() { s := \"a\".Clone(); defer print(ref s); stow(s) }", []string{"s lent, s moved"}},
 }
 
 // TestRegionDefer checks what the pass refuses of a deferred call.

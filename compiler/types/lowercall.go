@@ -138,7 +138,8 @@ func (l *lowering) borrowMade(o Operand, first int) *Instr {
 // operands callArgs gives, the receiver first when recv says there is
 // one: a receiver that is a borrow, or the argument of the one borrowed
 // parameter; -1 for none. A receiver taken by value dies with the call,
-// so no returned borrow is of it.
+// so no returned borrow is of it, and one of what it holds is its
+// signature's to say, with keep.
 func callSourceIndex(sig *Signature, recv bool) int {
 	if sig == nil {
 		return -1
@@ -154,6 +155,39 @@ func callSourceIndex(sig *Signature, recv bool) int {
 	}
 
 	return i
+}
+
+// callSources appends to at the operands a call's result may borrow from,
+// as callSourceIndex numbers them: a receiver that is lent, with each
+// parameter marked keep; else those marked keep alone; and with none
+// marked, what callSourceIndex gives.
+func callSources(sig *Signature, recv bool, at []int) []int {
+	if sig == nil {
+		return at
+	}
+
+	before := 0 // the receiver's place, ahead of the parameters'
+	lent := recv && isBorrow(sig.recv.typ)
+	if recv {
+		before = 1
+		if lent || sig.recv.keep() {
+			at = append(at, 0)
+		}
+	}
+
+	for i, p := range sig.params {
+		if p.keep() {
+			at = append(at, before+i)
+		}
+	}
+
+	if len(at) == 0 {
+		if first := callSourceIndex(sig, recv); first >= 0 {
+			at = append(at, first)
+		}
+	}
+
+	return at
 }
 
 // callArgs evaluates what a call takes, in order, and returns the

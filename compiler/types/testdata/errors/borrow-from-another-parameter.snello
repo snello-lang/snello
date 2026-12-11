@@ -5,9 +5,9 @@
 // Rule: what a parameter's value holds is the caller's, however it is
 // read out, by an index, a field or a range, and however deep, behind a
 // borrow the value holds in turn: a function stores it in no other
-// parameter, which its signature could not say. Fix: return what
-// is read, or write the function generically, func put<T>(xs mut []T,
-// x T), whose shared type parameter ties the two.
+// parameter, unless the one it is read from is marked keep. Fix: write
+// keep, return what is read, or write the function generically,
+// func put<T>(xs mut []T, x T), whose shared type parameter ties the two.
 
 package p
 
@@ -20,29 +20,29 @@ struct Holder {
 }
 
 func pushed(into mut []ref string, from ref []ref string) {
-	into.Push(from[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	into.Push(from[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 }
 
 func assigned(into mut []ref string, from ref []ref string) {
-	into[0] = from[0] // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	into[0] = from[0] // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 }
 
 func ranged(into mut []ref string, from ref []ref string) {
 	for _, word := range from {
-		into.Push(word) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+		into.Push(word) // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 	}
 }
 
 func field(into mut Line, from ref []Line) {
-	into.text = from[0].text // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	into.text = from[0].text // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 }
 
 func behind(into mut []ref string, from ref Holder) {
-	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 }
 
 func held(into mut []ref string, from Holder) {
-	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and a signature cannot say that it borrows from"
+	into.Push(from.words[0]) // ERROR "cannot store a borrow of from in into: into is the caller's, and the signature does not say that it may hold from: write keep from"
 }
 
 // same gives a slice what it holds already, which is allowed.

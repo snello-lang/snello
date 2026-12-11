@@ -53,13 +53,13 @@ A place a value moved out of is *dead*. Reading it, borrowing it or moving it ag
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func moved() {
 	s := "hello".Clone()
 	t := s
-	keep(s) // ERROR "use of moved value s"
-	keep(t)
+	consume(s) // ERROR "use of moved value s"
+	consume(t)
 }
 ```
 
@@ -67,13 +67,13 @@ A dead place lives again when it is given a value: an assignment to a moved vari
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func given() {
 	s := "a".Clone()
-	keep(s)
+	consume(s)
 	s = "b".Clone()
-	keep(s)
+	consume(s)
 }
 ```
 
@@ -96,12 +96,12 @@ Whether a place is dead is decided along the paths the function can take, not by
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func branch(c bool) {
 	s := "hello".Clone()
 	if c {
-		keep(s)
+		consume(s)
 	}
 
 	print(s) // ERROR "use of moved value s"
@@ -110,7 +110,7 @@ func branch(c bool) {
 func everyPath(c bool) {
 	s := "hello".Clone()
 	if c {
-		keep(s)
+		consume(s)
 		s = "again".Clone()
 	}
 
@@ -122,19 +122,19 @@ A loop's body runs again after it ends, so a value declared before a loop and mo
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func looped() {
 	s := "hello".Clone()
 	for i := 0; i < 3; i++ {
-		keep(s) // ERROR "s moved in a previous iteration of the loop"
+		consume(s) // ERROR "s moved in a previous iteration of the loop"
 	}
 }
 
 func refilled() {
 	s := "hello".Clone()
 	for i := 0; i < 3; i++ {
-		keep(s)
+		consume(s)
 		s = "next".Clone()
 	}
 
@@ -146,11 +146,11 @@ An assignment in a loop gives a value back after the loop only on the paths that
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func conditional(n int) {
 	s := "a".Clone()
-	keep(s)
+	consume(s)
 	for i := 0; i < n; i++ {
 		s = "b".Clone()
 	}
@@ -160,7 +160,7 @@ func conditional(n int) {
 
 func endless() {
 	s := "a".Clone()
-	keep(s)
+	consume(s)
 	for {
 		s = "b".Clone()
 		break
@@ -171,7 +171,7 @@ func endless() {
 
 func inClosure() {
 	s := "a".Clone()
-	keep(s)
+	consume(s)
 	f := func() { s = "b".Clone() }
 	f()
 	print(s) // ERROR "use of moved value s"
@@ -393,7 +393,7 @@ While a borrow of a value is live, the owner does not change it, move it or drop
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func assigned() {
 	s := "a".Clone()
@@ -405,7 +405,7 @@ func assigned() {
 func movedAway() {
 	s := "a".Clone()
 	r := ref s
-	keep(s) // ERROR "cannot move s: s is borrowed"
+	consume(s) // ERROR "cannot move s: s is borrowed"
 	print(r)
 }
 
@@ -421,7 +421,7 @@ func afterLastUse() {
 	r := ref s
 	print(r)
 	s = "b".Clone()
-	keep(s)
+	consume(s)
 }
 ```
 
@@ -562,7 +562,7 @@ func chosen(c bool, p ref string) ref string {
 
 ### Deferred calls
 
-A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
+A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. It is checked as the same call made in place is: what its signature says it may keep, it keeps. A variable lent to it is read when it runs: `defer fmt.Println(ref s)` prints what `s` holds as the function returns. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
 
 <!-- spec: declarations -->
 ```go
@@ -649,14 +649,19 @@ func wider(xs ref []int) {
 
 ## Returned borrows
 
-A function's result may hold a borrow only when its source is one input ([why](../design/04-borrows-ref-and-mut.md#the-rules)):
+A function's result may hold a borrow only of what its signature says ([why](../design/04-borrows-ref-and-mut.md#the-rules)):
 
-- for a method whose receiver is `ref` or `mut`, the receiver: a returned borrow of anything else is refused, `a method's returned borrow is tied to its receiver`;
-- otherwise, the one parameter whose type holds a borrow. A function whose result holds a borrow and that has two or more such parameters is refused on its `func` line, `returns a borrow but has two borrowed parameters`.
+| The function | Its result borrows from |
+|---|---|
+| a method whose receiver is `ref` or `mut` | the receiver, and each parameter marked `keep` |
+| any other, with parameters marked `keep` | those, and no other |
+| any other, with none marked and one parameter whose type holds a borrow | that one |
+| a function or a method, with none marked and several such parameters | refused on its `func` line, `returns a borrow but has two borrowed parameters` |
+| a closure or a function type, with none marked and several such parameters | the first of them |
 
-A borrow of a local, a parameter taken by value among them, is refused, `cannot return a borrow of local s`, whether returned alone or in a tuple, a struct, an option, a result or a variant; so is a borrow of a package variable, `a returned borrow is tied to the receiver or a borrowed parameter`. A slice of a value is a borrow of it.
+A receiver taken by value gives what it holds only when it is marked, `func (keep v View) Text() ref string`. A returned borrow of a parameter that is none of these is refused, `cannot return a borrow of x`, and the message says where to write `keep`. A borrow of a local, a parameter taken by value among them, is refused, `cannot return a borrow of local s`, whether returned alone or in a tuple, a struct, an option, a result or a variant; so is a borrow of a package variable, `a returned borrow is tied to the receiver or a borrowed parameter`. A slice of a value is a borrow of it.
 
-At a call, the borrow of the input is extended to the last use of the result: while the result is live, the input stays borrowed as the result is.
+At a call, the borrow of the input is extended to the last use of the result: while the result is live, the input stays borrowed as the result is. A type's own operator is such a call, and so is a compound assignment through one: after `j += k`, `j` holds what the operator's result does.
 
 <!-- spec: declarations -->
 ```go
@@ -673,7 +678,11 @@ func (s ref Stack) Peek() ref string? {
 func (s mut Stack) Push(x string) { s.items.Push(x) }
 
 func (s ref Stack) Pick(x ref string) ref string {
-	return x // ERROR "a method's returned borrow is tied to its receiver"
+	return x // ERROR "a method's returned borrow is tied to its receiver, or to what is marked keep: write keep x"
+}
+
+func (s ref Stack) Either(keep x ref string) ref string {
+	return if len(s.items) == 0 { x } else { ref s.items[0] }
 }
 
 var fallback = "none"
@@ -686,6 +695,10 @@ func Trim(s ref string) ref string { return s }
 
 func Longest(a ref string, b ref string) ref string { // ERROR "Longest returns a borrow but has two borrowed parameters"
 	return a
+}
+
+func Longer(keep a, b ref string) ref string {
+	return if len(a) > len(b) { a } else { b }
 }
 
 func greeting() ref string {
@@ -701,9 +714,59 @@ func held() {
 }
 ```
 
+## Kept borrows
+
+`keep` before the name of a parameter or a receiver says that what is lent there may still be used after the call returns ([why](../design/04-borrows-ref-and-mut.md#a-borrow-kept-after-the-call)). Without it, the loan ends when the call returns, but for the two results above that need no mark.
+
+- **What is marked.** A parameter or a receiver whose type holds a borrow, or a receiver of type `Self`, of a function, a method, a trait's method, a closure or a function type. Anything else is refused, `keep is for a borrow: n is int, and nothing is lent there`, and so is a variadic `...ref T`, whose arguments are lent for the call alone.
+- **What the function may do.** Return what is marked, as above, or store it in a parameter or a receiver that can hold a borrow: one that is `mut` of a type that holds a borrow or names a type parameter, and one taken by value that holds a `mut` borrow. A function value and a trait's method may be given for a type parameter a value that holds a `mut` borrow, and a call of one counts it so. A parameter not marked is stored in no other, `cannot store a borrow of name in l: l is the caller's, and the signature does not say that it may hold name: write keep name`. A mark on a function that can do neither is refused, `show has nowhere to keep text`.
+- **What the caller respects.** What is given for a marked parameter stays lent, as it was lent, while any of these is used: the result, when it holds a borrow, and each argument the function may have stored it in. The caller knows it from the signature, whatever the body does. Nothing lives longer for it, and nothing is done when the program runs.
+- **Traits.** The trait's method says what is kept, and a call through the trait or a bound goes by it. A type's method may mark less, and marking more is refused, `Names.Put keeps item, and Sink.Put does not say so`.
+- **Function values.** A function that marks a parameter is given only for a function type that marks it too, and one whose result borrows from a parameter only where the type says so ([assignability](04-types.md#assignability)), or as the argument of a call whose parameter says the same by a type parameter, `f func(T, T) T`, and is only called.
+- **Type parameters.** Where two parameters name one type parameter, as in `func put<T>(xs mut []T, x T)`, the types say that `xs` may hold `x`, and no mark is written.
+
+<!-- spec: declarations -->
+```go
+struct Lexeme { text ref string }
+
+func (l mut Lexeme) Reset(keep text ref string) { l.text = text }
+
+func add(words mut []ref string, keep word ref string) { words.Push(word) }
+
+func lost(words mut []ref string, word ref string) {
+	words.Push(word) // ERROR "write keep word"
+}
+
+func find(keep words mut []string, word ref string) ref string {
+	if len(words) == 0 {
+		words.Push(word.Clone())
+	}
+
+	return ref words[0]
+}
+
+func kept() {
+	words := []ref string{}
+	first := "first".Clone()
+	add(mut words, ref first)
+	first = "again".Clone() // ERROR "cannot assign to first: first is borrowed by words"
+	print(len(words))
+}
+
+func free() {
+	words := []string{}
+	word := "word".Clone()
+	found := find(mut words, ref word)
+	word = "other".Clone() // found holds words, and not word
+	print(len(found), len(word))
+}
+
+func count(keep n int) {} // ERROR "keep is for a borrow"
+```
+
 ## Values that hold borrows
 
-A struct with a field of a borrow type, an enum with such a variant, a tuple, option or result of a borrow, and a closure that captures by borrow, hold borrows, and each is a borrow: it obeys every rule of this section. Such a value may be made, lent and passed down, and returned by the rule for returned borrows, tied to the receiver or the one borrowed parameter.
+A struct with a field of a borrow type, an enum with such a variant, a tuple, option or result of a borrow, and a closure that captures by borrow, hold borrows, and each is a borrow: it obeys every rule of this section. Such a value may be made, lent and passed down, and returned by the rule for [returned borrows](#returned-borrows).
 
 A value that holds a borrow cannot be held by owned data the compiler does not follow: a map, a channel and a pointer of one, written as a type, are refused, `a map cannot hold a borrow`, `a map cannot hold Lexer: it holds a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`, and so is the pointer `&` would make of one. It cannot be given to a spawned task, as an argument or a capture, `a spawned task cannot hold a borrow` ([Tasks and the memory model](11-tasks-and-memory-model.md)). A slice and an array of one are followed, and hold what their elements borrow, as a struct with a `ref` field does ([Slices and arrays of borrows](#slices-and-arrays-of-borrows)).
 
@@ -738,7 +801,7 @@ func boxed(p *ref int) {} // ERROR "a pointer cannot hold a borrow"
 A store follows these rules where the compiler can follow it, and is refused where it cannot:
 
 - a value that borrows its own data neither moves nor changes that data while the borrow is used, `cannot move v: v.own is borrowed by v`;
-- a `mut` parameter is the caller's: nothing but a borrow of the parameter itself is stored in it, `cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name`, and a method stores in its receiver no borrow of the receiver's own data, `v is the caller's, which may change or free v.own while the borrow is kept`;
+- a `mut` parameter is the caller's: nothing is stored in it but a borrow of the parameter itself and of what is marked `keep` ([kept borrows](#kept-borrows)), `cannot store a borrow of name in l: l is the caller's, and the signature does not say that it may hold name: write keep name`, and a method stores in its receiver no borrow of the receiver's own data, `v is the caller's, which may change or free v.own while the borrow is kept`;
 - a type with a `Drop` reads what it borrows when it is dropped, so what it borrows must outlive it ([Drops](#drops)).
 
 <!-- spec: declarations -->
@@ -754,7 +817,7 @@ struct V {
 }
 
 func rename(l mut Label, name ref string) {
-	l.text = name // ERROR "cannot store a borrow of name in l: l is the caller's, and a signature cannot say that it borrows name"
+	l.text = name // ERROR "cannot store a borrow of name in l: l is the caller's, and the signature does not say that it may hold name: write keep name"
 }
 
 func (v mut V) pointAtOwn() {
@@ -778,12 +841,12 @@ A slice or an array whose elements hold borrows, `[]ref T`, `[]mut T`, `[N]ref T
 - **An element read out** of a slice of `ref` borrows, by index, `First`, `Last`, `Pop`, `Remove` or a range, holds what the slice holds and not the slice, so the slice may be changed while the element is used; so does a clone of the slice. A `mut` element taken out keeps the slice lent while it is used. A view, `xs[a:b]`, holds the slice as well.
 - **A range lends it.** A range by value over a slice or an array whose elements hold borrows consumes nothing: an element that is a borrow is handed out itself, and one that owns its value, a `[]ref string` in a `[][]ref string`, as a `ref` of it.
 - **`take` and `replace`.** The value they give holds what the place held, wherever the value goes, and the place holds what `replace` puts in it.
-- **Returned.** A method returns nothing read out of what another parameter's value holds, where it is read or kept in a local first: its returned borrow is tied to its receiver. A method whose result borrows its receiver is not used as a value, `cannot use First as a value: its result borrows its receiver, which a call through a value does not name`.
+- **Returned.** A method returns nothing read out of what another parameter's value holds, where it is read or kept in a local first, unless that parameter is marked `keep`. A method whose result borrows its receiver is not used as a value, `cannot use First as a value: its result borrows its receiver, which a call through a value does not name`.
 - **Two regions.** A value of a declared type holds its borrows as two: the `mut` borrows it holds itself, whose places are lent while the value is used, and everything else, the `ref` borrows it holds and what is behind any borrow it holds. What is read out of any part of the second holds the whole of it, and a store into one part adds to it and lets go of nothing; giving the variable a new value lets go of what it held, and so does giving one to the only part that holds a borrow. What a `mut` borrow in a value points at holds what the value holds beside it, from where the value is made, since a method may put the one in the other. A value moved takes what it holds with it.
 - **Through a borrow.** A value that holds `ref` borrows read out of a place reached through a borrow, `*line`, `page.line` or `words.Pop()` with `line`, `page` and `words` borrows, by a read, `take`, `replace`, `Pop`, `Remove`, `First`, `Last` or `Clone`, holds what the place holds and not the place, as one read out of a variable does.
 - **`mut` elements.** A place is borrowed `mut` by one element at most. A range over a slice the function owns or holds `mut` that names its elements gives each as a `mut` borrow and lends the slice `mut` for the loop; reached through a `ref`, the elements are given as `ref`s ([range clauses](07-statements.md#range-clauses)).
 - **No zero value.** A borrow has none, so an array of borrows is declared with its elements, and `make` fills no slice of them.
-- **Across a call.** A function stores in a `mut []ref T` parameter, the caller's, no borrow of another parameter and nothing read out of what another parameter's value holds, `into.Push(from[0])`; a generic function says the tie in its signature, `func put<T>(xs mut []T, x T)`. A closure's body stores no borrow in a variable declared outside it, by an assignment or by any call that stores.
+- **Across a call.** A function stores in a `mut []ref T` parameter, the caller's, no borrow of another parameter and nothing read out of what another parameter's value holds, `into.Push(from[0])`, unless that one is marked `keep`; a generic function says the tie in its types, `func put<T>(xs mut []T, x T)`. A closure's body stores no borrow in a variable declared outside it, by an assignment or by any call that stores.
 
 <!-- spec: declarations -->
 ```go
@@ -815,7 +878,7 @@ func changed() {
 }
 
 func add(views mut []ref string, word ref string) {
-	views.Push(word) // ERROR "cannot store a borrow of word in views: views is the caller's, and a signature cannot say that it borrows word"
+	views.Push(word) // ERROR "cannot store a borrow of word in views: views is the caller's, and the signature does not say that it may hold word: write keep word"
 }
 
 func grown() {
@@ -847,7 +910,7 @@ A closure that captures by `ref` or `mut` holds a borrow and is a borrow. One th
 
 <!-- spec: declarations -->
 ```go
-func keep(s string) {}
+func consume(s string) {}
 
 func adder(offset int) func(int) int {
 	return func(x int) int { return x + offset }
@@ -855,15 +918,15 @@ func adder(offset int) func(int) int {
 
 func consumed() {
 	s := "hello".Clone()
-	defer func() { keep(s) }()
+	defer func() { consume(s) }()
 	print(s) // ERROR "use of moved value s"
 }
 
 func held() {
 	s := "hello".Clone()
-	f := func() { keep(s) } // ERROR "cannot move s out of a closure, which may run more than once"
+	f := func() { consume(s) } // ERROR "cannot move s out of a closure, which may run more than once"
 	f()
-	g := func() { keep(s.Clone()) }
+	g := func() { consume(s.Clone()) }
 	g()
 	g()
 }

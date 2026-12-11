@@ -5,7 +5,8 @@
 // A deferred print holds what it prints until the function returns: a
 // whole temporary it owns, a value worked out of a temporary's part when
 // the defer statement runs, and a part of a variable that lives as long;
-// a format, a literal or a constant, held as it is.
+// a format, a literal or a constant, held as it is. A variable lent to
+// one, ref v, is read where it runs, whatever it was given since.
 package main
 
 import "fmt"
@@ -18,7 +19,23 @@ func of(a string) G { return G{a: a.Clone(), xs: []string{a}} }
 
 func mk() string { return "made".Clone() }
 
+func lent() {
+	s := "first".Clone()
+	n := 1
+	xs := []int{1}
+	defer fmt.Println(ref s, ref n, ref xs, n)
+	defer fmt.Printf("%v %d\n", ref xs, ref n)
+	s = "second".Clone()
+	n = 2
+	for i := 0; i < 50; i++ {
+		xs.Push(i)
+	}
+
+	xs = []int{7, 8}
+}
+
 func main() {
+	lent()
 	defer fmt.Println(mk())
 	defer fmt.Println(of("whole".Clone()))
 	defer fmt.Println(of("four".Clone()).a.Len(), len(of("x".Clone()).xs))

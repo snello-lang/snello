@@ -128,6 +128,7 @@ const (
 	MATCH
 	REF
 	MUT
+	KEEP
 	SELF  // Self, the implementing type inside a trait
 	SUPER // super, the next definition in the impl order
 	keywordEnd
@@ -249,6 +250,7 @@ var tokens = [...]string{
 	MATCH: "match",
 	REF:   "ref",
 	MUT:   "mut",
+	KEEP:  "keep",
 	SELF:  "Self",
 	SUPER: "super",
 }

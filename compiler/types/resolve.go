@@ -472,6 +472,9 @@ func (c *Checker) resolveFuncDecl(d *ast.FuncDecl, fn *Func) {
 		}
 
 		recv = NewVar(d.Recv.Pos(), d.Recv.Name.Name, c.typ(d.Recv.Type))
+		if d.Recv.Keep.IsValid() {
+			recv.loan = loanKeep
+		}
 	}
 
 	var tparams []*TypeParam
@@ -493,6 +496,7 @@ func (c *Checker) resolveFuncDecl(d *ast.FuncDecl, fn *Func) {
 	sig.variadic = variadic
 	fn.typ = sig
 	c.checkSources(d.Name.Name, fn.typ.(*Signature), d.Name.Pos())
+	c.checkKeeps(d.Name.Name, fn.typ.(*Signature), fn.typ.(*Signature).relays())
 	if c.pkg.path == "" && d.Recv == nil && d.Name.Name == "main" && (len(params) > 0 || sig.results != Unit || tparams != nil) {
 		c.errorf(d.Name.Pos(), "func main must have no type parameters, no parameters and no results: the program calls it with none and reads os.Args for its arguments")
 	}

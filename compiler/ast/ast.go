@@ -111,9 +111,12 @@ type FieldDefaults struct {
 
 // A Param is a function parameter; Dots is the position of the ... of
 // a variadic parameter, the last one, or NoPos. Type is a *RefType for the ref and
-// mut modes; any other type is passed by value.
+// mut modes; any other type is passed by value. Keep is the position of
+// the word keep before the name, which says that what is lent there may
+// still be used after the call returns, or NoPos.
 type Param struct {
 	Name *Ident // nil when unnamed, as in a function type
+	Keep token.Pos
 	Dots token.Pos
 	Type Type
 }

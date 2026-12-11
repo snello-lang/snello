@@ -114,17 +114,17 @@ func Equal<T: Eq>(xs ref []T, ys ref []T) bool {
 	return true
 }
 
-// Retain calls keep once for each element, in order, and drops every
-// element for which keep returns false; the elements that stay keep
-// their order and the slice its memory. keep is given the element lent,
+// Retain calls predicate once for each element, in order, and drops every
+// element for which predicate returns false; the elements that stay keep
+// their order and the slice its memory. predicate is given the element lent,
 // and held for the call alone. Up to the first element dropped nothing
 // moves; after it, each element kept moves once.
 //
 //	slices.Retain(mut xs, func(x ref int) bool { return *x > 0 })
-func Retain<T>(xs mut []T, keep func(ref T) bool) {
+func Retain<T>(xs mut []T, predicate func(ref T) bool) {
 	w := 0
 	for i := 0; i < len(xs); i++ {
-		if keep(ref xs[i]) {
+		if predicate(ref xs[i]) {
 			if w != i {
 				xs.Swap(w, i)
 			}

@@ -9,12 +9,12 @@ package p
 
 import "fmt"
 
-func keep(s string) {}
+func consume(s string) {}
 
 func main() {
 	s := "hello"
 	if len(s) > 3 {
-		keep(s)
+		consume(s)
 	}
 
 	fmt.Println(s) // ERROR "use of moved value s"

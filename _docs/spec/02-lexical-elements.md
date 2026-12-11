@@ -68,9 +68,10 @@ identifier = letter { letter | unicode_digit } .
 These words are reserved and are not identifiers:
 
 ```
-break     continue  else      for       import    match     ref       select    super     type
-case      default   enum      func      map       mut       return    spawn     switch    var
-chan      defer     const     if        impl      package   range     Self      struct    trait
+break     case      chan      const     continue  default   defer     else
+enum      for       func      if        impl      import    keep      map
+match     mut       package   range     ref       return    select    Self
+spawn     struct    super     switch    trait     type      var
 ```
 
 `switch` is reserved and refused wherever it is written, with a message that names `match`, which does its work.

@@ -92,6 +92,7 @@ func (p *printer) funcDecl(decl *ast.FuncDecl) {
 	p.space()
 	if decl.Recv != nil {
 		p.token(token.LPAREN, "(")
+		p.keep(decl.Recv)
 		p.param(decl.Recv)
 		p.token(token.RPAREN, ")")
 		p.space()
@@ -166,8 +167,10 @@ func paramGroups(params []*ast.Param) [][]*ast.Param {
 	return groups
 }
 
-// paramGroup prints the names of a group and their one type.
+// paramGroup prints the names of a group and their one type, after the
+// keep that marks them.
 func (p *printer) paramGroup(group []*ast.Param) {
+	p.keep(group[0])
 	for _, x := range group[:len(group)-1] {
 		p.ident(x.Name)
 		p.token(token.COMMA, ",")
@@ -175,6 +178,14 @@ func (p *printer) paramGroup(group []*ast.Param) {
 	}
 
 	p.param(group[len(group)-1])
+}
+
+// keep prints the word keep before a parameter or a receiver marked so.
+func (p *printer) keep(param *ast.Param) {
+	if param.Keep.IsValid() {
+		p.token(token.KEEP, token.KEEP.String())
+		p.space()
+	}
 }
 
 // param prints one parameter: its name, the ... of a variadic one, its

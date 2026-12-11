@@ -316,7 +316,8 @@ func Variable(info *types.Info, e ast.Expr) *types.Var {
 // DeferredLent returns, for each argument of a deferred call, the local
 // variable the call lends it from, or nil: a whole variable passed to a
 // ref parameter, with ref or without, a variadic ...ref one's included,
-// and after ... a slice lent to one. The deferred call reaches such a
+// and after ... a slice lent to one, or written ref v among the
+// arguments of a call that prints. The deferred call reaches such a
 // variable when it runs, through its address, which the record of the
 // defer keeps: what the variable holds then is what the call reads,
 // since the checker lets the variable be read and given a new value in
@@ -324,22 +325,23 @@ func Variable(info *types.Info, e ast.Expr) *types.Var {
 // copy taken when the defer ran would read a value the variable had
 // since dropped.
 func DeferredLent(info *types.Info, call *ast.CallExpr) []*types.Var {
-	sig, ok := ValueType(info.Types[call.Fun]).(*types.Signature)
-	if !ok {
-		return nil
-	}
-
-	kind, _ := sig.VariadicParam()
-	fixed := len(sig.Params())
-	if kind == types.VariadicOwned || kind == types.VariadicLent {
-		fixed--
+	var params []*types.Var // none for a builtin, whose every argument is printed
+	kind := types.VariadicAny
+	fixed := 0
+	if sig, ok := ValueType(info.Types[call.Fun]).(*types.Signature); ok {
+		params = sig.Params()
+		kind, _ = sig.VariadicParam()
+		fixed = len(params)
+		if kind != types.NotVariadic {
+			fixed--
+		}
 	}
 
 	var lent []*types.Var
 	for i, a := range call.Args {
-		lends := kind == types.VariadicLent && i >= fixed // an element of a ...ref parameter, or the slice after ...
+		lends := i >= fixed && (kind == types.VariadicLent || kind == types.VariadicAny && writtenRef(a)) // an element of a ...ref parameter, or the slice after ...
 		if i < fixed {
-			r, ok := sig.Params()[i].Type().(*types.Ref)
+			r, ok := params[i].Type().(*types.Ref)
 			lends = ok && !r.Mut()
 		}
 
@@ -356,6 +358,12 @@ func DeferredLent(info *types.Info, call *ast.CallExpr) []*types.Var {
 	}
 
 	return lent
+}
+
+// writtenRef reports whether the argument is written ref x.
+func writtenRef(x ast.Expr) bool {
+	u, ok := x.(*ast.UnaryExpr)
+	return ok && u.Op == token.REF
 }
 
 // MayLeave reports whether evaluating x may leave the statement before

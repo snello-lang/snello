@@ -27,9 +27,9 @@ import (
 // through the binding.
 func TestLowerExpressions(t *testing.T) {
 	const decls = "struct Row { name string }\nstruct L { r ref Row; n int }\nstruct P { a string; n int }\ntype Name string\nenum E { A(string); B(int) }\n" +
-		"func keep(s string) {}\nfunc take(s string) int { return 0 }\nfunc mk() string { return \"a\".Clone() }\nfunc opt() string? { return None }\nfunc id(x ref string) ref string { return x }\n"
+		"func stow(s string) {}\nfunc take(s string) int { return 0 }\nfunc mk() string { return \"a\".Clone() }\nfunc opt() string? { return None }\nfunc id(x ref string) ref string { return x }\n"
 	tests := []struct{ src, want string }{
-		{"func f() { e := A(mk()); keep(\"x\") }", `b0:
+		{"func f() { e := A(mk()); stow(\"x\") }", `b0:
   t0 = call()
   t1 = make(t0)
   store e <- t1
@@ -38,7 +38,7 @@ func TestLowerExpressions(t *testing.T) {
   leave(e)
   ->
 `},
-		{"func f(c bool) { x := P{a: mk(), n: if c { 1 } else { 2 }}; keep(x.a) }", `b0:
+		{"func f(c bool) { x := P{a: mk(), n: if c { 1 } else { 2 }}; stow(x.a) }", `b0:
   t0 = call()
   read c
   -> b1 b2
@@ -59,7 +59,7 @@ b3:
   leave(x, c)
   ->
 `},
-		{"func f() { s := opt() ?? \"d\".Clone(); keep(s) }", `b0:
+		{"func f() { s := opt() ?? \"d\".Clone(); stow(s) }", `b0:
   t0 = call()
   -> b1 b2
 b1:
@@ -111,7 +111,7 @@ b3:
   leave(b, n, t, s)
   ->
 `},
-		{"func f(o string?) { s := o ?? \"d\".Clone(); keep(s) }", `b0:
+		{"func f(o string?) { s := o ?? \"d\".Clone(); stow(s) }", `b0:
   move o
   -> b1 b2
 b1:
@@ -242,7 +242,7 @@ b4:
 // closure declares is its own. The closure runs where it is written,
 // so it may move what it captures.
 func TestFormCaptures(t *testing.T) {
-	src := prelude + "func f(r string, m string, v string, n int) { func() { print(r); m = \"x\"; keep(v); print(n); own := 1; print(own) }() }"
+	src := prelude + "func f(r string, m string, v string, n int) { func() { print(r); m = \"x\"; stow(v); print(n); own := 1; print(own) }() }"
 	f, file, err := parser.ParseFile("test.snello", []byte(src))
 	if err != nil {
 		t.Fatal(err)

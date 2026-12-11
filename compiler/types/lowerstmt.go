@@ -236,9 +236,11 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 		}
 
 		var v Operand
+		var binary token.Kind
 		if fn := OperatorMethod(pointee(l.typeOf(lhs)), s.Tok.Binary(), false); fn != nil { // a type's own operator: the right side goes to its parameter
 			v = l.value(s.Rhs[0], fn.typ.(*Signature).params[0].typ)
 			l.take(v)
+			binary = s.Tok.Binary()
 		} else {
 			v = l.read(s.Rhs[0]) // an operator reads its right side; nothing moves
 		}
@@ -249,7 +251,7 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 		}
 
 		t := l.temp(l.typeOf(lhs), false, lhs)
-		l.emit(Instr{Op: OpMake, To: t, Args: l.args(p, v), Expr: lhs, Pos: s.TokPos})
+		l.emit(Instr{Op: OpMake, To: t, Args: l.args(p, v), Expr: lhs, Pos: s.TokPos, binary: binary})
 		l.store(l.place(lhs, true), t, lhs)
 	}
 

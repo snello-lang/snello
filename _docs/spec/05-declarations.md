@@ -434,11 +434,11 @@ FunctionOwner  = identifier [ "<" identifier { "," identifier } ">" ] .
 FunctionBody   = Block .
 Signature      = Parameters [ Result ] .
 Parameters     = "(" [ ParameterDecl { "," ParameterDecl } [ "," ] ] ")" .
-ParameterDecl  = [ IdentifierList ] [ "..." ] Type .
+ParameterDecl  = [ "keep" ] [ IdentifierList ] [ "..." ] Type .
 Result         = Type .
 ```
 
-A parameter declaration of names declares a parameter of its type for each, `(from, to int)`; one of a type alone declares a parameter with no name, `func(int, string)`. Identifiers separated by commas are names when a type follows the last of them and types otherwise: `(a, b int)` is two `int` parameters, and `(a, b)` two parameters of the types `a` and `b`. A parameter is taken by value, or borrowed when its type is a `ref` or a `mut` one ([ownership](08-ownership.md)). The last parameter may be variadic, written with `...` before its type, `...T` or `...ref T`, and another is refused, `can only use ... with the final parameter` ([expressions](06-expressions.md)). A parameter takes no attribute, `a parameter takes none`.
+A parameter declaration of names declares a parameter of its type for each, `(from, to int)`; one of a type alone declares a parameter with no name, `func(int, string)`. Identifiers separated by commas are names when a type follows the last of them and types otherwise: `(a, b int)` is two `int` parameters, and `(a, b)` two parameters of the types `a` and `b`. A parameter is taken by value, or borrowed when its type is a `ref` or a `mut` one ([ownership](08-ownership.md)). `keep` before a parameter says that what is lent there may still be used after the call returns ([kept borrows](08-ownership.md#kept-borrows)): it marks every name that shares the type, `(keep a, b ref string)`, or in a function type the one type it is before, `func(mut []ref string, keep ref string)`. The last parameter may be variadic, written with `...` before its type, `...T` or `...ref T`, and another is refused, `can only use ... with the final parameter` ([expressions](06-expressions.md)). A parameter takes no attribute, `a parameter takes none`.
 
 A function has one result or none: a function with no result type returns the unit `()`, and one whose results are written as a parenthesized list of types, `(int, string)`, returns one tuple of them. A result has no name.
 
@@ -471,7 +471,7 @@ A method is a function with a receiver: a value of a type, named before the meth
 
 ```ebnf
 MethodDecl = "func" Receiver identifier [ TypeParameters ] Signature [ FunctionBody ] .
-Receiver   = "(" identifier Type ")" .
+Receiver   = "(" [ "keep" ] identifier Type ")" .
 ```
 
 The receiver has a name and a type, and its type is a type the same package declares, `T`, or a borrow of one, `ref T` or `mut T`: a method with a receiver `T` takes the value, moving it unless it is `Copy`; one with `ref T` borrows it shared; one with `mut T` borrows it exclusively, and may change it ([ownership](08-ownership.md)). A receiver of any other type is refused, `a receiver must be a declared type, a ref or mut of one`; one of another package's type, `cannot define new methods on non-local type` ([packages and modules](12-packages-and-modules.md#packages)); and one with no name, `receiver needs a name and a type: (t ref Tree)`. The method belongs to the receiver's type, whatever the receiver's form, and the type's methods and functions have distinct names, `method Size.Area redeclared`.

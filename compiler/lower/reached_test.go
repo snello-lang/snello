@@ -111,10 +111,10 @@ struct Tile impl Shape {
 	n int
 }
 func (t ref Tile) Area() int { return t.n }
-func keep(s ref Shape) int { return 1 }
+func stow(s ref Shape) int { return 1 }
 func main() {
 	var s Shape = Tile{n: 3}
-	print(keep(ref s))
+	print(stow(ref s))
 }`)
 	reached := Reached(info, nil, []*ast.File{f}, false)
 	names := map[string]bool{}
@@ -154,6 +154,35 @@ func main() {
 
 	if names["Key.Spare"] {
 		t.Errorf("Key's Spare, which nothing calls, is reached")
+	}
+}
+
+// TestReachedTypeArgument reaches a function of a type that a generic
+// function calls through its bound, T.Put, where the program makes no
+// value of the type and names it as a type argument alone.
+func TestReachedTypeArgument(t *testing.T) {
+	f, info := checkSource(t, `package main
+trait Putter {
+	func Put(into mut []int, w int) int
+}
+struct Pusher impl Putter {}
+func Pusher.Put(into mut []int, w int) int {
+	into.Push(w)
+	return len(into)
+}
+func fill<T: Putter>(into mut []int, w int) int { return T.Put(into, w) }
+func main() {
+	words := []int{}
+	print(fill<Pusher>(mut words, 3))
+}`)
+	reached := Reached(info, nil, []*ast.File{f}, false)
+	found := false
+	for fn := range reached.funcs {
+		found = found || fn.Name() == "Put" && fn.Static()
+	}
+
+	if !found {
+		t.Errorf("Pusher.Put, which fill<Pusher> calls through its bound, is not reached")
 	}
 }
 

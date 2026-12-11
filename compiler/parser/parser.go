@@ -225,6 +225,12 @@ func (p *Parser) errorExpected(pos token.Pos, what string) {
 		found = p.lit
 	}
 
+	if p.tok == token.KEEP { // a name programs used before it was a word of the language
+		found += "' (keep is a word of the language, as ref and mut are: choose another name)"
+		p.error(pos, "expected "+what+", found '"+found)
+		return
+	}
+
 	p.error(pos, "expected "+what+", found '"+found+"'")
 }
 

@@ -170,19 +170,19 @@ func (h mut Heap<T>) Extend<I: iter.Iterator<T>>(it mut I) {
 	h.rebuildTail(start)
 }
 
-// Retain calls keep once for each element, in the heap's own order,
-// and drops every element for which keep returns false; the elements
+// Retain calls predicate once for each element, in the heap's own order,
+// and drops every element for which predicate returns false; the elements
 // kept after the first one dropped are moved into its place and the
 // heap's order is restored from there on, the cheaper way, as Extend
-// restores it. keep is given the element lent, and held for the call
+// restores it. predicate is given the element lent, and held for the call
 // alone.
 //
 //	h.Retain(func(v ref int) bool { return *v > 0 })
-func (h mut Heap<T>) Retain(keep func(ref T) bool) {
+func (h mut Heap<T>) Retain(predicate func(ref T) bool) {
 	w := 0
 	first := -1
 	for i := 0; i < len(h.items); i++ {
-		if !keep(ref h.items[i]) {
+		if !predicate(ref h.items[i]) {
 			if first < 0 {
 				first = i
 			}

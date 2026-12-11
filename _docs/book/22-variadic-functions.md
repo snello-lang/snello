@@ -39,14 +39,14 @@ Inside the function, `xs ...T` is an owned `[]T`: a slice made for the call, the
 An argument that is not `Copy` moves, as one passed to a parameter by value does, so the caller cannot use it after the call:
 
 ```go
-func keep(parts ...string) {}
+func consume(parts ...string) {}
 
 s := "a".Clone()
-keep(s, "b".Clone())
+consume(s, "b".Clone())
 print(s)                  // use of moved value s
 ```
 
-Pass a clone, `keep(s.Clone())`, or take the arguments as `...ref T`.
+Pass a clone, `consume(s.Clone())`, or take the arguments as `...ref T`.
 
 The slice costs nothing when the function only reads it: the caller lays the arguments out on its own stack, and a function that ranges over its slice, indexes it, changes its elements or lends it uses them there, so `Sum(1, 2, 3)` allocates nothing. A function that keeps the slice, by returning it, storing it or passing it on with `...`, gives it a buffer of its own when it starts, and one that pushes onto it moves it to one then; either costs the allocation a slice literal would.
 

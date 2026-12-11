@@ -147,10 +147,10 @@ func Map<T, U>(l List<T>, f func(T) U) List<U> {
 	for _, v := range l.items { out.Push(f(v)) }
 	return out
 }
-func Filter<T>(l List<T>, keep func(ref T) bool) List<T> {
+func Filter<T>(l List<T>, predicate func(ref T) bool) List<T> {
 	out := List<T>{}
 	for _, v := range l.items {
-		if keep(ref v) { out.Push(v) }
+		if predicate(ref v) { out.Push(v) }
 	}
 	return out
 }

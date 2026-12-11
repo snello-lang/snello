@@ -2,13 +2,21 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Rule: a returned borrow is tied to one input: the receiver or the only
-// borrowed parameter. With two the source is ambiguous. Fix: return a
-// clone, or an index saying which one.
+// Rule: a caller must know what a returned borrow is of: the receiver, or
+// the only borrowed parameter. With two, the signature does not say. Fix:
+// write keep before each the result may borrow, as longest does.
 
 package p
 
-func Longest(a ref string, b ref string) ref string { // ERROR "Longest returns a borrow but has two borrowed parameters"
+func Longest(a ref string, b ref string) ref string { // ERROR "Longest returns a borrow but has two borrowed parameters: write keep before each it may return, a or b"
+	if len(a) >= len(b) {
+		return a
+	}
+
+	return b
+}
+
+func longest(keep a, b ref string) ref string {
 	if len(a) >= len(b) {
 		return a
 	}

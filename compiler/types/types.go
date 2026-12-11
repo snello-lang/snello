@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // unknownLen is the length of a shape's array, [N]E, whose length its
@@ -765,6 +766,11 @@ func signatureString(s *Signature) string {
 	for i, p := range s.params {
 		if i > 0 {
 			b.WriteString(", ")
+		}
+
+		if p.keep() {
+			b.WriteString(token.KEEP.String())
+			b.WriteString(" ")
 		}
 
 		if s.variadic && i == len(s.params)-1 {

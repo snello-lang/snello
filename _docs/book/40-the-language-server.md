@@ -4,7 +4,7 @@
 
 ## What it does
 
-- **Errors as you type.** Every syntax error and every error of the checker, the borrow checker's included, is shown on the file and the word it names, as an editor underlines an error. A change is checked before the next keystroke: a whole package, its tests included, takes about 2 ms on an eight-core arm64 Mac.
+- **Errors as you type.** Every syntax error and every error of the checker, the borrow checker's included, is shown on the file and the word it names, as an editor underlines an error, with what to write instead where the compiler knows it. The other places it names, where a value was borrowed, moved or is still used, are beside it, each a link. A change is checked before the next keystroke: a whole package, its tests included, takes about 2 ms on an eight-core arm64 Mac.
 - **Every platform's files.** A file for another system, `poll_windows.snello` open on a Mac, is checked for its own system, with nothing to set, and an error only that system's build has says so: `on windows/amd64: undefined: x`.
 - **Your files are only read.** The server never fetches a module or writes `snello.lock`: required modules come from the module cache, and a module the cache does not hold is reported with the command that fetches it, `snello fetch`.
 - **The editor's text, not the disk's.** A file open in the editor is checked as the editor holds it, saved or not; a file of the package that is not open is read from the disk. A package edited in one window and imported in another is checked as it stands in the editor. A new file joins its package once it is saved.

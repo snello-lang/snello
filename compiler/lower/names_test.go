@@ -253,7 +253,7 @@ func TestDisplayName(t *testing.T) {
 struct Grid { n int }
 func (g ref Grid) At(i int) int { return g.n + i }
 func render() {}
-func keep<T>(v T) T { return v }
+func stow<T>(v T) T { return v }
 func main() {}`))
 	if err != nil {
 		t.Fatal(err)
@@ -274,8 +274,8 @@ func main() {}`))
 		t.Errorf("a function of main is named %q, want render", got)
 	}
 
-	if got := DisplayName(pkg.Scope().Lookup("keep").(*types.Func), nil, []types.Type{types.Typ[types.Int]}); got != "keep[int]" {
-		t.Errorf("an instance is named %q, want keep[int]", got)
+	if got := DisplayName(pkg.Scope().Lookup("stow").(*types.Func), nil, []types.Type{types.Typ[types.Int]}); got != "stow[int]" {
+		t.Errorf("an instance is named %q, want stow[int]", got)
 	}
 
 	if got := RecvType(pkg.Scope().Lookup("render").(*types.Func).Type().(*types.Signature)); got != nil {

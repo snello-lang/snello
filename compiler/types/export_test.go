@@ -524,7 +524,7 @@ func (d *describer) object(obj Object) {
 	case *TypeName:
 		d.line("type name")
 	case *Var:
-		d.line("var", strconv.FormatBool(o.field), strconv.FormatBool(o.global), strconv.FormatBool(o.lent), strconv.Itoa(int(o.def)))
+		d.line("var", strconv.FormatBool(o.field), strconv.FormatBool(o.global), strconv.Itoa(int(o.loan)), strconv.Itoa(int(o.def)))
 		if d.declared[o] { // a copy's is the declaration's when the copy was made, which the checker never reads (declared, keep.go)
 			d.line("kept", strconv.FormatBool(o.kept))
 			if o.keptBy != nil {

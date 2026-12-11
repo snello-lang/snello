@@ -50,7 +50,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A field a loop over a type's parts reaches is lent, never moved; such a loop, written out once per part, takes no `break`, `continue`, `defer` or `select` | reflect-lent, reflect-loop |
 | The pieces of a string hold the string, as does a slice they are stored in | pieces-outlive-string, pieces-stored |
 | A deferred call holds what a borrow it is given views | defer-holds-view |
-| A deferred print or built-in saves a view of each argument, so what it sees is held until the call runs, a Copy value aside | defer-printed |
+| A deferred print or built-in saves a view of each argument, so what it sees is held until the call runs, a Copy value aside, and a variable written `ref v`, which it reads when it runs | defer-printed |
 | A closure that captures a view cannot change the place it views | closure-writes-viewed |
 | 2. A borrow cannot be stored in a map, a channel or a pointer | borrow-in-map, borrow-struct-in-map, closure-stored, callback-kept, pointer-of-borrow |
 | `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice, which holds what is pushed | push-through-borrow |
@@ -77,14 +77,20 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | 1. and 6. A borrow lives inside one function; the owner outlives it | return-local-borrow, closure-returned |
 | 6. A local dies at the end of its block, on every path: a borrow of it is not used after, through a variable, a field or a loop's next pass | borrow-outlives-block, borrow-field-outlives-block, borrow-next-pass |
 | 6. A block's value does not borrow the block's own local | borrow-out-of-block |
-| 6. A `mut` parameter is the caller's: nothing but itself is stored in it, no borrow of its own data, and nothing read out of what another parameter's value holds | borrow-into-caller, borrow-into-itself, borrow-from-another-parameter |
+| 6. A `mut` parameter is the caller's: nothing but itself is stored in it, no borrow of its own data, and nothing read out of what another parameter's value holds, unless that one is marked `keep` | borrow-into-caller, borrow-into-itself, borrow-from-another-parameter |
 | The value `take`, `replace`, `Pop` and `Remove` give holds what the place held, wherever the value goes and whether the place is a variable or reached through a borrow, and the place holds what `replace` puts in it | take-holds-borrow |
 | 6. A value that borrows its own data neither moves nor changes that data while the borrow is used | borrow-of-itself |
 | 6. The `ref` borrows a value holds in two parts or more, and what is behind its `mut` ones, are one region: what is read out of any part holds what the whole holds, a part given another lets go of nothing, and what a `mut` borrow in the value points at takes what the value holds where the value is built, whatever is later done with it | value-one-region |
 | 5. A value holds a `mut` borrow wherever in it the borrow is, after a `ref` as before one, in a literal, a tuple and a call's result | mut-borrow-beside-ref |
 | 6. A closure stores no borrow in a variable outside it, by an assignment or by any call that stores, `Push`, `Extend`, a generic function or a store through a `mut` borrow of it | closure-stores-borrow, closure-stores-borrow-by-call |
 | 6. A deferred call borrows only whole variables, one that holds no borrow or a borrow variable, and keeps them until the function returns | defer-borrows-whole, defer-outlives-block |
+| 6. A deferred call is checked as any call is, by its signature: it stores no borrow the function was given in what another parameter points at | defer-stores-borrow |
+| 6. `j += k` through a type's own operator is a call of it, and `j` holds what `k` borrows | operator-keeps-operand |
+| What is given for a parameter marked `keep` stays lent while the result, or a `mut` argument that can hold it, is used | kept-borrow-outlived |
+| `keep` is written on a named parameter that holds a borrow, where the function has somewhere to keep it | keep-nothing-lent |
+| A method keeps no more than its trait's says, and a function no more than the function type it is given for | keep-beyond-trait |
 | 6. A closure that borrows is used where it is made | closure-used-where-made |
+| The closure a `spawn` runs takes along no closure that borrows | spawn-takes-closure |
 | 6. A `Drop` uses what its value borrows, so it must outlive the value | drop-reads-borrow |
 | No `nil` | nil-used |
 | A package variable is read and lent as `ref` by every task, and never assigned, lent as `mut` or moved out of; its type is `Send` | global-assigned, global-mut, global-moved, global-not-send, global-declared-not-send, global-trait-not-send |

@@ -53,7 +53,11 @@ func TestTypes(t *testing.T) {
 		{"func(A, B,)", "func(A, B)"}, // trailing comma, as on a multi-line list
 		{"func(a, b int,)", "func(a, b int)"},
 		{"func(ref T) bool", "func(ref T) bool"},
-		{"func(xs ref []T, keep func(ref T) bool) List<T>", "func(xs ref []T, keep func(ref T) bool) List<T>"},
+		{"func(keep w ref T)", "func(keep w ref T)"},
+		{"func(keep a, b ref T, n int)", "func(keep a, b ref T, n int)"}, // one mark for the names that share a type
+		{"func(mut []T, keep ref T)", "func(mut []T, keep ref T)"},
+		{"func(keep View, T)", "func(keep View, T)"}, // of two types, the one it is before
+		{"func(xs ref []T, predicate func(ref T) bool) List<T>", "func(xs ref []T, predicate func(ref T) bool) List<T>"},
 		{"func() (*Node, *Node?)", "func() (*Node, (*Node)?)"},
 		{"func() (int, int)?", "func() ((int, int))?"}, // one optional tuple, not two results
 		{"func() (int)?", "func() (int)?"},
@@ -231,8 +235,13 @@ func paramList(params []*ast.Param) string {
 			typ = "..." + typ
 		}
 
+		keep := ""
+		if p.Keep.IsValid() {
+			keep = "keep "
+		}
+
 		if p.Name == nil {
-			parts = append(parts, typ)
+			parts = append(parts, keep+typ)
 			continue
 		}
 
@@ -242,7 +251,7 @@ func paramList(params []*ast.Param) string {
 			names = append(names, params[i].Name.Name)
 		}
 
-		parts = append(parts, strings.Join(names, ", ")+" "+typ)
+		parts = append(parts, keep+strings.Join(names, ", ")+" "+typ)
 	}
 
 	return strings.Join(parts, ", ")

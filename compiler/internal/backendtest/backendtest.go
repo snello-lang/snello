@@ -1575,10 +1575,10 @@ func main() { work() }
 			Src: `package main
 import "fmt"
 struct Big impl Copy { a int; b int; c int; d int; e int; f int }
-func keep<T: Copy>(v T) func() T { return func() T { return v } }
+func held<T: Copy>(v T) func() T { return func() T { return v } }
 func main() {
-	f := keep(Big{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6})
-	g := keep(7)
+	f := held(Big{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6})
+	g := held(7)
 	fmt.Println(f(), g())
 }
 `,
@@ -2220,7 +2220,7 @@ func grade(score int) string {
 		_ => "F",
 	}
 }
-func keep(s string) int { return len(s) }
+func size(s string) int { return len(s) }
 func sign(n int) int {
 	match {
 		n < 0 => return -1,
@@ -2242,8 +2242,8 @@ func main() {
 
 	s := "owned".Clone()
 	used := match {
-		total > 100 => keep(s),
-		len(s) > 3 => keep(s) * 2,
+		total > 100 => size(s),
+		len(s) > 3 => size(s) * 2,
 		_ => 0,
 	}
 

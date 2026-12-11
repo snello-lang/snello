@@ -150,12 +150,19 @@ type WorkspaceEditClientCapabilities struct {
 }
 
 // TextDocumentClientCapabilities is what the client can do with a
-// document; the server reads its hover's, its outline's and its
-// rename's.
+// document; the server reads its hover's, its outline's, its rename's
+// and its diagnostics'.
 type TextDocumentClientCapabilities struct {
 	Hover          *HoverClientCapabilities          `json:"hover,omitempty"`
 	DocumentSymbol *DocumentSymbolClientCapabilities `json:"documentSymbol,omitempty"`
 	Rename         *RenameClientCapabilities         `json:"rename,omitempty"`
+	Diagnostics    *DiagnosticClientCapabilities     `json:"publishDiagnostics,omitempty"`
+}
+
+// DiagnosticClientCapabilities says whether the client shows the other
+// places a diagnostic names.
+type DiagnosticClientCapabilities struct {
+	RelatedInformation bool `json:"relatedInformation,omitempty"`
 }
 
 // DocumentSymbolClientCapabilities says whether the client shows an
@@ -339,6 +346,13 @@ type Diagnostic struct {
 	Severity DiagnosticSeverity `json:"severity,omitempty"`
 	Source   string             `json:"source,omitempty"`
 	Message  string             `json:"message"`
+	Related  []Related          `json:"relatedInformation,omitempty"`
+}
+
+// Related is another place a diagnostic names, and what is there.
+type Related struct {
+	Location Location `json:"location"`
+	Message  string   `json:"message"`
 }
 
 // DiagnosticSeverity is how serious a diagnostic is.

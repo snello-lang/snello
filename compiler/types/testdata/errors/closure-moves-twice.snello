@@ -9,11 +9,11 @@
 
 package p
 
-func keep(s string) {}
+func consume(s string) {}
 
 func main() {
 	s := "hello".Clone()
-	f := func() { keep(s) } // ERROR "cannot move s out of a closure, which may run more than once"
+	f := func() { consume(s) } // ERROR "cannot move s out of a closure, which may run more than once"
 	f()
 	f()
 }

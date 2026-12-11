@@ -47,7 +47,7 @@ func Identical(x, y Type) bool {
 		return ok && identicalLists(x.elems, y.elems)
 	case *Signature:
 		y, ok := y.(*Signature)
-		return ok && x.variadic == y.variadic && identicalVars(x.params, y.params) && Identical(x.results, y.results)
+		return ok && sameFunction(x, y) && slices.EqualFunc(x.params, y.params, sameKeep)
 	case *Struct:
 		y, ok := y.(*Struct)
 		return ok && identicalFields(x.fields, y.fields)
@@ -67,6 +67,7 @@ func Identical(x, y Type) bool {
 //   - the types are identical;
 //   - a mut borrow goes where a ref borrow is wanted;
 //   - a bidirectional channel goes where a directional one is wanted;
+//   - a function goes where one that may keep more is wanted;
 //   - the underlying types are identical and at most one side is
 //     named, so a []int literal can be assigned to `type IDs []int`.
 //
@@ -85,6 +86,11 @@ func AssignableTo(v, t Type) bool {
 
 	if isNamed(v) && isNamed(t) {
 		return false
+	}
+
+	if have, ok := v.Underlying().(*Signature); ok {
+		want, ok := t.Underlying().(*Signature)
+		return ok && sameFunction(have, want) && !keepsMore(have, want) && givesWithin(have, want)
 	}
 
 	return narrows(v, t) || Identical(v.Underlying(), t.Underlying())
@@ -383,6 +389,52 @@ func identicalVars(xs, ys []*Var) bool {
 	}
 
 	return true
+}
+
+// sameKeep reports whether two parameters are both marked keep, or
+// neither.
+func sameKeep(x, y *Var) bool { return x.keep() == y.keep() }
+
+// sameFunction reports whether two signatures take and give the same,
+// whatever each says it keeps.
+func sameFunction(x, y *Signature) bool {
+	return x.variadic == y.variadic && identicalVars(x.params, y.params) && Identical(x.results, y.results)
+}
+
+// keepsMore reports whether a parameter or the receiver of have is
+// marked keep where the one of want in its place is not: a call that goes
+// by want would not know that have keeps it.
+func keepsMore(have, want *Signature) bool {
+	marked, _ := keptBeyond(have, want)
+	return marked != nil
+}
+
+// givesWithin reports whether what have returns borrows from nothing that
+// want does not say: with none marked the result is of the first borrowed
+// parameter, which a type that marks another leaves out.
+func givesWithin(have, want *Signature) bool {
+	if !holdsBorrow(have.results) {
+		return true
+	}
+
+	said := callSources(want, false, nil)
+	return !slices.ContainsFunc(callSources(have, false, nil), func(i int) bool { return !slices.Contains(said, i) })
+}
+
+// keptBeyond returns the first parameter of have that is marked keep
+// where the one of want in its place is not, with that one, or nils.
+func keptBeyond(have, want *Signature) (marked, unmarked *Var) {
+	if have.recv != nil && want.recv != nil && have.recv.keep() && !want.recv.keep() {
+		return have.recv, want.recv
+	}
+
+	for i, p := range have.params {
+		if i < len(want.params) && p.keep() && !want.params[i].keep() {
+			return p, want.params[i]
+		}
+	}
+
+	return nil, nil
 }
 
 // identicalFields compares fields by name and type, in order.

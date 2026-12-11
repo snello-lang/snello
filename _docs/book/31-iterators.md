@@ -49,13 +49,13 @@ An adapter takes the iterator it wraps by value and gives nothing until it is pu
 | Adapter | Gives |
 |---|---|
 | `Map(f func(T) U)` | `f` of each item |
-| `Filter(keep func(ref T) bool)` | the items `keep` is true of, each lent to `keep` |
+| `Filter(predicate func(ref T) bool)` | the items `predicate` is true of, each lent to `predicate` |
 | `Take(n int)` | the first `n` items, or all when there are fewer; none for `n` of 0 or less |
 | `Skip(n int)` | the items after the first `n` |
 | `Enumerate()` | each item with its index from 0, `(int, T)` |
 | `Zip(other)` | the items of both in pairs, `(T, V)`, ending when either ends |
 | `Chain(other)` | the items of one, then those of the other, which gives the same type of item |
-| `TakeWhile(keep func(ref T) bool)` | the items from the start while `keep` is true of them; the first it is false of is pulled and dropped, and nothing after it is pulled |
+| `TakeWhile(predicate func(ref T) bool)` | the items from the start while `predicate` is true of them; the first it is false of is pulled and dropped, and nothing after it is pulled |
 | `SkipWhile(skip func(ref T) bool)` | the items from the first `skip` is false of, that one included; the rest are not tested |
 | `FlatMap(f func(T) J)` | every item of the iterator `f` makes of each item, one iterator after another |
 
@@ -126,7 +126,7 @@ d.PushBack(10)                     // fine: xs is not used after this
 
 The rules that keep this safe are chapter 6's, with nothing new to write:
 
-- **An iterator over a borrow is a borrow.** It cannot go into a map, a channel or a pointer, be sent, be spawned or become a trait value, and is returned only as a borrow is, tied to the receiver or the one borrowed parameter. `map[int]iter.Take<deque.Iter<int>, ref int>` is refused: `a map cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow`; a slice of adapters is a borrow of what each borrows (chapter 6). A struct with an adapter in a field holds the borrow too, as a struct with a `ref` field does.
+- **An iterator over a borrow is a borrow.** It cannot go into a map, a channel or a pointer, be sent, be spawned or become a trait value, and is returned only as a borrow is. `map[int]iter.Take<deque.Iter<int>, ref int>` is refused: `a map cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow`; a slice of adapters is a borrow of what each borrows (chapter 6). A struct with an adapter in a field holds the borrow too, as a struct with a `ref` field does.
 - **A function returns a chain only over what it was given.** `func evens(d ref deque.Deque<int>) iter.Filter<deque.Iter<int>, ref int>` returns `d.Iter().Filter(isEven)`, tied to `d`; the same chain over a deque the function made is refused, `cannot return a borrow of local d`.
 - **A closure given to an adapter borrows nothing.** An adapter keeps its function, and a closure that borrows cannot be passed to a function that keeps it (chapter 6), so a test that reads a local string, or a closure that adds into a local, is refused: `closure captures n by borrow and cannot be passed to Map, which keeps f`. A closure that captures copies, a number it reads, goes anywhere; a test that needs a string it would borrow is written in the loop's body instead, `for x := range d.Iter() { if *x == target { ... } }`.
 

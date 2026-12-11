@@ -472,7 +472,7 @@ enum Tree<T> { Leaf(v T); Node(left *Tree<T>, right *Tree<T>) }
 
 type Pair<T> (T, T)
 
-func keep<T>(p Pair<T>) Pair<T> { return p }
+func consume<T>(p Pair<T>) Pair<T> { return p }
 
 func stacks() {
 	var s Stack<int> = Stack<int>.New()

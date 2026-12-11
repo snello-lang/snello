@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -39,6 +40,8 @@ type regionPass struct {
 	nodes     []regioned            // the variables, then the temporaries, then what the deferred calls hold
 	count     region                // the regions numbered so far
 	numbers   []region              // every region by its number, which the types' lists are runs of
+	detail    *scanner.Detail       // what the refusal being worded says beside its message
+	sourcesAt []int                 // the operands the result of the call being recorded may borrow from
 	arguments []regioned            // the types of the arguments of the call being recorded
 	wanted    []regioned            // ... and of its parameters
 	throughs  []throughBorrow       // the borrows each place found is reached through, in runs
@@ -240,6 +243,7 @@ func (p *regionPass) release() {
 
 	clear(p.wanted[:cap(p.wanted)])
 	clear(p.outcome.sources[:cap(p.outcome.sources)])
+	clear(p.outcome.held[:cap(p.outcome.held)])
 }
 
 // numbered returns n new regions.
@@ -373,6 +377,7 @@ func (p *regionPass) number() {
 			}
 		}
 
+		p.keeping(p.sig, p.params, p.sig.recv != nil, p.sig.relays(), p.knows)
 		before := p.count
 		p.result = p.resultOf(p.sig, p.params, p.sig.recv != nil, p.env, p.bodyWord(), p.knows)
 		p.result.outlives(p.knows, p.knows)
@@ -985,11 +990,11 @@ func (p *regionPass) returns(i int, in *Instr) {
 			continue
 		}
 
-		if _, try := in.Expr.(*ast.TryExpr); try { // the None or the Err of the value
+		if try, ok := in.Expr.(*ast.TryExpr); ok { // the None or the Err of the value
 			r := p.place(a)
 			if fail, ok := r.typ.variantPart(ErrVariant.name, 0); r.known && ok {
 				if to, ok := p.result.variantPart(ErrVariant.name, 0); ok {
-					p.give(fail, to)
+					p.passesError(try, fail, to)
 				}
 			}
 
@@ -998,6 +1003,19 @@ func (p *regionPass) returns(i int, in *Instr) {
 
 		p.given(a, p.result, in.Expr, in.Pos)
 	}
+}
+
+// passesError gives the error x? passes on to the function's own: the
+// same, or what the variant that wraps it holds.
+func (p *regionPass) passesError(x *ast.TryExpr, fail, to regioned) {
+	if wrap := p.checker.info.Wraps[x]; wrap != nil {
+		if field, ok := to.variantPart(wrap.name, 0); ok {
+			p.give(fail, field)
+			return
+		}
+	}
+
+	p.give(fail, to)
 }
 
 // dropRuns reports whether dropping a value of type t reads what it

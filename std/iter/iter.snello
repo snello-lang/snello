@@ -89,12 +89,12 @@ trait Iterator<T> {
 		return Map{inner: it, f: f}
 	}
 
-	// Filter gives the items keep is true of, in order, and drops the
-	// rest. keep is lent each item once.
+	// Filter gives the items predicate is true of, in order, and drops the
+	// rest. predicate is lent each item once.
 	//
 	//	evens := Count{0, 10}.Filter(func(x ref int) bool { return *x % 2 == 0 })
-	func (it Self) Filter(keep func(ref T) bool) Filter<Self, T> {
-		return Filter{inner: it, keep: keep}
+	func (it Self) Filter(predicate func(ref T) bool) Filter<Self, T> {
+		return Filter{inner: it, predicate: predicate}
 	}
 
 	// Take gives the first n items, or all of them when there are fewer,
@@ -113,13 +113,13 @@ trait Iterator<T> {
 		return Skip{inner: it, left: n}
 	}
 
-	// TakeWhile gives the items from the start while keep is true of
+	// TakeWhile gives the items from the start while predicate is true of
 	// them, and ends at the first it is false of, which is dropped;
 	// nothing after it is pulled.
 	//
 	//	small := sorted.Iter().TakeWhile(func(x ref int) bool { return *x < 10 })
-	func (it Self) TakeWhile(keep func(ref T) bool) TakeWhile<Self, T> {
-		return TakeWhile{inner: it, keep: keep, done: false}
+	func (it Self) TakeWhile(predicate func(ref T) bool) TakeWhile<Self, T> {
+		return TakeWhile{inner: it, predicate: predicate, done: false}
 	}
 
 	// SkipWhile drops the items from the start while skip is true of
@@ -451,18 +451,18 @@ func (m mut Map<I, T, U>) Next() U? {
 }
 
 // A Filter is the iterator Filter returns: the wrapped iterator's items
-// that keep is true of.
+// that predicate is true of.
 struct Filter<I: Iterator<T>, T> impl Iterator<T> {
-	inner I
-	keep  func(ref T) bool
+	inner     I
+	predicate func(ref T) bool
 }
 
-// Next pulls items until keep is true of one and gives it, or None
+// Next pulls items until predicate is true of one and gives it, or None
 // once the wrapped iterator has no more.
 func (f mut Filter<I, T>) Next() T? {
 	for {
 		item := f.inner.Next() ?? return None
-		if f.keep(ref item) {
+		if f.predicate(ref item) {
 			return Some(item)
 		}
 	}
@@ -508,14 +508,14 @@ func (s mut Skip<I, T>) Next() T? {
 }
 
 // A TakeWhile is the iterator TakeWhile returns: the wrapped iterator's
-// items while keep is true of them.
+// items while predicate is true of them.
 struct TakeWhile<I: Iterator<T>, T> impl Iterator<T> {
-	inner I
-	keep  func(ref T) bool
-	done  bool             // an item keep was false of has been met
+	inner     I
+	predicate func(ref T) bool
+	done      bool             // an item predicate was false of has been met
 }
 
-// Next gives the wrapped iterator's next item while keep is true of
+// Next gives the wrapped iterator's next item while predicate is true of
 // it; from the first item it is false of, which is dropped, it gives
 // None on every call.
 func (t mut TakeWhile<I, T>) Next() T? {
@@ -524,7 +524,7 @@ func (t mut TakeWhile<I, T>) Next() T? {
 	}
 
 	item := t.inner.Next() ?? return None
-	if t.keep(ref item) {
+	if t.predicate(ref item) {
 		return Some(item)
 	}
 

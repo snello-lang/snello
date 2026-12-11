@@ -11,15 +11,15 @@
 
 package p
 
-func keep(fs ...func()) []func() { return fs }
+func consume(fs ...func()) []func() { return fs }
 
 func keepAny<T>(xs ...T) []T { return xs }
 
-func relay(f func()) []func() { return keep(f) }
+func relay(f func()) []func() { return consume(f) }
 
 func direct() []func() {
 	w := "w".Clone()
-	return keep(func() { print(w) }) // ERROR "closure captures w by borrow and cannot be stored"
+	return consume(func() { print(w) }) // ERROR "closure captures w by borrow and cannot be stored"
 }
 
 func generic() []func() {

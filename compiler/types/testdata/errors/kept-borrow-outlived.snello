@@ -1,0 +1,29 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: what is given for a parameter marked keep stays lent while the
+// result, or a mut argument that can hold it, is still used. The word
+// makes nothing live longer: it says what the caller must keep. Fix:
+// declare what is lent where it lives as long as what holds it.
+
+package p
+
+import "fmt"
+
+func add(words mut []ref string, keep word ref string) {
+	words.Push(word)
+}
+
+func main() {
+	words := []ref string{}
+	first := "first".Clone()
+	add(mut words, ref first)
+	{
+		second := "second".Clone()
+		add(mut words, ref second) // ERROR "cannot keep a borrow of second in words: second is dropped at the end of its block"
+	}
+
+	first = "again".Clone() // ERROR "cannot assign to first: first is borrowed by words"
+	fmt.Println(len(words))
+}

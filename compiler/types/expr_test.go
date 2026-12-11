@@ -22,7 +22,7 @@ struct Node { value string; next *Node?; n int }
 enum State { Closed; Open(id int); Failed(reason string) }
 enum Token { Num(f64); Plus; Minus }
 type NodeID int
-func keep(s string) {}
+func stow(s string) {}
 func read(s ref string) int { return len(s) }
 func grow(xs mut []int) { xs.Push(1) }
 `
@@ -118,8 +118,8 @@ func TestExprErrors(t *testing.T) {
 		{"struct Box { n int }\nfunc (b mut Box) Grow() {}\nfunc mk() Box { return Box{n: 1} }\nfunc f() { mk().Grow(); Box{n: 2}.Grow() }", nil},
 		{"func at(n mut int) int { return 0 }\nfunc f() { xs := []int{1}; old := take(mut xs[at(mut 1)]); print(old) }", []string{"mut needs a place, a variable or a field, element or *p of one: 1 is not one"}},
 		// Calls.
-		{"func f() { keep(1) }", []string{"cannot use a value of type int as string in argument"}},
-		{"func f() { keep(\"a\", \"b\") }", []string{"wrong number of arguments: have 2, want 1"}},
+		{"func f() { stow(1) }", []string{"cannot use a value of type int as string in argument"}},
+		{"func f() { stow(\"a\", \"b\") }", []string{"wrong number of arguments: have 2, want 1"}},
 		{"func f(s string) int { return read(s) }", nil},     // the implicit borrow
 		{"func f(s string) int { return read(ref s) }", nil}, // written out
 		{"func f(xs []int) { grow(mut xs) }", nil},
@@ -278,8 +278,8 @@ func TestExprErrors(t *testing.T) {
 		{"func f() { x := int(2.5); y := f64(3); z := NodeID(1); w := []byte(\"a\"); print(x, y, z, w) }", nil},
 		{"func f() { x := int(\"a\") }", []string{"cannot convert string to int"}},
 		{"func f(xs ref []Node) { for i, n := range xs { print(i, n.n) } }", nil},
-		{"func f(m map[string]int) { for k, v := range m { keep(k); print(v) } }", nil},
-		{"func f(s string) { for _, w := range s.Fields() { keep(w.ToLower()) } }", nil},
+		{"func f(m map[string]int) { for k, v := range m { stow(k); print(v) } }", nil},
+		{"func f(s string) { for _, w := range s.Fields() { stow(w.ToLower()) } }", nil},
 		{"func f(x int) { for i := range x {} }", []string{"cannot range over a value of type int"}},
 		// A map ranged mut lends its values mut and its keys ref: a key changed in place would leave its entry where its old hash put it.
 		{"func f(m mut map[string]int) { for k, v := range mut m { *v += len(k) } }", nil},

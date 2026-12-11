@@ -8,6 +8,7 @@ import (
 	"errors"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -227,11 +228,13 @@ type Checker struct {
 	// spawn statement is starting.
 	declared     bool
 	pending      []pendingStore
+	pendingKeeps []*Signature               // the function types that mark a parameter keep, met then
 	pendingOwned []pendingStore             // the instances ownedParts was asked about then, elem the type
 	captured     map[*ast.FuncLit][]capture // what each closure captures, read off its form when it is lowered
 	moves        *formMoves                 // the scratch of the move pass over the form, reused across bodies (formmoves.go)
 	spareForms   []*Form                    // the forms of closures checked, for the closures lowered next
 	spawning     *ast.CallExpr
+	spawnOuter   int           // while the closure a spawn runs is checked, the number of functions around it, whose parameters it may take along; 0 otherwise
 	variadic     []operand     // the variadic arguments of the call just checked, which a format is checked against
 	negated      *ast.BasicLit // the literal a minus sign is written before, while it is checked: its range is the negative numbers
 
@@ -533,7 +536,10 @@ func (c *Checker) restore(p walkPlace) {
 // that lists several types is checked once for each, from copies of
 // one body, and its mistakes are one each. Error paths may allocate
 // freely.
-func (c *Checker) errorf(pos token.Pos, msg string) {
+func (c *Checker) errorf(pos token.Pos, msg string) { c.errorDetail(pos, msg, nil) }
+
+// errorDetail is errorf with what a person shown the program is told.
+func (c *Checker) errorDetail(pos token.Pos, msg string, detail *scanner.Detail) {
 	at := c.position(pos)
 	for _, e := range c.errors {
 		if e.Pos == at && e.Msg == msg {
@@ -541,7 +547,11 @@ func (c *Checker) errorf(pos token.Pos, msg string) {
 		}
 	}
 
-	c.errors.Add(at, msg)
+	if detail != nil { // a declaration the compiler makes, or another package's read from what it exports, has no place to show
+		detail.Marks = slices.DeleteFunc(detail.Marks, func(m scanner.Mark) bool { return !m.Pos.IsValid() })
+	}
+
+	c.errors.AddDetail(at, msg, detail)
 }
 
 // position resolves pos through the file of the package it is in,
@@ -613,7 +623,7 @@ func (c *Checker) lookup(ident *ast.Ident) Object {
 		if ident.Name == "nil" {
 			c.errorf(ident.Pos(), "nil is not defined; an absent value is None")
 		} else {
-			c.errorf(ident.Pos(), "undefined: "+ident.Name)
+			c.undefined(ident, "undefined: "+ident.Name, c.namesNear())
 		}
 
 		return nil

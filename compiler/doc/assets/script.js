@@ -29,7 +29,7 @@
     // own list.
     var keywords = ["break", "case", "chan", "const", "continue", "default", "defer", "else", "for", "func", "spawn",
         "if", "import", "map", "package", "range", "return", "select", "struct", "switch", "type", "var",
-        "trait", "impl", "enum", "match", "ref", "mut", "Self", "super"];
+        "trait", "impl", "enum", "match", "ref", "mut", "keep", "Self", "super"];
 
     // lexeme finds, left to right, a comment, a string or rune, a
     // keyword or a number, each in its own group, so that a keyword

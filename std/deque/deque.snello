@@ -64,7 +64,7 @@ struct Deque<T> impl Drop, fmt.Stringer, LookupMut<int, T> {
 // NextBack, lending each element; it
 // lends the deque for as long as it lives, so the deque cannot change
 // during the walk. Deque.Iter makes one, and the adapters of
-// iter.Iterator wrap it: d.Iter().Filter(keep).Map(f).
+// iter.Iterator wrap it: d.Iter().Filter(predicate).Map(f).
 struct Iter<T> impl iter.Iterator<ref T>, iter.DoubleEnded<ref T> {
 	d   ref Deque<T>
 	i   int          // the element from the front Next gives
@@ -357,16 +357,16 @@ func (d mut Deque<T>) Extend<I: iter.Iterator<T>>(it mut I) {
 	}
 }
 
-// Retain calls keep once for each element, from the front, and drops
-// every element for which keep returns false; the elements that stay
-// keep their order. keep is given the element lent, and held for the
+// Retain calls predicate once for each element, from the front, and drops
+// every element for which predicate returns false; the elements that stay
+// keep their order. predicate is given the element lent, and held for the
 // call alone. Up to the first element dropped nothing moves; after it,
 // each element kept moves once, into the gap. The buffer is kept.
 //
 //	d.Retain(func(v ref int) bool { return *v > 0 })
-func (d mut Deque<T>) Retain(keep func(ref T) bool) {
+func (d mut Deque<T>) Retain(predicate func(ref T) bool) {
 	w := 0
-	for w < d.len && keep(rawRef<T>(d.buf, d.slotIndex(w), d)) {
+	for w < d.len && predicate(rawRef<T>(d.buf, d.slotIndex(w), d)) {
 		w++
 	}
 
@@ -377,7 +377,7 @@ func (d mut Deque<T>) Retain(keep func(ref T) bool) {
 	_ = rawTake<T>(d.buf, d.slotIndex(w)) // the first element refused, dropped; its slot is the gap
 	for i := w + 1; i < d.len; i++ {
 		v := rawTake<T>(d.buf, d.slotIndex(i))
-		if keep(ref v) {
+		if predicate(ref v) {
 			rawPut<T>(d.buf, d.slotIndex(w), v)
 			w++
 		}

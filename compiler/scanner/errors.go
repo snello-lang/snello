@@ -12,10 +12,27 @@ import (
 )
 
 // An Error is one lexical or syntax error with its resolved position.
-// It is shared by the scanner and the parser, as in go/scanner.
+// It is shared by the scanner and the parser, as in go/scanner. Msg says
+// the whole of it in one line, for a tool and an editor; Detail, where it
+// is not nil, says it for a person who is shown the program.
 type Error struct {
-	Pos token.Position
-	Msg string
+	Pos    token.Position
+	Msg    string
+	Detail *Detail
+}
+
+// A Detail is an error told beside the lines of the program it is about.
+type Detail struct {
+	Head  string // what is wrong, without the places the marks show; "" for the message
+	Label string // what is at the error's own place, or ""
+	Marks []Mark // the other places it names
+	Fix   string // what to write instead, or ""
+}
+
+// A Mark is a place an error names, and what is there.
+type Mark struct {
+	Pos  token.Position
+	Text string
 }
 
 // An ErrorList collects errors in the order they were reported. Its
@@ -33,7 +50,12 @@ func (e *Error) Error() string {
 
 // Add appends an error.
 func (l *ErrorList) Add(pos token.Position, msg string) {
-	*l = append(*l, &Error{pos, msg})
+	*l = append(*l, &Error{Pos: pos, Msg: msg})
+}
+
+// AddDetail appends an error with its detail.
+func (l *ErrorList) AddDetail(pos token.Position, msg string, detail *Detail) {
+	*l = append(*l, &Error{pos, msg, detail})
 }
 
 // Len returns the number of errors.

@@ -484,6 +484,14 @@ func (l *lowering) funcLit(x *ast.FuncLit) Operand {
 	spawned := l.spawning != nil && unparen(l.spawning.Fun) == x // the closure the spawn runs, whose captures move where it stands; a closure inside its arguments is not it
 	captures := l.captures(x, form, spawned)
 	uses := l.firstUses(x, captures)
+	if spawned {
+		for i, cap := range captures {
+			if name := l.nameOf(x, cap.v); cap.mode == byMove && name != nil {
+				l.keep(name, "spawned", uses[i].Pos()) // a closure the task takes with it is one that borrows nothing
+			}
+		}
+	}
+
 	start := len(l.argStack)
 	for i, cap := range captures {
 		p := Operand{Var: l.index(cap.v)}
@@ -629,6 +637,24 @@ func movedIn(form *Form, v *Var) *Instr {
 	}
 
 	return nil
+}
+
+// nameOf returns the first name in the closure's body, or in a closure
+// inside it, that refers to the variable v, or nil.
+func (l *lowering) nameOf(x *ast.FuncLit, v *Var) ast.Expr {
+	if !mayHoldClosure(v.typ) {
+		return nil
+	}
+
+	var name ast.Expr
+	ast.Inspect(x.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && name == nil && l.c.info.Uses[id] == Object(v) {
+			name = id
+		}
+
+		return name == nil
+	})
+	return name
 }
 
 // firstUses returns, for each capture of a closure, the first name in

@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -58,6 +59,10 @@ func (c *Checker) typ(e ast.Type) Type {
 		params, variadic := c.params(e.Params)
 		sig := NewSignature(nil, params, c.results(e.Results))
 		sig.variadic = variadic
+		if slices.ContainsFunc(params, func(v *Var) bool { return v.keep() }) {
+			c.keepable(sig)
+		}
+
 		return sig
 	case *ast.TupleType:
 		elems := make([]Type, len(e.Elems))
@@ -249,7 +254,12 @@ func (c *Checker) params(ps []*ast.Param) (vars []*Var, variadic bool) {
 		}
 
 		vars[i] = NewVar(p.Pos(), name, t)
-		vars[i].lent = p.Dots.IsValid() && isBorrow(t)
+		switch {
+		case p.Keep.IsValid():
+			vars[i].loan = loanKeep
+		case p.Dots.IsValid() && isBorrow(t):
+			vars[i].loan = loanVariadic
+		}
 	}
 
 	return vars, variadic

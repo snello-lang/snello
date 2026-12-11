@@ -7,6 +7,8 @@ package types
 import (
 	"strconv"
 	"strings"
+
+	"github.com/snello-lang/snello/compiler/token"
 )
 
 // ObjectString returns the declaration of obj as the checker types it,
@@ -93,6 +95,10 @@ func writeFunc(b *strings.Builder, fn *Func, of *TypeName) {
 	for i, p := range sig.params {
 		if i > 0 {
 			b.WriteString(", ")
+		}
+
+		if p.keep() {
+			write(b, token.KEEP.String(), " ")
 		}
 
 		if p.name != "" {

@@ -157,6 +157,7 @@ func isTypeParam(d *ast.FuncDecl, name string) bool {
 //	(f File)         Param{f, NamedType File}
 //	(t ref Tree)     Param{t, RefType{Tree}}
 //	(c mut Cache<K, V>)   Param{c, RefType{Mut, NamedType Cache<K, V>}}
+//	(keep t ref Tree)     Param{t, Keep, RefType{Tree}}
 func (p *Parser) parseReceiver() *ast.Param {
 	pos := p.expect(token.LPAREN)
 	if p.tok == token.RPAREN || p.tok == token.IDENT && p.peek() == token.RPAREN {
@@ -171,7 +172,13 @@ func (p *Parser) parseReceiver() *ast.Param {
 		return recv
 	}
 
-	recv := &ast.Param{Name: p.parseIdent()}
+	recv := &ast.Param{}
+	if p.tok == token.KEEP {
+		recv.Keep = p.pos
+		p.next()
+	}
+
+	recv.Name = p.parseIdent()
 	recv.Type = p.parseType()
 	p.expect(token.RPAREN)
 	return recv

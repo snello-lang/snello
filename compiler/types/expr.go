@@ -122,6 +122,10 @@ func (c *Checker) ident(e *ast.Ident, expected Type) operand {
 			return invalidOperand // declared with an error
 		}
 
+		if c.spawnOuter > 0 {
+			c.keepSpawned(obj, e.Pos())
+		}
+
 		return operand{variable, c.refine(obj.typ), obj, nil}
 	case *Const:
 		if obj.length != nil { // [N]E's N: an int each instance gives, folded by the backend, not by the checker
@@ -413,8 +417,18 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 // used as a value when its result holds a borrow and its receiver is
 // one: the result is tied to the receiver, which a call through the
 // value does not name, a returned borrow being tied to what a call is
-// given.
+// given. So it does a method that keeps its receiver, or keeps in it what
+// it is given.
 func (c *Checker) resultOfReceiver(e *ast.SelectorExpr, sig *Signature) bool {
+	if sig.recv != nil { // what it stores in its receiver, or of it, a call through the value would not say
+		for i := range sig.operands(true) {
+			if v := sig.operand(i, true); v.keep() && sig.stores(i, true, true) && (i == 0 || takesBorrow(sig.recv.typ, true)) {
+				c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps "+v.name+", and a call through a value does not name the receiver")
+				return true
+			}
+		}
+	}
+
 	if sig.recv == nil || !isBorrow(sig.recv.typ) || !holdsBorrow(sig.results) {
 		return false
 	}
@@ -462,6 +476,10 @@ func (c *Checker) typeFunc(e *ast.SelectorExpr, t Type) operand {
 	}
 
 	c.recordUse(e.Sel, fn)
+	if c.callee != ast.Expr(e) {
+		c.keepValueOf(fn, e.Pos()) // a value: it may keep no parameter
+	}
+
 	return operand{value, fn.typ, fn, nil}
 }
 
@@ -650,7 +668,7 @@ func (c *Checker) member(pkg *PkgName, sel *ast.Ident) Object {
 	}
 
 	if obj == nil {
-		c.errorf(sel.Pos(), "undefined: "+pkg.name+"."+sel.Name)
+		c.undefined(sel, "undefined: "+pkg.name+"."+sel.Name, pkg.exported())
 		return nil
 	}
 
@@ -1344,7 +1362,13 @@ func (c *Checker) funcLit(e *ast.FuncLit) operand {
 	c.sig, c.loops = sig, nil                                                             // the body is a function of its own: no loop around the closure is open in it
 	c.enclosing = append(c.enclosing, outer)                                              // a parameter of the function around the closure may be kept from inside it
 	c.keepValues = append(c.keepValues, keepValue{sig: sig, pos: e.Pos(), closure: true}) // a closure is a value: it may keep no parameter
+	spawnOuter := c.spawnOuter
+	if c.spawning != nil && unparen(c.spawning.Fun) == ast.Expr(e) { // the closure a spawn runs: what it captures goes with the task
+		c.spawnOuter = len(c.enclosing)
+	}
+
 	c.funcBody(sig, nil, e.Type.Params, e.Body)
+	c.spawnOuter = spawnOuter
 	c.enclosing = c.enclosing[:len(c.enclosing)-1]
 	c.sig, c.loops = outer, loops
 	return operand{value, sig, nil, nil}

@@ -8,8 +8,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
+
+// tooLong is said of a refusal the bound on a body's work left to the
+// stricter rule.
+const tooLong = "the function is too long to follow each of its paths: move a part of it into another"
 
 // A regionHolder is what keeps a loan in scope where an access collides
 // with it: a variable or a temporary, by its node, with the step that
@@ -26,6 +31,10 @@ type regionHolder struct {
 // the loop its way there last came back round, or -1.
 type pathPoint struct{ step, loop int }
 
+// accessLabels says what an access that collides with a loan does, at the
+// place it is made.
+var accessLabels = [...]string{accessRead: "used here", accessLent: "lent mut here", accessWrite: "changed here", accessMove: "moved here", accessDrop: "dropped here"}
+
 // report gives the checker each refusal of the body, worded, the first
 // met along the body first. One mistake is refused once: a loan is
 // reported where it first collides, a place accessed once whichever
@@ -38,15 +47,21 @@ func (p *regionPass) report() {
 
 	slices.SortStableFunc(p.faults, inReading)
 	loans, places, unsaid := map[int]bool{}, map[token.Pos]bool{}, token.NoPos
+	unsaidWhy := "cannot keep this borrow: what it is of may change or end while it is used"
 	for i := range p.faults {
 		f := &p.faults[i]
 		if f.loan >= 0 && (loans[f.loan] || p.follows(f) || len(loans) > 0 && p.heldByItself(f)) {
 			continue
 		}
 
+		p.detail = nil
 		pos, message := p.worded(f)
 		if message == "" { // told of by another refusal, as a signature with two borrowed parameters is
 			unsaid = pos
+			if v := p.ofParameter(f); v != nil {
+				unsaidWhy = "cannot return a borrow of local " + v.name // taken by value, so it dies at return
+			}
+
 			continue
 		}
 
@@ -63,15 +78,33 @@ func (p *regionPass) report() {
 		}
 
 		if f.undecided {
-			message += "; the function is too long to follow each of its paths: move a part of it into another"
+			message += "; " + tooLong
+			if p.detail != nil {
+				p.detail.Fix = tooLong
+			}
 		}
 
-		p.checker.errorf(pos, message)
+		p.checker.errorDetail(pos, message, p.detail)
 	}
 
 	if unsaid != token.NoPos && len(p.checker.errors) == 0 { // a refusal is never lost for want of a word
-		p.checker.errorf(unsaid, "cannot keep this borrow: what it is of may change or end while it is used")
+		p.checker.errorf(unsaid, unsaidWhy)
 	}
+}
+
+// ofParameter returns the parameter or the receiver whose own storage the
+// loan of the fault is of, or nil.
+func (p *regionPass) ofParameter(f *regionFault) *Var {
+	if f.loan < 0 {
+		return nil
+	}
+
+	place := p.loans[f.loan].place
+	if place.node >= len(p.form.Vars) || pathReaches(place.path) || !p.isParam(p.form.Vars[place.node]) {
+		return nil
+	}
+
+	return p.form.Vars[place.node]
 }
 
 // inReading orders two refusals as a reader meets them, those of a loan
@@ -144,7 +177,9 @@ func (p *regionPass) worded(f *regionFault) (token.Pos, string) {
 		by = " by " + by
 	}
 
-	return f.pos, p.collisionText(f, loan) + by + " at " + p.checker.lineCol(p.takenAt(f, holder)) + p.useText(holder)
+	what, taken := p.collisionText(f, loan)+by, p.takenAt(f, holder)
+	p.detail = &scanner.Detail{Head: what, Label: accessLabels[f.access.kind], Marks: []scanner.Mark{p.checker.markOf(taken, "borrowed here")}}
+	return f.pos, what + " at " + p.checker.lineCol(taken) + p.useText(holder)
 }
 
 // collisionText says what the access does and what its place is.
@@ -242,6 +277,11 @@ func (p *regionPass) useText(h regionHolder) string {
 
 	s := &p.steps[h.step]
 	at := p.checker.lineCol(s.pos)
+	used := func(text string) {
+		if p.detail != nil {
+			p.detail.Marks = append(p.detail.Marks, p.checker.markOf(s.pos, text))
+		}
+	}
 	for _, a := range p.accesses[s.accesses.from:s.accesses.to] {
 		if a.place.node != h.node {
 			continue
@@ -249,20 +289,24 @@ func (p *regionPass) useText(h regionHolder) string {
 
 		switch a.kind {
 		case accessDrop:
+			used("used by the Drop of " + p.form.Vars[h.node].name + " here")
 			return ", used when " + p.form.Vars[h.node].name + " is dropped at " + at + ", by its Drop"
 		case accessWrite:
 			if pathReaches(a.place.path) {
 				continue // written through the borrow the variable is or holds
 			}
 
+			used("used by the Drop of the value " + p.form.Vars[h.node].name + " had")
 			return ", used when " + p.form.Vars[h.node].name + " is given another value at " + at + ", by the Drop of the one it had"
 		}
 	}
 
 	if h.again {
+		used("used here in the next pass of the loop")
 		return ", used in the next pass of the loop at " + at
 	}
 
+	used("still used here")
 	return ", used at " + at
 }
 
@@ -284,6 +328,11 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 		in = " in " + in
 	}
 
+	p.detail = &scanner.Detail{
+		Head: "cannot keep a borrow of " + name + in + ": " + name + " is dropped first", Label: "borrowed here",
+		Marks: []scanner.Mark{p.checker.markOf(f.pos, name+" is dropped here")},
+		Fix:   "declare " + name + " where it lives as long as what borrows it",
+	}
 	return p.takenAt(f, h), "cannot keep a borrow of " + name + in + ": " + name + " is dropped" + dropWhere(f.access.why) + p.checker.lineCol(f.pos) + p.useText(h)
 }
 
@@ -374,6 +423,10 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	case (i < 0 || p.steps[step].returns) && temporary:
 		return pos, "cannot return a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	case i < 0 || p.steps[step].returns:
+		if v := p.form.Vars[loan.place.node]; p.isParam(v) && !pathReaches(loan.place.path) && mayReturn(p.sig, v) == sourceUnmarked {
+			return pos, "cannot return a borrow of local " + v.name // of the value itself, which dies at return, whatever is marked
+		}
+
 		return pos, p.returnsText(p.form.Vars[loan.place.node], loan.place)
 	case p.captured(p.form.Vars[i]):
 		return pos, storedOutside(p.form.Vars[i])
@@ -383,7 +436,7 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 		return pos, "cannot keep a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	}
 
-	return pos, storedInCallers(name, p.form.Vars[i].name)
+	return pos, "cannot store a borrow of " + name + " in " + p.form.Vars[i].name + ": " + p.form.Vars[i].name + " is the caller's, and " + name + " is dropped when the function returns"
 }
 
 // asStored returns the relation from from to to, of two of the caller's
@@ -441,11 +494,31 @@ func (p *regionPass) givenAway(from, to region) (token.Pos, string) {
 		return pos, "cannot store what " + name + " borrows in another part of it: " + name + " is the caller's, and a signature cannot say that the one outlives the other"
 	}
 
-	return pos, storedInCallers(p.form.Vars[source].name, p.form.Vars[target].name)
+	return pos, p.storedInCallers(p.form.Vars[source], p.form.Vars[target])
 }
 
-func storedInCallers(what, in string) string {
-	return "cannot store a borrow of " + what + " in " + in + ": " + in + " is the caller's, and a signature cannot say that it borrows " + what
+// storedInCallers words a borrow of what, of the caller's, stored in
+// another value of the caller's, which the signature says where what is
+// marked keep and in takes a borrow.
+func (p *regionPass) storedInCallers(what, in *Var) string {
+	refused := "cannot store a borrow of " + what.name + " in " + in.name + ": " + in.name + " is the caller's, "
+	unmarked := p.isParam(what) && holdsBorrow(what.typ) && !what.lent() && !what.keep()
+	if unmarked && (isSignature(in.typ) || takesBorrow(in.typ, p.sig.relays())) {
+		p.detail = &scanner.Detail{
+			Head: what.name + " is kept after the call, and the signature does not say so", Label: "kept here",
+			Marks: []scanner.Mark{p.checker.markOf(what.pos, "lent here")}, Fix: keepFix(what),
+		}
+	}
+
+	if unmarked && isSignature(in.typ) { // what a function the body is given stores it in, of a type parameter's type, which the function's names first
+		return "cannot keep a borrow of " + what.name + " after the call: the signature does not say that it is kept: write keep " + what.name
+	}
+
+	if unmarked && takesBorrow(in.typ, p.sig.relays()) {
+		return refused + "and the signature does not say that it may hold " + what.name + ": write keep " + what.name
+	}
+
+	return refused + "and a signature cannot say that it borrows " + what.name
 }
 
 func storedOutside(v *Var) string {
@@ -458,7 +531,7 @@ func (p *regionPass) returnsText(v *Var, place regionPlace) string {
 	switch {
 	case v.global:
 		return "cannot return a borrow of " + v.name + ": a returned borrow is tied to the receiver or a borrowed parameter"
-	case v.lent:
+	case v.lent():
 		return lentReturn(v)
 	case p.captured(v):
 		return "cannot return a borrow of " + v.name + " from a closure: " + v.name + " is captured, and a closure's returned borrow is tied to its parameters"
@@ -471,14 +544,22 @@ func (p *regionPass) returnsText(v *Var, place regionPlace) string {
 	switch mayReturn(p.sig, v) {
 	case sourceMay:
 		if p.form.closure != token.NoPos {
-			return "cannot return a borrow of " + v.name + ": a closure's returned borrow is tied to its one borrowed parameter, and this one has two"
+			return "cannot return a borrow of " + v.name + ": a closure's returned borrow is tied to its first borrowed parameter, or to those marked keep: write keep " + v.name
 		}
 
 		return "" // the signature has two such parameters, which is refused where it is written
 	case sourceLent:
 		return lentReturn(v)
-	case sourceBesideReceiver:
-		return "cannot return a borrow of " + v.name + ": a method's returned borrow is tied to its receiver"
+	case sourceUnmarked:
+		p.detail = &scanner.Detail{
+			Head: "the result borrows " + v.name + ", and the signature does not say so", Label: "returned here",
+			Marks: []scanner.Mark{p.checker.markOf(v.pos, "lent here")}, Fix: keepFix(v),
+		}
+		if p.sig.recv != nil && isBorrow(p.sig.recv.typ) {
+			return "cannot return a borrow of " + v.name + ": a method's returned borrow is tied to its receiver, or to what is marked keep: write keep " + v.name
+		}
+
+		return "cannot return a borrow of " + v.name + ": the returned borrow is tied to what is marked keep: write keep " + v.name
 	}
 
 	return "cannot return a borrow of local " + v.name

@@ -411,7 +411,7 @@ func (c *Checker) nameObject(x ast.Expr) (Object, bool) {
 	case *ast.Ident:
 		obj := c.resolve(x.Name)
 		if obj == nil {
-			c.errorf(x.Pos(), "undefined: "+x.Name)
+			c.undefined(x, "undefined: "+x.Name, c.namesNear())
 			return nil, true
 		}
 

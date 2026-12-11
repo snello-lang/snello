@@ -170,14 +170,14 @@ func measure(s Shape) {}
 
 func perform(j Job) {}
 
-func keep<T>(v T) {}
+func consume<T>(v T) {}
 
 func forward<T>(v T) {
-	spawn keep(v) // ERROR "cannot spawn with v: T is not bounded by Send"
+	spawn consume(v) // ERROR "cannot spawn with v: T is not bounded by Send"
 }
 
 func forwardSend<T: Send>(v T) {
-	spawn keep(v)
+	spawn consume(v)
 }
 
 func share() rc.Rc<int> { return rc.New(1) }
@@ -188,7 +188,7 @@ func main() {
 	var s Shape = Square{side: 1}
 	spawn measure(s) // ERROR "cannot spawn with s: Shape does not refine Send"
 	r := rc.New(1)
-	spawn keep(r) // ERROR "cannot spawn with r: rc.Rc<int> stays in its task"
+	spawn consume(r) // ERROR "cannot spawn with r: rc.Rc<int> stays in its task"
 	h := spawn share() // ERROR "cannot spawn for a handle: rc.Rc<int> stays in its task"
 	jobs := make(chan Job, 1)
 	shapes := make(chan Shape, 1) // ERROR "a channel cannot carry Shape: Shape does not refine Send"

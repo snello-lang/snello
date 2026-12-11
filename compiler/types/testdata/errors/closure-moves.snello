@@ -10,10 +10,10 @@ package p
 
 import "fmt"
 
-func keep(s string) {}
+func consume(s string) {}
 
 func main() {
 	s := "hello".Clone()
-	defer func() { keep(s) }()
+	defer func() { consume(s) }()
 	fmt.Println(s) // ERROR "use of moved value s"
 }

@@ -1,0 +1,38 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the closure a spawn runs takes what it names along with the
+// task, which outlives the function. A closure it names that borrows a
+// variable of the function cannot go. Give the task what it needs by
+// value, or a closure that borrows nothing.
+
+package p
+
+import "fmt"
+
+func run(done chan int) {
+	names := []string{"n".Clone()}
+	size := func(extra int) int { return len(names[0]) + extra }
+	spawn func() {
+		fmt.Println(size(1)) // ERROR "closure size captures names by borrow and cannot be spawned"
+		done <- 1
+	}()
+}
+
+func nested(done chan int) {
+	names := []string{"n".Clone()}
+	size := func(extra int) int { return len(names[0]) + extra }
+	spawn func() {
+		spawn func() { // ERROR "closure size captures names by borrow and cannot be spawned"
+			fmt.Println(size(1)) // ERROR "closure size captures names by borrow and cannot be spawned"
+			done <- 1
+		}()
+	}()
+}
+
+func main() {
+	done := make(chan int)
+	run(done.Clone())
+	<-done
+}

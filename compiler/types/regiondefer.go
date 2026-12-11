@@ -122,6 +122,9 @@ func (p *regionPass) defers(i int, in *Instr) {
 
 	p.nodes = append(p.nodes, held)
 	p.deferred = append(p.deferred, len(p.nodes)-1)
+	if x, ok := in.Expr.(*ast.CallExpr); ok { // it is a call like any other, and what its signature says it may keep is held from here
+		p.callExpr(i, x, in, regioned{typ: Unit})
+	}
 }
 
 // capturesAtExit marks the borrows the closure of a deferred call, the

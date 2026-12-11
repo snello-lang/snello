@@ -7,19 +7,19 @@
 
 package p
 
-func keep(s string) {}
+func consume(s string) {}
 
 func main() {
 	s := "hello"
 	for i := 0; i < 3; i += 1 {
-		keep(s) // ERROR "s moved in a previous iteration of the loop"
+		consume(s) // ERROR "s moved in a previous iteration of the loop"
 	}
 }
 
 func ranged(xs []int) {
 	s := "hello"
 	for _, x := range xs {
-		keep(s) // ERROR "s moved in a previous iteration of the loop"
+		consume(s) // ERROR "s moved in a previous iteration of the loop"
 		print(x)
 	}
 
@@ -29,7 +29,7 @@ func ranged(xs []int) {
 func broken() {
 	s := "hello"
 	for {
-		keep(s)
+		consume(s)
 		break
 	}
 
@@ -38,12 +38,12 @@ func broken() {
 
 func inited() {
 	for s := "x".Clone(); true; {
-		keep(s) // ERROR "s moved in a previous iteration of the loop"
+		consume(s) // ERROR "s moved in a previous iteration of the loop"
 	}
 }
 
 func posted() {
-	for s := "x".Clone(); true; keep(s) { // ERROR "s moved in a previous iteration of the loop"
+	for s := "x".Clone(); true; consume(s) { // ERROR "s moved in a previous iteration of the loop"
 		print(len(s)) // ERROR "s moved in a previous iteration of the loop"
 	}
 }
