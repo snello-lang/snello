@@ -448,6 +448,49 @@ func variadic() {
 }
 ```
 
+### Format arguments
+
+A function whose last parameter is of type `fmt.Args` is called with a format and its arguments in that parameter's place, as `fmt.Printf` is, and the call builds the `Args` there; or with an `Args` it was given, passed on. The format is a string literal or a constant, `info takes its format as a string literal or a constant`, and is checked against the arguments where the call is written, with the messages of `Printf`: each verb takes the types it prints, `info format %d takes an integer, not string`, and the arguments are as many as the verbs. Each argument is assigned to `ref T` of its own type and lent for the call; none is moved. A call gives no `...`, `cannot use ... in a call of info: it takes a format and its arguments, not a slice`, and an `Args` parameter is the last of its function and its only one, `fmt.Args is the last parameter of a function, once`.
+
+An `Args` holds the borrows of the arguments and what the call lays out for them, which live until the statement that built it ends: it is passed on, formatted or dropped there, and kept past it is refused, `cannot keep a borrow of a temporary: the Args pass(...) is called with is dropped when the statement ends`. It holds borrows, so no task is spawned with one. A program builds one only by such a call: it has no zero value, and its fields are `fmt`'s alone. Its format, as it was written, is `a.Format()`, and `fmt.Printf`, `Sprintf` and `Fprintf` format it. A deferred call written with a format and its arguments evaluates and lends them as a deferred print does ([Defer statements](07-statements.md#defer-statements)), and builds the `Args` when it runs.
+
+<!-- spec: program -->
+```go
+package main
+
+import (
+	"fmt"
+)
+
+struct Logger {
+	verbose bool
+}
+
+func (l ref Logger) Debug(a fmt.Args) {
+	if l.verbose {
+		fmt.Printf(a)
+	}
+}
+
+func pass(a fmt.Args) fmt.Args {
+	return a
+}
+
+func forward(n int) {
+	fmt.Printf(pass("%d\n", n))
+	kept := pass("%d\n", n) // ERROR "cannot keep a borrow of a temporary: the Args pass(...) is called with is dropped when the statement ends"
+	fmt.Printf(kept)
+}
+
+func main() {
+	n := 3
+	l := Logger{verbose: true}
+	l.Debug("%d items\n", n)
+	l.Debug("%d items\n", "three") // ERROR "l.Debug format %d takes an integer, not string"
+	forward(n)
+}
+```
+
 ## Generic calls
 
 A call of a generic function or method instantiates it with one type argument for each of its type parameters ([Traits and generics](09-traits-and-generics.md)). The arguments may be written after the name, `first<int>(xs)`, in order, fewer than the parameters included, and the rest are inferred; more than the parameters are refused, `pair takes 2 type arguments`. A function that is not generic takes none, `keep is not generic and takes no type arguments`.

@@ -655,6 +655,10 @@ func (e *Emitter) valueTo(x ast.Expr, want types.Type) value {
 			}
 		}
 
+		if slot, ok := e.fn.pre[x]; ok { // evaluated at a defer statement, and lent from where it was saved
+			return value{"ptr", slot}
+		}
+
 		if !e.isPlace(x) { // a value built here and lent lives in a temporary for the statement
 			slot := e.spill(e.expr(x))
 			if r, ok := want.(*types.Ref); ok && r.Mut() {

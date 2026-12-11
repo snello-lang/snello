@@ -112,10 +112,6 @@ func (c *Checker) callInner(e *ast.CallExpr, expected Type) operand {
 		c.recordHideEdge(e, fn, sig)
 	}
 
-	if at, ok := formatted(f.obj); ok {
-		c.printFormat(e, exprText(e.Fun), at, c.variadic)
-	}
-
 	if parsed, of, ok := c.timeLayout(e, f.obj, sig); ok {
 		c.checkTimeLayout(e, exprText(e.Fun), parsed, of)
 	}
@@ -185,7 +181,8 @@ func paramType(sig *Signature, i int) Type {
 // argument past the fixed parameters is checked against the variadic
 // parameter's element, T for ...T and ref T for ...ref T, as if it were
 // a parameter of its own, or, after ..., the one argument against the
-// parameter's slice.
+// parameter's slice. A last parameter of type fmt.Args takes a format
+// and its arguments, or an Args passed on (formatArgs).
 func (c *Checker) args(e *ast.CallExpr, sig *Signature) {
 	fixed := sig.fixed()
 	if !c.argCount(e, sig) {
@@ -194,12 +191,15 @@ func (c *Checker) args(e *ast.CallExpr, sig *Signature) {
 	}
 
 	kind, each := sig.variadicArg()
-	var rest []operand
-	defer func() { c.variadic = rest }() // after the arguments' own calls, which set it too
+	formatAt, takesFormat := FormatParam(sig)
 	for i, arg := range e.Args {
+		if takesFormat && i == formatAt {
+			c.formatArgs(e, sig, formatAt)
+			return
+		}
+
 		if i >= fixed && kind == VariadicAny {
-			op := c.expr(arg, nil) // a variadic any parameter takes anything
-			rest = append(rest, op)
+			c.expr(arg, nil) // a variadic any parameter takes anything
 			continue
 		}
 
@@ -244,6 +244,19 @@ func (c *Checker) noSpread(e *ast.CallExpr, callee spreadless, name string) {
 func (c *Checker) argCount(e *ast.CallExpr, sig *Signature) bool {
 	fixed := sig.fixed()
 	kind, _ := sig.VariadicParam()
+	if at, ok := FormatParam(sig); ok {
+		switch {
+		case e.Ellipsis.IsValid():
+			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it takes a format and its arguments, not a slice")
+			return false
+		case len(e.Args) <= at:
+			c.errorf(e.Lparen, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+", want "+strconv.Itoa(at+1)+" or more: a format and its arguments last")
+			return false
+		}
+
+		return true
+	}
+
 	if e.Ellipsis.IsValid() {
 		switch {
 		case kind == NotVariadic:
@@ -411,9 +424,13 @@ func (c *Checker) genericCall(e *ast.CallExpr, sig *Signature, obj Object, expec
 
 	kind, each := sig.variadicArg()
 	spread := e.Ellipsis.IsValid()
-	checked := len(e.Args) // the arguments checked against a parameter: all but those a variadic any takes
-	if kind == VariadicAny {
+	checked := len(e.Args) // the arguments checked against a parameter: all but those a variadic any or an Args takes
+	formatAt, takesFormat := FormatParam(sig)
+	switch {
+	case kind == VariadicAny:
 		checked = fixed
+	case takesFormat:
+		checked = formatAt
 	}
 
 	slots := make([]Type, checked)
@@ -425,12 +442,12 @@ func (c *Checker) genericCall(e *ast.CallExpr, sig *Signature, obj Object, expec
 		p, _, at, packed := argSlot(sig, i, spread, kind, each)
 		c.argEffects(e, e.Args[i], op, p, at, packed)
 	})
-	var rest []operand
-	for _, arg := range e.Args[checked:] {
-		rest = append(rest, c.expr(arg, nil)) // a variadic any parameter takes anything
+	if takesFormat {
+		c.formatArgs(e, sig, formatAt)
+	} else {
+		c.exprs(e.Args[checked:]) // a variadic any parameter takes anything
 	}
 
-	c.variadic = rest
 	in.unify(sig.results, expected)
 	targs, ok := c.complete(in, name, e.Fun)
 	if !ok {

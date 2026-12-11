@@ -11,8 +11,8 @@ import (
 
 // The functions the code a backend writes for printing calls, written in
 // Snello in std/strconv and std/fmt, by the name each has there: a
-// number's text, a string quoted, and a verb's character, cut and
-// padding. A program loads strconv when a call it makes prints through
+// number's text, a string quoted, a verb's character, cut and padding,
+// and the walk of a fmt.Args passed on. A program loads strconv when a call it makes prints through
 // one of strconv's (PrintSite), and the backend writes those its
 // reached code needs.
 const (
@@ -33,6 +33,7 @@ const (
 	TextCut      = "runeOffset"   // where a string is cut to a precision, %.2s
 	TextPad      = "pad"          // a text widened with spaces, a width
 	TextPadded   = "padded"       // a lent text widened with spaces, in a string of its own
+	TextArgs     = "argsText"     // a fmt.Args passed on, formatted
 )
 
 // The packages the text functions are in: fmt has a verb's character,
@@ -42,15 +43,14 @@ const (
 	FmtPath     = fmtPath
 )
 
-// The functions of fmt whose arguments the compiler prints: those that
-// take a format first, or after a writer, and those that print each
-// argument as %v; and the other packages' that take a format, which the
-// compiler lowers as fmt's.
-// Each is keyed by its package's path and its name, and gives the index
-// of its first printed argument.
+// The functions of fmt whose arguments the compiler prints, each as %v,
+// keyed by its package's path and its name, with the index of its first
+// printed argument; and the functions the compiler formats a fmt.Args
+// for, fmt's and the other packages' it lowers as fmt's, whose Args
+// passed on fmt's argsText walks.
 var (
 	plainPrints     = map[printFunc]int{{"fmt", "Println"}: 0, {"fmt", "Sprint"}: 0, {"fmt", "Fprint"}: 1, {"fmt", "Fprintln"}: 1}
-	formattedPrints = map[printFunc]int{{"fmt", "Sprintf"}: 0, {"fmt", "Printf"}: 0, {"fmt", "Fprintf"}: 1, {"testing", "Logf"}: 0, {"expect", "Failf"}: 0}
+	formattedPrints = map[printFunc]bool{{"fmt", "Sprintf"}: true, {"fmt", "Printf"}: true, {"fmt", "Fprintf"}: true, {"testing", "Logf"}: true, {"expect", "Failf"}: true}
 )
 
 // helperMark is the function whose call makes the function calling it a
@@ -112,7 +112,7 @@ func DerivedMessage(fn *Func) Type {
 // name that is none of them.
 func TextPackage(name string) string {
 	switch name {
-	case TextChar, TextCut, TextPad, TextPadded:
+	case TextChar, TextCut, TextPad, TextPadded, TextArgs:
 		return FmtPath
 	case TextInt, TextUint, TextIntBase, TextUintBase, TextFloat, TextE, TextG, TextFixed, TextDigits, TextPadZero, TextHex, TextQuote, TextQuoteR:
 		return StrconvPath
@@ -122,14 +122,20 @@ func TextPackage(name string) string {
 }
 
 // PrintSite calls need with each text function the call x makes the
-// code a backend writes call, when x prints: a call of fmt's that
-// prints its arguments, with a format or as %v, one of another
-// package's that takes a format, the predeclared print, panic and
-// refuse, a Result's Unwrap and Expect, whose panic prints the error,
+// code a backend writes call, when x prints: a call that writes a
+// format and its arguments in the place of a fmt.Args, whosever it is,
+// a call of fmt's that prints its arguments as %v, one of fmt's or
+// another package's that formats an Args passed on, the predeclared
+// print, panic and refuse, a Result's Unwrap and Expect, whose panic prints the error,
 // and an assertion of expect's that prints the operands of its
 // comparison. A program loads strconv when one of these needs one of
 // its functions, so that one that prints no number never loads it.
 func PrintSite(info *Info, x *ast.CallExpr, need func(name string)) {
+	if at, ok := FormatAt(info, x); ok { // the formatting of each argument the Args the call builds holds
+		verbsText(info, x.Args[at], x.Args[at+1:], need)
+		return
+	}
+
 	switch fun := unparen(x.Fun).(type) {
 	case *ast.Ident:
 		if b, ok := info.Uses[fun].(*Builtin); ok && (b.id == BuiltinPrint || b.id == BuiltinRefuse) {
@@ -161,8 +167,8 @@ func PrintSite(info *Info, x *ast.CallExpr, need func(name string)) {
 			return
 		}
 
-		if at, ok := formattedPrints[key]; ok && len(x.Args) > at {
-			verbsText(info, x.Args[at], x.Args[at+1:], need)
+		if formattedPrints[key] { // an Args passed on, walked
+			need(TextArgs)
 			return
 		}
 

@@ -1,0 +1,21 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a fmt.Args lends the arguments of the call that built it, laid
+// out in that call's frame, so it lives in the statement it was written
+// in: passed on, formatted or dropped there, never kept past it.
+// Fix: format it into a string, fmt.Sprintf(a), and keep the string.
+
+package p
+
+import "fmt"
+
+func pass(a fmt.Args) fmt.Args {
+	return a
+}
+
+func serve(n int) {
+	a := pass("served %d", n) // ERROR "cannot keep a borrow of a temporary: the Args pass(...) is called with is dropped when the statement ends"
+	fmt.Printf(a)
+}

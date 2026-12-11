@@ -217,7 +217,8 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 	var recvPlace Operand
 	var recvExpr ast.Expr
 	var recv *Var
-	if sel, ok := unparen(x.Fun).(*ast.SelectorExpr); ok && k.sig != nil && k.sig.recv != nil && !l.isPkgSelector(sel) {
+	if l.c.hasReceiver(x, k.sig) {
+		sel := unparen(x.Fun).(*ast.SelectorExpr)
 		recv, recvExpr = k.sig.recv, sel.X
 		l.argStack = append(l.argStack, Operand{}) // the receiver's place among the operands, filled once it is lent
 		if p, ok := l.placeOf(sel.X); ok && isBorrow(recv.typ) {
@@ -240,7 +241,24 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 		kind, each = k.sig.variadicArg()
 	}
 
+	formatAt, formats := FormatForm(k.sig, x.Args, l.typeOf)
 	for i, arg := range x.Args {
+		if formats && i >= formatAt && x == l.deferring { // a deferred call builds its Args when it runs, of what it reads then, as a deferred print does
+			a := l.value(arg, Typ[Any])
+			l.take(a)
+			l.takeParts(a)
+			l.argStack = append(l.argStack, a)
+			continue
+		}
+
+		if formats && i == formatAt { // the format and its arguments, made the Args the parameter takes
+			a := l.formatArgs(x, formatAt, k.sig.params[formatAt].typ)
+			l.take(a)
+			l.takeParts(a)
+			l.argStack = append(l.argStack, a)
+			break
+		}
+
 		if builtin != nil && !(builtin.id == BuiltinReplace && i == 1) { // a builtin reads its arguments, but the value replace puts in the place
 			a := l.read(arg)
 			if l.isBorrowTemp(a) {
@@ -280,6 +298,47 @@ func (l *lowering) callArgs(x *ast.CallExpr, k callee) ([]Operand, bool) {
 	args := l.args(l.argStack[start:]...)
 	l.argStack = l.argStack[:start]
 	return args, recvExpr != nil
+}
+
+// formatArgs lowers the format at among the arguments of the call x and
+// the arguments after it: each argument lent, as a value made here is,
+// and the value of type args, fmt.Args, made of the borrows, which it
+// holds for as long as it lives. The Args lends as well what the call
+// lays out in its frame, the pairs of each argument's address and the
+// function that formats it, a temporary of the statement, laid out
+// again when the statement runs again: an Args lives in the statement
+// it was written in.
+func (l *lowering) formatArgs(x *ast.CallExpr, at int, args Type) Operand {
+	f := x.Args[at]
+	frame := l.temp(args, true, x) // of the call, not of the format, a constant the program's data holds
+	l.emit(Instr{Op: OpMake, To: frame, Expr: x, Pos: f.Pos()})
+	start := len(l.argStack)
+	l.argStack = append(l.argStack, l.lendAs(frame, x, l.ref(args, false), f.Pos()))
+	for _, arg := range x.Args[at+1:] {
+		want := l.typeOf(arg)
+		if !isBorrow(want) {
+			want = l.ref(want, false)
+		}
+
+		l.argStack = append(l.argStack, l.value(arg, want))
+	}
+
+	made := l.madeAs(args, f, l.argStack[start:], true, f.Pos())
+	l.argStack = l.argStack[:start]
+	return made
+}
+
+// hasReceiver reports whether the call x of sig gives a receiver, first
+// among the operands its lowering makes: a method called on a value,
+// not a function of a package.
+func (c *Checker) hasReceiver(x *ast.CallExpr, sig *Signature) bool {
+	sel, ok := unparen(x.Fun).(*ast.SelectorExpr)
+	if !ok || sig == nil || sig.recv == nil {
+		return false
+	}
+
+	_, isPkg := c.info.Uses[selectorBase(sel)].(*PkgName)
+	return !isPkg
 }
 
 // passArg evaluates the i-th argument arg of the call x to k as the call

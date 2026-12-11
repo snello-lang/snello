@@ -218,6 +218,10 @@ func (p *regionPass) collisionText(f *regionFault, loan *regionLoan) string {
 // its expression.
 func (p *regionPass) placeText(place regionPlace) string {
 	if n := place.node - len(p.form.Vars); n >= 0 {
+		if n < len(p.form.Temps) && IsFormatArgs(p.form.Temps[n].Type) {
+			return "the Args " + exprText(p.form.Temps[n].Expr) + " is called with" // what a call lays out for the Args it builds
+		}
+
 		if n < len(p.form.Temps) {
 			return temporaryText(p.form.Temps[n].Expr)
 		}
@@ -315,7 +319,12 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 	if n := loan.place.node - len(p.form.Vars); n >= 0 {
 		if h.node >= p.temporary(len(p.form.Temps)) {
 			of := p.placeText(loan.place)
-			return exprPos(loan.expr, loan.pos), "a deferred call reads what it prints when it runs, after the defer statement drops " + of + ": keep " + of + " in a variable first, and print from it"
+			fix := ": keep " + of + " in a variable first, and print from it"
+			if IsFormatArgs(p.form.Temps[n].Type) { // an Args lives in its statement, in no variable
+				fix = ": format it into a string first, with fmt.Sprintf, and print the string"
+			}
+
+			return exprPos(loan.expr, loan.pos), "a deferred call reads what it prints when it runs, after the defer statement drops " + of + fix
 		}
 
 		if !p.form.Temps[n].Bound {

@@ -71,6 +71,40 @@ import (
 	"unicode/utf8"
 )
 
+// An Args is a format and the arguments it formats, which the compiler
+// builds where a function whose last parameter is an Args is called,
+// from the format and the arguments written there:
+//
+//	func Info(a fmt.Args) { ... }
+//	Info("served %d in %v", n, d) // checked against the format at this line
+//
+// The format is a string literal or a constant, read when the program is
+// compiled and checked against the arguments there, as Printf's is. The
+// arguments are lent to the call, so an Args lives in the call it was
+// written in: it is passed on to another function that takes one, and
+// formatted by Printf, Sprintf or Fprintf, which take one too, but not
+// kept in a field, returned past what it borrows, or sent to another
+// task. Nothing is formatted until it is: a function that drops it, a
+// logger whose level is off, formats nothing. A program does not build
+// one of its own, nor read an argument out of one; its format is
+// Format's. It prints as its text, as Sprintf formats it.
+struct Args impl Stringer {
+	table int     // the format and its literal pieces, a constant of the call that built it
+	count int     // the arguments
+	pairs ref int // each argument's address beside the function that formats it, in the caller's frame
+}
+
+// Format lends the format the Args was built from, as it was written.
+func (a ref Args) Format() ref string {
+	return rawFormat(a)
+}
+
+// String formats the Args into a new string, as Sprintf does: an Args
+// given to Println, or to a verb, prints as its text.
+func (a ref Args) String() string {
+	return argsText(a)
+}
+
 // A Stringer is a type that prints as its own text: Println, Sprint and
 // the verbs %v, %s and %q print a value of a type that lists Stringer
 // after impl as what its String returns, which takes the value lent and
@@ -225,36 +259,50 @@ func (f mut State) PadNumber(s ref string) {
 // reported.
 //
 //	fmt.Println("total:", n, ok) // total: 3 true
+//
+// Each argument is printed by its own type, which the compiler knows at
+// the call: ...ref any is no value with its type wrapped beside it, but
+// a list the compiler writes the printing of at each call.
 func Println(args ...ref any)
 
 // Printf prints its arguments to the standard output as the format
-// says, written at once, as Println writes its line. The format is a
-// string literal or a constant, checked against the arguments when the
-// program is compiled; the arguments are lent. It adds no newline; the
-// format writes its own, "\n". A failure to write is not reported.
+// says, written at once, as Println writes its line. It takes an Args:
+// a call writes the format and its arguments, the format a string
+// literal or a constant, checked against the arguments when the
+// program is compiled, the arguments lent; or passes on an Args it was
+// given. It adds no newline; the format writes its own, "\n". A
+// failure to write is not reported.
 //
 //	fmt.Printf("%s has %d items\n", name, len(items))
-func Printf(format ref string, args ...ref any)
+func Printf(a Args)
 
 // Sprint returns its arguments as text, each printed as %v prints it,
 // with a space between two operands when neither is a string, so
 // Sprint("a", 1, true) is "a1 true" and Sprint(1, 2) is "1 2". The
 // arguments are lent; the result is a new string the caller owns.
+//
+// Each argument is printed by its own type, which the compiler knows at
+// the call: ...ref any is no value with its type wrapped beside it, but
+// a list the compiler writes the printing of at each call.
 func Sprint(args ...ref any) string
 
 // Sprintf returns its arguments formatted as the format says, in a new
-// string the caller owns. The format is a string literal or a
-// constant, checked against the arguments when the program is
-// compiled, so a verb that does not fit its argument is a compile
-// error; the arguments are lent.
+// string the caller owns. It takes an Args, as Printf does: the format
+// is checked against the arguments when the program is compiled, so a
+// verb that does not fit its argument is a compile error; the
+// arguments are lent.
 //
 //	key := fmt.Sprintf("%s:%04d", prefix, id) // "user:0042"
-func Sprintf(format ref string, args ...ref any) string
+func Sprintf(a Args) string
 
 // Fprint writes its arguments to w, with a space between two operands
 // when neither is a string, as Sprint joins them, with one call of its
 // Write; w is any io.Writer, lent mut, and the arguments are lent. A
 // failure to write is not reported.
+//
+// Each argument is printed by its own type, which the compiler knows at
+// the call: ...ref any is no value with its type wrapped beside it, but
+// a list the compiler writes the printing of at each call.
 func Fprint<W: io.Writer>(w mut W, args ...ref any)
 
 // Fprintln writes its arguments to w, separated by spaces and ended by
@@ -263,15 +311,46 @@ func Fprint<W: io.Writer>(w mut W, args ...ref any)
 // write is not reported.
 //
 //	fmt.Fprintln(mut os.Stderr(), "error:", e)
+//
+// Each argument is printed by its own type, which the compiler knows at
+// the call: ...ref any is no value with its type wrapped beside it, but
+// a list the compiler writes the printing of at each call.
 func Fprintln<W: io.Writer>(w mut W, args ...ref any)
 
 // Fprintf writes its arguments to w as the format says, with one call
-// of its Write; w is any io.Writer, lent mut, and the arguments are
-// lent. The format is checked when the program is compiled, as
-// Sprintf's is. A failure to write is not reported.
+// of its Write; w is any io.Writer, lent mut. It takes an Args, as
+// Printf does: the format is checked when the program is compiled, and
+// the arguments are lent. A failure to write is not reported.
 //
 //	fmt.Fprintf(mut os.Stderr(), "%s: %v\n", path, e)
-func Fprintf<W: io.Writer>(w mut W, format ref string, args ...ref any)
+func Fprintf<W: io.Writer>(w mut W, a Args)
+
+// argsText formats a into a new string: the literal pieces of its
+// format and, between them, each argument as its verb formats it, by the
+// function the compiler chose for the argument's type.
+func argsText(a ref Args) string {
+	out := []byte{}
+	out.Extend(rawPiece(a, 0).Bytes())
+	for i := 0; i < a.count; i++ {
+		out.Extend(rawArg(a, i).Bytes())
+		out.Extend(rawPiece(a, i+1).Bytes())
+	}
+
+	return string(replace(mut out, []byte{}))
+}
+
+// rawFormat lends the format a was built from. The compiler writes it.
+func rawFormat(a ref Args) ref string
+
+// rawPiece lends the i-th literal piece of a's format, the text before
+// the i-th verb, or after the last for i the count. The compiler writes
+// it.
+func rawPiece(a ref Args, i int) ref string
+
+// rawArg formats the i-th argument of a by the function the compiler
+// chose for its type and verb, into a new string. The compiler writes
+// it.
+func rawArg(a ref Args, i int) string
 
 // padded adds s, of count characters, padded with spaces to the width
 // on the side the minus flag says.

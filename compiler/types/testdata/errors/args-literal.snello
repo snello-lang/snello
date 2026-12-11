@@ -1,0 +1,16 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a fmt.Args is built by the compiler at a call alone: a program
+// cannot write one, nor read what it holds. Fix: call a function that
+// takes one with a format and its arguments.
+
+package p
+
+import "fmt"
+
+func serve() {
+	a := fmt.Args{} // ERROR "cannot build a fmt.Args with a literal"
+	fmt.Printf(a)
+}

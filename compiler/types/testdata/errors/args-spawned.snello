@@ -1,0 +1,17 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a fmt.Args lends its arguments, and a spawned task holds no
+// borrow. Fix: format it into a string, fmt.Sprintf(a), and spawn with
+// the string.
+
+package p
+
+import "fmt"
+
+func info(a fmt.Args) {}
+
+func serve(n int) {
+	spawn info("served %d", n) // ERROR "a spawned task cannot hold a borrow"
+}

@@ -66,7 +66,7 @@ func mixed(a i32, b i64) i64 {
 
 `Ordering` is a predeclared enum with the variants `Less`, `Equal` and `Greater`, what a `Cmp` method gives ([Traits and generics](09-traits-and-generics.md)).
 
-The predeclared names `any` and `local` name types a program does not write: `any is only the type of a variadic parameter, ...ref any` of the library's printing functions, and `local is a field of the standard library's types that stay in their task`.
+The predeclared names `any` and `local` name types a program does not write: `any is only the type of a variadic parameter, ...ref any` of the functions of `fmt` that print values with no format, which have no body: the compiler writes each call by its arguments' own types, so no value of type `any` exists when the program runs, and `local is a field of the standard library's types that stay in their task`.
 
 <!-- spec: declarations -->
 ```go

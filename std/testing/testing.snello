@@ -346,12 +346,12 @@ func Log(line ref string) {
 }
 
 // Logf records a line formatted as fmt.Sprintf formats it, as Log
-// records one: the format is a string literal or a constant, checked
-// against the arguments when the test is compiled, and the arguments
-// are lent. The compiler provides it.
+// records one. It takes a fmt.Args: the format is a string literal or
+// a constant, checked against the arguments when the test is compiled,
+// and the arguments are lent. The compiler provides it.
 //
 //	testing.Logf("read %d bytes", n)
-func Logf(format ref string, args ...ref any)
+func Logf(a fmt.Args)
 
 // Skip ends the test as skipped, with the reason why, lent, which is
 // printed with the place of the call: the test counts as passed, and

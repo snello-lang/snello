@@ -285,7 +285,9 @@ func (l *lowering) deferStmt(s *ast.DeferStmt) {
 		return
 	}
 
+	l.deferring = call
 	args, _ := l.callArgs(call, l.c.calledBy(call))
+	l.deferring = nil
 	for _, a := range args {
 		l.take(a) // the deferred call holds them until the function returns
 	}

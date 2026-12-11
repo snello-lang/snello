@@ -112,9 +112,18 @@ type f32 f32
 // no map key: an entry keyed by a NaN could never be found again.
 type f64 f64
 
-// any is the type of a variadic parameter of a library function the
-// compiler writes, fmt.Println(args ...ref any), which takes an
-// argument of any type by its own type. A program cannot name it.
+// any marks the variadic parameter of a printing function the
+// compiler writes, fmt.Println(args ...ref any) and print: each argument
+// keeps its own type, and at each call the compiler writes the
+// formatting of every argument by that type, an int's digits, a
+// Stringer's String, a struct's fields, when the program is compiled.
+// It is not a type a value has: nothing of the type is kept for run
+// time, no value of type any exists, and no argument is wrapped with its
+// type. A function with a body cannot take one, since its body runs for
+// every caller: one that takes a format and its arguments takes a
+// fmt.Args, which the compiler builds at each call. In this file it also stands for what fields, variants
+// and attr take and give, forms the compiler writes out in the same way.
+// A program cannot name any anywhere else.
 type any any
 
 // An Option<T>, written T?, is a value of T or nothing: Some(v) or

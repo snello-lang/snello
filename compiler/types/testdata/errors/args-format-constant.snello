@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: the format given to a function that takes a fmt.Args is read
+// when the program is compiled, so it is a string literal or a
+// constant, as Printf's is. Fix: a constant format, or Sprintf into a
+// string first.
+
+package p
+
+import "fmt"
+
+func info(a fmt.Args) {}
+
+func serve(format string, n int) {
+	info(format, n) // ERROR "info takes its format as a string literal or a constant"
+}

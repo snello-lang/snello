@@ -254,6 +254,10 @@ func (c *Checker) params(ps []*ast.Param) (vars []*Var, variadic bool) {
 		}
 
 		vars[i] = NewVar(p.Pos(), name, t)
+		if IsFormatArgs(t) && i != len(ps)-1 { // a call writes an Args's format and arguments in its place, which only the last parameter's can be; a variadic one holds no borrow
+			c.errorf(p.Type.Pos(), "fmt.Args is the last parameter of a function, once")
+		}
+
 		switch {
 		case p.Keep.IsValid():
 			vars[i].loan = loanKeep

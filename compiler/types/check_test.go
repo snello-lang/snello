@@ -398,6 +398,12 @@ var handledErrors = map[string]bool{
 	"kept-borrow-outlived.snello":   true,
 	"keep-nothing-lent.snello":      true,
 	"keep-beyond-trait.snello":      true,
+	"args-last.snello":              true,
+	"args-format-constant.snello":   true,
+	"args-format-verb.snello":       true,
+	"args-kept.snello":              true,
+	"args-literal.snello":           true,
+	"args-spawned.snello":           true,
 }
 
 func TestNegativePrograms(t *testing.T) {
