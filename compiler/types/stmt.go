@@ -673,16 +673,16 @@ func rangeTypes(x operand) (key, val Type, ok bool) {
 	b := borrowOf(m)
 	switch t := base.Underlying().(type) {
 	case *Slice:
-		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
+		return Typ[Int], piece(t.elem, lentFor(t, t.elem, b)), true
 	case *Array:
-		return Typ[Int], piece(t.elem, lentFor(t.elem, b)), true
+		return Typ[Int], piece(t.elem, lentFor(t, t.elem, b)), true
 	case *Map:
 		key := b
 		if b != nil && b.mut {
 			key = &Ref{nil, false} // a key is only read: one changed in place would leave its entry where its old hash put it
 		}
 
-		return wrap(t.key, key), wrap(t.value, b), true
+		return piece(t.key, lentFor(t, t.key, key)), piece(t.value, lentFor(t, t.value, b)), true
 	case *Chan:
 		if t.dir == SendOnly {
 			return Typ[Invalid], Typ[Invalid], false
@@ -817,16 +817,16 @@ func iteratorItem(x operand) (item Type, ok, shared bool) {
 	return fn.typ.(*Signature).results.(*Option).elem, true, m == borrowed
 }
 
-// lentFor gives how a range lends a slice or an array of elements of
-// type elem that it reaches as b, nil for one ranged by value: a
-// collection whose elements hold borrows is not consumed by the loop,
+// lentFor gives how a range lends an element of type elem, or a key or a
+// value of a map, of the collection it reaches as b, nil for one ranged
+// by value: a collection that holds borrows is not consumed by the loop,
 // which lends it, so an element that owns its value, one that is not
 // Copy, is handed out as a ref of it, in the collection still, and
 // never as the value, which the collection would drop a second time. A
 // Copy element, a tuple or an option of views, is handed out as a copy,
 // as it is from any slice.
-func lentFor(elem Type, b *Ref) *Ref {
-	if b == nil && holdsBorrow(elem) && !isBorrow(elem) && !IsCopy(elem) {
+func lentFor(collection, elem Type, b *Ref) *Ref {
+	if b == nil && holdsBorrow(collection) && !isBorrow(elem) && !IsCopy(elem) {
 		return &Ref{nil, false}
 	}
 
@@ -834,7 +834,7 @@ func lentFor(elem Type, b *Ref) *Ref {
 }
 
 // piece gives what a range hands out for an element of type elem of a
-// slice or an array lent as b, nil when it lends nothing: an element
+// slice, an array or a map lent as b, nil when it lends nothing: an element
 // that is a borrow is handed out itself, a copy of a ref and the mut
 // borrow lent on, and any other element is borrowed as the collection
 // is. A mut borrow the collection holds is lent on as a ref when the

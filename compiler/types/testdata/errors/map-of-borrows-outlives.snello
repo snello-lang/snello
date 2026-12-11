@@ -1,0 +1,87 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a map borrows what its keys and its values borrow, however they
+// came into it, and is not used once one of them is dropped. Fix: declare
+// the owner where it lives as long as the map.
+
+package main
+
+import (
+	"fmt"
+	"set"
+)
+
+struct View {
+	text ref string
+}
+
+func values() {
+	names := map[int]ref string{}
+	views := map[int]View{}
+	{
+		one, two := "one".Clone(), "two".Clone()
+		names.Insert(1, ref one)       // ERROR "cannot keep a borrow of one in names: one is dropped at the end of its block"
+		views[1] = View{text: ref two} // ERROR "cannot keep a borrow of two in views: two is dropped at the end of its block"
+	}
+
+	fmt.Println(names, len(views))
+}
+
+func made() {
+	names := map[int]ref string{}
+	{
+		one := "one".Clone()
+		names.GetOrInsert(1, ref one) // ERROR "cannot keep a borrow of one in names: one is dropped at the end of its block"
+	}
+
+	fmt.Println(names)
+}
+
+func changed() {
+	base := "base".Clone()
+	names, others := map[int]ref string{1: ref base}, map[int]ref string{1: ref base}
+	{
+		one, two := "one".Clone(), "two".Clone()
+		if slot := names.GetMut(1) {
+			*slot = ref one // ERROR "cannot keep a borrow of one in names: one is dropped at the end of its block"
+		}
+
+		if slot := others.GetMut(1) {
+			*slot = ref two // ERROR "cannot keep a borrow of two in others: two is dropped at the end of its block"
+		}
+	}
+
+	fmt.Println(names, others)
+}
+
+func taken() {
+	base := "base".Clone()
+	found := ref base
+	{
+		one := "one".Clone()
+		names := map[int]ref string{1: ref one}
+		found = names.Remove(1) ?? ref base // ERROR "cannot keep a borrow of one in found: one is dropped at the end of its block"
+	}
+
+	fmt.Println(found)
+}
+
+func inSet() {
+	words := set.New<ref string>()
+	{
+		one := "one".Clone()
+		words.Insert(ref one) // ERROR "cannot keep a borrow of one in words: one is dropped at the end of its block"
+	}
+
+	fmt.Println(words)
+}
+
+func main() {
+	values()
+	made()
+	changed()
+	taken()
+	inSet()
+}

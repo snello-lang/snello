@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Rule: an adapter over a borrowing iterator holds the borrow, so owned
-// data cannot hold it, as it cannot hold any borrow. Fix: pull from the
+// Rule: an adapter over a borrowing iterator holds the borrow, so a
+// channel cannot carry it, as it cannot carry any borrow. Fix: pull from the
 // adapter where it is made, or collect its items.
 
 package p
@@ -15,6 +15,6 @@ import (
 
 func main() {
 	d := deque.New<int>()
-	its := map[int]iter.Take<deque.Iter<int>, ref int>{} // ERROR "a map cannot hold iter.Take<deque.Iter<int>, ref int>: it holds a borrow"
-	its.Insert(0, d.Iter().Take(1))
+	its := make(chan iter.Take<deque.Iter<int>, ref int>, 1) // ERROR "a channel cannot carry iter.Take<deque.Iter<int>, ref int>: it holds a borrow"
+	its <- d.Iter().Take(1)
 }

@@ -1,0 +1,43 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a map of borrows is a borrow: it is returned only while what it
+// borrows is the caller's, given to no task, and what a function stores
+// in the caller's map is marked keep. Fix: own the strings, or mark the
+// parameter.
+
+package main
+
+import "fmt"
+
+func build() map[int]ref string {
+	local := "local".Clone()
+	return map[int]ref string{1: ref local} // ERROR "cannot return a borrow of local local"
+}
+
+func put(counts mut map[ref string]int, word ref string) {
+	counts[word] = 1 // ERROR "cannot store a borrow of word in counts: counts is the caller's, and the signature does not say that it may hold word: write keep word"
+}
+
+func name(names mut map[int]ref string, word ref string) {
+	names.Insert(1, word) // ERROR "cannot store a borrow of word in names: names is the caller's, and the signature does not say that it may hold word: write keep word"
+}
+
+func spawned() {
+	local := "local".Clone()
+	names := map[int]ref string{1: ref local}
+	spawn func() { // ERROR "cannot spawn with names"
+		fmt.Println(len(names))
+	}()
+}
+
+func main() {
+	fmt.Println(build())
+	counts := map[ref string]int{}
+	put(mut counts, "a")
+	names := map[int]ref string{}
+	name(mut names, "a")
+	fmt.Println(counts, names)
+	spawned()
+}

@@ -52,13 +52,16 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A deferred call holds what a borrow it is given views | defer-holds-view |
 | A deferred print or built-in saves a view of each argument, so what it sees is held until the call runs, a Copy value aside, and a variable written `ref v`, which it reads when it runs | defer-printed |
 | A closure that captures a view cannot change the place it views | closure-writes-viewed |
-| 2. A borrow cannot be stored in a map, a channel or a pointer | borrow-in-map, borrow-struct-in-map, closure-stored, callback-kept, pointer-of-borrow |
+| 2. A borrow cannot be stored in a channel or a pointer, nor a closure that borrows anywhere | borrow-on-channel, closure-stored, callback-kept, pointer-of-borrow |
 | `Push`, `Insert`, `Extend` and `Copy` through a `mut` borrow of a slice reach the slice, which holds what is pushed | push-through-borrow |
 | An operand that is a place is read when its operator or its call runs: no operand after it changes or takes it | operand-changed |
 | A deferred call does not change what the function returns a borrow of | defer-changes-returned |
 | What a function given to a generic one makes of a value lent to it may hold it: one that lends it a value of its own takes no type that holds a borrow for what is made | made-of-local |
 | A method that may keep what an argument borrows in its receiver is no value | method-value-keeps |
 | A slice or an array of borrows borrows every owner its elements borrow: it is not used past one, no owner changes while it is used, a view of it holds the slice, it is returned and spawned as a borrow is, a function stores no borrow of another parameter in the caller's, two `mut` borrows of one place are refused in it, a method that stores in it is no value, and it has no zero-valued elements | slice-of-borrows-outlives, slice-of-borrows-owner-changed, slice-of-borrows-view, slice-of-borrows-returned, slice-of-borrows-spawned, slice-of-borrows-into-caller, slice-of-mut-borrows-twice, array-of-borrows-no-zero, slice-of-borrows-method-value |
+| A map of borrows borrows every owner its keys and its values borrow: it is not used past one, no owner changes while it is used, whatever makes an entry keeps its key, it is returned and spawned as a borrow is, a function stores no borrow of another parameter in the caller's, and no key is a `mut` borrow | map-of-borrows-outlives, map-of-borrowed-keys, map-of-borrows-owner-changed, map-of-borrows-escapes, mut-borrow-as-key |
+| A `mut` borrow of a place that holds a `ref`, an element or a map's value, keeps its container lent `mut` while it is used | mut-slot-of-borrow |
+| The index or the key inside a place is evaluated before the place is reached, and what it moves is moved | index-moves |
 | 2. A borrow cannot cross a task boundary | borrow-across-spawn, borrow-on-channel |
 | A spawn moves what its closure mentions | use-after-spawn, spawn-twice |
 | What crosses a task boundary is `Send` | spawn-not-send, channel-not-send |
@@ -123,7 +126,7 @@ The messages are the plan for the checker, chosen here so that they read the sam
 - A borrow that is not allowed: `cannot borrow X as mut: <reason>`, where the reason is `X is borrowed as ref` or `X is already borrowed as mut`; `... through a ref receiver` for the receiver case. Passing a `ref` where a `mut` is wanted is a type mismatch: `cannot use X (ref T) as mut T`.
 - A write that is not allowed: `cannot assign to X: X is borrowed`, `cannot assign to X through a ref borrow`.
 - A `mut` of something that cannot change: `mut needs a place, a variable or a field, element or *p of one: X is not one`; `take` and `replace` name themselves in place of `mut`, and a `mut` receiver reads `M lends its receiver mut, which needs a place, ...`.
-- An escaping borrow: `cannot return ...`, `... cannot be returned`, `... cannot be stored`, `a spawned task cannot hold a borrow`, `a channel cannot carry a borrow`, `a map cannot hold a borrow`.
+- An escaping borrow: `cannot return ...`, `... cannot be returned`, `... cannot be stored`, `a spawned task cannot hold a borrow`, `a channel cannot carry a borrow`, `a pointer cannot hold a borrow`.
 - A value that is not `Send`: `cannot spawn with X: <why>`, `a channel cannot carry T: <why>`, where the reason names the part that stops the crossing: `rc.Rc<int> stays in its task`, `ref T is a borrow`, `Shape does not refine Send`, `T is not bounded by Send`.
 - A signature that cannot be written (`return-two-borrows`) is reported on the `func` line; a statement that breaks a rule is reported on its own line. An error in a type does not cascade: the line after `map[string]ref string{}` is not reported again.
 - Rule 4 is checked after the arguments of a call are evaluated, so `v.Push(v.Len())` is accepted (`04-borrows-ref-and-mut.md`, ordering rule); no negative program tests the call itself.

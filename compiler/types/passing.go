@@ -26,8 +26,8 @@ type binding struct {
 
 // passBorrows checks a call of fn, whose signature in the call is inst,
 // when a type argument holds a borrow: an instance that would keep one
-// in a map, a channel or a pointer is refused, and what the argument
-// would hide in a trait value is asked once every body is checked.
+// in a channel or a pointer is refused, and what the argument would hide
+// in a trait value is asked once every body is checked.
 func (c *Checker) passBorrows(e *ast.CallExpr, fn *Func, inst *Signature) {
 	decl := genericSig(fn)
 	if decl == nil {

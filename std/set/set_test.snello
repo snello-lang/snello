@@ -153,6 +153,28 @@ func TestFromIterExtendRetain() {
 	expect.Equal(ref fmt.Sprint(s), "set[9]")
 }
 
+// A set of borrows holds each string once without copying it, through
+// every way in and out.
+func TestBorrows() {
+	text := "b a b c".Clone()
+	words := set.New<ref string>()
+	for _, word := range text.Split(" ") {
+		words.Insert(word)
+	}
+
+	expect.Equal(ref fmt.Sprint(words), "set[b a c]")
+	more := set.From([]ref string{"c", "d"})
+	expect.False(words.IsDisjoint(ref more))
+	words.Union(more)
+	expect.Equal(words.Len(), 4)
+	words.Intersection(set.From([]ref string{"a", "d", "e"}))
+	words.Retain(func(word ref string) bool { return *word != "d" })
+	kept := words.Iter().Collect()
+	expect.Equal(words.Len(), 1)
+	expect.True(*kept[0] == "a" && words.Contains("a"))
+	expect.True(words.Remove("a") && words.IsEmpty())
+}
+
 // owned copies a lent int, for a Map to owned items.
 func owned(x ref int) int {
 	return *x

@@ -1,0 +1,22 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a map's key is a ref of what is Hash, or such a value, never a mut
+// borrow, through which the key could be changed where it lies. Fix: key
+// the map by ref.
+
+package main
+
+import "fmt"
+
+struct Key impl Eq { // ERROR "Key does not implement Eq: field text has type mut string, which is not Eq"
+	text mut string
+}
+
+func main() {
+	name := "a".Clone()
+	byName := map[mut string]int{} // ERROR "mut string cannot be a map key: it does not implement Hash"
+	byScore := map[ref f64]int{}   // ERROR "ref f64 cannot be a map key: it does not implement Hash"
+	fmt.Println(len(byName), len(byScore), name)
+}

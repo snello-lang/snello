@@ -1,0 +1,53 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: while a map of borrows is used, no owner one of its keys or values
+// borrows is changed or moved, and a mut borrow it holds is the only one.
+// Fix: change the owner before the map is made or after its last use.
+
+package main
+
+import "fmt"
+
+func grown() {
+	words := []string{"a", "b"}
+	first := map[int]ref string{}
+	first.Insert(1, ref words[0])
+	words.Push("c") // ERROR "cannot borrow words as mut: words is borrowed as ref by first"
+	fmt.Println(first)
+}
+
+func assigned() {
+	name := "a".Clone()
+	counts := map[ref string]int{ref name: 1}
+	name = "b".Clone() // ERROR "cannot assign to name: name is borrowed by counts"
+	fmt.Println(counts)
+}
+
+func twice() {
+	name := "a".Clone()
+	names := map[int]mut string{}
+	names.Insert(1, mut name)
+	names.Insert(2, mut name) // ERROR "cannot borrow name as mut: name is already borrowed as mut by names"
+	fmt.Println(len(names))
+}
+
+func ranged() {
+	name := "a".Clone()
+	byKey := map[string]ref string{"one".Clone(): ref name}
+	keys := []ref string{}
+	for key := range byKey { // the map keeps its keys, which the loop lends
+		keys.Push(key)
+	}
+
+	byKey.Remove("one") // ERROR "cannot borrow byKey as mut: byKey is borrowed as ref by keys"
+	fmt.Println(keys)
+}
+
+func main() {
+	ranged()
+	grown()
+	assigned()
+	twice()
+}

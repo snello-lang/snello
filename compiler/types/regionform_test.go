@@ -243,3 +243,25 @@ func (p *regionPass) text(place regionPlace) string {
 
 	return "a deferred call"
 }
+
+// TestOnceBorrowed holds which borrows of a borrow a temporary is read as
+// one: a ref of either and a mut of a mut are one borrow of the target,
+// and a mut of a ref is the place the ref is kept in.
+func TestOnceBorrowed(t *testing.T) {
+	text := Typ[String]
+	view, change := NewRef(text, false), NewRef(text, true)
+	tests := []struct{ typ, want Type }{
+		{&Ref{view, false}, view},
+		{&Ref{change, false}, view},
+		{&Ref{change, true}, change},
+		{&Ref{view, true}, &Ref{view, true}},
+		{&Ref{&Ref{change, true}, true}, change},
+		{view, view},
+		{text, text},
+	}
+	for _, tt := range tests {
+		if got := onceBorrowed(tt.typ); !Identical(got, tt.want) {
+			t.Errorf("onceBorrowed(%s) = %s, want %s", tt.typ, got, tt.want)
+		}
+	}
+}

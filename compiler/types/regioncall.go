@@ -191,6 +191,7 @@ func (p *regionPass) literal(x *ast.CompositeLit, in *Instr, to regioned) {
 		return in.Args[next-1], true
 	}
 	elem, isList := to.element()
+	key, value, isMap := to.entry()
 	st, _ := to.underlying().typ.(*Struct)
 	for i, elt := range x.Elts {
 		name := ""
@@ -203,7 +204,9 @@ func (p *regionPass) literal(x *ast.CompositeLit, in *Instr, to regioned) {
 		case *ast.KeyValueExpr:
 			id, isName := e.Key.(*ast.Ident)
 			if !isName || p.checker.info.Types[e.Key] != nil {
-				take() // a map's key, or an index
+				if a, ok := take(); ok && isMap { // an index holds no borrow
+					p.given(a, key, in.Expr, in.Pos)
+				}
 			} else {
 				name = id.Name
 			}
@@ -219,6 +222,8 @@ func (p *regionPass) literal(x *ast.CompositeLit, in *Instr, to regioned) {
 		switch {
 		case isList:
 			p.given(a, elem, in.Expr, in.Pos)
+		case isMap:
+			p.given(a, value, in.Expr, in.Pos)
 		case each || st == nil:
 			if r := p.place(a); r.known {
 				pour(r.typ, to, p.relates)
@@ -450,6 +455,12 @@ func (p *regionPass) predeclared(x *ast.CallExpr, receiver regioned) (*Signature
 		hold(base.part(t.err, regionCount(t.val, base.env)))
 		env.params = append(env.params, errorParam)
 		over = NewResult(elementParam, errorParam)
+	case *Map:
+		key, value, _ := base.entry()
+		hold(key)
+		hold(value)
+		env.params = append(env.params, errorParam)
+		over = NewMap(elementParam, errorParam)
 	default:
 		return nil, nil
 	}
@@ -845,6 +856,8 @@ func (r *resultRegions) fill(t Type, written bool, out []region) []region {
 		return r.fill(t.elem, written, out)
 	case *Result:
 		return r.fill(t.err, written, r.fill(t.val, written, out))
+	case *Map:
+		return r.fill(t.value, written, r.fill(t.key, written, out))
 	case *Tuple:
 		for _, e := range t.elems {
 			out = r.fill(e, written, out)
@@ -884,6 +897,14 @@ func partOfType(r regioned, t Type, depth int) (regioned, bool) {
 
 	if e, ok := r.element(); ok {
 		return partOfType(e, t, depth+1)
+	}
+
+	if key, value, ok := r.entry(); ok { // the value first: what a map's method lends is its value, or a key beside it, both of the one map
+		if found, ok := partOfType(value, t, depth+1); ok {
+			return found, true
+		}
+
+		return partOfType(key, t, depth+1)
 	}
 
 	if inner, ok := r.variantPart(SomeVariant.name, 0); ok {

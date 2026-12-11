@@ -1,0 +1,326 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Maps of borrows: words counted and users found without copying them,
+// each method of a map over borrowed keys and values, an entry made by a
+// write, by a method called on it and by lending it, maps inside maps,
+// slices, tuples and enums, pairs and structs of borrows as keys, sets of
+// borrows, generic functions over them, and mut borrows as values.
+package main
+
+import (
+	"fmt"
+	"set"
+)
+
+struct User impl Eq, Hash {
+	name string
+	city string
+	hits int
+}
+
+struct Place impl Eq, Hash {
+	city ref string
+	year int
+}
+
+struct Index {
+	byName map[ref string]ref User
+}
+
+func (index mut Index) Add(keep user ref User) {
+	index.byName.Insert(ref user.name, user)
+}
+
+func (index ref Index) Find(name ref string) ref User? {
+	if user := index.byName.Get(name) {
+		return Some(user)
+	}
+
+	return None
+}
+
+enum Found {
+	Nobody
+	One(ref User)
+	Many(map[ref string]ref User)
+}
+
+struct Watch impl Drop {
+	text ref string
+}
+
+func (w mut Watch) Drop() {
+	fmt.Println("dropped", w.text)
+}
+
+func count(text ref string) map[ref string]int {
+	counts := map[ref string]int{}
+	for _, word := range text.Split(" ") {
+		counts[word] += 1
+	}
+
+	return counts
+}
+
+func tally<T: Eq + Hash>(items []T) map[T]int {
+	counts := map[T]int{}
+	for _, item := range items {
+		counts[item] += 1
+	}
+
+	return counts
+}
+
+func find<T: Eq>(items ref []T, wanted ref T) int {
+	for i, item := range items {
+		if *item == *wanted {
+			return i
+		}
+	}
+
+	return -1
+}
+
+func keepAll<V>(entries mut map[string]V) {
+	entries.Retain(func(_ ref string, _ mut V) bool { return true })
+}
+
+func add(list mut []int, n int) {
+	list.Push(n)
+}
+
+func show(found ref Found) {
+	match found {
+		Nobody => fmt.Println("nobody"),
+		One(user) => fmt.Println("one", user.name),
+		Many(users) => fmt.Println("many", len(users), users.Contains("Ann")),
+	}
+}
+
+func keys() {
+	text := "the cat and the dog and the bird".Clone()
+	counts := count(ref text)
+	fmt.Println(counts.Get("the") ?? 0, counts["and"], counts["fish"], counts.Contains("dog"), len(counts))
+	{
+		shorter := "cat".Clone() // a key only looked up is not kept
+		fmt.Println(counts.Get(ref shorter) ?? 0, counts.Contains(ref shorter), counts[ref shorter])
+	}
+
+	counts.Retain(func(word ref string, n mut int) bool {
+		*n *= 10
+		return len(word) == 3
+	})
+
+	for word, n := range ref counts {
+		fmt.Println(word, *n)
+	}
+
+	fmt.Println(counts.Remove("the") ?? 0, counts)
+	copied := counts.Clone()
+	copied["new"] = 1
+	fmt.Println(len(counts), len(copied))
+}
+
+func values() {
+	users := []User{{name: "Ann", city: "Paris", hits: 1}, {name: "Bob", city: "Rome", hits: 2}, {name: "Cid", city: "Paris", hits: 3}}
+	byName := map[string]ref User{}
+	byCity := map[string][]ref User{}
+	index := Index{byName: map[ref string]ref User{}}
+	for _, user := range ref users {
+		byName[user.name.Clone()] = user
+		byCity[user.city.Clone()].Push(user)
+		index.Add(user)
+	}
+
+	if user := byName.Get("Bob") {
+		fmt.Println(user.city, user.hits)
+	}
+
+	if user := index.Find("Cid") {
+		fmt.Println(user.city, user.hits)
+	}
+
+	fmt.Println(index.Find("Dan").IsNone())
+	for city, group := range ref byCity {
+		for _, user := range group {
+			fmt.Println(city, user.name)
+		}
+	}
+
+	if slot := byName.GetMut("Ann") {
+		*slot = ref users[2]
+	}
+
+	first := byName.GetOrInsert("Eve".Clone(), ref users[0])
+	fmt.Println(first.name, len(byName))
+	slot := byName.GetOrInsert("Dan".Clone(), ref users[0])
+	*slot = ref users[1]
+	*byName.GetOrInsert("Dan".Clone(), ref users[0]) = ref users[2]
+	fmt.Println(byName.Get("Dan").IsSome(), byName.Remove("Dan") ?? ref users[0])
+	if user := byName.Remove("Ann") {
+		fmt.Println(user.name)
+	}
+
+	byName.Retain(func(name ref string, user ref User) bool { return *name != user.name })
+	fmt.Println(len(byName), byName.Contains("Eve"))
+	keepAll(mut byName)
+	fmt.Println(len(byName))
+
+	show(ref Nobody)
+	show(ref One(ref users[0]))
+	show(ref Many(map[ref string]ref User{ref users[0].name: ref users[0]}))
+}
+
+func entries() {
+	name, other := "a".Clone(), "b".Clone()
+	lists := map[ref string][]int{}
+	lists[ref name].Push(1)
+	add(mut lists[ref name], 2)
+	lists[ref other].Push(3)
+	for _, n := range mut lists[ref other] {
+		*n += 1
+	}
+
+	fmt.Println(lists)
+	nested := map[ref string]map[ref string]int{}
+	nested[ref name][ref other] += 2
+	nested[ref name][ref other] += 2
+	copied := nested.Clone()
+	copied["a"]["b"] = 9
+	fmt.Println(nested, copied)
+	both := (map[int]ref string{1: ref name}, map[int]ref string{2: ref other})
+	match ref both {
+		(one, two) => fmt.Println(one.Contains(2), two.Get(2) ?? "none"),
+	}
+}
+
+func composites() {
+	paris, same := "Paris".Clone(), "Paris".Clone()
+	byPair := map[(ref string, int)]int{(ref paris, 1): 10}
+	fmt.Println(byPair.Get((ref same, 1)) ?? 0, byPair.Get((ref same, 2)) ?? 0)
+	byPlace := map[Place]int{Place{city: ref paris, year: 1}: 5}
+	fmt.Println(byPlace.Get(Place{city: ref same, year: 1}) ?? 0)
+	fmt.Println(Some(ref paris) == Some(ref same), (ref paris, 1) == (ref same, 2))
+}
+
+func generics() {
+	text := "b a b".Clone()
+	fmt.Println(tally(text.Split(" ")))
+	ann, same, bob := User{name: "Ann", city: "", hits: 1}, User{name: "Ann", city: "", hits: 1}, User{name: "Bob", city: "", hits: 2}
+	users := []ref User{ref ann, ref bob}
+	fmt.Println(find(ref users, ref bob), find<ref User>(ref users, ref same))
+	counts := tally([]ref User{ref ann, ref same, ref bob})
+	fmt.Println(len(counts), counts.Get(ref same) ?? 0)
+
+	words := set.New<ref string>()
+	for _, word := range text.Split(" ") {
+		words.Insert(word)
+	}
+
+	more := set.From([]ref string{"a", "c"})
+	fmt.Println(words, words.IsSubset(ref more))
+	words.Union(more)
+	words.Retain(func(word ref string) bool { return *word != "b" })
+	for word := range words.Iter() {
+		fmt.Println(word, len(word))
+	}
+
+	fmt.Println(words.Remove("a"), words.Contains("a"), words.Len())
+}
+
+func changes() {
+	ann, bob := User{name: "Ann", city: "", hits: 0}, User{name: "Bob", city: "", hits: 0}
+	{
+		users := map[int]mut User{1: mut ann}
+		users.Insert(2, mut bob)
+		for _, user := range mut users {
+			user.hits += 1
+		}
+
+		if user := users.GetMut(2) {
+			user.hits += 10
+		}
+
+		if user := users.Remove(1) {
+			user.hits += 5
+		}
+
+		users.Retain(func(id ref int, user mut User) bool {
+			user.hits += 100
+			return *id != 2
+		})
+
+		fmt.Println(len(users))
+	}
+
+	fmt.Println(ann.hits, bob.hits)
+}
+
+func made(text ref string) map[string]ref string {
+	return map[string]ref string{"k".Clone(): text}
+}
+
+func ranges() { // a loop over a map that holds borrows lends it, and what the map owns stays its own
+	name, other := "value".Clone(), "other".Clone()
+	for key, value := range made(ref name) {
+		fmt.Println(key, value)
+	}
+
+	byKey := map[string]ref string{"one".Clone(): ref name}
+	for key, value := range byKey {
+		fmt.Println(key, value)
+	}
+
+	lists := map[ref string][]int{ref name: []int{1, 2}}
+	for _, list := range lists {
+		fmt.Println(len(list))
+	}
+
+	groups := map[ref string][]ref string{ref name: []ref string{ref name, ref other}}
+	kept := []ref string{}
+	for key, group := range groups {
+		kept.Push(key)
+		for _, each := range group {
+			kept.Push(each)
+		}
+	}
+
+	groups.Remove("value")
+	fmt.Println(byKey, lists, kept, len(groups))
+	numbers := []int{1, 2}
+	slots := map[int]mut []int{1: mut numbers}
+	for _, list := range slots {
+		list.Push(3)
+	}
+
+	for _, list := range ref slots {
+		fmt.Println(len(list))
+	}
+
+	if list := slots.Remove(1) {
+		list.Push(4)
+	}
+
+	fmt.Println(numbers)
+}
+
+func drops() {
+	text := "kept".Clone()
+	watches := map[int]Watch{}
+	watches.Insert(1, Watch{text: ref text})
+	watches.Insert(1, Watch{text: "replacing"})
+	fmt.Println(len(watches))
+}
+
+func main() {
+	keys()
+	values()
+	entries()
+	composites()
+	generics()
+	changes()
+	ranges()
+	drops()
+}

@@ -59,6 +59,70 @@ func TestLowerPlaces(t *testing.T) {
 	}
 }
 
+// TestLowerIndexes pins where the index or the key inside a place is
+// evaluated: before the receiver of a method called on the element is
+// read, and before a called element is; and that a key which holds a
+// borrow is stored in its map when the entry is written or lent mut, and
+// only read when it is looked up.
+func TestLowerIndexes(t *testing.T) {
+	const decls = "func take(s string) int { return 0 }\n"
+	tests := []struct{ src, want string }{
+		{"func f(xs mut [][]int, s string) { xs[take(s)].Push(1) }", `b0:
+  move s
+  t0 = call(s)
+  read xs.*.[]
+  t1 = make()
+  t2 = borrow mut xs.*.[]
+  t3 = call(t2, t1)
+  leave(s)
+  ->
+`},
+		{"func f(fs []func(), s string) { fs[take(s)]() }", `b0:
+  move s
+  t0 = call(s)
+  read fs.[]
+  t1 = call()
+  leave(s, fs)
+  ->
+`},
+		{"func f(m mut map[ref string][]int, keep k ref string) { m[k].Push(1) }", `b0:
+  read k
+  read m.*.[]
+  t0 = make()
+  store m.*.[]k <- k
+  t1 = borrow mut m.*.[]
+  t2 = call(t1, t0)
+  leave(k)
+  ->
+`},
+		{"func f(m mut map[ref string]int, keep k ref string) { m[k] = 1 }", `b0:
+  read k
+  store m.*.[]k <- k
+  t0 = make()
+  store m.*.[] <- t0
+  leave(k)
+  ->
+`},
+		{"func f(m ref map[ref string][]int, k ref string) { print(m[k].Contains(1)) }", `b0:
+  read k
+  read m.*.[]
+  t0 = make()
+  t1 = borrow ref t0
+  t2 = borrow ref m.*.[]
+  t3 = call(t2, t1)
+  t4 = call(t3)
+  drop t0
+  leave(k, m)
+  ->
+`},
+	}
+	for _, tt := range tests {
+		if got := lowered(t, "package p\n"+decls+tt.src); got != tt.want {
+			t.Errorf("%s\nlowered:\n%s\nwant:\n%s", tt.src, got, tt.want)
+		}
+	}
+}
+
 // TestPartType reads the type of a part a pattern or an element names
 // off the type of the whole: through a borrow, an element, a field, a
 // tuple's element and a variant's field, an option's and an enum's;

@@ -3,8 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Rule: a type argument may hold a borrow, and its instance holds it,
-// but not inside a map, a channel or a pointer, which the checker does
-// not follow; a slice of one it follows. Fix: keep the borrows in a
+// but not inside a channel or a pointer, which the checker does not
+// follow; a slice or a map of one it follows. Fix: keep the borrows in a
 // slice, or own the values.
 
 package p
@@ -15,13 +15,13 @@ struct View {
 	s ref string
 }
 
-struct Keyed<T> {
-	m map[int]T
+struct Boxed<T> {
+	held *T
 }
 
-func keyed<T>(v T) Keyed<T> { return Keyed<T>{m: map[int]T{}} }
+func boxed<T>(v T) Boxed<T> { return Boxed<T>{held: &v} }
 
 func main() {
 	s := "a".Clone()
-	fmt.Println(keyed(View{s: ref s})) // ERROR "a map cannot hold View: it holds a borrow"
+	fmt.Println(boxed(View{s: ref s}).held.s) // ERROR "a pointer cannot hold View: it holds a borrow"
 }

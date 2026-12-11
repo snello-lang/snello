@@ -122,3 +122,32 @@ func TestStringTextMethods(t *testing.T) {
 		}
 	}
 }
+
+// TestMapMethodsOverBorrows holds the signatures a map of borrows has: a
+// key looked up is lent as the borrow itself, an entry is lent mut to be
+// pointed elsewhere, and Retain's predicate takes the borrow a value is.
+func TestMapMethodsOverBorrows(t *testing.T) {
+	view := NewRef(Typ[String], false)
+	lent, changed := NewMap(view, view), NewMap(Typ[Int], NewRef(Typ[String], true))
+	tests := []struct {
+		typ        *Map
+		name, want string
+	}{
+		{lent, "Get", "func(ref string) ref string?"},
+		{lent, "Insert", "func(ref string, ref string)"},
+		{lent, "Remove", "func(ref string) ref string?"},
+		{lent, "Retain", "func(func(ref string, ref string) bool)"},
+		{changed, "Get", "func(ref int) ref string?"},
+		{changed, "Retain", "func(func(ref int, mut string) bool)"},
+		{NewMap(Typ[String], Typ[Int]), "Retain", "func(func(ref string, mut int) bool)"},
+	}
+	for _, tt := range tests {
+		if got := builtinMethod(tt.typ, tt.name).String(); got != tt.want {
+			t.Errorf("%s of %s is %s, want %s", tt.name, tt.typ, got, tt.want)
+		}
+	}
+
+	if !elementHas(NewMap(view, view), CloneTrait) || elementHas(changed, CloneTrait) {
+		t.Error("a map inside a map clones as its keys and values do: a ref copies, a mut borrow does not")
+	}
+}

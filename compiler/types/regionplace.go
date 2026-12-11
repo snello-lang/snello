@@ -13,6 +13,10 @@ import (
 	"github.com/snello-lang/snello/compiler/token"
 )
 
+// mapKey is the part of a path that names a key of a map, which a store
+// to an entry gives it.
+const mapKey = "[]k"
+
 // Places: what an operand names, its type and the borrows on the way to
 // it, and what a borrow of a place and a value given to one relate.
 
@@ -110,9 +114,11 @@ func (p *regionPass) follow(r reachedPlace, o Operand) reachedPlace {
 
 		next, ok := regioned{}, false
 		switch {
+		case part == mapKey:
+			next, _, ok = r.typ.entry()
 		case part == "[]":
 			if next, ok = r.typ.element(); !ok {
-				next, ok = p.containerPart(r.typ)
+				next, ok = r.typ.containerPart()
 			}
 		case part[0] == '?' && part[1] >= '0' && part[1] <= '9': // a tuple's element
 			next, ok = r.typ.tupleElement(partIndex(part))
@@ -151,16 +157,16 @@ func isPointer(t Type) bool {
 	return ok
 }
 
-// containerPart is the element of a map or a string, which holds no
-// borrow.
-func (p *regionPass) containerPart(r regioned) (regioned, bool) {
+// containerPart is the value of a map's entry, or the byte of a string.
+func (r regioned) containerPart() (regioned, bool) {
 	if r.typ == nil {
 		return regioned{}, false
 	}
 
 	switch t := r.typ.Underlying().(type) {
 	case *Map:
-		return p.withRegions(t.value, r.env), true
+		_, value, ok := r.entry()
+		return value, ok
 	case *Basic:
 		if t.kind == String {
 			return regioned{typ: Typ[Uint8]}, true

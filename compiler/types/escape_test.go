@@ -29,9 +29,13 @@ func TestEscapes(t *testing.T) {
 		{"func f(xs ref []int) ref int? { r := ref xs; return (*r).First() }", nil},
 
 		// Owned data cannot hold a borrow: a map, a channel and a pointer.
-		{"func f() { m := map[string]ref int{} }", []string{"a map cannot hold a borrow"}},
-		{"func f() { m := map[string]Lexer{} }", []string{"a map cannot hold Lexer: it holds a borrow"}},
-		{"func f() { m := map[string][]ref int{} }", []string{"a map cannot hold a borrow"}},
+		{"func f() { m := map[string]ref int{} }", nil}, // a map holds what its keys and values borrow, as a slice does
+		{"func f() { m := map[string]Lexer{} }", nil},
+		{"func f() { m := map[string][]ref int{} }", nil},
+		{"func f() { m := map[ref string]int{} }", nil},
+		{"func f() { m := map[mut string]int{} }", []string{"mut string cannot be a map key: it does not implement Hash"}},
+		{"func f() map[int]ref string { s := \"a\".Clone(); return map[int]ref string{1: ref s} }", []string{"cannot return a borrow of local s"}},
+		{"func f(s ref string) map[ref string]int { return map[ref string]int{s: 1} }", nil},
 		{"func f() { ch := make(chan ref int) }", []string{"a channel cannot carry a borrow"}},
 		{"func f() { ch := make(chan []ref int) }", []string{"a channel cannot carry a borrow"}},
 		{"func f(p *ref int) {}", []string{"a pointer cannot hold a borrow"}},

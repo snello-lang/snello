@@ -100,7 +100,7 @@ A slice `[]T` holds any number of values of its element type `T`, in order, and 
 MapType = "map" "[" Type "]" Type .
 ```
 
-A map `map[K]V` holds one value of the value type `V` for each of a set of distinct keys of the key type `K`, and owns its keys and values. The key type implements `Hash` ([Traits and generics](09-traits-and-generics.md)), `[]int cannot be a map key: it does not implement Hash`; `f32` and `f64` do not, since a NaN equals nothing, `f64 cannot be a map key`, and is not a trait type, `cannot be a map key: a trait value cannot be one`. Neither the key type nor the value type holds a borrow, `a map cannot hold a borrow`. A map is not Copy.
+A map `map[K]V` holds one value of the value type `V` for each of a set of distinct keys of the key type `K`, and owns its keys and values. The key type implements `Hash` ([Traits and generics](09-traits-and-generics.md)), `[]int cannot be a map key: it does not implement Hash`; `f32` and `f64` do not, since a NaN equals nothing, `f64 cannot be a map key`, and is not a trait type, `cannot be a map key: a trait value cannot be one`. A key may be a `ref` of such a type, `map[ref string]int`, and not a `mut` borrow, `mut string cannot be a map key: it does not implement Hash`. A map whose key type or value type holds a borrow, `map[ref string]int` or `map[string]ref User`, holds what its keys and its values borrow and is a borrow itself ([Maps of borrows](08-ownership.md#maps-of-borrows)). A map is not Copy.
 
 <!-- spec: declarations -->
 ```go
@@ -110,7 +110,8 @@ var counts map[string]int
 var byID map[int][]string
 var bySlice map[[]int]int // ERROR "[]int cannot be a map key: it does not implement Hash"
 var byShape map[Shape]int // ERROR "Shape cannot be a map key: a trait value cannot be one"
-var borrowed map[string]ref int // ERROR "a map cannot hold a borrow"
+var borrowed map[string]ref int // ERROR "borrowed cannot be a package variable: ref int is a borrow"
+var byChange map[mut string]int // ERROR "mut string cannot be a map key: it does not implement Hash"
 ```
 
 ## Channel types

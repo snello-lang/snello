@@ -88,17 +88,17 @@ type metType struct {
 }
 
 // holdsBorrow reports whether a value of type t carries a borrow: a
-// ref or mut, or a struct, enum, option, result, tuple, array or slice
-// with such a part. A slice of borrows, the one a program writes and
+// ref or mut, or a struct, enum, option, result, tuple, array, slice or
+// map with such a part. A slice of borrows, the one a program writes and
 // the one Split, SplitN, Fields and Lines give of the pieces of the
 // string they lend, holds what its elements borrow for as long as it
-// is used. A map, channel or pointer never does, since one that would
-// is refused as a type.
+// is used, and a map what its keys and its values borrow. A channel or
+// pointer never does, since one that would is refused as a type.
 func holdsBorrow(t Type) bool { return heldBy(t, nil) >= heldRef }
 
 // HoldsMutBorrow reports whether a value of type t carries a mut
-// borrow: a mut, or a struct, enum, option, result, tuple, array or
-// slice with one in a part, whichever part it is. A call given such a
+// borrow: a mut, or a struct, enum, option, result, tuple, array, slice
+// or map with one in a part, whichever part it is. A call given such a
 // value may change what the borrow points to.
 func HoldsMutBorrow(t Type) bool { return heldBy(t, nil) == heldMut }
 
@@ -121,6 +121,8 @@ func heldBy(t Type, w *heldWalk) borrowHeld {
 		return heldBy(t.elem, w)
 	case *Result:
 		return max(heldBy(t.val, w), heldBy(t.err, w))
+	case *Map:
+		return max(heldBy(t.key, w), heldBy(t.value, w))
 	case *Tuple:
 		most := heldNone
 		for _, e := range t.elems {
@@ -217,7 +219,7 @@ func (n *Named) heldIn(w *heldWalk) borrowHeld {
 }
 
 // storable reports whether elem may be held by owned data of the given
-// kind, a map, channel or pointer, reporting why not: a borrow
+// kind, a channel or pointer, reporting why not: a borrow
 // in owned data has no owner to be tied to, and a channel carries its
 // values to another task, so they must be Send as well. Before the
 // declarations are resolved the question waits, since elem may be a
@@ -252,7 +254,7 @@ func (c *Checker) storable(elem Type, kind string, pos token.Pos) bool {
 }
 
 // storableParts asks the storable question for every piece of owned
-// data written inside t, a pointer, map or channel, as typ asks
+// data written inside t, a pointer or channel, as typ asks
 // it when a type is written: for a type the checker builds itself, a
 // trait's field with the implementing type in place of Self.
 func (c *Checker) storableParts(t Type, pos token.Pos) {
@@ -260,9 +262,6 @@ func (c *Checker) storableParts(t Type, pos token.Pos) {
 		switch t := t.(type) {
 		case *Pointer:
 			c.storable(t.elem, "a pointer", pos)
-		case *Map:
-			c.storable(t.key, "a map", pos)
-			c.storable(t.value, "a map", pos)
 		case *Chan:
 			c.storable(t.elem, "a channel", pos)
 		}
@@ -272,10 +271,10 @@ func (c *Checker) storableParts(t Type, pos token.Pos) {
 // ownedParts refuses an instance that would put a borrow where the
 // checker does not follow it: a type argument that holds a borrow may
 // make an instance, which then holds the borrow, but not one that keeps
-// the argument in a map, a channel or a pointer, written in t or in the
-// fields of an instance inside t whose arguments hold a borrow, nor one
-// that is or keeps a trait value of a trait given the argument. A
-// slice of one is followed, as the slice Split gives is. Each instance
+// the argument in a channel or a pointer, written in t or in the fields
+// of an instance inside t whose arguments hold a borrow, nor one that
+// is or keeps a trait value of a trait given the argument. A slice and
+// a map of one are followed, as the slice Split gives is. Each instance
 // is looked into once, which also ends the walk of a type that refers
 // to itself. Before the declarations are resolved the question waits,
 // as storable's does, since an instance's fields are not known yet.
@@ -289,9 +288,6 @@ func (c *Checker) ownedParts(t Type, pos token.Pos) {
 		switch t := t.(type) {
 		case *Pointer:
 			c.ownedElem(t.elem, "a pointer", pos)
-		case *Map:
-			c.ownedElem(t.key, "a map", pos)
-			c.ownedElem(t.value, "a map", pos)
 		case *Chan:
 			c.ownedElem(t.elem, "a channel", pos)
 		case *Trait:

@@ -488,11 +488,11 @@ func allCopyVars(vs []*Var) bool {
 
 // dropReads reports whether dropping a value of type t may run a Drop
 // method that reads what the value borrows: t implements Drop, or holds
-// by value a part that does, or holds elements that do in a slice.
-// Such a drop is a use of what the value borrows. What a map or pointer
+// by value a part that does, or holds elements that do in a slice or a
+// map. Such a drop is a use of what the value borrows. What a pointer
 // holds cannot hold a borrow, so a Drop behind one reads none; a slice
-// can, the one Collect gives over borrowed items, and its drop drops
-// each element.
+// and a map can, the slice Collect gives over borrowed items, and their
+// drop drops each element.
 func dropReads(t Type) bool {
 	return dropPartIn(t, map[*Named]bool{}, anyDrop)
 }
@@ -510,7 +510,7 @@ func anyDrop(Type) bool { return true }
 
 // dropPartIn reports whether t holds, by value, a part of a type that
 // implements Drop for which which reports true, or elements of one in
-// a slice.
+// a slice or a map.
 func dropPartIn(t Type, inside map[*Named]bool, which func(Type) bool) bool {
 	switch t := t.(type) {
 	case *Named:
@@ -540,6 +540,8 @@ func dropPartIn(t Type, inside map[*Named]bool, which func(Type) bool) bool {
 		return dropPartIn(t.elem, inside, which)
 	case *Result:
 		return dropPartIn(t.val, inside, which) || dropPartIn(t.err, inside, which)
+	case *Map:
+		return dropPartIn(t.key, inside, which) || dropPartIn(t.value, inside, which)
 	}
 
 	return false

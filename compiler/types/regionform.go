@@ -483,7 +483,10 @@ func (p *regionPass) know(from, to region) {
 }
 
 // onceBorrowed is the type of a borrow of a borrow as one borrow of its
-// target, mut when both are: what a borrow variable lent again gives.
+// target: what a borrow variable lent again gives, a ref of a borrow or a
+// mut of a mut. A mut of a ref stays as it is: it is the place a ref is
+// kept in, an element or a map's value that may be pointed elsewhere,
+// and it holds the container lent mut while it is used.
 func onceBorrowed(t Type) Type {
 	for {
 		outer, ok := t.(*Ref)
@@ -492,7 +495,7 @@ func onceBorrowed(t Type) Type {
 		}
 
 		inner, ok := outer.elem.(*Ref)
-		if !ok {
+		if !ok || outer.mut && !inner.mut {
 			return t
 		}
 
@@ -941,23 +944,8 @@ func (p *regionPass) passItem(walked Operand, in *Instr, to reachedPlace) {
 	}
 
 	item := in.To
-	if m, ok := r.typ.typ.Underlying().(*Map); ok {
-		at := p.place(item)
-		at.typ, at.known = p.withRegions(m.value, r.typ.env), true
-		if in.Key {
-			at.typ = p.withRegions(m.key, r.typ.env)
-			at.place.path += "k" // a key, which no pass changes, beside a value lent mut
-		}
-
-		mut := isMut(to.typ.typ)
-		kind := accessRead
-		if mut {
-			kind = accessLent
-		}
-
-		p.access(at.place, kind, in.Expr, in.Pos)
-		p.borrow(at, to.typ, mut, in.Expr, in.Pos)
-		return
+	if _, _, ok := r.typ.entry(); ok && in.Key { // a key, which no pass changes, beside a value lent mut
+		item.Path = strings.TrimSuffix(item.Path, "[]") + mapKey
 	}
 
 	p.given(item, to.typ, in.Expr, in.Pos)

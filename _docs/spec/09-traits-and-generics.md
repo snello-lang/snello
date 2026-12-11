@@ -211,7 +211,7 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 Some types implement a standard trait by their structure, with nothing listed:
 
 - `Copy`, `Send` and `Word` are properties of a type's structure alone, as [Copy types](08-ownership.md#copy-types) and [tasks and the memory model](11-tasks-and-memory-model.md) give, a struct's and an enum's included.
-- `Eq`: the number types, `bool`, `string`, a channel type, and an option, a tuple, an owned pointer and an enum whose parts are all `Eq`; these are the comparable types of [comparison operators](06-expressions.md#comparison-operators). An array, a slice, a map, a borrow, a function type and a trait value are not `Eq`.
+- `Eq`: the number types, `bool`, `string`, a channel type, and an option, a tuple, an owned pointer, a `ref` and an enum whose parts are all `Eq`; these are the comparable types of [comparison operators](06-expressions.md#comparison-operators). A `ref` compares and hashes as what it borrows. An array, a slice, a map, a `mut` borrow, a function type and a trait value are not `Eq`.
 - `Hash`: the `Eq` types but `f32` and `f64`, since a NaN equals no value, itself included, and those whose parts are not `Hash`.
 - `Ord`: the number types and `string`.
 - `Clone`: every predeclared type, a channel and a function type, and a slice, an array, an option, a result, a map, a tuple and an owned pointer whose parts are `Clone`; a borrow is not.

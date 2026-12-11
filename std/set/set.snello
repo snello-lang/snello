@@ -27,8 +27,10 @@ import (
 //	s.Insert("a")
 //	s.Contains("a") // true
 //
-// T is Eq and Hash, as a map's key is. A Set prints as set[a b], its
-// values in the order they were inserted.
+// T is Eq and Hash, as a map's key is. It may be a ref of such a type: a
+// Set<ref string> holds the strings without copying them, and borrows
+// what they borrow for as long as it is used. A Set prints as set[a b],
+// its values in the order they were inserted.
 struct Set<T: Eq + Hash> impl fmt.Stringer {
 	m map[T]()
 }
