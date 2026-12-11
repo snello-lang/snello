@@ -1119,6 +1119,10 @@ func (c *Checker) superCall(e *ast.SelectorExpr) operand {
 		return invalidOperand
 	}
 
+	if def.static {
+		return invalidOperand // a trait's function has no body to inherit, which is refused where it is written
+	}
+
 	if c.sealed(owner, e.Sel.Name) != nil { // the default is its package's alone, by super as by any call
 		c.errorf(e.Sel.Pos(), e.Sel.Name+" of "+owner.String()+" is not exported")
 		return invalidOperand

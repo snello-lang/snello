@@ -50,6 +50,15 @@ var regionCallTests = []regionTest{
 	// What an operator takes by value it lets go of with its result.
 	{"struct Acc impl Add { out mut []int }\nfunc (a Acc) Add(o Acc) Acc { return a }\nfunc f() { xs := []int{}; ys := []int{}; c := Acc{out: mut xs} + Acc{out: mut ys}; print(len(c.out)); print(len(xs)) }", nil},
 	{"struct Acc impl Add { out mut []int }\nfunc (a Acc) Add(o Acc) Acc { return a }\nfunc f() { xs := []int{}; ys := []int{}; c := Acc{out: mut xs} + Acc{out: mut ys}; print(len(xs)); print(len(c.out)) }", []string{"xs lent, xs read"}},
+	// A compound assignment through a type's own operator is a call of it: the place holds what the operand holds.
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc f() { x := \"x\".Clone(); j := J{r: ref x}; { w := \"w\".Clone(); j += J{r: ref w} }; print(j.r) }", []string{"w lent, w dropped"}},
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc f() { x := \"x\".Clone(); js := []J{J{r: ref x}}; { w := \"w\".Clone(); js[0] += J{r: ref w} }; print(js[0].r) }", []string{"w lent, w dropped"}},
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nstruct H { j J }\nfunc f() { x := \"x\".Clone(); h := H{j: J{r: ref x}}; { w := \"w\".Clone(); h.j += J{r: ref w} }; print(h.j.r) }", []string{"w lent, w dropped"}},
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc f() { x := \"x\".Clone(); w := \"w\".Clone(); j := J{r: ref x}; j += J{r: ref w}; print(j.r) }", nil},
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc acc(m mut J, o J) { *m += o }", []string{"what o borrows is given to m"}},
+	// An operator of a type gives what its operands hold, part by part, so a value behind a borrow is added to as any is.
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc acc(m mut J) { *m += J{r: \"a\"} }\nfunc sum(m mut J) { *m = *m + *m }", nil},
+	{"struct J impl Add, Copy { r ref string }\nfunc (j J) Add(o J) J { return J{r: o.r} }\nfunc acc<T: Add + Copy>(m mut T, k T) { *m += k }\nfunc f() { x := \"x\".Clone(); j := J{r: ref x}; { w := \"w\".Clone(); acc(mut j, J{r: ref w}) }; print(j.r) }", []string{"w lent, w dropped"}},
 }
 
 // TestRegionCall checks what the pass refuses of the programs of calls.

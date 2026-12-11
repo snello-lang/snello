@@ -31,6 +31,11 @@ func (p *regionPass) makes(i int, in *Instr) {
 
 	to := p.nodes[p.temporary(in.To.Temp)]
 	defer func() { p.define(to.regions) }()
+	if in.binary != token.ILLEGAL { // j += k through the type's own operator is a call of its method, as j + k is
+		p.operator(OperatorMethod(pointee(p.checker.info.Types[in.Expr]), in.binary, false), in, to)
+		return
+	}
+
 	if len(to.regions) == 0 {
 		return
 	}
@@ -648,7 +653,7 @@ func (p *regionPass) giveArgument(arg, want regioned) {
 // what is left of it only reads.
 func (p *regionPass) lentAs(decl *Signature, params []regioned, receiver bool, in *Instr) {
 	source := callSourceIndex(decl, receiver)
-	if in == nil || source < 0 || source >= len(in.Args) || source >= len(params) || !isBorrow(params[source].typ) {
+	if in == nil || in.Op != OpCall || source < 0 || source >= len(in.Args) || source >= len(params) || !isBorrow(params[source].typ) {
 		return
 	}
 
@@ -682,7 +687,7 @@ func (p *regionPass) resultOf(decl *Signature, params []regioned, receiver bool,
 	}
 
 	r := &p.outcome
-	*r = resultRegions{pass: p, env: env, tie: tie, lasts: p.fresh(), sources: r.sources[:0]}
+	*r = resultRegions{pass: p, env: env, tie: tie, lasts: p.fresh(), sources: r.sources[:0], held: r.held[:0]}
 	first := 0
 	if receiver {
 		first = 1
@@ -699,14 +704,29 @@ func (p *regionPass) resultOf(decl *Signature, params []regioned, receiver bool,
 	}
 	switch source := callSourceIndex(decl, receiver); {
 	case word != nil:
+		held := r.held[:0]
 		if receiver && len(params) > 0 {
-			inner(params[0])
+			held = append(held, params[0])
 		}
 
-		for i, held := range word {
-			if held && first+i < len(params) {
-				inner(params[first+i])
+		for i, marked := range word {
+			if marked && first+i < len(params) {
+				held = append(held, params[first+i])
 			}
+		}
+
+		r.held = held
+		if !slices.ContainsFunc(held, func(source regioned) bool { return !Identical(source.typ, decl.results) }) { // an operator of a type gives one of it: what its operands hold, part by part
+			result := p.withRegions(decl.results, env)
+			for _, source := range held {
+				relate(source, result, tie)
+			}
+
+			return result
+		}
+
+		for _, source := range held {
+			inner(source)
 		}
 	case source >= 0 && source < len(params):
 		if _, lasts, _, ok := params[source].target(); ok {
@@ -728,6 +748,7 @@ type resultRegions struct {
 	tie     func(from, to region)
 	lasts   region
 	sources []resultSource
+	held    []regioned // the receiver and the parameters a trait's word says the result holds
 	shared  region
 	made    bool
 }

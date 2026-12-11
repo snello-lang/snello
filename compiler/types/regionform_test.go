@@ -155,6 +155,9 @@ var regionFormTests = []regionTest{
 	{"func f(v mut Both<ref string, mut Line>) { v.b.text = v.a }", []string{"what v borrows is given to v"}},
 	// The value read stays what it was when its place is given another in the same statement.
 	{"func f() { a := \"a\".Clone(); b := \"b\".Clone(); r := ref a; s := ref b; r, s = s, r; a = \"c\".Clone(); print(s) }", []string{"a lent, a changed"}},
+	// The error ? passes on in a variant that wraps it is held by what it borrows, as one passed on as it is.
+	{"enum Bad { First(ref string); Other }\nfunc fail(w ref string) Result<int, ref string> { return Err(w) }\nfunc f() Result<int, Bad> { w := \"w\".Clone(); n := fail(ref w)?; return Ok(n) }", []string{"w lent, w dropped"}},
+	{"enum Bad { First(ref string); Other }\nfunc fail(w ref string) Result<int, ref string> { return Err(w) }\nfunc f(w ref string) Result<int, Bad> { n := fail(w)?; return Ok(n) }", nil},
 }
 
 // TestRegionForm checks what the pass refuses of the programs of one

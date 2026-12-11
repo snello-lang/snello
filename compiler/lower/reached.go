@@ -323,6 +323,12 @@ func (w *reachedWalk) walk(n ast.Node) {
 			return true
 		}
 
+		if inst, ok := w.info.Instances[id]; ok { // a type given to a generic function is one its body may call by, T.Parse, with no value of it made
+			for _, t := range inst.TypeArgs {
+				w.makeLive(t)
+			}
+		}
+
 		switch obj := w.info.Uses[id].(type) {
 		case *types.Func:
 			if w.traitMethod(obj.Origin()) { // a call through a trait or a type parameter, which the value's type answers

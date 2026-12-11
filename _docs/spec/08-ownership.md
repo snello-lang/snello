@@ -562,7 +562,7 @@ func chosen(c bool, p ref string) ref string {
 
 ### Deferred calls
 
-A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
+A deferred call's arguments are evaluated at the `defer` statement and the call runs when the function returns, so what they borrow is held until then. It is checked as the same call made in place is: what its signature says it may keep, it keeps. A variable lent to it is read when it runs: `defer fmt.Println(ref s)` prints what `s` holds as the function returns. A deferred call borrows only a whole variable, one that holds no borrow or one that is a borrow; a borrow of a part of a value is refused, `a deferred call borrows only a whole variable, one that is a borrow or holds none`. What it borrows must not be moved, dropped or, for a borrow variable, pointed elsewhere before the function returns: a variable of an inner block is refused, `cannot keep a borrow of t in the deferred call`. Where the function returns, the call's borrow is one like any other, so it does not change what the function returns a borrow of, `cannot borrow r as mut: r.xs is borrowed as ref`.
 
 <!-- spec: declarations -->
 ```go
@@ -656,7 +656,7 @@ A function's result may hold a borrow only when its source is one input ([why](.
 
 A borrow of a local, a parameter taken by value among them, is refused, `cannot return a borrow of local s`, whether returned alone or in a tuple, a struct, an option, a result or a variant; so is a borrow of a package variable, `a returned borrow is tied to the receiver or a borrowed parameter`. A slice of a value is a borrow of it.
 
-At a call, the borrow of the input is extended to the last use of the result: while the result is live, the input stays borrowed as the result is.
+At a call, the borrow of the input is extended to the last use of the result: while the result is live, the input stays borrowed as the result is. A type's own operator is such a call, and so is a compound assignment through one: after `j += k`, `j` holds what the operator's result does.
 
 <!-- spec: declarations -->
 ```go

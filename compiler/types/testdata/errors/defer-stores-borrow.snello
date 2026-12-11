@@ -1,0 +1,30 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a deferred call is a call, checked by its signature where the
+// defer stands: what it stores in what an argument points at is stored
+// there when the function returns, and the caller is told by the
+// function's own signature or not at all.
+// Fix: give both one type parameter, which says that the one may hold
+// the other, as later does below.
+
+package p
+
+import "fmt"
+
+func last(into mut []ref string, word ref string) {
+	defer into.Push(word) // ERROR "cannot store a borrow of word in into: into is the caller's, and a signature cannot say that it borrows word"
+}
+
+func later<T>(into mut []T, word T) {
+	defer into.Push(word)
+}
+
+func main() {
+	words := []ref string{}
+	w := "word".Clone()
+	later(mut words, ref w)
+	last(mut words, ref w)
+	fmt.Println(*words[0])
+}

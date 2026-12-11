@@ -77,6 +77,23 @@ func greet() {
 	fmt.Println("body")
 }
 
+// A function a trait requires that gives no value of its type, on a type
+// the program names as a type argument alone.
+trait Putter {
+	func Put(into mut []int, w int) int
+}
+
+struct Pusher impl Putter {}
+
+func Pusher.Put(into mut []int, w int) int {
+	into.Push(w)
+	return len(into)
+}
+
+func fill<T: Putter>(into mut []int, w int) int {
+	return T.Put(into, w)
+}
+
 func main() {
 	d := Point.Diag(5)
 	fmt.Println(d.x, d.y)
@@ -100,4 +117,6 @@ func main() {
 	var x Named = A{n: 1}
 	fmt.Println(x.Name(), A.Count(), x.Twice(), A{n: 2}.Twice())
 	fmt.Println(Box<int>.Kind(), Box<Rgb>.Kind(), Box<bool>.Kind())
+	words := []int{}
+	fmt.Println(fill<Pusher>(mut words, 3), fill<Pusher>(mut words, 4))
 }

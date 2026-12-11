@@ -119,6 +119,7 @@ func TestTraits(t *testing.T) {
 		{"trait Sup: Greeter { func (g ref Self) Greet() string { return \"[\" + super.Greet() + \"]\" } }", nil},
 		{"trait Sup: Greeter { func (g ref Self) Loud() string { return super.Greet() } }", nil}, // another method's next definition
 		{"struct G impl Greeter {}\nfunc (g ref G) Greet() string { return \"<\" + super.Greet() + \">\" }", nil},
+		{"trait Zero { func Zero() int { return 0 } }\nstruct G impl Zero {}\nfunc (g ref G) Zero2() int { return super.Zero() }", []string{"a trait's function has no default body"}},
 		{"struct G impl Shouter, Waver {}\nfunc (g ref G) Greet() string { return super.Greet() }", nil}, // an own method settles the ambiguity, and super takes the first
 		{"trait Sup: NeedsGreet { func (g ref Self) Greet() string { return super.Greet() } }", []string{"no trait refined by Sup defines Greet with a body"}},
 		{"trait Sup { func (g ref Self) Greet() string { return super.Greet() } }", []string{"no trait refined by Sup defines Greet with a body"}},

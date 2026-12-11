@@ -60,7 +60,8 @@ type keepCall struct {
 // neither may keep a parameter.
 type keepValue struct {
 	sig     *Signature
-	name    string // the function's, or "" for a closure
+	used    *Signature // the signature the value has where it is named, an instance's with its types in place; nil for a closure
+	name    string     // the function's, or "" for a closure
 	pos     token.Pos
 	closure bool
 }
@@ -197,6 +198,23 @@ func (c *Checker) markKept(v *Var, how string, pos token.Pos) {
 	}
 }
 
+// keepSpawned records that the closure a spawn runs, the one being
+// checked, names v at pos: a parameter of a function around the closure
+// that may hold a closure is one the function keeps, since the task
+// takes it along and runs it after the function has returned.
+func (c *Checker) keepSpawned(v *Var, pos token.Pos) {
+	if !mayHoldClosure(v.typ) {
+		return
+	}
+
+	for _, sig := range c.enclosing[:c.spawnOuter] {
+		if sig != nil && sig.has(v) {
+			c.markKept(v, "spawned", pos)
+			return
+		}
+	}
+}
+
 // keptWhere formats where a parameter is kept, line:col in the file
 // being checked, with the file's name from another file or package.
 func (c *Checker) keptWhere(v *Var) string {
@@ -261,12 +279,13 @@ func (c *Checker) keepValueOf(f *Func, pos token.Pos) {
 		return
 	}
 
+	used, _ := f.typ.(*Signature)
 	for f.origin != nil {
 		f = f.origin
 	}
 
 	if sig, ok := f.typ.(*Signature); ok {
-		c.keepValues = append(c.keepValues, keepValue{sig: sig, name: f.name, pos: pos})
+		c.keepValues = append(c.keepValues, keepValue{sig: sig, used: used, name: f.name, pos: pos})
 	}
 }
 
@@ -293,9 +312,13 @@ func (c *Checker) resolveKeeps() {
 	}
 
 	for _, v := range c.keepValues {
-		for _, p := range v.sig.params {
+		for i, p := range v.sig.params {
 			if !p.kept || p.keptBy == nil {
 				continue // a predeclared method's, which says so itself
+			}
+
+			if v.used != nil && i < len(v.used.params) && !mayHoldClosure(v.used.params[i].typ) {
+				continue // of an instance whose type there holds no closure: nothing that borrows is kept
 			}
 
 			if v.closure {

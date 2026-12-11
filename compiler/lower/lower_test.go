@@ -269,7 +269,8 @@ func main() {}`)
 
 // TestDeferredLent finds the local variables a deferred call lends to a
 // ref parameter, with ref or without, a variadic ...ref one's included,
-// and none it takes by value or lends mut, which is an address already.
+// or to a call that prints, written ref v, and none it takes by value or
+// lends mut, which is an address already.
 func TestDeferredLent(t *testing.T) {
 	f, info := checkSource(t, `package main
 func one(a ref string, b string, c mut int) {}
@@ -277,9 +278,10 @@ func many(xs ...ref string) {}
 func main() {
 	s, t := "s".Clone(), "t".Clone()
 	u := "u".Clone()
-	n := 1
+	n, m := 1, 2
 	defer one(s, t, mut n)
 	defer many(u, ref u)
+	defer print(ref s, u, mut m)
 }`)
 	var calls []*ast.CallExpr
 	for _, st := range f.Decls[len(f.Decls)-1].(*ast.FuncDecl).Body.List {
@@ -288,7 +290,7 @@ func main() {
 		}
 	}
 
-	for i, want := range [][]string{{"s", "", ""}, {"u", "u"}} {
+	for i, want := range [][]string{{"s", "", ""}, {"u", "u"}, {"s", "", ""}} {
 		lent := DeferredLent(info, calls[i])
 		for j, name := range want {
 			got := ""

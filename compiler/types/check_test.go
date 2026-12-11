@@ -381,8 +381,11 @@ var handledErrors = map[string]bool{
 	"word-argument-held.snello": true,
 	// An array is sliced only where a place holds it, and a constant
 	// bound of the slice is held to its length.
-	"array-slice-temporary.snello": true,
-	"array-slice-bounds.snello":    true,
+	"array-slice-temporary.snello":  true,
+	"array-slice-bounds.snello":     true,
+	"defer-stores-borrow.snello":    true,
+	"operator-keeps-operand.snello": true,
+	"spawn-takes-closure.snello":    true,
 }
 
 func TestNegativePrograms(t *testing.T) {

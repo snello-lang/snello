@@ -389,6 +389,10 @@ func (l *regionLoan) collides(a regionAccess, step int) bool {
 	}
 
 	if l.atExit {
+		if a.kind == accessDrop && a.why == dropExit && pathReaches(l.place.path) {
+			return false // the deferred calls have run, and what a borrow points at outlives the variable it is in
+		}
+
 		return a.kind == accessMove || a.kind == accessDrop || l.pointed && a.kind == accessWrite && a.place.path == ""
 	}
 

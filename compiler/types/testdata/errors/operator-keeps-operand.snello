@@ -1,0 +1,31 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: j += k through a type's own operator is a call of it, as j + k
+// is, and what it gives may hold what its operands hold, so j borrows
+// what k borrows for as long as j is used.
+// Fix: declare what k borrows where it lives as long as j.
+
+package p
+
+import "fmt"
+
+struct Longest impl Add, Copy {
+	text ref string
+}
+
+func (l Longest) Add(other Longest) Longest {
+	return if len(other.text) > len(l.text) { other } else { l }
+}
+
+func main() {
+	first := "one".Clone()
+	longest := Longest{text: ref first}
+	{
+		second := "three".Clone()
+		longest += Longest{text: ref second} // ERROR "cannot keep a borrow of second in longest: second is dropped at the end of its block"
+	}
+
+	fmt.Println(*longest.text)
+}

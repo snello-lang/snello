@@ -143,7 +143,8 @@ type Instr struct {
 	Key     bool      // a range's store of its first variable: a map's key, or the first of a pair when there are two
 	Expr    ast.Expr
 	Pos     token.Pos
-	why     dropWhy // for a drop or a leave, where the value dies, which a message names
+	why     dropWhy    // for a drop or a leave, where the value dies, which a message names
+	binary  token.Kind // for a make that applies a type's own operator in a compound assignment, the operator: a call of the type's method
 }
 
 // An Operand is a place, a variable and a path into it of field names,

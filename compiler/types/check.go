@@ -232,6 +232,7 @@ type Checker struct {
 	moves        *formMoves                 // the scratch of the move pass over the form, reused across bodies (formmoves.go)
 	spareForms   []*Form                    // the forms of closures checked, for the closures lowered next
 	spawning     *ast.CallExpr
+	spawnOuter   int           // while the closure a spawn runs is checked, the number of functions around it, whose parameters it may take along; 0 otherwise
 	variadic     []operand     // the variadic arguments of the call just checked, which a format is checked against
 	negated      *ast.BasicLit // the literal a minus sign is written before, while it is checked: its range is the negative numbers
 

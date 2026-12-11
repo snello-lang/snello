@@ -71,6 +71,22 @@ func TestKeeps(t *testing.T) {
 		{"func f() { g := call; print(g(func() string { return \"a\".Clone() })) }", nil},
 		{"func f() { k := Keeper{f: func() string { return \"\".Clone() }}; set := func(f func() string) { k.f = f }; set(func() string { return \"a\".Clone() }) }",
 			[]string{"a closure cannot keep its parameter f: assigned to k.f at"}},
+		// A function of a type used as a value keeps no parameter either.
+		{"struct A { n int }\nfunc A.Store(k mut Keeper, f func() string) { k.f = f }\nfunc f() { g := A.Store; k := Keeper{f: func() string { return \"\".Clone() }}; g(mut k, func() string { return \"a\".Clone() }) }",
+			[]string{"cannot use Store as a value: it keeps its parameter f, assigned to k.f at"}},
+		// One of an instance of a generic type keeps what its parameter may hold there: a closure where the type argument is a function type, and none where it is not.
+		{"struct Pair<A, B> { a A; b B }\nfunc Pair<A, B>.Of(a A, b B) Pair<A, B> { return Pair<A, B>{a: a, b: b} }\nfunc f() { g := Pair<int, bool>.Of; print(g(2, false).a) }", nil},
+		{"struct Pair<A, B> { a A; b B }\nfunc Pair<A, B>.Of(a A, b B) Pair<A, B> { return Pair<A, B>{a: a, b: b} }\nfunc f() { g := Pair<func() string, bool>.Of; print(g(func() string { return \"a\".Clone() }, false).b) }",
+			[]string{"cannot use Of as a value: it keeps its parameter a, stored at"}},
+		{"func f() { g := call; print(g(func() string { return \"a\".Clone() })) }", nil},
+		{"func f() { k := Keeper{f: func() string { return \"\".Clone() }}; set := func(f func() string) { k.f = f }; set(func() string { return \"a\".Clone() }) }",
+			[]string{"a closure cannot keep its parameter f: assigned to k.f at"}},
+		// The closure a spawn runs takes along no closure that borrows, and a parameter it takes along is kept.
+		{"func f(done chan int) { " + borrowing + "g := " + closure + "; spawn func() { print(g()); done <- 1 }() }", []string{"closure g captures r by borrow and cannot be spawned"}},
+		{"func f(done chan int) { g := func() string { return \"a\".Clone() }; spawn func() { print(g()); done <- 1 }() }", nil},
+		{"func f(done chan int) { s := \"a\".Clone(); spawn func() { spawn func() { print(s); done <- 1 }() }() }", nil}, // one inside another takes along what it names
+		{"func later(g func() string, done chan int) { spawn func() { print(g()); done <- 1 }() }\nfunc f(done chan int) { " + borrowing + "later(" + closure + ", done) }",
+			[]string{"cannot be passed to later, which keeps g: spawned at"}},
 		// A type's method may keep no more than its trait's declaration.
 		{"trait Hooks { func (h mut Self) On(f func() string) }\nstruct Hook impl Hooks { f func() string }\nfunc (h mut Hook) On(f func() string) { h.f = f }",
 			[]string{"method On keeps its parameter f, assigned to h.f at", "which the trait's On does not"}},
