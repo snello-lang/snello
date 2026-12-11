@@ -781,13 +781,24 @@ int main(int argc, char **argv) {
     }
 
     for (size_t align = 8; align <= 128; align *= 2) { // slots of elements aligned to align: the first slot is
-        void *slots = sn_alloc_slots(5, align, align);
-        if (((uintptr_t)slots & (align - 1)) != 0) {
-            printf("slots of %zu-byte elements at %p, not aligned\n", align, slots);
-            bad = 1;
-        }
+        for (int64_t words = 0; words <= 40; words += 20) { // whatever the words of the holder's before them, each zero
+            void *slots = sn_alloc_slots(5, align, align, words);
+            if (((uintptr_t)slots & (align - 1)) != 0) {
+                printf("slots of %zu-byte elements at %p, not aligned\n", align, slots);
+                bad = 1;
+            }
 
-        sn_free_slots(slots);
+            for (int64_t i = 0; i < words; i++) {
+                if (*sn_slot_word(slots, i) != 0) {
+                    printf("word %lld of %lld before the slots is not zero\n", (long long)i, (long long)words);
+                    bad = 1;
+                }
+
+                *sn_slot_word(slots, i) = -1; // written to its last byte, which the debug build's checks of the block see
+            }
+
+            sn_free_slots(slots);
+        }
     }
 
     printf("%s\n", bad ? "bad" : "ok");

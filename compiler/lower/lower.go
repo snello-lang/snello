@@ -178,9 +178,11 @@ var crcLoops = map[string]bool{
 // handles as an address, since several handles own one cell and a mut
 // is reached through a ref, which the language refuses and the count
 // and the lock make safe there; the slots of a deque's buffer and of a
-// btree's nodes, which hold an element or nothing and so cannot be
-// values of the language, which each package's counts make safe there;
-// and testing.Catch
+// btree's nodes and of a buffer.Buffer, which hold an element or nothing
+// and so cannot be values of the language, which each package's counts
+// and the buffer's bits make safe there, with buffer's two stops at an
+// empty slot or an index past the end, which never return, as os.Exit
+// does not; and testing.Catch
 // runs a function under the runtime's mark, which takes the function
 // as C takes one, through an adapter the backend writes.
 // The functions of math/bits are written too, each as an instruction,
@@ -199,6 +201,9 @@ var lowered = map[string]bool{
 	"deque.rawRef": true, "deque.rawMut": true, "deque.rawMove": true,
 	"btree.rawAlloc": true, "btree.rawFree": true, "btree.rawPut": true, "btree.rawTake": true,
 	"btree.rawRef": true, "btree.rawMut": true, "btree.rawMove": true, "btree.rawWord": true, "btree.rawSetWord": true,
+	"buffer.rawFits": true, "buffer.rawAlloc": true, "buffer.rawFree": true, "buffer.rawPut": true, "buffer.rawTake": true,
+	"buffer.rawRef": true, "buffer.rawMut": true, "buffer.rawMove": true, "buffer.rawWord": true, "buffer.rawSetWord": true,
+	"buffer.rawSlice": true, "buffer.rawBounds": true, "buffer.rawEmpty": true,
 	"testing.Catch": true, "testing.Logf": true, "expect.Failf": true,
 }
 

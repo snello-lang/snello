@@ -1,0 +1,158 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A bounded queue for many producers and one consumer.
+//
+// Several tasks send into one queue and one task receives from it. The
+// values
+// lie in a ring over a buffer.Buffer<T>, one bit a slot saying which hold
+// a value, and the ring is a monitor's state (C. A. R. Hoare, "Monitors:
+// An Operating System Structuring Concept", CACM 17(10), 1974): a
+// sync.Mutex guards it, a sender waits on one sync.Cond while the ring is
+// full, and the receiver waits on another while it is empty. Each task
+// holds its own handle, a clone of a sync.Arc, and the queue is freed
+// with the last.
+//
+// The queue ends when every producer has said it is done and the ring is
+// empty: the receiver then gets None.
+//
+// To hand values between tasks, use a channel: make(chan T, n) is this
+// queue already, for many senders and many receivers, and its ring is
+// lock-free, each slot stamped and the ends moved by atomic operations,
+// a lock taken only to park a task that must wait. This example is for
+// what a channel does not do, a queue with a policy of its own, written
+// over buffer and sync as a library would write it.
+
+package mpsc
+
+import (
+	"buffer"
+	"fmt"
+	"sync"
+)
+
+const producers = 4
+const perProducer = 2500
+const slots = 8
+
+// The ring and the producers still sending, which the lock guards.
+struct state<T: Send> {
+	ring    buffer.Buffer<T>
+	head    int              // the slot of the oldest value
+	len     int              // the values held
+	senders int              // the producers that have not said they are done
+}
+
+// A Queue is a handle on a bounded queue shared by its tasks. It is
+// cloned for each task that sends or receives.
+struct Queue<T: Send> impl Clone {
+	shared   sync.Arc<sync.Mutex<state<T>>>
+	notFull  sync.Cond                      // a sender waits here while the ring is full
+	notEmpty sync.Cond                      // the receiver waits here while it is empty
+}
+
+// A Message is what a producer sends: its number and the count of the
+// message among its own.
+struct Message impl Copy {
+	from int
+	seq  int
+}
+
+// NewQueue returns a queue of n slots that senders producers will send
+// into, or None for a count no memory holds.
+func NewQueue<T: Send>(n int, senders int) Queue<T>? {
+	ring := buffer.New<T>(n) ?? return None
+	s := state<T>{ring: ring, head: 0, len: 0, senders: senders}
+	return Some(Queue<T>{shared: sync.NewArc(sync.NewMutex(s)), notFull: sync.NewCond(), notEmpty: sync.NewCond()})
+}
+
+// Clone returns another handle on the same queue, for another task.
+func (q ref Queue<T>) Clone() Queue<T> {
+	return Queue<T>{shared: q.shared.Clone(), notFull: q.notFull.Clone(), notEmpty: q.notEmpty.Clone()}
+}
+
+// Send puts v at the back, waiting while the queue is full, and reports
+// whether it was sent: false when the task's work was cancelled while it
+// waited.
+func (q ref Queue<T>) Send(v T) bool {
+	g := q.shared.Get().Lock()
+	for g.Get().len == g.Get().ring.Len() {
+		if !q.notFull.Wait(mut g) {
+			return false
+		}
+	}
+
+	s := g.Get()
+	_ = s.ring.Insert((s.head+s.len)%s.ring.Len(), v) // empty: the slot after the last value
+	s.len++
+	q.notEmpty.Signal()
+	return true
+}
+
+// Done says a producer sends no more; the receiver ends once every one
+// has said so and the queue is empty.
+func (q ref Queue<T>) Done() {
+	g := q.shared.Get().Lock()
+	g.Get().senders--
+	q.notEmpty.Signal()
+}
+
+// Receive takes the oldest value out, waiting while the queue is empty,
+// or returns None once every producer is done and nothing is left.
+func (q ref Queue<T>) Receive() T? {
+	g := q.shared.Get().Lock()
+	for g.Get().len == 0 {
+		if g.Get().senders == 0 || !q.notEmpty.Wait(mut g) {
+			return None
+		}
+	}
+
+	s := g.Get()
+	v := s.ring.Remove(s.head) // full: head names the oldest value
+	s.head = (s.head + 1) % s.ring.Len()
+	s.len--
+	q.notFull.Signal()
+	return Some(v)
+}
+
+// produce sends perProducer messages, numbered in the order it sends
+// them, then says it is done.
+func produce(q Queue<Message>, from int) {
+	for seq := 0; seq < perProducer; seq++ {
+		if !q.Send(Message{from: from, seq: seq}) {
+			break
+		}
+	}
+
+	q.Done()
+}
+
+func main() {
+	q := NewQueue<Message>(slots, producers) ?? return
+	for from := 0; from < producers; from++ {
+		spawn produce(q.Clone(), from)
+	}
+
+	// Each producer's messages arrive in the order it sent them, whatever
+	// the order of the producers among each other.
+	next := []int{}
+	for from := 0; from < producers; from++ {
+		next.Push(0)
+	}
+
+	received, inOrder := 0, true
+	for {
+		m := q.Receive() ?? break
+		if m.seq != next[m.from] {
+			inOrder = false
+		}
+
+		next[m.from] = m.seq + 1
+		received++
+	}
+
+	fmt.Println("received", received, "from", producers, "producers through", slots, "slots")
+	fmt.Println("each producer's messages in the order it sent them:", inOrder)
+	fmt.Println("last of each:", next)
+}

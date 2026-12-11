@@ -1,0 +1,143 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Containers of one's own, written over buffer.Buffer<T>.
+//
+// A bounded queue, a ring that gives a value back when it is full, and a
+// slab, which keeps values in numbered slots and reuses the numbers of
+// those removed. Each slot of a buffer is empty or full, one bit saying
+// which, so neither container tags its slots as a []T? would, and every
+// reach of a slot is checked: b[i] for a slot the container's own rules
+// say is full, which ends the program as xs[i] past a slice's end would,
+// and Get, Take and Insert, which answer with an option, for the rest.
+
+package containers
+
+import (
+	"buffer"
+	"fmt"
+)
+
+// A Ring holds up to a fixed count of values, first in first out.
+struct Ring<T> {
+	slots buffer.Buffer<T>
+	head  int              // the slot of the oldest value
+	len   int              // the values held
+}
+
+// NewRing returns an empty ring of n slots, or None for a count no
+// memory holds.
+func NewRing<T>(n int) Ring<T>? {
+	slots := buffer.New<T>(n) ?? return None
+	return Some(Ring<T>{slots: slots, head: 0, len: 0})
+}
+
+// Push adds v at the back and returns None, or gives v back when the
+// ring is full.
+func (r mut Ring<T>) Push(v T) T? {
+	if r.len == r.slots.Len() {
+		return Some(v)
+	}
+
+	_ = r.slots.Insert((r.head+r.len)%r.slots.Len(), v)
+	r.len++
+	return None
+}
+
+// Pop takes the oldest value out, or returns None when the ring is
+// empty.
+func (r mut Ring<T>) Pop() T? {
+	if r.len == 0 {
+		return None
+	}
+
+	v := r.slots.Remove(r.head) // full, by the ring's rule: head names the oldest
+	r.head = (r.head + 1) % r.slots.Len()
+	r.len--
+	return Some(v)
+}
+
+// Front lends the oldest value, or returns None when the ring is empty.
+func (r ref Ring<T>) Front() ref T? {
+	if r.len == 0 {
+		return None
+	}
+
+	return Some(ref r.slots[r.head])
+}
+
+// A Slab keeps values in numbered slots, each number good until its
+// value is removed, after which a new value may take it.
+struct Slab<T> {
+	slots buffer.Buffer<T>
+	free  []int            // the numbers removed, the next to be given
+}
+
+// NewSlab returns an empty slab.
+func NewSlab<T>() Slab<T> {
+	return Slab<T>{slots: buffer.Empty<T>(), free: []int{}}
+}
+
+// Insert puts v in a free slot and returns its number, the slots doubled
+// when none is free; it gives v back when no memory holds more slots.
+func (s mut Slab<T>) Insert(v T) Result<int, T> {
+	at := s.free.Pop() ?? s.slots.Count()
+	if at == s.slots.Len() && !s.slots.Grow(max(4, 2*at)) {
+		return Err(v)
+	}
+
+	if refused := s.slots.Insert(at, v) {
+		return Err(refused)
+	}
+
+	return Ok(at)
+}
+
+// Get lends the value numbered i, or returns None when there is none.
+func (s ref Slab<T>) Get(i int) ref T? {
+	return s.slots.Get(i)
+}
+
+// Remove takes the value numbered i out, its number free for the next
+// value, or returns None when there is none.
+func (s mut Slab<T>) Remove(i int) T? {
+	v := s.slots.Take(i) ?? return None
+	s.free.Push(i)
+	return Some(v)
+}
+
+// Len returns the values held.
+func (s ref Slab<T>) Len() int {
+	return s.slots.Count()
+}
+
+func main() {
+	jobs := NewRing<string>(3) ?? return
+	for _, name := range []string{"build", "test", "lint", "deploy"} {
+		if refused := jobs.Push(name.Clone()) {
+			fmt.Println("queue full, refused", refused)
+		}
+	}
+
+	fmt.Println("next", jobs.Front() ?? "none")
+	for {
+		job := jobs.Pop() ?? break
+		fmt.Println("ran", job)
+	}
+
+	_ = jobs.Push("release".Clone())
+	fmt.Println("after wrapping", jobs.Front() ?? "none")
+
+	users := NewSlab<string>()
+	ann := users.Insert("ann".Clone()) ?? return
+	bob := users.Insert("bob".Clone()) ?? return
+	cid := users.Insert("cid".Clone()) ?? return
+	fmt.Println("numbers", ann, bob, cid, "held", users.Len())
+	fmt.Println("removed", users.Remove(bob) ?? "none", "again", users.Remove(bob) ?? "none")
+	dan := users.Insert("dan".Clone()) ?? return
+	fmt.Println("dan takes", dan, "bob's number now names", users.Get(bob) ?? "none")
+	for i, name := range users.slots.Full() {
+		fmt.Println("slot", i, name)
+	}
+}

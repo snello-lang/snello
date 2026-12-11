@@ -206,6 +206,22 @@ first := ranks.First() ?? return                   // (ref "apple", ref 1)
 
 `Insert` returns the value a key had, or `None` when the key is new; `Get`, `GetMut`, `Contains` and `Remove` are the hash map's, each `O(log n)`. A map has no zero value, since it frees its nodes when it goes: one comes from `btree.New<K, V>()`, and a set from `btree.NewSet<T>()`. A map prints as `map[apple:1 pear:30]`, in key order. A `btree.Set<T>` is the same over values alone: `Insert` reports whether the value was new, `Remove` whether it was there, and it prints as `set[1 3 5]`. Both are B-trees: a node is one block of up to fifteen keys, an inner node's keys each beside the child before it, every leaf at the same depth, a scan of each node's keys on the way down with the last key first, so keys that arrive in order pass each node in one comparison, and no node moved on a change but the one that splits or merges. Chapter 14 names what each operation costs.
 
+## Building a container
+
+A container of your own, a ring that refuses past a size, a slab that hands out numbers, a table that probes for itself, needs slots that may be empty. A `[]T?` gives one, at the cost of a tag beside every value, up to eight bytes for a small `T`. A `buffer.Buffer<T>` gives the same with one bit a slot, kept apart from the values, and checks every reach of a slot by it:
+
+```go
+b := buffer.New<string>(8) ?? return     // eight slots, all empty
+_ = b.Insert(3, "a".Clone())            // None: stored; Some(v) gives v back when slot 3 is full
+fmt.Println(b[3], b.Count())            // a 1
+if v := b.Get(4) { ... }                // None: slot 4 is empty
+name := b.Remove(3)                     // the value out; slot 3 is empty again
+```
+
+Two kinds of reach, as with a slice. `Get`, `GetMut`, `Take` and `Insert` answer with an option, for a slot the container does not know about, a caller's number; `b[i]` and `Remove` are for a slot the container's own rules say is full, and end the program, as `xs[i]` past a slice's end does, when that rule is broken. `Move` and `MoveFrom` move runs of full slots to empty ones, `Grow` makes the buffer longer and keeps every value where it is, `Slice(i, n)` lends a run of full slots as a slice, checked once, and `Full()` walks the full slots in order. Nothing else is needed: what a slot holds is moved in and out, never copied, and the buffer drops what it still holds when it goes.
+
+`examples/containers` writes a bounded queue and a slab this way. The standard library's own `deque` and `btree` are written over storage of their own, which skips the checks a container that knows its slots never needs; a buffer costs them a branch on every reach, and is the right tool for a container written outside the library.
+
 ## Arrays
 
 An array, `[4]int`, is a value of a fixed length: zero-valued by `var`, written as a literal with its elements in order, `[3]int{1, 2}` leaving the rest zero, indexed to read and write with the same bounds check as a slice, and copied whole on assignment, so a struct of arrays is `Copy` when its elements are. `len` and `cap` are its length. An array prints as a slice does, `[0 5 10 0]`, is cloned element by element inside a type that lists `Clone`, and drops each element that needs it. It is not a slice: it is not pushed to or ranged over yet, and an array is not `Eq` or `Hash` by structure, so a struct holding one writes its own `Eq`. An array a variable, field or element holds is sliced as a slice is: `buf[i:]` is a `ref []T` view of part of it, and `mut buf[i:]` a `mut []T` one, which borrow the array for as long as they live, so the array is not moved or assigned meanwhile and a view of a local array never outlives its function. That is how a function writes into a buffer on its stack and copies the part it wrote once, as `strconv.AppendInt` writes its digits:

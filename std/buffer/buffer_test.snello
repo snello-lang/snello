@@ -1,0 +1,273 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package buffer_test
+
+import (
+	"buffer"
+	"expect"
+	"fmt"
+)
+
+// A Tally sends its number when it is dropped, so a test counts each
+// value's drops.
+struct Tally impl Drop {
+	out chan<- int
+	at  int
+}
+
+func (t mut Tally) Drop() {
+	t.out <- t.at
+}
+
+// dropsOf counts the numbers the channel holds, n of them.
+func dropsOf(in <-chan int, n int) []int {
+	counts := []int{}
+	for i := 0; i < n; i++ {
+		counts.Push(0)
+	}
+
+	for {
+		select {
+		case got := <-in:
+			at := got ?? return counts // a receive gives None once every sender is gone
+			counts[at] += 1
+		default:
+			return counts
+		}
+	}
+}
+
+// A new buffer's slots are all empty, and a count no memory holds, or
+// one below zero, gives None.
+func TestNew() {
+	b := expect.IsSome(buffer.New<string>(130))
+	expect.Equal(ref b.Len(), ref 130)
+	expect.Equal(ref b.Count(), ref 0)
+	expect.False(b.IsFull(0))
+	expect.False(b.IsFull(-1))
+	expect.False(b.IsFull(130))
+	expect.IsNone(buffer.New<int>(-1))
+	expect.IsNone(buffer.New<int>(1 << 62))
+	none := buffer.Empty<int>()
+	expect.Equal(ref none.Len(), ref 0)
+	expect.True(none.Get(0).IsNone())
+}
+
+// Insert fills an empty slot and gives the value back for a full one or
+// one past either end; Take empties a slot, and Get and GetMut lend it.
+func TestInsertTake() {
+	b := expect.IsSome(buffer.New<string>(130))
+	expect.IsNone(b.Insert(0, "a".Clone()))
+	expect.Equal(ref expect.IsSome(b.Insert(0, "x".Clone())), "x")
+	expect.Equal(ref expect.IsSome(b.Insert(130, "y".Clone())), "y")
+	expect.Equal(ref expect.IsSome(b.Insert(-1, "z".Clone())), "z")
+	expect.IsNone(b.Insert(129, "c".Clone()))
+	expect.Equal(ref b.Count(), ref 2)
+	if v := b.GetMut(129) {
+		*v = "C".Clone()
+	}
+
+	expect.Equal(expect.IsSome(b.Get(129)), "C")
+	expect.True(b.Get(1).IsNone())
+	expect.Equal(ref expect.IsSome(b.Take(0)), "a")
+	expect.IsNone(b.Take(0))
+	expect.IsNone(b.Take(500))
+	expect.Equal(ref b.Count(), ref 1)
+}
+
+// b[i] lends a full slot and b[i] = v replaces what it holds; Remove
+// takes it out.
+func TestIndex() {
+	b := expect.IsSome(buffer.New<string>(4))
+	_ = b.Insert(2, "a".Clone())
+	expect.Equal(ref b[2], "a")
+	b[2] = "b".Clone()
+	expect.Equal(ref b[2], "b")
+	expect.Equal(ref b.Remove(2), "b")
+	expect.Equal(ref b.Count(), ref 0)
+}
+
+// b[i] and Remove end the program at an empty slot or one past either
+// end, as xs[i] ends it past a slice's end.
+func TestIndexStops() {
+	expect.PanicsWith(func() {
+		b := buffer.New<int>(4) ?? return
+		print(b[1])
+	}, "index [1] names an empty slot of 4")
+
+	expect.PanicsWith(func() {
+		b := buffer.New<int>(4) ?? return
+		print(b[4])
+	}, "index out of range [4] with length 4")
+
+	expect.PanicsWith(func() {
+		b := buffer.New<int>(4) ?? return
+		print(b.Remove(-1))
+	}, "index out of range [-1] with length 4")
+
+	expect.PanicsWith(func() {
+		b := buffer.New<int>(70) ?? return
+		_ = b.Insert(64, 1)
+		_ = b.Remove(64)
+		print(b.Remove(64))
+	}, "index [64] names an empty slot of 70")
+
+	expect.PanicsWith(func() {
+		b := buffer.New<int>(70) ?? return
+		b[65] = 1
+	}, "index [65] names an empty slot of 70")
+}
+
+// Slice lends a run of full slots as a slice, and gives None when one of
+// them is empty or past the end.
+func TestSlice() {
+	b := expect.IsSome(buffer.New<int>(70))
+	for i := 60; i < 68; i++ {
+		_ = b.Insert(i, i)
+	}
+
+	run := expect.IsSome(b.Slice(62, 6))
+	expect.EqualSlice(run, ref []int{62, 63, 64, 65, 66, 67})
+	expect.True(b.Slice(59, 2).IsNone())
+	expect.True(b.Slice(66, 3).IsNone())
+	expect.True(b.Slice(68, 5).IsNone())
+	expect.True(b.Slice(-1, 1).IsNone())
+	expect.EqualSlice(expect.IsSome(b.Slice(70, 0)), ref []int{})
+}
+
+// Move moves a run of full slots to empty ones, the two runs overlapping
+// either way, and moves nothing when a source slot is empty, a
+// destination slot outside the source is full, or a run passes the end.
+func TestMove() {
+	b := expect.IsSome(buffer.New<int>(130))
+	for i := 60; i < 66; i++ {
+		_ = b.Insert(i, i)
+	}
+
+	expect.True(b.Move(60, 62, 6))
+	expect.EqualSlice(expect.IsSome(b.Slice(62, 6)), ref []int{60, 61, 62, 63, 64, 65})
+	expect.False(b.IsFull(60))
+	expect.True(b.Move(62, 58, 6))
+	expect.EqualSlice(expect.IsSome(b.Slice(58, 6)), ref []int{60, 61, 62, 63, 64, 65})
+	expect.False(b.IsFull(64))
+	expect.True(b.Move(58, 120, 6))
+	expect.Equal(ref b.Count(), ref 6)
+	expect.False(b.Move(119, 0, 2))
+	expect.False(b.Move(120, 125, 6))
+	_ = b.Insert(0, 7)
+	expect.False(b.Move(120, 0, 2))
+	expect.False(b.Move(126, 0, 6))
+	expect.True(b.Move(0, 0, 1))
+	expect.True(b.Move(5, 9, 0))
+	expect.Equal(ref b.Count(), ref 7)
+}
+
+// Runs of 63 and 64 slots, and one of 130 across three words of bits,
+// move whole, with their bits, inside a buffer and between two.
+func TestMoveWords() {
+	b := expect.IsSome(buffer.New<int>(200))
+	for i := 1; i < 64; i++ {
+		_ = b.Insert(i, i)
+	}
+
+	expect.True(b.Move(1, 64, 63))
+	expect.Equal(ref b.Count(), ref 63)
+	expect.False(b.IsFull(1))
+	expect.Equal(ref b[64], ref 1)
+	expect.Equal(ref b[126], ref 63)
+	_ = b.Insert(127, 64)
+	expect.True(b.Move(64, 0, 64))
+	expect.EqualSlice(expect.IsSome(b.Slice(0, 3)), ref []int{1, 2, 3})
+	expect.False(b.IsFull(64))
+	wide := expect.IsSome(buffer.New<int>(140))
+	for i := 0; i < 130; i++ {
+		_ = wide.Insert(i, i)
+	}
+
+	into := expect.IsSome(buffer.New<int>(140))
+	expect.True(into.MoveFrom(mut wide, 0, 5, 130))
+	expect.Equal(ref wide.Count(), ref 0)
+	expect.Equal(ref into.Count(), ref 130)
+	expect.Equal(ref into[134], ref 129)
+	expect.False(into.IsFull(4))
+}
+
+// MoveFrom moves a run from one buffer to empty slots of another, and
+// moves nothing when it cannot.
+func TestMoveFrom() {
+	a := expect.IsSome(buffer.New<string>(8))
+	b := expect.IsSome(buffer.New<string>(8))
+	_ = a.Insert(1, "x".Clone())
+	_ = a.Insert(2, "y".Clone())
+	expect.True(b.MoveFrom(mut a, 1, 6, 2))
+	expect.Equal(ref a.Count(), ref 0)
+	expect.Equal(ref b.Count(), ref 2)
+	expect.Equal(ref b[7], "y")
+	expect.False(a.MoveFrom(mut b, 5, 0, 2))
+	expect.False(a.MoveFrom(mut b, 6, 7, 2))
+	_ = a.Insert(0, "z".Clone())
+	expect.False(a.MoveFrom(mut b, 6, 0, 1))
+	expect.Equal(ref b.Count(), ref 2)
+}
+
+// Grow keeps every full slot at its index, across words of bits, and
+// refuses to shrink or to pass the address space.
+func TestGrow() {
+	b := expect.IsSome(buffer.New<string>(65))
+	_ = b.Insert(0, "a".Clone())
+	_ = b.Insert(64, "b".Clone())
+	expect.False(b.Grow(65))
+	expect.False(b.Grow(1 << 62))
+	expect.True(b.Grow(300))
+	expect.Equal(ref b.Len(), ref 300)
+	expect.Equal(ref b.Count(), ref 2)
+	expect.Equal(ref b[0], "a")
+	expect.Equal(ref b[64], "b")
+	expect.IsNone(b.Insert(299, "c".Clone()))
+	none := buffer.Empty<int>()
+	expect.True(none.Grow(3))
+	expect.IsNone(none.Insert(2, 9))
+	expect.Equal(ref none[2], ref 9)
+}
+
+// Full walks the full slots in index order, across words of bits.
+func TestFull() {
+	b := expect.IsSome(buffer.New<int>(200))
+	for _, i := range []int{199, 0, 63, 64, 128} {
+		_ = b.Insert(i, i*2)
+	}
+
+	got := []string{}
+	for i, v := range b.Full() {
+		got.Push(fmt.Sprint(i, "=", v))
+	}
+
+	expect.EqualSlice(ref got, ref []string{"0=0", "63=126", "64=128", "128=256", "199=398"})
+	none := buffer.Empty<int>()
+	expect.True(none.Full().Next().IsNone())
+}
+
+// Every value is dropped once: by Take's caller, by b[i] = v, by Clear,
+// and by the buffer's own drop, and none that moved.
+func TestDrops() {
+	drops := make(chan int, 16)
+	{
+		b := buffer.New<Tally>(100) ?? return
+		for i := 0; i < 5; i++ {
+			_ = b.Insert(i*20, Tally{out: drops.Clone(), at: i})
+		}
+
+		_ = b.Take(0)
+		_ = b.Move(20, 21, 1)
+		b[40] = Tally{out: drops.Clone(), at: 2}
+	}
+
+	expect.EqualSlice(ref dropsOf(drops.Clone(), 5), ref []int{1, 1, 2, 1, 1})
+	b := buffer.New<Tally>(3) ?? return
+	_ = b.Insert(2, Tally{out: drops.Clone(), at: 0})
+	b.Clear()
+	expect.EqualSlice(ref dropsOf(drops.Clone(), 1), ref []int{1})
+	expect.Equal(ref b.Count(), ref 0)
+}
