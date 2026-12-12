@@ -4,7 +4,13 @@
 
 package types
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/parser"
+)
 
 // TestLowerCalls pins the form of calls by what the callee is and how
 // the receiver and the arguments are given: a method on an owned place
@@ -118,6 +124,74 @@ func TestLowerCalls(t *testing.T) {
 	for _, tt := range tests {
 		if got := lowered(t, "package p\n"+decls+tt.src); got != tt.want {
 			t.Errorf("%s\nlowered:\n%s\nwant:\n%s", tt.src, got, tt.want)
+		}
+	}
+}
+
+// TestConversionTakes decides, for each conversion between a string and
+// its bytes, whether it takes its variable's value: only when no path
+// reads the variable after it, no loan of it is live, and the variable
+// is the body's own, whole, and in no match guard.
+func TestConversionTakes(t *testing.T) {
+	src := prelude + `
+func taken() string { out := []byte{}; out.Push('a'); return string(out) }
+func takenBack() []byte { s := "a".Clone(); return []byte(s) }
+func parameter(out []byte) string { return string(out) }
+func readAfter() string { out := []byte{}; s := string(out); out.Push('b'); return s }
+func borrowedAcross() string { out := []byte{}; view := ref out; s := string(out); print(len(view)); return s }
+func nextPass() string { out := []byte{}; text := ""; for i := 0; i < 2; i++ { text = text + string(out) }; return text }
+func deferred() string { out := []byte{}; defer func() { print(len(out)) }(); return string(out) }
+func captured() string { out := []byte{}; again := func() int { return len(out) }; s := string(out); print(again()); return s }
+func onePath(read bool) string { out := []byte{}; s := string(out); if read { print(len(out)) }; return s }
+func reassigned() string { out := []byte{}; s := string(out); out = []byte{}; out.Push('c'); return s + string(out) }
+func borrowed(out ref []byte) string { return string(out) }
+`
+	want := map[string][]bool{
+		"taken":          {true},
+		"takenBack":      {true},
+		"parameter":      {true},
+		"readAfter":      {false},
+		"borrowedAcross": {false},
+		"nextPass":       {false},
+		"deferred":       {false},
+		"captured":       {false},
+		"onePath":        {false},
+		"reassigned":     {true, true},
+		"borrowed":       {false},
+	}
+
+	f, file, err := parser.ParseFile("test.snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info := &Info{}
+	if _, err := libraryConfig().Check("", file, f, info); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || want[fd.Name.Name] == nil {
+			continue
+		}
+
+		var got []bool
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+
+			if bytesAndString(info.Types[call.Args[0]], info.Types[call]) || bytesAndString(pointee(info.Types[call.Args[0]]), info.Types[call]) {
+				got = append(got, info.Moves[call.Args[0]])
+			}
+
+			return true
+		})
+
+		if !slices.Equal(got, want[fd.Name.Name]) {
+			t.Errorf("%s: takes %v, want %v", fd.Name.Name, got, want[fd.Name.Name])
 		}
 	}
 }

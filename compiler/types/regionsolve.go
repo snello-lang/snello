@@ -46,6 +46,7 @@ type regionAccess struct {
 	why   dropWhy // for a drop, where the value dies
 	expr  ast.Expr
 	pos   token.Pos
+	takes int // for a conversion's tentative take, one more than its instruction's index: a collision makes it a copy, and is no error
 }
 
 // A regionFlow says that what one region holds the other holds, from
@@ -280,9 +281,18 @@ func (p *regionPass) decideLoan(i int) {
 	p.refuse(i, faults, outside && holds.anywhere(p.always))
 }
 
-// refuse records what is refused of the i-th loan.
+// refuse records what is refused of the i-th loan. A collision with a
+// conversion's tentative take refuses nothing: the conversion copies.
 func (p *regionPass) refuse(i int, faults []regionFault, outside bool) {
-	p.faults = append(p.faults, faults...)
+	for _, f := range faults {
+		if f.access.takes > 0 {
+			p.form.Instrs[f.access.takes-1].Takes = false
+			continue
+		}
+
+		p.faults = append(p.faults, f)
+	}
+
 	if outside {
 		p.faults = append(p.faults, regionFault{pos: p.loans[i].pos, loan: i, leaves: true})
 	}

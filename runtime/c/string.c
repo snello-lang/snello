@@ -107,6 +107,26 @@ sn_string sn_bytes_into_string(sn_slice_u8 b) {
     return (sn_string){ b.ptr, b.len, b.cap };
 }
 
+// sn_string_into_bytes makes the bytes of s, which it takes, a byte
+// slice's: an owned string's block passes over whole, with no copy, as
+// sn_bytes_into_string passes a slice's the other way. A string with no
+// block of its own, a literal in the program's read-only data or the
+// empty string, is copied, since a slice's bytes may be changed.
+sn_slice_u8 sn_string_into_bytes(sn_string s) {
+    sn_check_string(s);
+    if (s.cap > 0) {
+        return (sn_slice_u8){ (uint8_t *)s.ptr, s.len, s.cap };
+    }
+
+    if (s.len <= 0) {
+        return (sn_slice_u8){ NULL, 0, 0 };
+    }
+
+    uint8_t *p = sn_alloc((size_t)s.len);
+    memcpy(p, s.ptr, (size_t)s.len);
+    return (sn_slice_u8){ p, s.len, s.len };
+}
+
 sn_string sn_string_clone(sn_string s) {
     sn_check_string(s);
     // An owned string of no bytes would be a block with cap 0, which

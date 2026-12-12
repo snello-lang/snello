@@ -539,9 +539,13 @@ func (e *Emitter) conversion(x ast.Expr, to types.Type) value {
 	from := lower.ValueType(e.typeOf(x))
 	switch {
 	case isString(from) && isByteSlice(to):
+		if e.info.Moves[x] { // a variable no later code reads, which the checker found, gives its block to the slice
+			return e.rt("sn_string_into_bytes", "%sn_slice", e.expr(x))
+		}
+
 		return e.stringToBytes(e.looked(x, from))
 	case isByteSlice(from) && isString(to):
-		if lower.Temporary(x, e.typeOf(x)) { // a value no place holds moves into the string, nothing copied
+		if lower.Temporary(x, e.typeOf(x)) || e.info.Moves[x] { // a value no place holds, or a variable no later code reads, which the checker found, moves into the string, nothing copied
 			return e.rt("sn_bytes_into_string", "%sn_string", e.operands([]ast.Expr{x}, []types.Type{from})[0])
 		}
 

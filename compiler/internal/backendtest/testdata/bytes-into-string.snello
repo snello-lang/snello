@@ -1,0 +1,95 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A conversion between a string and its bytes takes the variable's
+// value when no code reads the variable after it, and copies otherwise:
+// every case below prints what a copy would print.
+package main
+
+import "fmt"
+
+func taken() string {
+	out := []byte{}
+	out.Extend("taken".Bytes())
+	return string(out)
+}
+
+func readAfter() string {
+	out := []byte("read")
+	s := string(out)
+	out.Push('!')
+	return s + " " + string(out)
+}
+
+func borrowedAcross() string {
+	out := []byte("held")
+	view := ref out
+	s := string(out)
+	return s + " " + view.Text()
+}
+
+func nextPass() string {
+	out := []byte("pass")
+	text := ""
+	for i := 0; i < 2; i++ {
+		text = text + string(out)
+	}
+
+	return text
+}
+
+func deferred() string {
+	out := []byte("deferred")
+	defer func() { fmt.Println("deferred sees", out.Text()) }()
+	return string(out)
+}
+
+func captured() string {
+	out := []byte("captured")
+	again := func() string { return out.Text().Clone() }
+	s := string(out)
+	return s + " " + again()
+}
+
+func onePath(read bool) string {
+	out := []byte("path")
+	s := string(out)
+	if read {
+		return s + " " + out.Text()
+	}
+
+	return s
+}
+
+func backToBytes() []byte {
+	s := "bytes".Clone()
+	return []byte(s)
+}
+
+func literalBytes() string {
+	s := "lit"
+	b := []byte(s)
+	b[0] = 'L'
+	return string(b)
+}
+
+func stringReadAfter() string {
+	s := "again".Clone()
+	b := []byte(s)
+	return string(b) + " " + s
+}
+
+func main() {
+	fmt.Println(taken())
+	fmt.Println(readAfter())
+	fmt.Println(borrowedAcross())
+	fmt.Println(nextPass())
+	fmt.Println(deferred())
+	fmt.Println(captured())
+	fmt.Println(onePath(true))
+	fmt.Println(onePath(false))
+	fmt.Println(string(backToBytes()))
+	fmt.Println(stringReadAfter())
+	fmt.Println(literalBytes())
+}

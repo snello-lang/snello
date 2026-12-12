@@ -418,7 +418,18 @@ func (l *lowering) converted(x *ast.CallExpr, arg ast.Expr) Operand {
 		return a
 	}
 
-	return l.read(arg)
+	read := l.read(arg)
+	if from, to := l.typeOf(arg), l.typeOf(x); read.Read > 0 && !read.IsTemp() && read.Path == "" && bytesAndString(from, to) {
+		l.f.Instrs[read.Read-1].Takes = true // the conversion may take the variable's bytes: the passes decide
+	}
+
+	return read
+}
+
+// bytesAndString reports whether a conversion from a value of type from
+// to type to is between a string and its bytes, both owned, either way.
+func bytesAndString(from, to Type) bool {
+	return from != nil && to != nil && (isString(from) && isByteSlice(to) || isByteSlice(from) && isString(to))
 }
 
 // borrowField is the type of the i-th field of the variant v that the

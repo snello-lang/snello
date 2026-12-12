@@ -129,7 +129,12 @@ func (m *formMoves) number() {
 	for b, blk := range f.Blocks {
 		for i := blk.From; i < blk.To; i++ {
 			m.site[i] = -1
-			if in := &f.Instrs[i]; in.Op == OpMove && !in.Place.IsTemp() {
+			in := &f.Instrs[i]
+			if in.Takes && !m.takeable(in, b) {
+				in.Takes = false
+			}
+
+			if in.Op == OpMove && !in.Place.IsTemp() || in.Takes {
 				m.site[i] = int32(len(m.at))
 				m.at, m.block = append(m.at, int32(i)), append(m.block, int32(b))
 			}
@@ -200,6 +205,10 @@ func (m *formMoves) step(i, b int) {
 		if !in.Capture || !in.Mut { // a mut borrow a closure captures is no use of the value until the closure runs
 			m.checkUse(in, false, b)
 		}
+
+		if s := m.site[i]; s >= 0 && in.Takes { // a conversion that may take its variable: moved, tentatively, from here
+			m.set(m.state, 0).set(int(s))
+		}
 	case OpMove:
 		if !m.movable(in) {
 			break
@@ -246,6 +255,14 @@ func (m *formMoves) checkUse(in *Instr, store bool, b int) {
 		found := false
 		m.set(m.state, k).each(func(s int) bool {
 			moved := &m.f.Instrs[m.at[s]]
+			if moved.Op == OpRead { // a conversion's tentative take, which a later use or borrow of its variable makes a copy: no error
+				if !(store && moved.Place == p) && (within(p, moved.Place) || !store && within(moved.Place, p)) { // a store of the whole variable gives it a new value, and reads nothing
+					moved.Takes = false
+				}
+
+				return true
+			}
+
 			switch {
 			case store && moved.Place == p:
 			case within(p, moved.Place) && k > 0 && m.inLoop(b, k):
@@ -321,6 +338,24 @@ func (m *formMoves) movable(in *Instr) bool {
 	}
 
 	return true
+}
+
+// takeable reports whether a conversion's read of a variable, in block
+// b, may take the variable's value: a whole variable the body owns, not
+// a package's, not one a closure reaches from outside, and not in a
+// match guard, which runs whether or not its arm is taken.
+func (m *formMoves) takeable(in *Instr, b int) bool {
+	if in.Place.IsTemp() || in.Place.Path != "" || m.f.Blocks[b].Guard != nil {
+		return false
+	}
+
+	v := m.f.Vars[in.Place.Var]
+	if v.global || m.f.closure != token.NoPos && capturedBy(v, m.f.closure) {
+		return false
+	}
+
+	kind, _ := placeKindOf(v.typ, in.Place.Path)
+	return kind == placeOwned
 }
 
 // inLoop reports whether block b is among the blocks of the loop

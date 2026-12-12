@@ -141,6 +141,7 @@ type Instr struct {
 	Decl    bool      // a store that declares its variable, giving it its first value
 	Send    bool      // a call that sends Args[1] on the channel Args[0]: Expr is the value sent and not the call
 	Key     bool      // a range's store of its first variable: a map's key, or the first of a pair when there are two
+	Takes   bool      // a read a conversion between a string and its bytes makes of a whole variable it owns: it takes the value, with no copy, unless the move pass finds a later read or the region pass a live loan, either of which clears it
 	Expr    ast.Expr
 	Pos     token.Pos
 	why     dropWhy    // for a drop or a leave, where the value dies, which a message names
