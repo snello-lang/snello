@@ -325,12 +325,18 @@ sn_string *sn_task_places(void);
 int32_t *sn_task_place_hold(void);
 
 // The timers, timer.c's. A deadline is where a timer of the runtime's
-// own is kept: the timer while it is in a wheel, and the wheel it goes
-// in, the index and one of the worker's that first armed it, 0 before.
-// sn_deadline_arm calls fire(arg) d nanoseconds from now, on whichever
-// thread fires the timer, and arming it again moves it; sn_deadline_disarm
-// takes it out, and once that returns, fire is not running and will not
-// run. A deadline starts as all zero.
+// own is kept: the timer, made the first time the deadline is armed and
+// kept for every arming after, in a wheel or not as its own level says,
+// so that a deadline set again and again, a socket's for each request,
+// allocates once; and the wheel it goes in, the index and one of the
+// worker's that first armed it, 0 before. sn_deadline_arm calls fire(arg)
+// d nanoseconds from now, on whichever thread fires the timer, and
+// arming it again moves it; sn_deadline_disarm takes it out, and once
+// that returns, fire is not running and will not run, the timer kept;
+// sn_deadline_release frees the timer, as what holds the deadline is
+// freed. The counted pair arms a timer of a block of its own, armed once
+// and freed as it fires or is disarmed, a scope's. A deadline starts as
+// all zero.
 typedef struct {
     void *timer;
     _Atomic int32_t home;
@@ -339,6 +345,19 @@ typedef struct {
 void sn_deadline_arm(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg);
 void sn_deadline_arm_counted(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg);
 bool sn_deadline_disarm(sn_deadline *at);
+bool sn_deadline_disarm_counted(sn_deadline *at);
+void sn_deadline_free(sn_deadline *at);
+
+// sn_deadline_release frees the timer a deadline keeps, disarmed first
+// when it is in a wheel, as what holds the deadline is freed: by the one
+// task that arms it, a lookup's, or as the program ends, a socket's
+// slot's, whose wheel a new socket of the number may have let go. A
+// deadline never armed costs a test.
+static inline void sn_deadline_release(sn_deadline *at) {
+    if (at->timer != NULL) {
+        sn_deadline_free(at);
+    }
+}
 
 // What the scheduler asks of the timers: a wheel per worker made before
 // any thread but the first runs, the earliest deadline any wheel holds
@@ -656,6 +675,10 @@ void sn_signals_wait_handler(uint32_t seen);
 // sn_signals_stop lets go of the runtime's end of every channel a Notify
 // gave the program, for the debug build's count of what was released.
 void sn_signals_stop(void);
+
+// sn_net_timers_free frees the timers the sockets still open keep for
+// their deadlines, as the program ends, net.c's.
+void sn_net_timers_free(void);
 
 // sn_sync_slotsFree frees the locks of the slot table a sync.Atomic of a
 // lock form takes its lock from (sync.c), once no task runs.

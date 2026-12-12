@@ -1245,6 +1245,21 @@ SN_HELD int64_t sn_net_setDeadline(int64_t fd, int64_t write, int64_t d, int64_t
     return 0;
 }
 
+// sn_net_timers_free frees the timers the sockets' slots keep, each made
+// the first time a socket of that number set a deadline and kept for
+// every socket of the number after, as the program ends, after the
+// timers stopped, so that a debug build counts only the program's own
+// blocks.
+SN_HELD void sn_net_timers_free(void) {
+    for (int c = 0; c < pd_chunks; c++) {
+        poll_desc *chunk = atomic_load(&pds[c]);
+        for (int i = 0; chunk != NULL && i < pd_chunk; i++) {
+            sn_deadline_release(&chunk[i].rt);
+            sn_deadline_release(&chunk[i].wt);
+        }
+    }
+}
+
 // unwatch forgets a socket that is being closed, whose registration the
 // system drops with the close. A task still waiting on it, which only a
 // program closing a socket another task uses could leave, is woken to
@@ -1254,8 +1269,8 @@ SN_HELD_STATIC static void unwatch(int fd) {
 #if defined(_WIN32)
     cancel_polls(pd);
 #endif
-    sn_deadline_disarm(&pd->rt); // a timer of this socket's must not fire on the next one with its number
-    sn_deadline_disarm(&pd->wt);
+    sn_deadline_disarm(&pd->rt); // a timer of this socket's must not fire on the next one with its number,
+    sn_deadline_disarm(&pd->wt); // which keeps the timers, as the slot is the program's
     atomic_store(&pd->rd, 0);
     atomic_store(&pd->wd, 0);
     _Atomic uintptr_t *words[2] = { &pd->r, &pd->w };

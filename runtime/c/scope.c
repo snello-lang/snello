@@ -548,7 +548,7 @@ SN_HELD void sn_task_leave(void) {
     sn_scope *s = atomic_load_explicit(&sn_task_scope(t)->scope, memory_order_relaxed);
     sn_scope *above = s->above[under_parent];
     retain(s);
-    if (s->timed && sn_deadline_disarm(&s->deadline)) {
+    if (s->timed && sn_deadline_disarm_counted(&s->deadline)) {
         sn_scope_release(s); // the timer's hold: the timer was taken out before it fired
     }
 
