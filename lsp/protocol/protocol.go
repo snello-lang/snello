@@ -35,6 +35,8 @@ const (
 	MethodCompletion         = "textDocument/completion"
 	MethodFormatting         = "textDocument/formatting"
 	MethodRunnables          = "snello/runnables"
+	MethodSemanticTokens     = "textDocument/semanticTokens/full"
+	MethodSemanticRefresh    = "workspace/semanticTokens/refresh"
 
 	// The units a position's character counts in, which the client
 	// offers and the server picks: UTF-16 code units, the protocol's
@@ -137,9 +139,17 @@ type ClientCapabilities struct {
 }
 
 // WorkspaceClientCapabilities is what the client can do with the
-// workspace; the server reads the form of the edits it applies.
+// workspace; the server reads the form of the edits it applies, and
+// whether it asks for every document's semantic tokens again when told.
 type WorkspaceClientCapabilities struct {
-	WorkspaceEdit *WorkspaceEditClientCapabilities `json:"workspaceEdit,omitempty"`
+	WorkspaceEdit  *WorkspaceEditClientCapabilities           `json:"workspaceEdit,omitempty"`
+	SemanticTokens *SemanticTokensWorkspaceClientCapabilities `json:"semanticTokens,omitempty"`
+}
+
+// SemanticTokensWorkspaceClientCapabilities says whether the client
+// takes workspace/semanticTokens/refresh.
+type SemanticTokensWorkspaceClientCapabilities struct {
+	RefreshSupport bool `json:"refreshSupport,omitempty"`
 }
 
 // WorkspaceEditClientCapabilities says whether the client takes a
@@ -215,6 +225,8 @@ type ServerCapabilities struct {
 
 	DocumentFormattingProvider bool `json:"documentFormattingProvider,omitempty"`
 
+	SemanticTokensProvider *SemanticTokensOptions `json:"semanticTokensProvider,omitempty"`
+
 	// Experimental announces the server's own requests.
 	Experimental *ExperimentalCapabilities `json:"experimental,omitempty"`
 }
@@ -253,6 +265,33 @@ type RunnableKind string
 // they are typed, besides the letters of a name.
 type CompletionOptions struct {
 	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+
+// SemanticTokensOptions gives the legend of the tokens and says the
+// server answers for the whole document.
+type SemanticTokensOptions struct {
+	Legend SemanticTokensLegend `json:"legend"`
+	Full   bool                 `json:"full"`
+}
+
+// SemanticTokensLegend names the token types and modifiers the numbers
+// of an answer index: a type by its place in TokenTypes, the modifiers
+// by the bits of their places in TokenModifiers.
+type SemanticTokensLegend struct {
+	TokenTypes     []string `json:"tokenTypes"`
+	TokenModifiers []string `json:"tokenModifiers"`
+}
+
+// SemanticTokensParams names the document whose tokens are asked for.
+type SemanticTokensParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+// SemanticTokens is the answer: five numbers a token, its line and its
+// start relative to the token before it, its length, its type and its
+// modifiers.
+type SemanticTokens struct {
+	Data []uint32 `json:"data"`
 }
 
 // RenameOptions says the server answers prepareRename.

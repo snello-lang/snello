@@ -88,6 +88,8 @@ func (s *Server) query(m *jsonrpc.Message) {
 		s.runnables(m)
 	case protocol.MethodFormatting:
 		s.formatting(m)
+	case protocol.MethodSemanticTokens:
+		s.semanticTokens(m)
 	}
 }
 
@@ -96,7 +98,8 @@ func (s *Server) query(m *jsonrpc.Message) {
 func isQuery(method string) bool {
 	switch method {
 	case protocol.MethodHover, protocol.MethodDefinition, protocol.MethodDocumentSymbol, protocol.MethodWorkspaceSymbol,
-		protocol.MethodReferences, protocol.MethodPrepareRename, protocol.MethodRename, protocol.MethodCompletion, protocol.MethodRunnables:
+		protocol.MethodReferences, protocol.MethodPrepareRename, protocol.MethodRename, protocol.MethodCompletion, protocol.MethodRunnables,
+		protocol.MethodSemanticTokens:
 		return true
 	}
 
