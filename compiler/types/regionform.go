@@ -128,6 +128,12 @@ func (c *Checker) checkBorrows(f *Form, sig *Signature) {
 	c.sig = sig // a closure's parameters are its own
 	p := c.checkRegions(f, sig)
 	p.report()
+	for _, in := range f.Instrs { // a conversion neither pass made a copy takes its variable's value
+		if in.Takes {
+			c.info.Moves[in.Expr] = true
+		}
+	}
+
 	c.keepCalls = append(c.keepCalls, p.keeps...) // refused at the package's end, when what the callee keeps is known
 	if checkedRegions != nil {
 		checkedRegions(p)
@@ -651,6 +657,7 @@ func (p *regionPass) instruction(i int) {
 
 	p.steps[p.step()].at = exprPos(in.Expr, in.Pos)
 	if p.changesThroughRef(i, in) {
+		in.Takes = false
 		return
 	}
 
@@ -692,16 +699,30 @@ func (p *regionPass) read(i int, in *Instr) {
 	r := p.place(in.Place)
 	p.use(r.place.node)
 	if in.Capture && in.Place.Path == "" && !IsCopy(p.nodes[r.place.node].typ) {
+		in.Takes = false
 		return // the borrow that follows is the access
 	}
 
 	if p.lentLater[in.Expr] && !in.Mut {
+		in.Takes = false
 		return // what a call lends once its arguments are evaluated: the borrow is the access
 	}
 
 	kind := accessRead
 	if in.Mut {
 		kind = accessLent // an arm's bindings reach the place mut
+	}
+
+	if in.Takes { // a conversion that may take the variable: as a move, which any live loan collides with
+		p.access(r.place, accessMove, in.Expr, exprPos(in.Expr, in.Pos))
+		n := len(p.accesses)
+		if n > p.steps[p.step()].accesses.from && p.accesses[n-1].kind == accessMove && p.accesses[n-1].expr == in.Expr {
+			p.accesses[n-1].takes = i + 1
+		} else {
+			in.Takes = false // not recorded, so not checked: it copies
+		}
+
+		return
 	}
 
 	p.access(r.place, kind, in.Expr, exprPos(in.Expr, in.Pos))

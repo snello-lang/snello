@@ -627,6 +627,8 @@ bool sn_isprint(int32_t r); // a letter, mark, number, punctuation or symbol, or
 
 sn_string sn_bytes_into_string(
     sn_slice_u8 b); // the owned bytes as the string they are, the buffer moved, not copied; a block of no bytes freed
+sn_slice_u8 sn_string_into_bytes(
+    sn_string s); // the owned string's bytes as a slice, its block moved, not copied; a literal's copied
 
 // The searches, splits and trims a []byte has are the string's, run on
 // the bytes as a string view: sn_bytes_as_string views a byte slice,

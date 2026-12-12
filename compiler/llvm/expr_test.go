@@ -161,9 +161,11 @@ func main() {
 	}
 }
 
-// A conversion of a []byte to a string copies the bytes of a place,
-// which keeps them, and moves the bytes of a temporary, a call's result
-// or a literal, into the string.
+// A conversion of a []byte to a string copies the bytes of a variable
+// code reads after it, which keeps them, and moves into the string the
+// bytes of a temporary, a call's result or a literal, and of a variable
+// no code reads after it; the other way, a string variable no code reads
+// after gives its block to the slice.
 func TestBytesIntoString(t *testing.T) {
 	out := emitSource(t, `package main
 func built() []byte { return []byte("built") }
@@ -172,11 +174,25 @@ func main() {
 	s := string(take(mut b))
 	u := string(b)
 	v := string(built())
-	print(s, u, v)
+	print(s, u, v, len(b))
 }`)
 	body := irFunction(t, out, "sn_main")
 	if strings.Count(body, "@sn_bytes_into_string(") != 2 || strings.Count(body, "@sn_string_clone(") < 1 {
-		t.Errorf("the temporaries do not move and the place does not copy:\n%s", body)
+		t.Errorf("the temporaries do not move and the variable read after does not copy:\n%s", body)
+	}
+
+	out = emitSource(t, `package main
+func main() {
+	b := []byte("abc")
+	b.Push('d')
+	u := string(b)
+	r := "xyz".Clone()
+	back := []byte(r)
+	print(u, len(back))
+}`)
+	body = irFunction(t, out, "sn_main")
+	if strings.Count(body, "@sn_bytes_into_string(") != 1 || strings.Count(body, "@sn_string_into_bytes(") != 1 {
+		t.Errorf("the variables no code reads after do not give their bytes over:\n%s", body)
 	}
 }
 

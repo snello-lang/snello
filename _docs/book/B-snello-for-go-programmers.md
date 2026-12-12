@@ -167,7 +167,7 @@ The restriction on borrows is real, and it is what makes the absence of annotati
 | `unicode.Is(unicode.Latin, r)` over a table | `unicode.InScript(r, "Latin")`, and `unicode.Script(r)` names it |
 | `golang.org/x/text/unicode/norm`, outside the standard library | `unicode/norm`, in it (chapter 19) |
 | Grapheme clusters, words and sentences need a module | `unicode/segment`, in the standard library (chapter 19) |
-| `[]byte(s)` copies | The same: `[]byte(s)` and `string(b)` copy, and leave their operand as it was |
+| `[]byte(s)` copies | The same: `[]byte(s)` and `string(b)` copy, and leave their operand as it was; when no code reads the operand afterwards, the bytes are given over instead, with no copy and no allocation |
 | `v, ok := m[k]` | `m.Get(k)` is a `ref V?`; `m[k]` alone reads the zero value for a missing key, as in Go, and is refused when the values have none |
 | `delete(m, k)` | `m.Remove(k)` returns the value as `V?` |
 | Map iteration order is random | Insertion order |
@@ -288,7 +288,7 @@ Unchanged: import paths and package names, `import m "math"` to rename, exported
 | `strconv.AppendInt`, `QuoteToASCII`, `QuoteRune`, `ParseComplex` | Not in the library: `%q` quotes a rune, and a `strings.Builder` takes what `Sprintf` writes |
 | `strings.Builder` | The same, with `WriteString`, `WriteByte`, `WriteRune`, `Grow`, `Len`, `String` and `Reset` |
 | `strings.NewReader(s)` | The same; the `Reader` owns the string, so `bufio` can hold it |
-| `[]byte(s)` and `string(b)` copy | The same |
+| `[]byte(s)` and `string(b)` copy | The same, but the bytes of an operand no code reads afterwards are given over, with no copy |
 | `fmt.Fprintln(os.Stderr, ...)`, `fmt.Fprintln(w, ...)` with `w io.Writer` | `fmt.Fprintln(mut os.Stderr(), ...)`: the writer is lent `mut`, and must implement the `io.Writer` trait; the streams are functions, since a package variable is never lent `mut` |
 | `f.Seek(offset, io.SeekStart)`, a `whence` of 0, 1 or 2 | `f.Seek(io.Start(n))`, `io.Current(n)` or `io.End(n)`: a `SeekFrom`, and the position a `u64` |
 | `io.ReadFull` returns `io.EOF` with nothing read, `io.ErrUnexpectedEOF` partway | `Ok(0)` with nothing read, an error of `Kind` `io.UnexpectedEOF` partway |
