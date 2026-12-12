@@ -23,9 +23,11 @@ import (
 )
 
 const (
-	// The error codes of JSON-RPC 2.0, and the two of the Language
-	// Server Protocol a server answers with: before the handshake, and a
-	// request it understood and cannot do, a rename it refuses.
+	// The error codes of JSON-RPC 2.0, and the three of the Language
+	// Server Protocol a server answers with: before the handshake, a
+	// request it understood and cannot do, a rename it refuses, and one
+	// whose answer the document has changed under, which the editor asks
+	// again for.
 	ParseError           = -32700
 	InvalidRequest       = -32600
 	MethodNotFound       = -32601
@@ -33,6 +35,7 @@ const (
 	InternalError        = -32603
 	ServerNotInitialized = -32002
 	RequestFailed        = -32803
+	ContentModified      = -32801
 
 	// The header a message is framed by and the room its line takes
 	// beside the body's length; the version every message names; the id
@@ -99,6 +102,23 @@ func Notification(method string, params any) (*Message, error) {
 	}
 
 	return &Message{JSONRPC: version, Method: method, Params: body}, nil
+}
+
+// Request makes the request of method whose id is id, with params
+// encoded as JSON, or none for nil params, as a request of the
+// protocol that takes no parameters is sent.
+func Request(id json.RawMessage, method string, params any) (*Message, error) {
+	m := &Message{JSONRPC: version, ID: id, Method: method}
+	if params != nil {
+		body, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+
+		m.Params = body
+	}
+
+	return m, nil
 }
 
 // Response makes the response to the request whose id is id, with the

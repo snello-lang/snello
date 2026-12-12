@@ -123,16 +123,7 @@ func builtinOf(obj types.Object) (builtinDecl, bool) {
 // standard trait a number or a bool has, by the trait's. False for a
 // method the checker does not give the type.
 func builtinMethodOf(recv types.Type, name string) (builtinDecl, bool) {
-	for {
-		if r, ok := recv.(*types.Ref); ok {
-			recv = r.Elem()
-		} else if p, ok := recv.(*types.Pointer); ok {
-			recv = p.Elem()
-		} else {
-			break
-		}
-	}
-
+	recv = receiverOf(recv)
 	if recv == nil || types.BuiltinMethod(recv, name) == nil {
 		return builtinDecl{}, false
 	}
@@ -155,6 +146,21 @@ func builtinMethodOf(recv types.Type, name string) (builtinDecl, bool) {
 
 	d, ok := index.traitMethods[name]
 	return d, ok
+}
+
+// receiverOf returns the type a method is looked up on for a value of
+// type t: t read through its borrows and owned pointers.
+func receiverOf(t types.Type) types.Type {
+	for {
+		switch u := t.(type) {
+		case *types.Ref:
+			t = u.Elem()
+		case *types.Pointer:
+			t = u.Elem()
+		default:
+			return t
+		}
+	}
 }
 
 // builtinFormOf returns the documentation of the form the syntax node n

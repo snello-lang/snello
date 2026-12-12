@@ -57,6 +57,8 @@ type Server struct {
 	related         bool // the client shows the other places a diagnostic names
 	prepares        bool
 	documentChanges bool
+	refreshes       bool // the client asks for every document's semantic tokens again when told
+	requests        int  // the requests the server sent, which number the next one's id
 	folders         []string
 	initialized     bool
 	shutdown        bool
@@ -146,6 +148,7 @@ func (s *Server) Run() int {
 			s.changed = false
 			s.checkAll()
 			s.publishAll()
+			s.refreshTokens()
 		}
 
 		s.answer()
@@ -284,8 +287,9 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 		s.related = d.Diagnostics != nil && d.Diagnostics.RelatedInformation
 	}
 
-	if w := p.Capabilities.Workspace; w != nil && w.WorkspaceEdit != nil {
-		s.documentChanges = w.WorkspaceEdit.DocumentChanges
+	if w := p.Capabilities.Workspace; w != nil {
+		s.documentChanges = w.WorkspaceEdit != nil && w.WorkspaceEdit.DocumentChanges
+		s.refreshes = w.SemanticTokens != nil && w.SemanticTokens.RefreshSupport
 	}
 
 	for _, f := range p.WorkspaceFolders {
@@ -314,6 +318,7 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 			RenameProvider:             rename,
 			CompletionProvider:         &protocol.CompletionOptions{TriggerCharacters: []string{dotTrigger, quoteTrigger}},
 			DocumentFormattingProvider: true,
+			SemanticTokensProvider:     semanticLegend(),
 			Experimental:               &protocol.ExperimentalCapabilities{Runnables: true},
 		},
 		ServerInfo: &protocol.ServerInfo{Name: name, Version: version.Current},

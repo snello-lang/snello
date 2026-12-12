@@ -134,10 +134,21 @@ func TestReadErrors(t *testing.T) {
 }
 
 // TestWrite frames each kind of message as a reader reads it back, in
-// one write: a notification, a response with a result and with none,
-// and an error response, whose missing id is written as null.
+// one write: a notification, a request with parameters and with none, a
+// response with a result and with none, and an error response, whose
+// missing id is written as null.
 func TestWrite(t *testing.T) {
 	note, err := Notification("textDocument/publishDiagnostics", map[string]any{"uri": "file:///a.snello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ask, err := Request(json.RawMessage(`2`), "workspace/configuration", map[string]any{"items": []any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bare, err := Request(json.RawMessage(`3`), "workspace/semanticTokens/refresh", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +168,8 @@ func TestWrite(t *testing.T) {
 		body string
 	}{
 		{note, `{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///a.snello"}}`},
+		{ask, `{"jsonrpc":"2.0","id":2,"method":"workspace/configuration","params":{"items":[]}}`},
+		{bare, `{"jsonrpc":"2.0","id":3,"method":"workspace/semanticTokens/refresh"}`},
 		{answer, `{"jsonrpc":"2.0","id":4,"result":{"n":1}}`},
 		{empty, `{"jsonrpc":"2.0","id":"s","result":null}`},
 		{ErrorResponse(json.RawMessage(`9`), MethodNotFound, "no such method"), `{"jsonrpc":"2.0","id":9,"error":{"code":-32601,"message":"no such method"}}`},

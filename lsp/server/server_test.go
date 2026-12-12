@@ -303,7 +303,8 @@ func (c *session) notify(method string, params any) {
 }
 
 // call sends a request and returns its answer, keeping what arrives
-// before it.
+// before it: a notification, or a request of the server's, whose id is
+// its own.
 func (c *session) call(method string, params any) *jsonrpc.Message {
 	c.t.Helper()
 	c.id++
@@ -319,7 +320,7 @@ func (c *session) call(method string, params any) *jsonrpc.Message {
 
 	for {
 		m := c.next()
-		if !m.IsNotification() && string(m.ID) == string(id) {
+		if m.Method == "" && string(m.ID) == string(id) {
 			return m
 		}
 

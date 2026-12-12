@@ -26,6 +26,8 @@
 
 - **Formatting.** Format Document, and a save with format on save, lays the file out as `snello fmt` does (chapter 32), its imports grouped by the module above it, from the text as the editor holds it, saved or not. The editor's own settings of tabs and spaces are not read: a Snello file has one form. Only the lines that change are edited, so the editor keeps its marks and folds on the rest. A file that does not parse is left as it is, its errors already shown.
 
+- **Colours from the checker.** Each name is coloured for what the checker resolved it to: a package, a struct, an enum, a trait, a type, a type parameter, a function, a method, a field, a variant, a variable or a parameter. Constants and package variables are marked read-only, a variable or parameter that holds a `mut` borrow is marked mutable, and the language's own names, `int`, `len`, `true` and a method like `xs.Push`, are marked as the default library's. Keywords and attributes, `@cli.Help`, are coloured too. A new name the language adds is coloured as soon as the compiler knows it, with nothing for the editor to update. A change to one file colours the others again, so a function made a variable elsewhere changes colour where it is used. While a file does not parse, it keeps the colours it had until it parses again. Comments, strings, numbers and operators keep the colours of the extension's grammar, which also colours everything before the server first answers.
+
 The server tells the editor what it does, so an editor never asks for what it cannot give.
 
 ## Running it
