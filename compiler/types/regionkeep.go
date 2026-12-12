@@ -269,7 +269,7 @@ func (c *Checker) checkKeeps(name string, sig *Signature, opaque bool) {
 			c.errorf(v.pos, token.KEEP.String()+" is not written on a variadic ...ref parameter: what is given for "+v.name+" is lent for the call alone")
 		case !holdsBorrow(v.typ) && !isSelf(v.typ):
 			c.errorf(v.pos, token.KEEP.String()+" is for a borrow: "+v.name+" is "+v.typ.String()+", and nothing is lent there")
-		case name != "" && !holdsBorrow(sig.results) && !sig.stores(i, receiver, opaque):
+		case name != "" && !holdsBorrow(sig.results) && !sig.stores(i, receiver, opaque) && !hasInvalid(sig): // a type of the signature that failed was reported already, and may be the borrow
 			c.errorf(v.pos, name+" has nowhere to keep "+v.name+": it returns no borrow, and no mut argument holds one")
 		}
 	}

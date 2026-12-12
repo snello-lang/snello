@@ -133,7 +133,7 @@ func (c *Checker) namedType(e *ast.NamedType) Type {
 
 	tn, ok := obj.(*TypeName)
 	if !ok {
-		c.errorf(e.Pos(), e.Name.Name+" is not a type")
+		c.errorf(e.Pos(), c.notTypeText(e.Name.Name, obj))
 		return Typ[Invalid]
 	}
 
@@ -426,4 +426,35 @@ func (c *Checker) variantFields(vs []*ast.Variant, variants []*Variant) {
 
 		variants[i].fields = fields
 	}
+}
+
+// notTypeText says that name, which a type was wanted for, names obj, a
+// declaration of another kind, and where obj is declared when it is in
+// this package, so that a name a function and a type both took, the
+// second refused as redeclared, says at its use which one it is.
+func (c *Checker) notTypeText(name string, obj Object) string {
+	kind := ""
+	switch obj.(type) {
+	case *Func:
+		kind = "a function"
+	case *Var:
+		kind = "a variable"
+	case *Const:
+		kind = "a constant"
+	case *PkgName:
+		kind = "a package"
+	}
+
+	text := name + " is not a type"
+	if kind == "" {
+		return text
+	}
+
+	text += ": it is " + kind
+	declared := c.position(obj.Pos())
+	if !obj.Pos().IsValid() || !declared.IsValid() {
+		return text // declared in another package, whose files this check does not hold
+	}
+
+	return text + ", declared at " + c.positionText(declared)
 }
