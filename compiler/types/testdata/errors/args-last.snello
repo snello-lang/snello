@@ -1,0 +1,13 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a call writes the format and its arguments in the place of a
+// parameter of type fmt.Args, so the function takes it last, and once.
+// Fix: put the Args last, and take one.
+
+package p
+
+import "fmt"
+
+func log(a fmt.Args, level int) {} // ERROR "fmt.Args is the last parameter of a function, once"

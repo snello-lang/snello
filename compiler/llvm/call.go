@@ -122,8 +122,14 @@ func (e *Emitter) unframeLast(sig *types.Signature, spread bool, values []value)
 // spread a slice, are evaluated in their turn with the others, each to
 // its element's type, a lent one as the borrow it is, so that a
 // temporary it lends is dropped after the call, and then made the one
-// value the parameter takes (variadicValue).
+// value the parameter takes (variadicValue). A format and its
+// arguments, written in the place of a parameter of type fmt.Args, are
+// evaluated so too, each argument lent, and made the Args (argsValue).
 func (e *Emitter) callOperands(recv ast.Expr, args []ast.Expr, spread bool, sig *types.Signature) ([]types.Type, []value) {
+	if at, ok := types.FormatForm(sig, args, e.typeOf); ok {
+		return e.formatOperands(recv, args, at, sig)
+	}
+
 	kind, elem := sig.VariadicParam()
 	packed := !spread && (kind == types.VariadicOwned || kind == types.VariadicLent)
 	fixed := len(sig.Params())
@@ -171,6 +177,42 @@ func (e *Emitter) callOperands(recv ast.Expr, args []ast.Expr, spread bool, sig 
 
 	values = append(values[:at], e.variadicValue(kind, elem, values[at:], pos))
 	return append(wants[:at], param), values
+}
+
+// formatOperands is callOperands of a call that writes a format and its
+// arguments in the place of sig's last parameter, of type fmt.Args, the
+// format at among args.
+func (e *Emitter) formatOperands(recv ast.Expr, args []ast.Expr, at int, sig *types.Signature) ([]types.Type, []value) {
+	wants := make([]types.Type, 0, len(args)+1)
+	exprs := make([]ast.Expr, 0, len(args)+1)
+	if recv != nil {
+		wants = append(wants, sig.Recv().Type())
+		exprs = append(exprs, recv)
+	}
+
+	for i, a := range args {
+		switch {
+		case i < at:
+			wants = append(wants, sig.Params()[i].Type())
+		case i == at:
+			continue // a constant, read when the program is compiled
+		default:
+			want := e.typeOf(a)
+			if _, lent := want.(*types.Ref); !lent {
+				want = types.NewRef(want, false)
+			}
+
+			wants = append(wants, want)
+		}
+
+		exprs = append(exprs, a)
+	}
+
+	values := e.operands(exprs, wants)
+	first := len(exprs) - (len(args) - at - 1) // the first of the arguments the format formats
+	param := e.sub(sig.Params()[at].Type())
+	made := e.argsValue(param, args[at], args[at+1:], wants[first:], values[first:])
+	return append(wants[:first], param), append(values[:first], made)
 }
 
 // variadicValue makes the value a variadic parameter of the program's

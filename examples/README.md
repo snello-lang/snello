@@ -35,6 +35,7 @@ The binary is written to the current directory, named after the file, or after t
 | actor/ | State a task owns, message passing, reply channels |
 | files/ | `Drop` against `defer`, a consuming `Close`; then `os.OpenFile` to append to a log, `MkdirAll`, `Rename`, `ReadDir` and `Stat` |
 | paths/ | `path` on paths as a user types them: `Clean` to see a path that climbs out of its directory, `Join`, `Split`, `Dir`, `Base`, `Ext` and `IsAbs`, with the environment read by `os.LookupEnv` and set by `os.Setenv` |
+| logging/ | A logger with levels whose methods take a format and its arguments as `fmt.Printf` does, through a `fmt.Args`: each call checked against its format at its line, and a level that is off formatting nothing |
 | lru/ | A map into a linked list kept in an arena; two `mut` paths into one slice refused |
 | containers/ | Containers of one's own over `buffer.Buffer<T>`: a bounded queue that gives a value back when full, and a slab that reuses the numbers of what it removed, every slot checked and none tagged |
 | mpsc/ | A bounded queue for many producers and one consumer, a ring over `buffer.Buffer<T>` guarded by a `sync.Mutex` with two `sync.Cond`s; for handing values between tasks a channel is this already, lock-free |

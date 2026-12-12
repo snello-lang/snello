@@ -191,7 +191,7 @@ var crcLoops = map[string]bool{
 // which CRCLoop reads.
 var lowered = map[string]bool{
 	"fmt.Println": true, "fmt.Printf": true, "fmt.Sprint": true, "fmt.Sprintf": true,
-	"fmt.Fprint": true, "fmt.Fprintln": true, "fmt.Fprintf": true, "os.Exit": true,
+	"fmt.Fprint": true, "fmt.Fprintln": true, "fmt.Fprintf": true, "fmt.rawFormat": true, "fmt.rawPiece": true, "fmt.rawArg": true, "os.Exit": true,
 	"rc.rawNew": true, "rc.rawMut": true, "rc.rawFree": true, "rc.moveOut": true, "rc.leak": true,
 	"sync.rawNew": true, "sync.rawMut": true, "sync.rawTake": true,
 	"sync.wordLoad": true, "sync.wordStore": true, "sync.wordExchange": true, "sync.wordSwap": true, "sync.wordAdd": true,
@@ -343,7 +343,8 @@ func FieldRoot(info *types.Info, e ast.Expr) *types.Var {
 // variable the call lends it from, or nil: a whole variable or a field of
 // one passed to a ref parameter, with ref or without, a variadic ...ref
 // one's included, and after ... a slice lent to one, or written ref v
-// among the arguments of a call that prints. The deferred call reaches
+// among the arguments of a call that prints, or that a call's format
+// formats, the Args it builds when it runs. The deferred call reaches
 // such a variable when it runs, through its address, which the record of
 // the defer keeps, and the field through the variable: what they hold
 // then is what the call reads, since the checker lets them be read and
@@ -364,10 +365,16 @@ func DeferredLent(info *types.Info, call *ast.CallExpr) []*types.Var {
 		}
 	}
 
+	formatAt, formats := types.FormatAt(info, call)
 	var lent []*types.Var
 	for i, a := range call.Args {
 		lends := i >= fixed && (kind == types.VariadicLent || kind == types.VariadicAny && writtenRef(a)) // an element of a ...ref parameter, or the slice after ...
-		if i < fixed {
+		switch {
+		case formats && i > formatAt: // what an Args formats, read as a print's argument
+			lends = writtenRef(a)
+		case formats && i == formatAt:
+			lends = false
+		case i < fixed:
 			r, ok := params[i].Type().(*types.Ref)
 			lends = ok && !r.Mut()
 		}

@@ -56,6 +56,7 @@ type lowering struct {
 	params    int         // how many of the form's variables are the receiver and the parameters, the first ones
 	results   Type
 	spawning  *ast.CallExpr // the call the spawn starts, whose closure's captures and arguments go to the task; nil otherwise
+	deferring *ast.CallExpr // the call a defer statement makes, whose Args is built when it runs; nil otherwise
 	called    ast.Expr      // the callee of the call being lowered, without parentheses: a closure written there runs once
 	work      []int         // scratch for the reach over the form's blocks
 	seen      []bool        // the blocks reach has seen

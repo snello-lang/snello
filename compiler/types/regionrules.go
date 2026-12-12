@@ -339,8 +339,9 @@ func (p *regionPass) defersWhole(in *Instr) {
 	}
 
 	kind, each := sig.variadicArg()
+	formatAt, formats := FormatForm(sig, call.Args, func(e ast.Expr) Type { return c.info.Types[e] })
 	for i, arg := range call.Args {
-		if i >= sig.fixed() && kind == VariadicAny {
+		if i >= sig.fixed() && kind == VariadicAny || formats && i >= formatAt { // what a print reads, or an Args formats, the call views until it runs
 			break
 		}
 

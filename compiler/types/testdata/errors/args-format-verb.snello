@@ -1,0 +1,17 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a format written for a function that takes a fmt.Args is
+// checked against its arguments at the call, with Printf's messages.
+// Fix: the verb that prints the argument's type, %v for any.
+
+package p
+
+import "fmt"
+
+func info(a fmt.Args) {}
+
+func serve(path string) {
+	info("served %d", path) // ERROR "info format %d takes an integer, not string"
+}

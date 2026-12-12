@@ -66,9 +66,9 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 	case "fmt.Sprint":
 		return e.sprint(x.Args, x.Pos())
 	case "fmt.Sprintf":
-		return e.sprintf(x.Args[0], x.Args[1:])
+		return e.formatLine(x)
 	case "fmt.Printf":
-		e.print(text{e.sprintf(x.Args[0], x.Args[1:]), true})
+		e.print(text{e.formatLine(x), true})
 		return unit
 	case "fmt.Fprint":
 		e.fprint(x, e.sprint(x.Args[1:], x.Pos()))
@@ -77,8 +77,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		e.fprint(x, e.sprintln(x.Args[1:], x.Pos()))
 		return unit
 	case "fmt.Fprintf":
-		e.fprint(x, e.sprintf(x.Args[1], x.Args[2:]))
+		e.fprint(x, e.formatLine(x))
 		return unit
+	case "fmt.rawFormat", "fmt.rawPiece", "fmt.rawArg":
+		return e.argsCall(x, rawName(key))
 	case "os.Exit":
 		code := e.op("trunc "+e.expr(x.Args[0]).typed()+" to i32", "i32")
 		e.rt("sn_exit", "void", code)
@@ -115,7 +117,7 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		fn := e.info.Uses[x.Fun.(*ast.SelectorExpr).Sel].(*types.Func)
 		e.locate(x, fn)
 		plain, _ := lower.Unformatted(key)
-		line := e.sprintf(x.Args[0], x.Args[1:])
+		line := e.formatLine(x)
 		target := fn.Pkg().Scope().Lookup(plain).(*types.Func)
 		e.inst("call void @" + lower.ObjName(target) + "(" + line.typed() + ")") // a ref string is the three words themselves
 		e.dropOf(e.spill(line), types.Typ[types.String], x.Pos())
@@ -326,10 +328,8 @@ func (e *Emitter) fprint(x *ast.CallExpr, s value) {
 }
 
 // sprintf reads the format at compile time, with the grammar the
-// checker checked it with, and writes the concatenation it stands for;
-// verb writes each argument's text, and a width pads it with spaces on
-// the left, %6d, on the right after a minus, %-6s, or with zeros after
-// a number's sign, %06d.
+// checker checked it with, and writes the concatenation it stands for,
+// each argument's text written by formatPiece.
 func (e *Emitter) sprintf(f ast.Expr, args []ast.Expr) value {
 	format, ok := types.FormatText(e.info, f)
 	pieces, err := types.ParseFormat(format)
@@ -346,31 +346,37 @@ func (e *Emitter) sprintf(f ast.Expr, args []ast.Expr) value {
 			continue
 		}
 
-		part := e.verb(p, args[0], parts[0])
-		own := types.SelfFormatted(p, lower.ValueType(e.typeOf(args[0]))) // the type's Format was given the width and honoured it
+		out = append(out, piece{text: e.formatPiece(p, e.typeOf(args[0]), args[0].Pos(), parts[0], f.Pos())})
 		args, parts = args[1:], parts[1:]
-		width := value{"i64", strconv.Itoa(p.Width)}
-		switch {
-		case p.Width < 0 || own:
-		case p.ZeroPads():
-			part = text{e.textCall(types.TextPadZero, "%sn_string", f.Pos(), e.built(part), width), true}
-		case part.owned:
-			part = text{e.textCall(types.TextPad, "%sn_string", f.Pos(), part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true}
-		default: // a lent text, which the padding borrows, with no copy of its own first
-			part = text{e.textCall(types.TextPadded, "%sn_string", f.Pos(), part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true}
-		}
-
-		out = append(out, piece{text: part})
 	}
 
 	return e.concat(out, f.Pos())
 }
 
-// verb writes the text of the argument a, whose value is v, as the verb
-// of p prints it, with its precision; the checker has made sure the
-// verb fits the argument's type.
-func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
-	t := e.typeOf(a)
+// formatPiece writes the text of v, a value of type t written at pos,
+// as the verb of p prints it, padded to the verb's width: with spaces
+// on the left, %6d, on the right after a minus, %-6s, or with zeros
+// after a number's sign, %06d. at is where the format is.
+func (e *Emitter) formatPiece(p types.FormatPiece, t types.Type, pos token.Pos, v value, at token.Pos) text {
+	part := e.verb(p, t, pos, v)
+	own := types.SelfFormatted(p, lower.ValueType(t)) // the type's Format was given the width and honoured it
+	width := value{"i64", strconv.Itoa(p.Width)}
+	switch {
+	case p.Width < 0 || own:
+		return part
+	case p.ZeroPads():
+		return text{e.textCall(types.TextPadZero, "%sn_string", at, e.built(part), width), true}
+	case part.owned:
+		return text{e.textCall(types.TextPad, "%sn_string", at, part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true}
+	}
+
+	return text{e.textCall(types.TextPadded, "%sn_string", at, part.v, width, value{"i1", strconv.FormatBool(p.Minus)}), true} // a lent text, which the padding borrows, with no copy of its own first
+}
+
+// verb writes the text of v, a value of type t written at pos, as the
+// verb of p prints it, with its precision; the checker has made sure
+// the verb fits the argument's type.
+func (e *Emitter) verb(p types.FormatPiece, t types.Type, pos token.Pos, v value) text {
 	vt := lower.ValueType(t)
 	prec := value{"i64", strconv.Itoa(p.Prec)}
 	float := func() value {
@@ -387,14 +393,14 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 			return s
 		}
 
-		return e.truncatedText(s, prec, a.Pos())
+		return e.truncatedText(s, prec, pos)
 	}
 
 	// The digits of an integer in a base, never a String method's text,
 	// as Go's %d prints the number, at least as many as the precision.
 	integer := func(digits text) text {
 		if p.Prec >= 0 {
-			digits = text{e.textCall(types.TextDigits, "%sn_string", a.Pos(), e.built(digits), prec), true}
+			digits = text{e.textCall(types.TextDigits, "%sn_string", pos, e.built(digits), prec), true}
 		}
 
 		return digits
@@ -407,7 +413,7 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 			to, signed = types.TextUintBase, false
 		}
 
-		return integer(text{e.textCall(to, "%sn_string", a.Pos(), e.widen(e.derefTo(v, t, vt), signed), value{"i64", strconv.Itoa(base)}, upper), true})
+		return integer(text{e.textCall(to, "%sn_string", pos, e.widen(e.derefTo(v, t, vt), signed), value{"i64", strconv.Itoa(base)}, upper), true})
 	}
 
 	places := max(p.Prec, 0)
@@ -417,27 +423,27 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 
 	switch {
 	case types.SelfFormatted(p, vt): // the type's Format, given the verb, its width, precision and flags
-		return text{e.formatted(e.addressOf(v, t), vt, p, a.Pos()), true}
+		return text{e.formatted(e.addressOf(v, t), vt, p, pos), true}
 	case p.Verb == 'v' && p.Plus: // an error's chain
-		return text{e.op("call %sn_string @"+e.chainer(vt, a.Pos())+"(ptr "+e.addressOf(v, t)+")", "%sn_string"), true}
+		return text{e.op("call %sn_string @"+e.chainer(vt, pos)+"(ptr "+e.addressOf(v, t)+")", "%sn_string"), true}
 	case p.Verb == 'f':
-		return text{e.textCall(types.TextFixed, "%sn_string", a.Pos(), float(), value{"i64", strconv.Itoa(places)}), true}
+		return text{e.textCall(types.TextFixed, "%sn_string", pos, float(), value{"i64", strconv.Itoa(places)}), true}
 	case p.Verb == 'e':
-		return text{e.textCall(types.TextE, "%sn_string", a.Pos(), float(), value{"i64", strconv.Itoa(places)}), true}
+		return text{e.textCall(types.TextE, "%sn_string", pos, float(), value{"i64", strconv.Itoa(places)}), true}
 	case (p.Verb == 'v' || p.Verb == 'g') && p.Prec >= 0 && isFloat(vt):
-		return text{e.textCall(types.TextG, "%sn_string", a.Pos(), float(), prec), true}
+		return text{e.textCall(types.TextG, "%sn_string", pos, float(), prec), true}
 	case (p.Verb == 'x' || p.Verb == 'X') && isInteger(vt) && !types.PrintsAsText(vt):
 		return inBase(16)
 	case (p.Verb == 'x' || p.Verb == 'X') && isByteSlice(vt) && !types.PrintsAsText(vt): // the bytes, lent
-		return text{e.textCall(types.TextHex, "%sn_string", a.Pos(), e.derefTo(v, t, vt), upper), true}
+		return text{e.textCall(types.TextHex, "%sn_string", pos, e.derefTo(v, t, vt), upper), true}
 	case p.Verb == 'g': // the shortest text of the float itself, of its own width, never a String method's
 		single := value{"i1", strconv.FormatBool(e.derefTo(v, t, vt).typ == "float")}
-		return text{e.textCall(types.TextFloat, "%sn_string", a.Pos(), float(), single), true}
+		return text{e.textCall(types.TextFloat, "%sn_string", pos, float(), single), true}
 	case p.Verb == 'x' || p.Verb == 'X': // the bytes of a string, or of what a type's String or Error returns, as Go's %x prints one
-		s := e.textOf(v, t, a.Pos())
-		hex := e.textCall(types.TextHex, "%sn_string", a.Pos(), e.load("%sn_slice", e.spill(s.v)), upper) // a string's words are a slice's of its bytes
+		s := e.textOf(v, t, pos)
+		hex := e.textCall(types.TextHex, "%sn_string", pos, e.load("%sn_slice", e.spill(s.v)), upper) // a string's words are a slice's of its bytes
 		if s.owned {
-			e.dropOf(e.spill(s.v), types.Typ[types.String], a.Pos())
+			e.dropOf(e.spill(s.v), types.Typ[types.String], pos)
 		}
 
 		return text{hex, true}
@@ -446,18 +452,18 @@ func (e *Emitter) verb(p types.FormatPiece, a ast.Expr, v value) text {
 	case p.Verb == 'b':
 		return inBase(2)
 	case p.Verb == 'c':
-		return text{e.textCall(types.TextChar, "%sn_string", a.Pos(), e.widen(e.derefTo(v, t, vt), !isUnsigned(vt))), true}
+		return text{e.textCall(types.TextChar, "%sn_string", pos, e.widen(e.derefTo(v, t, vt), !isUnsigned(vt))), true}
 	case p.Verb == 'q' && isInteger(vt):
-		return text{e.quotedRune(e.widen(e.derefTo(v, t, vt), !isUnsigned(vt)), a.Pos()), true}
+		return text{e.quotedRune(e.widen(e.derefTo(v, t, vt), !isUnsigned(vt)), pos), true}
 	case p.Verb == 'q':
-		s := truncated(e.textOf(v, t, a.Pos()))
-		return text{e.quotedString(s.v, s.owned, a.Pos()), true}
+		s := truncated(e.textOf(v, t, pos))
+		return text{e.quotedString(s.v, s.owned, pos), true}
 	case p.Verb == 'd':
 		signed := !isUnsigned(vt)
-		return integer(e.numberText(e.widen(e.derefTo(v, t, vt), signed), signed, a.Pos()))
+		return integer(e.numberText(e.widen(e.derefTo(v, t, vt), signed), signed, pos))
 	}
 
-	return truncated(e.textOf(v, t, a.Pos()))
+	return truncated(e.textOf(v, t, pos))
 }
 
 // paramTypes lists the types of the parameters of the function x calls,

@@ -1,0 +1,131 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A fmt.Args, the format and arguments a call writes in the place of a
+// function's last parameter: of a function, a method, a closure and a
+// generic function; with no argument; passed on to Printf, Sprintf and
+// Fprintf, and to another function that passes it on; read for its
+// format; dropped, so that a level that is off formats nothing; with a
+// width, a precision and flags, of an integer, a float, a string, a
+// Stringer, a struct, an error's chain and a borrow; of temporaries,
+// dropped after the call; and a deferred call, which reads what it
+// formats when it runs.
+
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const quiet = 0
+const loud = 1
+
+struct Logger {
+	level int
+	lines int
+}
+
+func (l mut Logger) Info(a fmt.Args) {
+	match {
+		l.level < loud => return,
+		_ => {},
+	}
+
+	l.lines++
+	fmt.Printf(a)
+}
+
+struct Point {
+	x int
+	y int
+}
+
+struct Celsius impl fmt.Stringer {
+	degrees f64
+}
+
+func (c ref Celsius) String() string {
+	return fmt.Sprintf("%.1fC", c.degrees)
+}
+
+struct Missing impl Error {
+	path string
+}
+
+func (m ref Missing) Error() string {
+	return "missing " + m.path
+}
+
+struct Counted impl Drop {
+	n int
+}
+
+func (c mut Counted) Drop() {
+	fmt.Println("drop", c.n)
+}
+
+func (c ref Counted) Value() int {
+	return c.n
+}
+
+func passOn(prefix ref string, a fmt.Args) {
+	fmt.Fprint(mut os.Stdout(), prefix)
+	inner(a)
+}
+
+func inner(a fmt.Args) {
+	fmt.Printf(a)
+}
+
+func formatted(a fmt.Args) string {
+	return fmt.Sprintf(a)
+}
+
+func written(a fmt.Args) {
+	fmt.Fprintf(mut os.Stdout(), a)
+}
+
+func keyed(a fmt.Args) {
+	fmt.Println("key:", a.Format())
+}
+
+func dropped(a fmt.Args) {}
+
+func shown<T>(label T, a fmt.Args) {
+	fmt.Fprint(mut os.Stdout(), label, ": ")
+	fmt.Printf(a)
+}
+
+func main() {
+	n := 42
+	name := "box"
+	on := Logger{level: loud}
+	on.Info("%s has %d items\n", name, n)
+	off := Logger{level: quiet}
+	off.Info("never %d\n", n)
+	fmt.Println("lines:", on.lines, off.lines)
+
+	passOn("passed: ", "%v and %v\n", Point{1, 2}, Celsius{21.5})
+	s := formatted("[%5d|%-5s|%05.1f|%x|%q]", n, name, 3.14159, 255, name)
+	fmt.Println(s)
+	written("written %t %c\n", true, 'A')
+	keyed("user %d logged in", n)
+	inner("no arguments\n")
+	dropped("%d", n)
+
+	err := Missing{"a.txt"}
+	inner("error: %v\n", err)
+	r := ref n
+	inner("borrowed %d, sum %d\n", r, n+1)
+	inner("temporary %d %s\n", Counted{7}.Value(), fmt.Sprint(n))
+
+	show := func(a fmt.Args) { fmt.Printf(a) }
+	show("closure %d\n", n)
+	shown(7, "%s\n", name)
+
+	defer inner("deferred %d\n", n)
+	n = 43
+	fmt.Println("end")
+}

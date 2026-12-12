@@ -1,0 +1,7 @@
+  (formatting /)
+INFO  GET / served in 120µs
+  (formatting /about)
+INFO  GET /about served in 240µs
+  (formatting /missing)
+WARN  GET /missing: no such page, 2 served so far
+3 lines written

@@ -1,0 +1,116 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A logger with levels, whose methods take a format and its arguments
+// as fmt.Printf does.
+//
+// Each method's last parameter is a fmt.Args: a call writes the format
+// and its arguments in its place, log.Info("served %d in %v", n, d), and
+// the compiler checks the format against them at that line, builds the
+// Args there and lends it to the method. A level that is off returns
+// before the Args reaches fmt, so nothing is formatted: the Request
+// below says when its String runs, and it runs only for the lines
+// written. A line that is written is formatted once, by fmt.Sprintf,
+// and written to the logger's writer in one write.
+
+package logging
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+enum Level {
+	Debug
+	Info
+	Warn
+	Error
+}
+
+// rank orders the levels, Debug the lowest.
+func (l ref Level) rank() int {
+	return match l {
+		Debug => 0,
+		Info => 1,
+		Warn => 2,
+		Error => 3,
+	}
+}
+
+// label is the level as a line starts with it.
+func (l ref Level) label() string {
+	return match l {
+		Debug => "DEBUG",
+		Info => "INFO",
+		Warn => "WARN",
+		Error => "ERROR",
+	}
+}
+
+// A Logger writes the lines at its level and above to out.
+struct Logger<W: io.Writer> {
+	level Level
+	out   W
+	lines int
+}
+
+// Debug writes a line of detail, kept for when something is looked into.
+func (l mut Logger<W>) Debug(a fmt.Args) {
+	l.write(Debug, a)
+}
+
+// Info writes a line of what the program did.
+func (l mut Logger<W>) Info(a fmt.Args) {
+	l.write(Info, a)
+}
+
+// Warn writes a line of something that went wrong and was handled.
+func (l mut Logger<W>) Warn(a fmt.Args) {
+	l.write(Warn, a)
+}
+
+// write writes the line a formats, after the level's label, when level
+// is at the logger's or above; below it, a is dropped unformatted.
+func (l mut Logger<W>) write(level Level, a fmt.Args) {
+	match {
+		level.rank() < l.level.rank() => return,
+		_ => {},
+	}
+
+	l.lines++
+	line := fmt.Sprintf(a)
+	fmt.Fprintf(mut l.out, "%-5s %s\n", level.label(), line)
+}
+
+// A Request says when it is formatted, so that the program shows which
+// lines were.
+struct Request impl fmt.Stringer {
+	method string
+	path   string
+}
+
+func (r ref Request) String() string {
+	fmt.Println("  (formatting", r.path+")")
+	return r.method + " " + r.path
+}
+
+func main() {
+	log := Logger{level: Info, out: os.Stdout()}
+	served := 0
+	for _, path := range []string{"/", "/about", "/missing"} {
+		r := Request{method: "GET", path: path.Clone()}
+		log.Debug("received %v", r)
+		match path {
+			"/missing" => log.Warn("%v: no such page, %d served so far", r, served),
+			_ => {
+				served++
+				log.Info("%v served in %dµs", r, 120*served)
+			},
+		}
+	}
+
+	log.Debug("%d requests, never formatted at Info", served)
+	fmt.Println(log.lines, "lines written")
+}

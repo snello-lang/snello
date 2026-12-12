@@ -40,6 +40,11 @@ func (p *regionPass) makes(i int, in *Instr) {
 		return
 	}
 
+	if IsFormatArgs(to.typ) { // the Args a call builds of its arguments holds a borrow of each
+		p.allInto(in.Args, to.regions[0])
+		return
+	}
+
 	switch x := unparen(in.Expr).(type) {
 	case *ast.FuncLit:
 		p.allInto(in.Args, to.regions[0])
@@ -320,7 +325,7 @@ func (p *regionPass) callExpr(i int, x *ast.CallExpr, in *Instr, to regioned) {
 		return
 	}
 
-	receiver := len(in.Args) > len(x.Args)
+	receiver := p.checker.hasReceiver(x, k.sig) // not counted from the operands: an Args is one operand for a format and its arguments
 	fn, _ := k.obj.(*Func)
 	if fn == nil && receiver && len(args) > 0 {
 		if decl, env := p.predeclared(x, args[0]); decl != nil {

@@ -8,32 +8,105 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/token"
 )
 
-// formatted reports whether f is one of fmt's functions that take a
-// format, and returns the index of the format among its parameters.
-func formatted(f Object) (int, bool) {
-	fn, ok := f.(*Func)
-	if !ok || fn.pkg == nil || fn.pkg.path != "fmt" {
+// fmtArgs is the name of fmt's type a function takes a format and its
+// arguments as, last among its parameters.
+const fmtArgs = "Args"
+
+// IsFormatArgs reports whether t is fmt.Args, the format and arguments
+// the compiler builds where a function that takes one is called.
+func IsFormatArgs(t Type) bool {
+	n, ok := t.(*Named)
+	return ok && n.obj != nil && n.obj.name == fmtArgs && n.obj.pkg != nil && n.obj.pkg.path == fmtPath
+}
+
+// FormatParam returns the index of sig's parameter of type fmt.Args,
+// its last, which a call gives a format and its arguments in place of.
+func FormatParam(sig *Signature) (int, bool) {
+	if sig == nil || sig.variadic || len(sig.params) == 0 {
 		return 0, false
 	}
 
-	switch fn.name {
-	case "Printf", "Sprintf":
-		return 0, true
-	case "Fprintf":
-		return 1, true
-	}
-
-	return 0, false
+	at := len(sig.params) - 1
+	return at, IsFormatArgs(sig.params[at].typ)
 }
 
-// printFormat checks a call of fmt's Printf, Sprintf or Fprintf against
-// its format, as go vet's printf check does, as errors rather than
-// warnings: the format is a string literal or a constant declared as
-// one, each verb is one fmt
-// prints, there are as many arguments as verbs, and each argument has
-// a type its verb prints. args are the arguments after the format.
+// FormatAt returns the index among the call x's arguments of the format
+// x gives a parameter of type fmt.Args, when x is written with a format
+// and its arguments in the parameter's place rather than passing on an
+// Args it has.
+func FormatAt(info *Info, x *ast.CallExpr) (int, bool) {
+	sig, _ := pointee(info.Types[x.Fun]).(*Signature)
+	return FormatForm(sig, x.Args, func(e ast.Expr) Type { return info.Types[e] })
+}
+
+// FormatForm is FormatAt of a call of sig with the arguments args, whose
+// types typeOf gives.
+func FormatForm(sig *Signature, args []ast.Expr, typeOf func(ast.Expr) Type) (int, bool) {
+	at, ok := FormatParam(sig)
+	if !ok || at >= len(args) {
+		return 0, false
+	}
+
+	return at, len(args) > at+1 || !IsFormatArgs(pointee(typeOf(args[at])))
+}
+
+// formatArgs checks the arguments of the call e from the parameter at
+// on, the last of sig's, of type fmt.Args: one Args passed on, or a
+// format and the arguments it formats, which the compiler builds an
+// Args of. Each argument after the format is taken by its own type and
+// lent to the call, and the format is checked against them.
+func (c *Checker) formatArgs(e *ast.CallExpr, sig *Signature, at int) {
+	f := e.Args[at]
+	if len(e.Args) == at+1 && !c.constantFormat(f) {
+		op := c.expr(f, nil)
+		if op.mode == invalid {
+			return
+		}
+
+		if isString(op.typ) {
+			c.errorf(f.Pos(), exprText(e.Fun)+" takes its format as a string literal or a constant")
+			return
+		}
+
+		p := sig.params[at]
+		if c.fits(op, p.typ, f.Pos(), "argument") {
+			c.argEffects(e, f, op, p, at, false)
+		}
+
+		return
+	}
+
+	if op := c.expr(f, nil); op.mode != invalid {
+		c.fits(op, Typ[String], f.Pos(), "format")
+	}
+
+	args := make([]operand, 0, len(e.Args)-at-1)
+	for _, arg := range e.Args[at+1:] {
+		args = append(args, c.expr(arg, nil)) // each argument by its own type, lent to the call
+	}
+
+	c.printFormat(e, exprText(e.Fun), at, args)
+}
+
+// constantFormat reports whether f is written as a format: a string
+// literal, or the name of a constant.
+func (c *Checker) constantFormat(f ast.Expr) bool {
+	if lit, ok := unparen(f).(*ast.BasicLit); ok {
+		return lit.Kind == token.STRING
+	}
+
+	_, ok := c.named(f).(*Const)
+	return ok
+}
+
+// printFormat checks a call of a function that takes a fmt.Args against
+// the format written at the call, as errors: the format is a string
+// literal or a constant declared as one, each verb is one fmt prints,
+// there are as many arguments as verbs, and each argument has a type
+// its verb prints. args are the arguments after the format.
 func (c *Checker) printFormat(e *ast.CallExpr, name string, at int, args []operand) {
 	if at >= len(e.Args) {
 		return

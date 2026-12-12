@@ -294,7 +294,12 @@ func (l *lowering) made(e ast.Expr, args []Operand, owned bool) Operand {
 
 // madeAt is made, the value made at pos.
 func (l *lowering) madeAt(e ast.Expr, args []Operand, owned bool, pos token.Pos) Operand {
-	t := l.temp(l.typeOf(e), owned, e)
+	return l.madeAs(l.typeOf(e), e, args, owned, pos)
+}
+
+// madeAs is madeAt, of a value of type of rather than e's own.
+func (l *lowering) madeAs(of Type, e ast.Expr, args []Operand, owned bool, pos token.Pos) Operand {
+	t := l.temp(of, owned, e)
 	for _, a := range args {
 		if l.isBorrowTemp(a) {
 			l.parts = append(l.parts, lentPart{made: t.Temp, part: a.Temp}) // lent for a call that takes the value, else until the statement ends

@@ -58,13 +58,13 @@ func NotEqual<T: Eq>(got ref T, want ref T) {
 }
 
 // Failf fails with a message of the test's own, formatted as
-// fmt.Sprintf formats it: the format is a string literal or a
-// constant, checked against the arguments when the test is compiled,
-// and the arguments are lent. The message follows the place of the
-// call. The compiler provides it.
+// fmt.Sprintf formats it. It takes a fmt.Args: the format is a string
+// literal or a constant, checked against the arguments when the test
+// is compiled, and the arguments are lent. The message follows the
+// place of the call. The compiler provides it.
 //
 //	expect.Failf("read %d bytes, want %d", n, want)
-func Failf(format ref string, args ...ref any)
+func Failf(a fmt.Args)
 
 // EqualSlice fails unless got and want hold equal elements in order,
 // printing both slices with their lengths, the index and the values of

@@ -1,0 +1,15 @@
+box has 42 items
+lines: 1 0
+passed: {1 2} and 21.5C
+[   42|box  |003.1|ff|"box"]
+written true A
+key: user %d logged in
+no arguments
+error: missing a.txt
+borrowed 42, sum 43
+temporary 7 42
+drop 7
+closure 42
+7: box
+end
+deferred 42
