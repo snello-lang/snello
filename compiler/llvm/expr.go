@@ -150,17 +150,16 @@ func (e *Emitter) ident(x *ast.Ident) value {
 	return unit
 }
 
-// shapeLen returns the length an arm's shape, [N]E, gives the instance
-// being written: the length of the array its parameter length is bound
-// to.
+// shapeLen returns the length a length parameter, N: int, or an arm's
+// shape, [N]E, gives the instance being written.
 func (e *Emitter) shapeLen(length *types.TypeParam, pos token.Pos) value {
-	matched, ok := e.sub(length).(*types.Array)
-	if !ok || matched.LenParam() != nil {
+	given, ok := e.sub(length).(*types.Length)
+	if !ok {
 		e.unsupported(pos, "the length of an array no instance gives")
 		return value{"i64", "0"}
 	}
 
-	return value{"i64", strconv.FormatInt(matched.Len(), 10)}
+	return value{"i64", strconv.FormatInt(given.Value(), 10)}
 }
 
 // varSlot returns the address of the variable v: its slot in this

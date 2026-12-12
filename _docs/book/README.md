@@ -55,6 +55,7 @@ The book is written as the language is built: a chapter exists as soon as its fe
 | [45. Dates, times and zones: `time`](45-dates-times-and-zones.md) | instants, dates and times without a zone, `Period` and `Until`, zones and `LoadLocation`, times a zone skips or repeats and `Resolve`, the start of a day, layouts the compiler checks, RFC 9557, `ParseInLocation`, `AfterFunc`, and where the zone data comes from |
 | [46. Hashing for a table of your own: `hash/maphash`](46-hashing-for-a-table.md) | why a table needs a keyed hash, a `Seed` and what it promises, `Bytes`, `String` and `Of`, one seed or one per table, and what a hash may not be used for |
 | [47. Format arguments: `fmt.Args`](47-format-arguments.md) | a function of your own called as `Printf` is, its last parameter a `fmt.Args`: the format checked at the call, the `Args` passed on, formatted by `Printf`, `Sprintf` and `Fprintf` or dropped unformatted, read for its format, living in its statement, and what it costs |
+| [48. Lengths as parameters](48-lengths-as-parameters.md) | a generic declaration's length, `N: int`: declared, given as a constant or inferred from an array, used as a value and as an array's length; zero values, `make([N]T, v)`, indexes checked for each length, `buffer.Fixed`, and what it costs |
 | [Appendix A. Keywords and grammar notes](A-keywords-and-grammar.md) | the keywords and the grammar's fine points |
 | [Appendix B. Snello for Go programmers](B-snello-for-go-programmers.md) | per chapter, what carries over from Go and what to unlearn |
 

@@ -50,6 +50,7 @@ var formCases = []formCase{
 	{"an if expression on one line", "package p\n\nfunc f(c bool) int {\n\treturn if c { 1 } else { 2 }\n}\n", "package p\n\nfunc f(c bool) int {\n\treturn if c { 1 } else { 2 }\n}\n"},
 	{"a closure with a loop goes over lines", "package p\n\nfunc f() {\n\tspawn func() { for { g() } }()\n}\n", "package p\n\nfunc f() {\n\tspawn func() {\n\t\tfor {\n\t\t\tg()\n\t\t}\n\t}()\n}\n"},
 	{"a type with impl", "package p\n\ntype Key string impl Attribute\n", "package p\n\ntype Key string impl Attribute\n"},
+	{"length arguments", "package p\n\nvar r Ring<byte,1024>\nvar w Ring<byte, (1<<10)>\n", "package p\n\nvar r Ring<byte, 1024>\nvar w Ring<byte, (1 << 10)>\n"},
 	{"generic closing brackets", "package p\n\nfunc f() List<Option<int>> {\n\treturn New<List<int>>()\n}\n", "package p\n\nfunc f() List<Option<int>> {\n\treturn New<List<int>>()\n}\n"},
 }
 

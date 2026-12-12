@@ -543,6 +543,59 @@ func empty<T>() T {
 }
 ```
 
+### Length parameters
+
+A type parameter bounded by `int` is a *length parameter*: it stands for a constant `int`, the length an instance gives it, and not for a type. `int` is its one bound, `a length parameter is bounded by int alone`, and a bound that is a type and no trait is refused otherwise, `a type parameter is bounded by traits, or by int for a length` ([why](../design/00-syntax-conventions.md#a-length-as-a-generic-parameter)).
+
+- **Its argument** is an integer literal, `Ring<byte, 1024>`, the name of a constant, `Ring<byte, Capacity>`, a constant expression in parentheses, `Ring<byte, (1 << 10)>`, or a length parameter of the declaration around it, passed on; it is held to what an array's length is held to, `array length must be a non-negative integer constant`. A type where a length is wanted, or a length where a type is, is refused, `Ring's N is a length: give it a constant int, not int`, `Ring's T is a type, not 1024`. Two instances are one type when their arguments are, a length by its value.
+- **Inference** gives a length parameter the length of an array argument, `[N]T` against `[4]f64`, and the length a generic type's argument holds, `Ring<T, N>` against `Ring<byte, 16>`, as it gives a type parameter its type ([generic calls](06-expressions.md#generic-calls)).
+- **In the declaration** `N` is a value of type `int`, the instance's length, and the length of an array in a type, `[N]T`, `[N][N]f64`. It is no constant: `const h = N / 2` is refused, `N is a length each instance gives, not a constant: use it as a value`. In a type, an array's length is a length parameter or a constant, `[N * 2]T` refused, `an array's length in a generic declaration is a length parameter or a constant`. An array a length parameter sizes has the zero value of its element in every slot when the element has one, `[N]byte{}`, and is written empty, `an array of a length parameter's length is written empty, [N]int{}, or made with make([N]int, v)`; `make([N]T, v)` fills one ([built-in functions](06-expressions.md#built-in-functions)).
+- **A constant index** into an array a length parameter sizes is checked against the length of each instance the package declaring it makes ([the checks of an instance](#the-checks-of-an-instance)); one an instance made in another package reaches, and any other index, is checked as the program runs.
+
+<!-- spec: declarations -->
+```go
+const capacity = 4
+
+struct Ring<T, N: int> {
+	slots [N]T?
+	count int
+}
+
+func (r mut Ring<T, N>) Push(v T) bool {
+	if r.count == N {
+		return false
+	}
+
+	r.slots[r.count] = Some(v)
+	r.count++
+	return true
+}
+
+func Sum<N: int>(xs ref [N]f64) f64 {
+	total := 0.0
+	for i := 0; i < N; i++ {
+		total += xs[i]
+	}
+
+	return total
+}
+
+func lengths() {
+	r := Ring<string, capacity>{}
+	_ = r.Push("a".Clone())
+	_ = Sum(ref [3]f64{1, 2, 3})
+	_ = Sum<2>(ref [2]f64{1, 1})
+	big := Ring<byte, (1 << 10)>{}
+	_ = big
+}
+
+struct Window<N: u8> { at int } // ERROR "a length parameter is bounded by int alone"
+
+struct Twice<T, N: int> { both [N * 2]T } // ERROR "an array's length in a generic declaration is a length parameter or a constant"
+
+var wrong Ring<byte, int> // ERROR "Ring's N is a length: give it a constant int, not int"
+```
+
 ### Instantiation
 
 A generic declaration is compiled once for each distinct list of type arguments a program instantiates it with, each instance a declaration of its own, its type parameters replaced by its arguments: a call of a method or of a function of the type on a value or a type parameter in it is a direct call of that type's own. Two instances of one declaration with identical arguments are one ([type identity](04-types.md#type-identity)).
@@ -773,6 +826,7 @@ A reflecting function is checked once, and what depends on the type it is given 
 - no arm of a match on a type takes its type, `no arm of the match on T takes chan int`;
 - it reaches a `refuse`;
 - a field or variant is not reached, or holds a borrow ([what reflection reaches](#what-reflection-reaches));
+- a constant index into an array a length parameter of the package sizes is past the instance's length, `fifth<4>: index 5 out of bounds for [4]int`;
 - a function is given a type that holds the type an earlier call of it on the chain was given, which holds the type a call before that was given, so that the types grow without end, `f<[][]int> holds f<[]int>, which holds f<int>; the types grow without end`; a recursive type, an enum `Value` holding `[]Value`, does not grow;
 - the chain of calls of generic functions, each with types not asked about before, goes deeper than 256, `the calls of generic functions go deeper than 256, more than the compiler follows`.
 

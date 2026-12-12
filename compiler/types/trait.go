@@ -982,7 +982,11 @@ func traitOf(obj Object) *Trait {
 func (c *Checker) resolveBounds(ps []*ast.TypeParam, tparams []*TypeParam) *Scope {
 	scope := c.openTypeParams(paramNames(ps), tparams)
 	for i, p := range ps {
-		bounds := c.traitList(p.Bounds, "as a bound")
+		if tparams[i].length {
+			continue // bounded by int alone
+		}
+
+		bounds := c.traitList(c.typeBounds(p), "as a bound")
 		if a, viaA, b, viaB := twoInstances(bounds); a != nil {
 			c.errorf(p.Name.Pos(), twoInstancesMessage(p.Name.Name, "implements", a, viaA, b, viaB))
 		} else {

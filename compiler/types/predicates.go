@@ -56,6 +56,9 @@ func Identical(x, y Type) bool {
 		return ok && identicalVariants(x.variants, y.variants)
 	case *Named:
 		return false // not the same pointer, checked above
+	case *Length:
+		y, ok := y.(*Length)
+		return ok && x.n == y.n
 	}
 
 	return false

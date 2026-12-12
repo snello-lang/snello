@@ -717,6 +717,10 @@ func (c *Checker) index(e *ast.IndexExpr) operand {
 			return invalidOperand
 		}
 
+		if t.lenParam != nil {
+			c.lengthIndex(e)
+		}
+
 		return operand{m, t.elem, nil, nil}
 	case *Map:
 		if c.noUse { // m[k] = v: the map keeps the key, taken as it is evaluated, before the value

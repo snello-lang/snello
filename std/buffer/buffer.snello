@@ -16,7 +16,8 @@
 // done returns false and changes nothing.
 //
 // The bits and the count of full slots lie in words before the first
-// slot, so a buffer is one allocation and one pointer.
+// slot, so a buffer is one allocation and one pointer. A Fixed is the
+// inline form, N slots held in place in its owner, with no allocation.
 package buffer
 
 import (

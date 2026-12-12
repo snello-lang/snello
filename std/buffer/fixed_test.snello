@@ -1,0 +1,151 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package buffer_test
+
+import (
+	"buffer"
+	"expect"
+)
+
+// A Fixed's zero value is its slots, all empty, N of them.
+func TestFixedZero() {
+	f := buffer.Fixed<string, 130>{}
+	expect.Equal(ref f.Len(), ref 130)
+	expect.Equal(ref f.Count(), ref 0)
+	expect.False(f.IsFull(0))
+	expect.False(f.IsFull(-1))
+	expect.False(f.IsFull(130))
+	expect.True(f.Get(0).IsNone())
+	expect.True(f.Get(130).IsNone())
+}
+
+// Insert fills an empty slot and gives the value back for a full one or
+// one past either end; Take empties a slot, and Get and GetMut lend it.
+func TestFixedInsertTake() {
+	f := buffer.Fixed<string, 4>{}
+	expect.IsNone(f.Insert(1, "a".Clone()))
+	expect.Equal(ref expect.IsSome(f.Insert(1, "b".Clone())), "b")
+	expect.Equal(ref expect.IsSome(f.Insert(4, "c".Clone())), "c")
+	expect.Equal(ref expect.IsSome(f.Insert(-1, "d".Clone())), "d")
+	expect.Equal(ref f.Count(), ref 1)
+	expect.Equal(ref expect.IsSome(f.Get(1)), "a")
+	if v := f.GetMut(1) {
+		*v = "a!".Clone()
+	}
+
+	expect.Equal(ref expect.IsSome(f.Take(1)), "a!")
+	expect.IsNone(f.Take(1))
+	expect.Equal(ref f.Count(), ref 0)
+}
+
+// f[i] reads and writes a full slot, and Remove empties it.
+func TestFixedIndex() {
+	f := buffer.Fixed<string, 4>{}
+	_ = f.Insert(2, "a".Clone())
+	expect.Equal(ref f[2], "a")
+	f[2] = "b".Clone()
+	expect.Equal(ref f[2], "b")
+	expect.Equal(ref f.Remove(2), "b")
+	expect.Equal(ref f.Count(), ref 0)
+}
+
+// f[i] and Remove end the program at an empty slot or one past either
+// end, as xs[i] ends it past a slice's end.
+func TestFixedIndexStops() {
+	expect.PanicsWith(func() {
+		f := buffer.Fixed<int, 4>{}
+		print(f[1])
+	}, "index [1] names an empty slot of 4")
+
+	expect.PanicsWith(func() {
+		f := buffer.Fixed<int, 4>{}
+		print(f[4])
+	}, "index out of range [4] with length 4")
+
+	expect.PanicsWith(func() {
+		f := buffer.Fixed<int, 4>{}
+		print(f.Remove(-1))
+	}, "index out of range [-1] with length 4")
+
+	expect.PanicsWith(func() {
+		f := buffer.Fixed<int, 4>{}
+		f[3] = 1
+	}, "index [3] names an empty slot of 4")
+}
+
+// Move moves a run of full slots onto empty ones, overlapping runs
+// included in both directions, and refuses a run with an empty slot,
+// one onto a full slot or one past the end.
+func TestFixedMove() {
+	f := buffer.Fixed<int, 8>{}
+	for i := 0; i < 3; i++ {
+		_ = f.Insert(i, i+10)
+	}
+
+	expect.True(f.Move(0, 2, 3)) // overlapping, to the right
+	expect.False(f.IsFull(0))
+	expect.Equal(ref f[2], ref 10)
+	expect.Equal(ref f[4], ref 12)
+	expect.True(f.Move(2, 1, 3)) // overlapping, to the left
+	expect.Equal(ref f[1], ref 10)
+	expect.Equal(ref f[3], ref 12)
+	expect.False(f.IsFull(4))
+	expect.False(f.Move(0, 5, 2)) // slot 0 is empty
+	expect.False(f.Move(1, 0, 4)) // slot 4, in the run, is empty
+	expect.False(f.Move(1, 6, 3)) // past the end
+	expect.Equal(ref f.Count(), ref 3)
+}
+
+// MoveFrom moves a run between two Fixed of different lengths.
+func TestFixedMoveFrom() {
+	small := buffer.Fixed<string, 2>{}
+	_ = small.Insert(0, "a".Clone())
+	_ = small.Insert(1, "b".Clone())
+	big := buffer.Fixed<string, 8>{}
+	expect.True(big.MoveFrom(mut small, 0, 5, 2))
+	expect.Equal(ref small.Count(), ref 0)
+	expect.Equal(ref big.Count(), ref 2)
+	expect.Equal(ref big[6], "b")
+	expect.False(big.MoveFrom(mut small, 0, 0, 1)) // small's slot is empty now
+}
+
+// Full walks the full slots in index order.
+func TestFixedFull() {
+	f := buffer.Fixed<int, 70>{}
+	for _, i := range []int{3, 64, 69} {
+		_ = f.Insert(i, i*2)
+	}
+
+	seen := []int{}
+	for i, v := range f.Full() {
+		seen.Push(i)
+		seen.Push(*v)
+	}
+
+	expect.EqualSlice(ref seen, ref []int{3, 6, 64, 128, 69, 138})
+}
+
+// A Fixed drops what its full slots hold when it is dropped, a value
+// written over in a slot when it is, and Clear empties every slot.
+func TestFixedDrops() {
+	drops := make(chan int, 16)
+	{
+		f := buffer.Fixed<Tally, 5>{}
+		for i := 0; i < 5; i++ {
+			_ = f.Insert(i, Tally{out: drops.Clone(), at: i})
+		}
+
+		_ = f.Take(0)
+		_ = f.Move(1, 0, 1)
+		f[2] = Tally{out: drops.Clone(), at: 2}
+	}
+
+	expect.EqualSlice(ref dropsOf(drops.Clone(), 5), ref []int{1, 1, 2, 1, 1})
+	f := buffer.Fixed<Tally, 3>{}
+	_ = f.Insert(2, Tally{out: drops.Clone(), at: 0})
+	f.Clear()
+	expect.EqualSlice(ref dropsOf(drops.Clone(), 1), ref []int{1})
+	expect.Equal(ref f.Count(), ref 0)
+}

@@ -144,6 +144,10 @@ type Checker struct {
 	// refuses says a refuse was checked, which the walk of reach.go
 	// reports where it is reached.
 	refuses bool
+	// lengthIndexes holds each constant index into an array a length
+	// parameter sizes, [N]T, which only an instance can hold to N; the
+	// walk of what a type answers (reach.go) asks it of each instance.
+	lengthIndexes map[*ast.IndexExpr]int64
 	// printsNumber says a call checked prints through one of strconv's
 	// text functions (PrintSite), which notePrint, made for a package
 	// that loads strconv on use, notes as each call is checked.

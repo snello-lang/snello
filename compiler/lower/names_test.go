@@ -89,6 +89,7 @@ func main() {}`))
 		{types.NewOption(types.NewSlice(types.NewRef(intT, false))), "opt_slice_ref_int"},
 		{types.NewMap(types.Typ[types.String], types.NewRef(intT, true)), "map_string_mut_int"},
 		{types.NewArray(intT, 3), "array_3_int"},
+		{types.NewLength(1024), "len1024"}, // a length an instance gives, among its arguments
 		{types.NewChan(types.SendRecv, intT), "chan_int"},
 		{types.NewChan(types.SendOnly, intT), "sendchan_int"},
 		{types.NewChan(types.RecvOnly, intT), "recvchan_int"},

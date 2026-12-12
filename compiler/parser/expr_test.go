@@ -26,6 +26,11 @@ func TestExprs(t *testing.T) {
 		{"1 << 10", "(1 << 10)"},
 		{"a &^ b", "(a &^ b)"},
 		{"i < n && j > m", "((i < n) && (j > m))"},
+		{"i < (n + 1) && j > m", "((i < ((n + 1))) && (j > m))"}, // parentheses in a comparison open no type arguments
+		{"Sum<4>(xs)", "Sum<4>(xs)"},
+		{"Fill<byte, (1 << 4)>(x)", "Fill<byte, (1 << 4)>(x)"}, // a length in parentheses, its operators taken whole
+		{"f(a < (b + 1), c > (d))", "f(a<(b + 1), c>(d))"},     // the one thing to avoid: read as a generic call, as a length is written
+		{"f(a < b+1, c > d)", "f((a < (b + 1)), (c > d))"},
 		{"a ?? b == c", "(a ?? (b == c))"},
 		{"a ?? b ?? c", "(a ?? (b ?? c))"},
 		{"x ?? y + 1", "(x ?? (y + 1))"},

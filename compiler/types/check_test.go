@@ -404,6 +404,13 @@ var handledErrors = map[string]bool{
 	"args-kept.snello":              true,
 	"args-literal.snello":           true,
 	"args-spawned.snello":           true,
+	"length-bound.snello":           true,
+	"length-arithmetic.snello":      true,
+	"length-not-constant.snello":    true,
+	"length-kind.snello":            true,
+	"length-index.snello":           true,
+	"make-array-copy.snello":        true,
+	"length-array-literal.snello":   true,
 }
 
 func TestNegativePrograms(t *testing.T) {

@@ -1,0 +1,231 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package buffer
+
+import "iter"
+
+// A Fixed is N slots of T held in place, each empty or full: the inline
+// form of a Buffer, in its owner's frame or struct, which allocates
+// nothing and has no Grow. Each slot is a T?, which says itself whether
+// it holds a value, so a slot costs the option's tag beside the value
+// where a Buffer's costs a bit; a container of Copy items that wants
+// them side by side, as a slice, holds a [N]T made with make([N]T, v)
+// and a count instead. Its zero value is N empty slots,
+// buffer.Fixed<string, 16>{}, and it drops what its full slots hold
+// when it is dropped.
+struct Fixed<T, N: int> impl IndexMut<int, T> {
+	slots [N]T?
+	count int
+}
+
+// Len returns the number of slots, N.
+func (f ref Fixed<T, N>) Len() int {
+	return N
+}
+
+// Count returns the number of full slots.
+func (f ref Fixed<T, N>) Count() int {
+	return f.count
+}
+
+// IsFull reports whether slot i holds a value: false for a slot past
+// either end.
+func (f ref Fixed<T, N>) IsFull(i int) bool {
+	return i >= 0 && i < N && f.slots[i].IsSome()
+}
+
+// Insert moves v into the empty slot i and returns None, or gives v back
+// when the slot is full or past either end.
+func (f mut Fixed<T, N>) Insert(i int, v T) T? {
+	if i < 0 || i >= N || f.slots[i].IsSome() {
+		return Some(v)
+	}
+
+	f.slots[i] = Some(v)
+	f.count++
+	return None
+}
+
+// Take moves the value out of slot i, which is empty after, or returns
+// None when the slot is empty or past either end.
+func (f mut Fixed<T, N>) Take(i int) T? {
+	if !f.IsFull(i) {
+		return None
+	}
+
+	f.count--
+	return take(mut f.slots[i])
+}
+
+// Remove moves the value out of slot i, which is empty after: Take for a
+// slot the container's rules say is full, ending the program as f[i]
+// does when it is past either end or empty.
+func (f mut Fixed<T, N>) Remove(i int) T {
+	return match take(mut f.slots[i]) {
+		Some(v) => {
+			f.count--
+			v
+		},
+		None => rawEmpty(i, N),
+	}
+}
+
+// Get lends the value in slot i, or returns None when the slot is empty
+// or past either end.
+func (f ref Fixed<T, N>) Get(i int) ref T? {
+	if i < 0 || i >= N {
+		return None
+	}
+
+	return match f.slots[i] {
+		Some(v) => Some(v),
+		None => None,
+	}
+}
+
+// GetMut lends the value in slot i for changing, or returns None when
+// the slot is empty or past either end.
+func (f mut Fixed<T, N>) GetMut(i int) mut T? {
+	if i < 0 || i >= N {
+		return None
+	}
+
+	return match f.slots[i] {
+		Some(v) => Some(v),
+		None => None,
+	}
+}
+
+// Index lends the value in slot i, which f[i] reads: an index past
+// either end ends the program as xs[i] past a slice's end does, and so
+// does an empty slot.
+func (f ref Fixed<T, N>) Index(i int) ref T {
+	return match f.slots[i] {
+		Some(v) => v,
+		None => rawEmpty(i, N),
+	}
+}
+
+// IndexMut lends the value in slot i for changing, which f[i] = v and a
+// mut method called on f[i] go through, ending the program as Index does.
+func (f mut Fixed<T, N>) IndexMut(i int) mut T {
+	return match f.slots[i] {
+		Some(v) => v,
+		None => rawEmpty(i, N),
+	}
+}
+
+// Move moves the n full slots from from into the n slots from to, which
+// are empty but where the two runs overlap, and returns true; it returns
+// false, and moves nothing, when a slot of the first run is empty, one
+// of the second outside the first is full, or either run reaches past
+// the end.
+func (f mut Fixed<T, N>) Move(from int, to int, n int) bool {
+	if from < 0 || to < 0 || n < 0 || n > N-from || n > N-to {
+		return false
+	}
+
+	if n == 0 || from == to {
+		return f.runIs(from, n, true)
+	}
+
+	vacant := match {
+		to+n <= from || from+n <= to => f.runIs(to, n, false),
+		to < from => f.runIs(to, from-to, false),
+		_ => f.runIs(from+n, to-from, false),
+	}
+
+	if !vacant || !f.runIs(from, n, true) {
+		return false
+	}
+
+	match {
+		to < from => { // forward, so that a slot is read before an overlapping write reaches it
+			for k := 0; k < n; k++ {
+				f.slots[to+k] = take(mut f.slots[from+k])
+			}
+		},
+		_ => {
+			for k := n - 1; k >= 0; k-- {
+				f.slots[to+k] = take(mut f.slots[from+k])
+			}
+		},
+	}
+
+	return true
+}
+
+// MoveFrom moves the n full slots from from of src into the n empty
+// slots from to of f, and returns true; it returns false, and moves
+// nothing, when a slot of src's run is empty, one of f's is full, or
+// either run reaches past its end. src may hold another number of slots.
+func (f mut Fixed<T, N>) MoveFrom<M: int>(src mut Fixed<T, M>, from int, to int, n int) bool {
+	if from < 0 || to < 0 || n < 0 || n > M-from || n > N-to {
+		return false
+	}
+
+	if !src.runIs(from, n, true) || !f.runIs(to, n, false) {
+		return false
+	}
+
+	for k := 0; k < n; k++ {
+		f.slots[to+k] = take(mut src.slots[from+k])
+	}
+
+	src.count -= n
+	f.count += n
+	return true
+}
+
+// Clear drops what every full slot holds, leaving every slot empty.
+func (f mut Fixed<T, N>) Clear() {
+	for i := 0; i < N && f.count > 0; i++ {
+		if f.slots[i].IsSome() {
+			f.slots[i] = None
+			f.count--
+		}
+	}
+}
+
+// Full returns a walk over the full slots in index order, each with its
+// index.
+//
+//	for i, v := range f.Full() { use(i, v) }
+func (f ref Fixed<T, N>) Full() FixedIter<T, N> {
+	return FixedIter<T, N>{fixed: f, at: 0}
+}
+
+// runIs reports whether the n slots from i are each full, or each
+// empty, as full says.
+func (f ref Fixed<T, N>) runIs(i int, n int, full bool) bool {
+	for k := i; k < i+n; k++ {
+		if f.slots[k].IsSome() != full {
+			return false
+		}
+	}
+
+	return true
+}
+
+// FixedIter walks the full slots of a Fixed in index order, each with
+// its index, as Full walks a Buffer's.
+struct FixedIter<T, N: int> impl iter.Iterator<(int, ref T)> {
+	fixed ref Fixed<T, N>
+	at    int
+}
+
+// Next lends the next full slot with its index, or returns None once
+// every one has been given.
+func (it mut FixedIter<T, N>) Next() (int, ref T)? {
+	for it.at < N {
+		i := it.at
+		it.at++
+		if v := it.fixed.Get(i) {
+			return Some((i, v))
+		}
+	}
+
+	return None
+}

@@ -100,6 +100,10 @@ func (in *inference) match(param, arg Type, exact bool) {
 		}
 	case *Array:
 		if a, ok := arg.(*Array); ok {
+			if p.lenParam != nil { // [N]T against [4]f64 gives the length parameter N the length 4
+				in.match(p.lenParam, lengthOfArray(a), true)
+			}
+
 			in.match(p.elem, a.elem, true)
 		}
 	case *Map:
@@ -304,7 +308,7 @@ func (c *Checker) explicit(in *inference, args []ast.Type, name string, pos ast.
 	}
 
 	for i, a := range args {
-		t := c.typ(a)
+		t := c.typeArg(a, in.tparams[i], name)
 		if t == Typ[Invalid] {
 			return false
 		}

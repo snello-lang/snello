@@ -516,7 +516,7 @@ TypeParamDecl  = identifier [ ":" Bound { "+" Bound } ] .
 Bound          = TypeName [ TypeArgs ] .
 ```
 
-A type parameter may have bounds after a `:`, joined with `+`, each a trait, with its type arguments when it takes some, `<K: Hash + Clone, V>`, `<I: Iterator<T>>`; a bound that is not a trait is refused, `i32 is not a trait`. A declaration's type parameters have distinct names. What a bound requires, how a type argument is given or inferred and how a generic declaration is compiled for its type arguments are as [traits and generics](09-traits-and-generics.md) says ([why](../design/00-syntax-conventions.md#types)).
+A type parameter may have bounds after a `:`, joined with `+`, each a trait, with its type arguments when it takes some, `<K: Hash + Clone, V>`, `<I: Iterator<T>>`. One bound alone may be the type `int`, which makes the parameter a length, `<T, N: int>` ([length parameters](09-traits-and-generics.md#length-parameters)); any other bound that is not a trait is refused, `a length parameter is bounded by int alone` for another integer type, and `a type parameter is bounded by traits, or by int for a length` for any other type. A declaration's type parameters have distinct names. What a bound requires, how a type argument is given or inferred and how a generic declaration is compiled for its type arguments are as [traits and generics](09-traits-and-generics.md) says ([why](../design/00-syntax-conventions.md#types)).
 
 <!-- spec: declarations -->
 ```go
@@ -526,7 +526,11 @@ struct Cache<K: Hash + Clone, V> {
 
 func Largest<T: Ord + Copy>(xs ref []T) T? { return None }
 
-func Bounded<T: i32>() {} // ERROR "i32 is not a trait"
+func Window<N: int>() {}
+
+func Bounded<T: i32>() {} // ERROR "a length parameter is bounded by int alone"
+
+func Named<T: string>() {} // ERROR "string is not a trait: a type parameter is bounded by traits, or by int for a length"
 ```
 
 ## Attributes

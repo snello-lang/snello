@@ -347,6 +347,8 @@ The checked storage a container is built on: a buffer of slots, each empty or fu
 
 **API.** `Buffer<T>`, `New`, `Empty`; `Len`, `Count`, `IsFull`; `b[i]`, `Insert`, `Take`, `Remove`, `Get`, `GetMut`; `Slice`, a run of full slots lent as a slice; `Move`, `MoveFrom`, `Grow`, `Clear`; `Full`, the full slots in order, `for i, v := range b.Full()`.
 
+**`Fixed<T, N: int>`**, the inline form: `N` slots of `T` held in the owner's frame or struct, with the operations of `Buffer` but `Grow` and `Slice`, `MoveFrom` taking a `Fixed` of any length, and `Full` giving a `FixedIter`; its zero value is `N` empty slots, and it allocates nothing. Its slots are `[N]T?`, written in Snello with no native, each slot's option saying whether it is full, at the cost of the option's tag beside a value that has no null of its own; the reasons and the choice against a container of `Copy` items side by side are in `00-syntax-conventions.md`, A length as a generic parameter.
+
 ```go
 struct Buffer<T> impl Drop, IndexMut<int, T> { ... }
 

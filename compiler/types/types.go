@@ -202,10 +202,9 @@ type Slice struct {
 	elem Type
 }
 
-// An Array is the type [N]T. In the shape of an arm of a match on a
-// type, [N]E, its length is lenParam, which stands for the array the
-// arm matches and gives its length to each instance; len is then
-// unknownLen.
+// An Array is the type [N]T. Where its length is a length parameter, N:
+// int, or the length a match arm's shape [N]E binds, its length is
+// lenParam, which each instance gives a Length; len is then unknownLen.
 type Array struct {
 	len      int64
 	elem     Type
@@ -314,9 +313,9 @@ func NewSlice(elem Type) *Slice { return &Slice{elem} }
 // NewArray returns the type [len]elem.
 func NewArray(elem Type, len int64) *Array { return &Array{len: len, elem: elem} }
 
-// NewShapeArray returns the shape [N]elem of an arm of a match on a
-// type, whose length the type parameter length stands for: it is bound
-// to the array the arm matches, whose length each instance reads.
+// NewShapeArray returns the array [N]elem whose length the parameter
+// length stands for, a length parameter or the length a match arm's
+// shape binds, which each instance gives a Length.
 func NewShapeArray(elem Type, length *TypeParam) *Array {
 	return &Array{len: unknownLen, elem: elem, lenParam: length}
 }
@@ -394,12 +393,12 @@ func (r *Result) Err() Type { return r.err }
 // Elem returns the element type.
 func (s *Slice) Elem() Type { return s.elem }
 
-// Len returns the array length, or unknownLen for a shape's array,
-// whose length is its LenParam's.
+// Len returns the array length, or unknownLen for an array whose length
+// is its LenParam's.
 func (a *Array) Len() int64 { return a.len }
 
-// LenParam returns the type parameter a shape's array takes its length
-// from, [N]E's N, or nil for an array of a constant length.
+// LenParam returns the parameter an array takes its length from, [N]T's
+// N, or nil for an array of a constant length.
 func (a *Array) LenParam() *TypeParam { return a.lenParam }
 
 // Elem returns the element type.

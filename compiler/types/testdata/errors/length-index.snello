@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a constant index into an array a length parameter sizes is
+// checked against each instance's length, at the call that makes the
+// instance. Fix: an index below every length the function is used
+// with, or a check of N first.
+
+package p
+
+func fifth<N: int>(xs ref [N]int) int {
+	return xs[5]
+}
+
+func use() int {
+	small := [4]int{}
+	return fifth(ref small) // ERROR "fifth<4>: index 5 out of bounds for [4]int"
+}

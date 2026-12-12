@@ -96,12 +96,12 @@ func TestReflectionErrors(t *testing.T) {
 		{"func f<T>(v T) { match T { enum => match v { for c := range variants(T) => { change(mut v) } }, _ => {} } }\nfunc change<U>(u mut U) {}", "cannot borrow v as mut: v is borrowed as ref by the arm written for each variant"},
 		{"func f<T>(v T) { match T { enum => match v { for c := range variants(T) => { consume(v) } }, _ => {} } }", "is borrowed by the arm written for each variant"},
 		// N is a value each instance gives: no array's length, no constant, no place.
-		{"func f<T>() { match T { [N]E => { var b [N]byte; _ = b }, _ => {} } }", "N is the length the arm matched, a value; an array's length is a constant"},
-		{"func f<T>() { match T { [N]E => { const k = N }, _ => {} } }", "N is not constant"},
+		{"func f<T>() { match T { [N]E => { var b [N]E; _ = b }, _ => {} } }", "no zero value"}, // [N]byte is an array of the instance's length; [N]E has no zero value, E being a parameter
+		{"func f<T>() { match T { [N]E => { const k = N }, _ => {} } }", "N is a length each instance gives, not a constant"},
 		{"func f<T>() { match T { [N]E => { N = 3 }, _ => {} } }", "cannot assign to N"},
 		{"func f<T>() { match T { [N]E => { m := mut N; _ = m }, _ => {} } }", "mut needs a place"},
 		{"func f<T>() int { match T { [N]E => {}, _ => {} }; return N }", "undefined: N"},
-		{"func f<T>() T? { return match T { [N]E => Some(T{}), _ => None } }", "a reflecting function builds no array of a length a type parameter gives"},
+		{"func f<T>() T? { return match T { [N]E => Some(T{}), _ => None } }", "[N]E has no zero value: E has none"}, // a shape's array has its element's zero value, and E has none
 		// N lives in the frame of the instance, so no borrow of it leaves: returned, kept in a struct, stored through a mut, captured.
 		{"func f<T>() ref int { match T { [N]E => { return ref N }, _ => {} }; return ref limit }\nconst limit int = 1", "cannot return a borrow of a temporary: N is dropped when the statement ends"},
 		{"struct Box { r ref int }\nfunc f<T>() Box { match T { [N]E => { return Box{r: ref N} }, _ => {} }; return Box{r: ref limit} }\nconst limit int = 1", "cannot return a borrow of a temporary: N"},
@@ -150,17 +150,17 @@ func TestChooseArm(t *testing.T) {
 		}
 	}
 
-	// An array's shape binds its element and its length, the array it
-	// matched; a length met twice must be one length.
+	// An array's shape binds its element and its length, the length of
+	// the array it matched; a length met twice must be one length.
 	n := NewTypeParam(NewTypeName(0, "N", nil), 1)
 	shape := []TypeArm{{Type: NewShapeArray(e, n), Binds: []*TypeParam{n, e}}}
 	matched := NewArray(Typ[String], 4)
-	if i, binds := ChooseArm(shape, matched); i != 0 || !Identical(binds[e], Typ[String]) || binds[n].(*Array).Len() != 4 {
-		t.Errorf("[4]string took arm %d with E = %v, N = %v, want the shape with string and [4]string", i, binds[e], binds[n])
+	if i, binds := ChooseArm(shape, matched); i != 0 || !Identical(binds[e], Typ[String]) || !Identical(binds[n], NewLength(4)) {
+		t.Errorf("[4]string took arm %d with E = %v, N = %v, want the shape with string and 4", i, binds[e], binds[n])
 	}
 
-	if got := Subst(NewShapeArray(e, n), map[*TypeParam]Type{e: Typ[Int], n: matched}); !Identical(got, NewArray(Typ[Int], 4)) {
-		t.Errorf("[N]E with E = int and N bound to [4]string is %v, want [4]int", got)
+	if got := Subst(NewShapeArray(e, n), map[*TypeParam]Type{e: Typ[Int], n: NewLength(4)}); !Identical(got, NewArray(Typ[Int], 4)) {
+		t.Errorf("[N]E with E = int and N given 4 is %v, want [4]int", got)
 	}
 
 	square := []TypeArm{{Type: NewShapeArray(NewShapeArray(e, n), n), Binds: []*TypeParam{n, e}}}

@@ -102,6 +102,7 @@ const (
 	tagImported // a type or trait of another package, by its path and name
 	tagTypeOf   // the signature of a function named by what holds it, by the function
 	tagParam    // a type parameter another package or the universe declares, by what declares it
+	tagLength   // the length an instance gives a length parameter
 )
 
 // What declares a type parameter a tagParam names: a type or a trait,
@@ -507,7 +508,11 @@ func (w *exportWriter) typeElement(t Type) {
 			w.string(t.hidden.how)
 		}
 
+		w.bool(t.length)
 		w.register(t)
+	case *Length:
+		w.uint(tagLength)
+		w.int(t.n)
 	case *Trait:
 		w.trait(t)
 		w.register(t)

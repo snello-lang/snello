@@ -220,7 +220,7 @@ name := b.Remove(3)                     // the value out; slot 3 is empty again
 
 Two kinds of reach, as with a slice. `Get`, `GetMut`, `Take` and `Insert` answer with an option, for a slot the container does not know about, a caller's number; `b[i]` and `Remove` are for a slot the container's own rules say is full, and end the program, as `xs[i]` past a slice's end does, when that rule is broken. `Move` and `MoveFrom` move runs of full slots to empty ones, `Grow` makes the buffer longer and keeps every value where it is, `Slice(i, n)` lends a run of full slots as a slice, checked once, and `Full()` walks the full slots in order. Nothing else is needed: what a slot holds is moved in and out, never copied, and the buffer drops what it still holds when it goes.
 
-`examples/containers` writes a bounded queue and a slab this way. The standard library's own `deque` and `btree` are written over storage of their own, which skips the checks a container that knows its slots never needs; a buffer costs them a branch on every reach, and is the right tool for a container written outside the library.
+A container whose size is fixed where it is used, a ring of 64, holds its slots in place with `buffer.Fixed<T, N>` instead, which allocates nothing; [chapter 48](48-lengths-as-parameters.md) shows it. `examples/containers` writes a bounded queue and a slab this way. The standard library's own `deque` and `btree` are written over storage of their own, which skips the checks a container that knows its slots never needs; a buffer costs them a branch on every reach, and is the right tool for a container written outside the library.
 
 ## Arrays
 

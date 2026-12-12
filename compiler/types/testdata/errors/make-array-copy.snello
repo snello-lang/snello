@@ -1,0 +1,13 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: make([N]T, v) copies the bits of v into every slot, so the
+// element is Copy: an owned value would be cloned N times. Fix: an
+// array of options, [N]string?{}, every slot None.
+
+package p
+
+func names() [2]string {
+	return make([2]string, "x") // ERROR "make([2]string, v) copies v into every slot, so the element is Copy: string is not"
+}

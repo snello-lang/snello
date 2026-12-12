@@ -638,6 +638,12 @@ func (d *describer) typ(t Type) {
 		if t.hidden != nil {
 			d.line("hidden", t.hidden.how, t.hidden.at.String())
 		}
+
+		if t.length {
+			d.line("length parameter")
+		}
+	case *Length:
+		d.line("length", t.String())
 	case *Trait:
 		d.trait(t)
 	}

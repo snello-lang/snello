@@ -9,7 +9,8 @@ CoreType       = TypeName [ TypeArgs ] | "Self" | ArrayType | SliceType | MapTyp
                  ChanType | FunctionType | TupleType .
 TypeName       = identifier | QualifiedIdent | PartType .
 QualifiedIdent = identifier "." identifier .
-TypeArgs       = "<" Type { "," Type } ">" .
+TypeArgs       = "<" TypeArg { "," TypeArg } ">" .
+TypeArg        = Type | int_lit | "(" Expression ")" .
 ```
 
 A `TypeName` names a type in scope, or, qualified by a package's name, a type that package exports, `http.Request`; a `PartType`, `f.type`, is the type of a part a loop over a type's parts reaches ([compile-time reflection](09-traits-and-generics.md#compile-time-reflection)). A name that is not a type is refused, `count is not a type`. `Self` is the type that implements a trait, and is written only inside one, `Self is only defined inside a trait` ([Traits and generics](09-traits-and-generics.md)).
@@ -84,7 +85,7 @@ ArrayType   = "[" ArrayLength "]" Type .
 ArrayLength = Expression .
 ```
 
-An array `[N]T` holds `N` values of its element type `T`, in order. The length is part of the type, and is a constant expression of an integer type whose value is at least zero ([Array lengths](03-constants.md#array-lengths)). An array whose element type holds a borrow, `[2]ref string`, holds what its elements borrow and is a borrow itself, declared with its elements, since a borrow has no zero value ([Slices and arrays of borrows](08-ownership.md#slices-and-arrays-of-borrows)). An array is Copy when its element type is ([Copy types](08-ownership.md#copy-types)).
+An array `[N]T` holds `N` values of its element type `T`, in order. The length is part of the type, and is a constant expression of an integer type whose value is at least zero ([Array lengths](03-constants.md#array-lengths)), or, in a generic declaration, a length parameter, whose instance gives the length ([Length parameters](09-traits-and-generics.md#length-parameters)). An array whose element type holds a borrow, `[2]ref string`, holds what its elements borrow and is a borrow itself, declared with its elements, since a borrow has no zero value ([Slices and arrays of borrows](08-ownership.md#slices-and-arrays-of-borrows)). An array is Copy when its element type is ([Copy types](08-ownership.md#copy-types)).
 
 ## Slice types
 
@@ -370,7 +371,7 @@ func half(r Result<int>) {} // ERROR "Result takes two type arguments: Result<T,
 
 ## Instances of generic types
 
-A generic struct, enum or declared type, declared with type parameters, is a type only with its arguments written or inferred: `List<int>` is the *instance* of `List` with `int` for its parameter ([Traits and generics](09-traits-and-generics.md)). An instance takes one argument for each parameter, `List takes 1 type argument: List<T>`, and a type that is not generic takes none, `IDs is not generic: write IDs`. Two instances of one declaration with identical arguments are one type.
+A generic struct, enum or declared type, declared with type parameters, is a type only with its arguments written or inferred: `List<int>` is the *instance* of `List` with `int` for its parameter ([Traits and generics](09-traits-and-generics.md)). An instance takes one argument for each parameter, `List takes 1 type argument: List<T>`, and a type that is not generic takes none, `IDs is not generic: write IDs`. Two instances of one declaration with identical arguments are one type. A length parameter takes a length, an integer literal, a constant's name or a constant expression in parentheses, a parenthesized argument read as an expression when it holds a literal or an operator outside an array's length and a type's arguments and as a tuple type otherwise, `Ring<byte, 1024>`, `Ring<byte, (1 << 10)>`, where the other parameters take types ([length parameters](09-traits-and-generics.md#length-parameters)).
 
 <!-- spec: declarations -->
 ```go

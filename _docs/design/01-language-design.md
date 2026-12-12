@@ -118,6 +118,7 @@ These are not on the original list but follow from the ones that are.
 - **`Option` and `Result` with a `?` operator.** There is no `nil`, and a language without a GC has no cheap exceptions, so errors must be values with ergonomic propagation.
 - **Deterministic destructors** (`Drop`), which pair with `defer`.
 - **Owned heap pointers**, spelled `*T` and created with `&expr` as in Go, but with one owner and no `nil`.
+- **A length as a generic parameter**, `struct Ring<T, N: int>`, since a program without a collector keeps its small structures in place, in a frame or a struct, and an array's length is in its type: without one, such a structure is written once a size or allocates (`00-syntax-conventions.md`, A length as a generic parameter).
 - **A compile-time budget**, decided early, because monomorphization is where fast compilers go to die.
 
 ## Implementation strategy

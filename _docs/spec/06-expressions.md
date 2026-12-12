@@ -559,7 +559,7 @@ both := i64(1, 2) // ERROR "a conversion takes one argument"
 The predeclared functions ([Predeclared identifiers](05-declarations.md#predeclared-identifiers)) are called as functions are, and are no values. Each takes the arguments it lists:
 
 - `len(x)` is the length of `x`, an `int`: the elements of a slice or an array, the bytes of a string, the entries of a map, or the values a channel buffers and has not yet given; `x` may be a borrow of one. `cap(x)` is the capacity of a slice, an array or a channel. Each takes one argument, `len takes one argument`, of one of those types, `len is not defined on int`.
-- `make(T, sizes...)` builds a new value of the type `T`, a slice, a map or a channel type, given as a type: `make([]T, n)` and `make([]T, n, c)` a slice of length `n`, its elements the zero value, with room for `c`; `make(map[K]V)` an empty map; `make(chan T, n)` a channel buffering `n` values. Each size is a value of an integer type. `make` of another type is refused, `make builds a slice, map or channel, not int`, a value where the type goes, `make needs a type, not a value`, and a slice of a length other than `0` whose element type has no zero value ([Zero values](04-types.md#zero-values)).
+- `make(T, sizes...)` builds a new value of the type `T`, a slice, a map, a channel or an array type, given as a type: `make([]T, n)` and `make([]T, n, c)` a slice of length `n`, its elements the zero value, with room for `c`; `make(map[K]V)` an empty map; `make(chan T, n)` a channel buffering `n` values; `make([N]T, v)` an array of `N` copies of `v`, whose element is `Copy`, `make([2]string, v) copies v into every slot, so the element is Copy: string is not`, and which takes that one value, `make([2]int, v) takes one value, the element every slot is given`. Each size is a value of an integer type. `make` of another type is refused, `make builds a slice, map, channel or array, not int`, a value where the type goes, `make needs a type, not a value`, and a slice of a length other than `0` whose element type has no zero value ([Zero values](04-types.md#zero-values)).
 - `min(a, b, ...)` and `max(a, b, ...)` are the least and the greatest of two or more numbers of one type, `min takes at least two arguments`, `min takes numbers, not string`; a literal among them takes the type of the others. On floating-point values a NaN among them makes the result a NaN, and `-0` is less than `+0`.
 - `print(args...)` writes each argument to the standard error as `fmt` prints it with `%v`, with nothing between them and no newline after.
 - `take(mut place)` and `replace(mut place, v)` move a value out of a place, as [Moving out of a borrow or an element](08-ownership.md#moving-out-of-a-borrow-or-an-element) gives.
@@ -569,6 +569,7 @@ The predeclared functions ([Predeclared identifiers](05-declarations.md#predecla
 <!-- spec: statements -->
 ```go
 xs := make([]int, 0, 8)
+spaces := make([8]byte, ' ')
 counts := make(map[string]int)
 signals := make(chan (), 1)
 lowest := min(len(xs), 3)
@@ -578,8 +579,9 @@ _ = counts
 _ = signals
 _ = highest
 _ = cap(xs)
+_ = spaces
 _ = len(5) // ERROR "len is not defined on int"
-_ = make(int) // ERROR "make builds a slice, map or channel, not int"
+_ = make(int) // ERROR "make builds a slice, map, channel or array, not int"
 _ = min(1) // ERROR "min takes at least two arguments"
 ```
 

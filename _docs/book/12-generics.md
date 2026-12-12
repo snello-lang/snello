@@ -103,3 +103,7 @@ func (l ref List<T>) Conv<U>(f func(ref T) U) List<U>
 ```
 
 `l.Conv(func(x ref int) string { ... })` finds `U` from the function literal, as a call of `Map` does. A generic function or method cannot be used as a value without being called, since it is not one function until its type arguments are known.
+
+## A length as a parameter
+
+A declaration may take a length beside its types, `struct Ring<T, N: int>`, so that a structure holding its items in place, or a function over arrays, is written once for every size: `Ring<byte, 64>{}`, `Sum(ref samples)` with the length found from the array. [Chapter 48](48-lengths-as-parameters.md) is about it.

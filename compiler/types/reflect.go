@@ -496,18 +496,18 @@ func unifyShape(s, t Type, params []*TypeParam, binds map[*TypeParam]Type) bool 
 
 // unifyLen reports whether the array has the length of the shape's
 // array, and records in binds what the shape's length parameter stands
-// for: the array itself, whose length an instance reads. A length
-// parameter met twice must stand for one length.
+// for: the array's length, a Length, or the length parameter it is
+// written with. A length parameter met twice must stand for one length.
 func unifyLen(shape, array *Array, params []*TypeParam, binds map[*TypeParam]Type) bool {
 	if shape.lenParam == nil || !slices.Contains(params, shape.lenParam) {
 		return shape.len == array.len && shape.lenParam == array.lenParam
 	}
 
-	if had, ok := binds[shape.lenParam].(*Array); ok {
-		return had.len == array.len
+	if had, ok := binds[shape.lenParam]; ok {
+		return Identical(had, lengthOfArray(array))
 	}
 
-	binds[shape.lenParam] = array
+	binds[shape.lenParam] = lengthOfArray(array)
 	return true
 }
 
