@@ -47,7 +47,15 @@ func TestResolve(t *testing.T) {
 		{"package p\nfunc f() { print(y) }", []string{"2:18: undefined: y"}},
 		{"package p\nfunc f() { x := nil }", []string{"2:17: nil is not defined; an absent value is None"}},
 		{"package p\nfunc f() {}\nfunc f() {}", []string{"3:6: f redeclared in this block; first declared at 2:6"}},
-		{"package p\nfunc T() {}\nstruct T { x int }\nfunc g() T { return T{x: 1} }", []string{"3:8: T redeclared in this block; first declared at 2:6", "4:10: T is not a type", "4:21: T is not a type"}}, // the first declaration wins; no panic
+		{"package p\nfunc T() {}\nstruct T { x int }\nfunc g() T { return T{x: 1} }", []string{"3:8: T redeclared in this block; first declared at 2:6", "4:10: T is not a type: it is a function, declared at 2:6", "4:21: T is not a type: it is a function, declared at 2:6"}}, // the first declaration wins; no panic
+		// A keep whose function's result did not resolve says nothing of
+		// where the borrow goes: the result's error is the one to fix.
+		{"package p\nstruct S { b ref int }\nfunc (keep s S) take() Missing { return Missing{} }", []string{"3:24: undefined: Missing", "3:41: undefined: Missing"}},
+		{"package p\nfunc Head() int { return 1 }\nstruct R { b mut int }\nfunc (keep r R) With() Head { return Head{r: r} }\nstruct Head { r R }", []string{"4:24: Head is not a type: it is a function, declared at 2:6", "4:38: Head is not a type: it is a function, declared at 2:6", "5:8: Head redeclared in this block; first declared at 2:6"}},
+		{"package p\nvar v int = 1\nfunc f() v { return 1 }", []string{"3:10: v is not a type: it is a variable, declared at 2:5"}},
+		{"package p\nconst c = 1\nfunc f() c { return 1 }", []string{"3:10: c is not a type: it is a constant, declared at 2:7"}},
+		{"package p\nimport \"strings\"\nfunc f(x strings) {}", []string{"3:10: strings is not a type: it is a package, declared at 2:8"}},
+		{"package p\nimport \"strings\"\nfunc f(x strings.ToUpper) {}", []string{"3:10: ToUpper is not a type: it is a function"}}, // declared in another package: no place in this one
 		{"package p\nenum A { X(n int) }\nenum B { X(s string) }", []string{"3:10: X redeclared in this block; first declared at 2:10"}},
 		{"package p\nfunc f() Result<int, string> { return Ok(1) }", nil},
 		{"package p\nfunc f() Result<int> { return Ok(1) }", []string{"2:10: Result takes two type arguments"}}, // Ok(1) against the invalid type says nothing more

@@ -179,9 +179,10 @@ SN_HELD_STATIC static int check_at_exit(void) {
 
     sn_os_env_free(); // once no task runs: a task ending may still read a lent variable or the program's path
 
-    sn_timers_stop();    // a pending After's channel is the timer's, which ends here
-    sn_signals_stop();   // and a Notify's the runtime's, which lets its end go here
-    sn_sync_slotsFree(); // the slot locks the program's atomics took are the runtime's for its life
+    sn_timers_stop();     // a pending After's channel is the timer's, which ends here
+    sn_net_timers_free(); // and a socket's slot keeps a timer of the runtime's for its deadlines
+    sn_signals_stop();    // and a Notify's the runtime's, which lets its end go here
+    sn_sync_slotsFree();  // the slot locks the program's atomics took are the runtime's for its life
 
     if (live_blocks == 0) {
         return 0;

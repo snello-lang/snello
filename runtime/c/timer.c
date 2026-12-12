@@ -399,14 +399,12 @@ SN_HELD_STATIC static bool wheel_fire(wheel *w, int64_t now, bool own) {
     for (timer *x = wheel_poll(w, now), *after; x != NULL; x = after) {
         after = x->next;
         if (x->fire != NULL && !x->counted) { // under the lock, so that a disarm either takes it out first or waits
-            x->at->timer = NULL;              // for it to finish
-            x->fire(x->arg);
-            sn_free(x);
+            x->fire(x->arg);                  // for it to finish; the timer, out of its wheel, is its deadline's still
             woken++;
         } else if (x->ch == NULL) { // a sleeper, or a counted function: once the lock is let go, so that it is held for
             x->next = NULL;         // no queue's and no lock of the callee's
             if (x->fire != NULL) {
-                x->at->timer = NULL;
+                x->at->timer = NULL; // a counted timer is armed once: its own block, freed once it has run
             }
 
             *last = x;
@@ -521,10 +519,10 @@ SN_HELD_STATIC static int64_t deadline(int64_t d) {
     return d > INT64_MAX - now ? INT64_MAX : now + d;
 }
 
-// timer_new is a timer in a block of its own, which whoever takes it
-// out of its wheel for the last time frees.
-static void arm(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg, bool counted);
-
+// timer_new is a timer in a block of its own: a channel's or a counted
+// one's, which whoever takes it out of its wheel for the last time
+// frees, or a deadline's, which the deadline keeps until
+// sn_deadline_release.
 SN_HELD_STATIC static timer *timer_new(timer from) {
     timer *x = sn_alloc(sizeof *x);
     *x = from;
@@ -537,28 +535,63 @@ SN_HELD_STATIC static timer *timer_new(timer from) {
 // lock of the timer's wheel, which is what lets a disarm promise the
 // function is not running once it returns: a function that parks no
 // task and takes no lock held across a start or a stop of a timer, and
-// is short, since the wheel's lock is held for it. The timer is kept in
-// *at, which holds none while it is in no wheel; arming it again moves
-// it. Like every timer it is a wake promised until it fires or is
-// disarmed. sn_deadline_arm_counted calls fire with the wheel let go,
-// for a function that takes locks of its own or is long, a cancel's
-// walk over scopes: its arg is kept alive by a count of the callee's
-// own, which the function lets go when it is done, and a disarm that
-// finds the timer gone reports so, the function having run or running,
-// and the disarmer leaves the count to it. A counted timer is armed
-// once: arming it again would take the old one out without its
-// function, and the count it held with it.
+// is short, since the wheel's lock is held for it. The timer is made the
+// first time the deadline is armed and kept in *at for every arming
+// after, out of its wheel once it fired or was disarmed, so that a
+// deadline set again and again, a socket's for each request, allocates
+// once; arming it again moves it. Like every timer it is a wake promised
+// until it fires or is disarmed. sn_deadline_arm_counted calls fire with
+// the wheel let go, for a function that takes locks of its own or is
+// long, a cancel's walk over scopes: its arg is kept alive by a count of
+// the callee's own, which the function lets go when it is done, and a
+// disarm that finds the timer gone reports so, the function having run
+// or running, and the disarmer leaves the count to it. A counted timer
+// is a block of its own, armed once: arming it again would take the old
+// one out without its function, and the count it held with it.
 SN_HELD void sn_deadline_arm(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg) {
-    arm(at, d, fire, arg, false);
+    sn_sched_start();
+    timer fresh = { .when = deadline(d), .fire = fire, .arg = arg, .at = at, .counted = false, .level = -2 };
+    timer *made = NULL;
+    wheel *w = home(&at->home);
+    wheel_lock(w);
+    if (at->timer == NULL) { // the deadline's first arming, or its first since a release: made outside the lock
+        wheel_unlock(w);
+        made = timer_new(fresh);
+        wheel_lock(w);
+        if (at->timer == NULL) {
+            at->timer = made;
+        }
+    }
+
+    timer *x = at->timer;
+    bool moved = x->level != -2; // in its wheel: taken out before it is written again
+    if (moved) {
+        wheel_remove(w, x);
+        wheel_renew(w);
+    }
+
+    if (x != made) { // a timer the deadline kept, written for this arming; one made now was made so
+        *x = fresh;
+    }
+
+    bool tell = timer_arm(w, x);
+    wheel_unlock(w);
+    if (made != NULL && made != x) {
+        sn_free(made); // another arming made the deadline's timer first
+    }
+
+    if (moved) {
+        timers_done(w, 1);
+    }
+
+    if (tell) {
+        sn_sched_timer_set(fresh.when);
+    }
 }
 
 SN_HELD void sn_deadline_arm_counted(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg) {
-    arm(at, d, fire, arg, true);
-}
-
-SN_HELD_STATIC static void arm(sn_deadline *at, int64_t d, void (*fire)(void *), void *arg, bool counted) {
     sn_sched_start();
-    timer *x = timer_new((timer){ .when = deadline(d), .fire = fire, .arg = arg, .at = at, .counted = counted });
+    timer *x = timer_new((timer){ .when = deadline(d), .fire = fire, .arg = arg, .at = at, .counted = true });
     wheel *w = home(&at->home);
     wheel_lock(w);
     timer *old = at->timer;
@@ -580,11 +613,37 @@ SN_HELD_STATIC static void arm(sn_deadline *at, int64_t d, void (*fire)(void *),
     }
 }
 
-// sn_deadline_disarm takes the timer kept in *at out of its wheel, if
-// it is in one, and reports whether it did. Once it returns, the
-// function of a timer sn_deadline_arm armed is not running and will not
-// run; a counted timer it did not find runs its function, or has.
+// sn_deadline_disarm takes the timer sn_deadline_arm keeps in *at out of
+// its wheel, if it is in one, and reports whether it did; the deadline
+// keeps the timer for its next arming. Once it returns, the function is
+// not running and will not run.
 SN_HELD bool sn_deadline_disarm(sn_deadline *at) {
+    if (atomic_load(&at->home) == 0) {
+        return false; // never armed
+    }
+
+    wheel *w = home(&at->home);
+    wheel_lock(w);
+    timer *x = at->timer;
+    bool armed = x != NULL && x->level != -2; // in its wheel, not taken out by its firing
+    if (armed) {
+        wheel_remove(w, x);
+        wheel_renew(w);
+    }
+
+    wheel_unlock(w);
+    if (armed) {
+        timers_done(w, 1);
+    }
+
+    return armed;
+}
+
+// sn_deadline_disarm_counted takes the timer sn_deadline_arm_counted
+// armed in *at out of its wheel and frees it, if it is in one, and
+// reports whether it did; a timer it did not find runs its function, or
+// has.
+SN_HELD bool sn_deadline_disarm_counted(sn_deadline *at) {
     if (atomic_load(&at->home) == 0) {
         return false; // never armed
     }
@@ -605,6 +664,39 @@ SN_HELD bool sn_deadline_disarm(sn_deadline *at) {
     }
 
     return old != NULL;
+}
+
+// sn_deadline_free frees the timer sn_deadline_arm keeps in *at, if it
+// made one, for sn_deadline_release, internal.h's: read and taken out of
+// its wheel under the wheel's lock. A deadline with no wheel, a socket's
+// slot a new socket of the number took before it set a deadline, holds
+// a timer in no wheel, freed at once.
+SN_HELD void sn_deadline_free(sn_deadline *at) {
+    if (atomic_load(&at->home) == 0) {
+        timer *x = at->timer;
+        at->timer = NULL;
+        sn_free(x);
+        return;
+    }
+
+    wheel *w = home(&at->home);
+    wheel_lock(w);
+    timer *x = at->timer;
+    bool armed = x != NULL && x->level != -2;
+    if (armed) {
+        wheel_remove(w, x);
+        wheel_renew(w);
+    }
+
+    at->timer = NULL;
+    wheel_unlock(w);
+    if (armed) {
+        timers_done(w, 1);
+    }
+
+    if (x != NULL) {
+        sn_free(x);
+    }
 }
 
 // sn_time_startTimer puts the time in ch once, d from now, and then
@@ -736,8 +828,9 @@ SN_HELD void sn_timers_stop(void) {
         }
 
         // Every timer comes out, so that none points at a channel freed
-        // here: a channel's with its handle, a deadline's with its
-        // place cleared; a sleeping task's is on its own stack.
+        // here: a channel's with its handle, a counted deadline's with
+        // its place cleared, another deadline's kept by its deadline; a
+        // sleeping task's is on its own stack.
         timer *all = w->soon;
         w->soon = NULL;
         for (int l = 0; l < wheel_levels; l++) {
@@ -763,10 +856,10 @@ SN_HELD void sn_timers_stop(void) {
                 sn_chan_placeTimer(x->ch, -1);
                 sn_chan_drop(&x->ch, SN_CHAN_SEND);
                 sn_free(x);
-            } else if (x->fire != NULL) {
+            } else if (x->fire != NULL && x->counted) {
                 x->at->timer = NULL;
                 sn_free(x);
-            }
+            } // another deadline's timer stays its deadline's, out of its wheel, for sn_deadline_release
         }
     }
 }

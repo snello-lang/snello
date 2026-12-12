@@ -122,7 +122,9 @@ func TestDialName() {
 func TestLookupTimeouts() {
 	l := expect.IsOk(net.Listen("localhost", 0))
 	port := l.Port()
-	spawn accepting(l)
+	stop := make(chan bool, 1)
+	ended := make(chan bool)
+	spawn accepting(l, stop.Clone(), ended.Clone())
 	done := make(chan bool)
 	for i := 0; i < racers; i++ {
 		spawn race(port, dialsPerRacer, done.Clone())
@@ -131,6 +133,10 @@ func TestLookupTimeouts() {
 	for i := 0; i < racers; i++ {
 		expect.True(<-done ?? false)
 	}
+
+	stop <- true
+	_ = net.Dial("localhost", port) // wakes the accept, which then sees stop
+	expect.True(<-ended ?? false)
 }
 
 func BenchmarkDial() {
@@ -145,6 +151,64 @@ func BenchmarkDial() {
 	testing.ResetTimer()
 	for testing.Loop() {
 		_ = net.Dial("127.0.0.1", port)
+	}
+}
+
+// A deadline set again and again, cleared, passed and set once more,
+// keeps its timer: each setting holds from when it is made, a deadline
+// that fired fires again once set again, and one cleared never fires.
+func TestDeadlineSetAgain() {
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	conn := expect.IsOk(net.Dial("127.0.0.1", l.Port()))
+	peer := expect.IsOk(l.Accept())
+	buf := make([]byte, 16)
+	for round := 0; round < 3; round++ {
+		for i := 0; i < 100; i++ {
+			_ = expect.IsOk(conn.SetReadDeadline(time.Now().Add(time.Minute)))
+		}
+
+		_ = expect.IsOk(conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond)))
+		expect.True(expect.IsErr(conn.Read(mut buf)).Kind() == io.TimedOut)
+		_ = expect.IsOk(conn.SetReadDeadline(time.Time{}))
+		_ = expect.IsOk(peer.WriteString("x"))
+		expect.Equal(ref expect.IsOk(conn.Read(mut buf)), ref 1)
+	}
+}
+
+// A socket closed with its deadline pending leaves its timer to the next
+// socket of its number, which that deadline never reaches: the next
+// socket waits past it with no deadline of its own, and its own deadline
+// times it out.
+func TestDeadlineNumberReused() {
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	port := l.Port()
+	first := expect.IsOk(net.Dial("127.0.0.1", port))
+	firstPeer := expect.IsOk(l.Accept())
+	_ = expect.IsOk(first.SetReadDeadline(time.Now().Add(soon)))
+	_ = expect.IsOk(first.Close())
+	_ = expect.IsOk(firstPeer.Close())
+
+	second := expect.IsOk(net.Dial("127.0.0.1", port))
+	peer := expect.IsOk(l.Accept())
+	time.Sleep(4 * soon)
+	_ = expect.IsOk(peer.WriteString("x"))
+	buffer := make([]byte, 16)
+	expect.Equal(ref expect.IsOk(second.Read(mut buffer)), ref 1)
+	_ = expect.IsOk(second.SetReadDeadline(time.Now().Add(soon)))
+	expect.True(expect.IsErr(second.Read(mut buffer)).Kind() == io.TimedOut)
+}
+
+// BenchmarkSetReadDeadline measures setting a socket's deadline, as a
+// server does for each request: the deadline keeps its timer from one
+// setting to the next, so the setting allocates nothing.
+func BenchmarkSetReadDeadline() {
+	testing.ReportAllocs()
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	conn := expect.IsOk(net.Dial("127.0.0.1", l.Port()))
+	moment := time.Now().Add(time.Minute)
+	testing.ResetTimer()
+	for testing.Loop() {
+		conn.SetReadDeadline(moment).Expect("a deadline")
 	}
 }
 
@@ -184,10 +248,18 @@ func needNameServer() {
 	}
 }
 
-// accepting takes every connection l is dialed with and drops it.
-func accepting(l net.Listener) {
+// accepting takes every connection l is dialed with and drops it, until
+// stop has a value, and then reports on ended that it ended, so that no
+// task is left running when the program ends and its blocks are checked.
+func accepting(l net.Listener, stop chan bool, ended chan<- bool) {
 	for {
 		_ = l.Accept()
+		select {
+		case <-stop:
+			ended <- true
+			return
+		default:
+		}
 	}
 }
 

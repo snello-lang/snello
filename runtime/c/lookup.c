@@ -468,9 +468,7 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
             // Cancelled, and taken out by the task itself: no waker will
             // wake it, and the resolver's thread drops the answer.
             sn_outside(-1);
-            if (timeout > 0) {
-                sn_deadline_disarm(&l->timer);
-            }
+            sn_deadline_release(&l->timer); // on the task's own thread: the resolver's may let go of l last
 
             release(l);
             return cut;
@@ -480,9 +478,7 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
     }
 
     sn_handoff_wait(&l->woken);
-    if (timeout > 0) {
-        sn_deadline_disarm(&l->timer); // once it returns the timer does not run, and l may go
-    }
+    sn_deadline_release(&l->timer); // once it returns the timer does not run, and l may go
 
     int64_t got = atomic_load(&l->done) ? answer(l, out, reason) : SN_NET_TIMED_OUT;
     release(l);
