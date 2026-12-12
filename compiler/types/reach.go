@@ -48,6 +48,8 @@ type reachWalk struct {
 	bound map[*Part]reachPart
 	deep  token.Pos // the call a chain past maxChain began from, reported once
 	errs  []reachErr
+
+	lengthIndexes map[*ast.IndexExpr]int64 // the constant indexes into arrays a length parameter sizes, the checker's
 }
 
 // A reachErr is a mistake the walk found, at the call it began from.
@@ -98,11 +100,11 @@ func (p reachPart) name() string {
 // reach walks from each call of the package's own code whose type
 // arguments are all known.
 func (c *Checker) reach(fs []*ast.File) {
-	if c.info.Arms == nil && !c.refuses || len(c.errors) > 0 { // the questions are asked of a program that checked and reflects, or refuses: every reflecting function matches on a type, and the tables are the build's
+	if c.info.Arms == nil && !c.refuses && c.lengthIndexes == nil || len(c.errors) > 0 { // the questions are asked of a program that checked and reflects, refuses or indexes an array a length parameter sizes: every reflecting function matches on a type, and the tables are the build's
 		return
 	}
 
-	w := &reachWalk{info: c.info, pkg: c.pkg, seen: make(map[*Func][][]Type)}
+	w := &reachWalk{info: c.info, pkg: c.pkg, seen: make(map[*Func][][]Type), lengthIndexes: c.lengthIndexes}
 	for k, f := range fs { // the bodies of the functions with their types known, in the order written, so that a mistake is reported at the first call that leads to it, the same in every check
 		for i, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
@@ -357,6 +359,8 @@ func (w *reachWalk) body(n ast.Node, sub map[*TypeParam]Type, pkg *Package) {
 			if fn, ok := w.info.Uses[x].(*Func); ok {
 				w.call(x, fn, nil, sub)
 			}
+		case *ast.IndexExpr:
+			w.lengthIndex(x, sub)
 		case *ast.CallExpr:
 			if id, ok := x.Fun.(*ast.Ident); ok {
 				if b, ok := w.info.Uses[id].(*Builtin); ok && b.id == BuiltinRefuse {

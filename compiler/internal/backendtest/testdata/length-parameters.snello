@@ -1,0 +1,190 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A length as a generic parameter, N: int, of a struct, an enum, a
+// function, a method with a length of its own and a trait: given as a
+// literal, a constant of the program's and of another package's, and an
+// expression in parentheses; inferred from an array and through a
+// generic type; used as a value and as the length of an array, nested
+// and of options; the zero value of an array it sizes and an array
+// filled with make([N]T, v); and buffer.Fixed, slots of owned values
+// held in place, dropped with their owner.
+
+package main
+
+import (
+	"buffer"
+	"fmt"
+	"math"
+)
+
+const capacity = 3
+
+struct Ring<T, N: int> {
+	slots [N]T?
+	head  int
+	count int
+}
+
+func (r mut Ring<T, N>) Push(v T) bool {
+	if r.count == N {
+		return false
+	}
+
+	r.slots[(r.head+r.count)%N] = Some(v)
+	r.count++
+	return true
+}
+
+func (r mut Ring<T, N>) Pop() T? {
+	if r.count == 0 {
+		return None
+	}
+
+	v := take(mut r.slots[r.head])
+	r.head = (r.head + 1) % N
+	r.count--
+	return v
+}
+
+// Into moves every value into a ring of another length, as many as fit.
+func (r mut Ring<T, N>) Into<M: int>(other mut Ring<T, M>) int {
+	moved := 0
+	for {
+		v := r.Pop() ?? break
+		if !other.Push(v) {
+			break
+		}
+
+		moved++
+	}
+
+	return moved
+}
+
+func Drain<T, N: int>(r mut Ring<T, N>) int {
+	n := 0
+	for {
+		_ = r.Pop() ?? break
+		n++
+	}
+
+	return n
+}
+
+func Sum<N: int>(xs ref [N]f64) f64 {
+	total := 0.0
+	for i := 0; i < N; i++ {
+		total += xs[i]
+	}
+
+	return total
+}
+
+func Identity<N: int>() [N][N]int {
+	m := [N][N]int{}
+	for i := 0; i < N; i++ {
+		m[i][i] = 1
+	}
+
+	return m
+}
+
+struct Stack<T: Copy, N: int> {
+	items [N]T
+	count int
+}
+
+func NewStack<T: Copy, N: int>(fill T) Stack<T, N> {
+	return Stack<T, N>{items: make([N]T, fill)}
+}
+
+func (s mut Stack<T, N>) Push(v T) bool {
+	if s.count == N {
+		return false
+	}
+
+	s.items[s.count] = v
+	s.count++
+	return true
+}
+
+func (s ref Stack<T, N>) Items() ref []T {
+	return ref s.items[0:s.count]
+}
+
+enum Reading<N: int> {
+	Samples(values [N]int)
+	Missing
+}
+
+func total<N: int>(r ref Reading<N>) int {
+	return match r {
+		Samples(values) => {
+			sum := 0
+			for _, v := range values {
+				sum += *v
+			}
+
+			sum
+		},
+		Missing => -1,
+	}
+}
+
+trait Sized<N: int> {
+	func (s ref Self) Width() int
+}
+
+struct Pixel impl Sized<4> {
+	channels [4]byte
+}
+
+func (p ref Pixel) Width() int {
+	return len(p.channels)
+}
+
+struct Named impl Drop {
+	name string
+}
+
+func (n mut Named) Drop() {
+	fmt.Println("drop", n.name)
+}
+
+func main() {
+	r := Ring<string, capacity>{}
+	fmt.Println(r.Push("a".Clone()), r.Push("b".Clone()), r.Push("c".Clone()), r.Push("d".Clone()))
+	fmt.Println(r.Pop() ?? "none", len(r.slots))
+	wide := Ring<string, (capacity * 4)>{}
+	fmt.Println(r.Into(mut wide), wide.count, Drain(mut wide))
+
+	small := Ring<i8, math.MaxInt8>{}
+	_ = small.Push(1)
+	fmt.Println(len(small.slots), Drain(mut small))
+
+	samples := [4]f64{1, 2, 3, 4.5}
+	fmt.Println(Sum(ref samples), Sum<2>(ref [2]f64{1, 1}), Sum(ref [0]f64{}))
+	fmt.Println(Identity<3>())
+
+	s := NewStack<int, 4>(0)
+	_ = s.Push(3)
+	_ = s.Push(1)
+	fmt.Println(s.Items(), len(s.items), make([3]byte, 'x'))
+
+	var missing Reading<2> = Missing
+	fmt.Println(total(ref Samples([3]int{1, 2, 3})), total(ref missing))
+	fmt.Println(Pixel{}.Width())
+
+	{
+		f := buffer.Fixed<Named, 4>{}
+		_ = f.Insert(3, Named{"three".Clone()})
+		_ = f.Insert(0, Named{"zero".Clone()})
+		fmt.Println(f.Count(), f[3].name)
+		_ = f.Take(0)
+		fmt.Println("leaving")
+	}
+
+	fmt.Println("end")
+}

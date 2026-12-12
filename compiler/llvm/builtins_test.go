@@ -130,3 +130,22 @@ func TestArraySliceBounds(t *testing.T) {
 		}
 	}
 }
+
+// make([N]T, v) is written as a loop storing v into each slot, of the
+// length the instance gives, and an instance's symbol names its length,
+// so two lengths of one generic function are two functions.
+func TestMakeArray(t *testing.T) {
+	out := emitSource(t, `package main
+func fill<N: int>(v byte) [N]byte { return make([N]byte, v) }
+func main() { a := fill<3>('a'); b := fill<5>('b'); print(len(a), len(b)) }`)
+	three, five := irFunction(t, out, "sn__fill_len3"), irFunction(t, out, "sn__fill_len5")
+	for _, body := range []string{three, five} {
+		if !strings.Contains(body, "fill.cond") || !strings.Contains(body, "store i8 ") {
+			t.Errorf("make([N]byte, v) is not a loop storing v:\n%s", body)
+		}
+	}
+
+	if !strings.Contains(three, "icmp slt i64 %") || !strings.Contains(three, ", 3") || !strings.Contains(five, ", 5") {
+		t.Errorf("the loops do not run to each instance's length:\n%s\n%s", three, five)
+	}
+}

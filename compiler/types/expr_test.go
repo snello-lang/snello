@@ -270,7 +270,7 @@ func TestExprErrors(t *testing.T) {
 		{"struct W { g func(); t (int, chan int) }\nfunc f(w mut W) { g := take(mut w.g); t := take(mut w.t); g(); print(t) }", []string{"cannot take w.g: func() has no zero value to leave behind", "cannot take w.t: (int, chan int) has no zero value to leave behind"}},
 		{"struct W { xs []chan int; o (chan int)?; r Result<chan int, string> }\nfunc f(w mut W) { xs := take(mut w.xs); o := take(mut w.o); r := take(mut w.r); print(xs, o, r) }", nil}, // empty, None and an Err of "" are zero values
 		{"func f() { xs := make([]int, 3); m := make(map[string]int); print(len(xs), len(m), cap(xs)) }", nil},
-		{"func f() { x := make(int) }", []string{"make builds a slice, map or channel, not int"}},
+		{"func f() { x := make(int) }", []string{"make builds a slice, map, channel or array, not int"}},
 		{"func f(x int) { print(len(x)) }", []string{"len is not defined on int"}},
 		{"func f() { x := Node{value: \"a\", missing: 1} }", []string{"unknown field missing"}},
 		{"func f() { x := Node{\"a\"} }", []string{"a positional struct literal gives every field: Node has 3 fields, not 1"}},

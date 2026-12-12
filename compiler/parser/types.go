@@ -165,7 +165,7 @@ func (p *Parser) parseTypeArgs() []ast.Type {
 
 	var args []ast.Type
 	for {
-		args = append(args, p.parseType())
+		args = append(args, p.parseTypeArg())
 		if p.tok != token.COMMA {
 			break
 		}
@@ -175,6 +175,97 @@ func (p *Parser) parseTypeArgs() []ast.Type {
 
 	p.expectGtr()
 	return args
+}
+
+// parseTypeArg parses one type argument: a type, or a length for a
+// parameter that is one, an integer literal or a constant expression in
+// parentheses. A name is a type here, which the checker reads as the
+// constant it names where a length is wanted.
+//
+//	Ring<byte, 1024>        LengthArg{BasicLit}
+//	Ring<byte, (1 << 10)>   LengthArg{ParenExpr}
+//	Pair<(int, string)>     TupleType
+func (p *Parser) parseTypeArg() ast.Type {
+	switch {
+	case p.tok == token.INT:
+		lit := &ast.BasicLit{ValuePos: p.pos, Kind: p.tok, Value: p.lit}
+		p.next()
+		return &ast.LengthArg{X: lit}
+	case p.tok == token.LPAREN && p.parenIsExpr():
+		lparen := p.expect(token.LPAREN)
+		x := p.parseExpr()
+		p.expect(token.RPAREN)
+		return &ast.LengthArg{X: &ast.ParenExpr{Lparen: lparen, X: x}}
+	}
+
+	return p.parseType()
+}
+
+// parenIsExpr reports, at a "(", whether what the parentheses hold is an
+// expression rather than a tuple type: a literal or an operator at their
+// top level, outside the brackets of an array's length, which no type
+// has, nor inside the angle brackets of a type's arguments, whose ">>"
+// closes two lists, a "*" counting as one only after an operand, where
+// it multiplies and does not start a pointer type. A "[" after an
+// operand indexes it, and its "]" ends an operand; any other "[" starts
+// an array or a slice type, [4]*int, whose "]" does not. It reads ahead
+// and comes back.
+func (p *Parser) parenIsExpr() bool {
+	saved := p.save()
+	defer p.restore(saved)
+	p.next()
+	depth, angles, afterOperand := 1, 0, false
+	var indexes []bool // for each open "[", whether it indexes an operand
+	for p.tok != token.EOF {
+		closesIndex := false
+		switch p.tok {
+		case token.LPAREN:
+			depth++
+		case token.RPAREN:
+			depth--
+		case token.LBRACK:
+			indexes = append(indexes, afterOperand)
+		case token.RBRACK:
+			if n := len(indexes); n > 0 {
+				closesIndex = indexes[n-1]
+				indexes = indexes[:n-1]
+			}
+		case token.LSS: // List<int> in a tuple type: a comparison is no length
+			angles++
+		case token.GTR:
+			if angles > 0 {
+				angles--
+			}
+		case token.SHR: // the >> that closes List<List<int>>, a shift only outside a type's arguments
+			if angles > 0 {
+				angles = max(angles-2, 0)
+				p.next()
+				continue
+			}
+		}
+
+		if depth == 0 {
+			return false
+		}
+
+		if depth == 1 && len(indexes) == 0 && angles == 0 {
+			switch p.tok {
+			case token.INT, token.FLOAT, token.CHAR, token.STRING,
+				token.ADD, token.SUB, token.QUO, token.REM, token.AND, token.OR, token.XOR, token.SHL, token.SHR, token.AND_NOT,
+				token.EQL, token.NEQ, token.LEQ, token.GEQ, token.LAND, token.LOR, token.NOT:
+				return true
+			case token.MUL:
+				if afterOperand {
+					return true
+				}
+			}
+		}
+
+		afterOperand = p.tok == token.IDENT || p.tok == token.RPAREN || closesIndex
+		p.next()
+	}
+
+	return false
 }
 
 // parseSliceOrArrayType parses "[" "]" Type or "[" N "]" Type, the

@@ -344,11 +344,27 @@ func (e *Emitter) lenCall(x *ast.CallExpr, b *types.Builtin) value {
 	return value{"i64", "0"}
 }
 
-// makeCall writes make([]T, n), make([]T, n, cap), make(map[K]V) and
-// make(chan T, n).
+// makeCall writes make([]T, n), make([]T, n, cap), make(map[K]V),
+// make(chan T, n) and make([N]T, v).
 func (e *Emitter) makeCall(x *ast.CallExpr) value {
 	t := e.typeOf(x)
 	switch u := t.Underlying().(type) {
+	case *types.Array: // make([N]T, v): v stored in each slot by a loop, which the optimizer makes a fill
+		v := e.operands(x.Args[1:], []types.Type{u.Elem()})[0]
+		ir := e.irType(u, x.Pos())
+		out, at := e.slot(ir), e.slot("i64")
+		e.store(value{"i64", "0"}, at)
+		cond, body, done := e.block("fill.cond"), e.block("fill"), e.block("fill.done")
+		e.jump(cond)
+		e.label(cond)
+		i := e.load("i64", at)
+		e.branch(e.op("icmp slt i64 "+i.s+", "+strconv.FormatInt(u.Len(), 10), "i1").s, body, done)
+		e.label(body)
+		e.store(v, e.elem(e.irType(u.Elem(), x.Pos()), out, i.s))
+		e.store(e.op("add i64 "+i.s+", 1", "i64"), at)
+		e.jump(cond)
+		e.label(done)
+		return e.load(ir, out)
 	case *types.Map:
 		if len(x.Args) == 1 {
 			return value{"%sn_map", "zeroinitializer"}

@@ -616,6 +616,10 @@ func (r *exportReader) newType(index int) Type {
 		return nil
 	case tagParam:
 		return r.declaredParam()
+	case tagLength:
+		t := NewLength(r.int())
+		r.types[index] = t
+		return t
 	case tagImported:
 		path, name := r.string(), r.string()
 		if pkg := r.load(path); pkg != nil {
@@ -727,6 +731,7 @@ func (r *exportReader) typeParam(index int) Type {
 		t.hidden = &hiding{at: r.position(), how: r.string()}
 	}
 
+	t.length = r.bool()
 	if t.obj == nil {
 		r.fail()
 	}

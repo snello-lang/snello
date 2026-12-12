@@ -533,6 +533,9 @@ func mangle(b *strings.Builder, t types.Type) {
 		b.WriteString(strconv.FormatInt(t.Len(), 10))
 		b.WriteByte('_')
 		mangle(b, t.Elem())
+	case *types.Length:
+		b.WriteString("len")
+		b.WriteString(strconv.FormatInt(t.Value(), 10))
 	case *types.Map:
 		b.WriteString("map_")
 		mangle(b, t.Key())

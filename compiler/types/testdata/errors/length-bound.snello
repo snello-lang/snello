@@ -1,0 +1,13 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a length parameter is bounded by int, and by int alone: an
+// array's length is an int, so one kind of length keeps the rule to one
+// line. Fix: N: int.
+
+package p
+
+struct Window<N: u8> { // ERROR "a length parameter is bounded by int alone"
+	at int
+}

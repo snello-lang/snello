@@ -319,16 +319,26 @@ func (s *Signature) variadicArg() (VariadicKind, Type) {
 
 // diverges reports whether a call of obj never returns: os.Exit, which
 // the library declares without a body and the compiler provides, ends
-// the program, and testing.Fail, which the runtime provides, ends the
-// test; the checker knows both, since a function cannot say so in its
-// signature yet.
+// the program, testing.Fail, which the runtime provides, ends the test,
+// and buffer's rawBounds and rawEmpty end the program at an index past
+// a slot or at an empty one; the checker knows them, since a function
+// cannot say so in its signature yet.
 func diverges(obj Object) bool {
 	fn, ok := obj.(*Func)
 	if !ok || fn.pkg == nil {
 		return false
 	}
 
-	return fn.name == "Exit" && fn.pkg.path == "os" || fn.name == "Fail" && fn.pkg.path == "testing"
+	switch fn.pkg.path {
+	case "os":
+		return fn.name == "Exit"
+	case "testing":
+		return fn.name == "Fail"
+	case "buffer":
+		return fn.name == "rawBounds" || fn.name == "rawEmpty"
+	}
+
+	return false
 }
 
 // genericVariant checks a variant of a generic enum: its type
@@ -731,6 +741,10 @@ func (c *Checker) makeCall(e *ast.CallExpr) operand {
 
 	c.wantType = unparen(e.Args[0])
 	t := c.expr(e.Args[0], nil)
+	if a, ok := t.typ.(*Array); ok && t.mode == typeOperand {
+		return c.makeArray(e, t.typ, a)
+	}
+
 	for _, arg := range e.Args[1:] {
 		c.intIndex(arg)
 	}
@@ -750,8 +764,31 @@ func (c *Checker) makeCall(e *ast.CallExpr) operand {
 		return operand{value, t.typ, nil, nil}
 	}
 
-	c.errorf(e.Args[0].Pos(), "make builds a slice, map or channel, not "+t.typ.String())
+	c.errorf(e.Args[0].Pos(), "make builds a slice, map, channel or array, not "+t.typ.String())
 	return invalidOperand
+}
+
+// makeArray checks make([N]T, v), an array of N copies of v: one value,
+// of the element's type, which is Copy, since each slot gets the bits
+// of v and an owned value would be cloned N times.
+func (c *Checker) makeArray(e *ast.CallExpr, t Type, a *Array) operand {
+	if len(e.Args) != 2 {
+		c.errorf(e.Lparen, "make("+t.String()+", v) takes one value, the element every slot is given")
+		c.exprs(e.Args[1:])
+		return invalidOperand
+	}
+
+	v := c.expr(e.Args[1], a.elem)
+	if v.mode == invalid || !c.fits(v, a.elem, e.Args[1].Pos(), "element") {
+		return invalidOperand
+	}
+
+	if !IsCopy(a.elem) {
+		c.errorf(e.Args[1].Pos(), "make("+t.String()+", v) copies v into every slot, so the element is Copy: "+a.elem.String()+" is not")
+		return invalidOperand
+	}
+
+	return operand{value, t, nil, nil}
 }
 
 // takeCall checks take(mut place): the argument is written mut, the

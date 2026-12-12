@@ -41,6 +41,20 @@ func TestTypes(t *testing.T) {
 		{"[2 * N + 1]int", "[2 * N + 1]int"},
 		{"[pkg.Size]u8", "[pkg.Size]u8"},
 
+		// Lengths given where a type argument goes.
+		{"Ring<byte, 1024>", "Ring<byte, 1024>"},
+		{"Ring<byte, Capacity>", "Ring<byte, Capacity>"}, // a name, which the checker reads as a constant
+		{"Ring<byte, (1 << 10)>", "Ring<byte, (1 << 10)>"},
+		{"Ring<byte, (N * 2)>", "Ring<byte, (N * 2)>"},
+		{"Ring<byte, (-1)>", "Ring<byte, (-1)>"},
+		{"Pair<(int, string), 4>", "Pair<(int, string), 4>"}, // a tuple type, which holds no operator
+		{"Pair<(*int, []byte)>", "Pair<(*int, []byte)>"},
+		{"Pair<([4]byte, int)>", "Pair<([4]byte, int)>"},               // a literal inside an array's brackets is no expression
+		{"Pair<([4]*int, []*int)>", "Pair<([4]*int, []*int)>"},         // a * after an array's length starts a pointer type
+		{"Ring<byte, (xs[0] * 2)>", "Ring<byte, (xs[0] * 2)>"},         // a * after an index multiplies
+		{"Box<(List<List<int>>, int)>", "Box<(List<List<int>>, int)>"}, // the >> of a type's arguments is no shift
+		{"Ring<byte, (N >> 1)>", "Ring<byte, (N >> 1)>"},               // outside them it is
+
 		// Channels.
 		{"chan Job", "chan Job"},
 		{"chan<- Result<int, string>", "chan<- Result<int, string>"},
@@ -152,6 +166,8 @@ func typeString(typ ast.Type) string {
 		return "[]" + typeString(t.Elem)
 	case *ast.ArrayType:
 		return "[" + ast.Source(t.Len) + "]" + typeString(t.Elem)
+	case *ast.LengthArg:
+		return ast.Source(t.X)
 	case *ast.MapType:
 		return "map[" + typeString(t.Key) + "]" + typeString(t.Value)
 	case *ast.ChanType:

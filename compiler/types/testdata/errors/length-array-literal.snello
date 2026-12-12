@@ -1,0 +1,13 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an array a length parameter sizes is written empty, its zero
+// value, or made with make([N]T, v): how many elements fit is each
+// instance's. Fix: [N]int{} and a loop, or make([N]int, v).
+
+package p
+
+func ones<N: int>() [N]int {
+	return [N]int{1, 1} // ERROR "an array of a length parameter's length is written empty, [N]int{}, or made with make([N]int, v)"
+}

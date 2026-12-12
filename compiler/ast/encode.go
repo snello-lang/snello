@@ -49,7 +49,7 @@ var nodeTypes = [...]reflect.Type{
 	reflect.TypeFor[*FuncLit](), reflect.TypeFor[*IfExpr](), reflect.TypeFor[*MatchExpr](), reflect.TypeFor[*MatchArm](),
 	reflect.TypeFor[*WildcardPat](), reflect.TypeFor[*TypePat](), reflect.TypeFor[*PartsPat](), reflect.TypeFor[*IdentPat](),
 	reflect.TypeFor[*LitPat](), reflect.TypeFor[*RangePat](), reflect.TypeFor[*TuplePat](), reflect.TypeFor[*VariantPat](),
-	reflect.TypeFor[*OrPat](), reflect.TypeFor[*CommentGroup](),
+	reflect.TypeFor[*OrPat](), reflect.TypeFor[*CommentGroup](), reflect.TypeFor[*LengthArg](),
 }
 
 // nodeIndex is each node type's index in nodeTypes.

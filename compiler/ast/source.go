@@ -337,6 +337,8 @@ func WriteType(b *strings.Builder, t Type) {
 		WriteExpr(b, x.Len)
 		b.WriteString("]")
 		WriteType(b, x.Elem)
+	case *LengthArg:
+		WriteExpr(b, x.X)
 	case *MapType:
 		b.WriteString("map[")
 		WriteType(b, x.Key)

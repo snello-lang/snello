@@ -1,0 +1,15 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a length parameter is given a constant int, and a type
+// parameter a type. Fix: the argument of the parameter's kind,
+// Ring<byte, 16>.
+
+package p
+
+struct Ring<T, N: int> {
+	slots [N]T?
+}
+
+var r Ring<byte, int> // ERROR "Ring's N is a length: give it a constant int, not int"

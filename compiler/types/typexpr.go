@@ -38,10 +38,6 @@ func (c *Checker) typ(e ast.Type) Type {
 	case *ast.ArrayType:
 		elem := c.typ(e.Elem) // an array of borrows holds what its elements borrow, as a slice does
 		if n, named := c.shapeLen(e.Len); named {
-			if n == nil {
-				return Typ[Invalid]
-			}
-
 			return NewShapeArray(elem, n)
 		}
 
@@ -206,7 +202,7 @@ func (c *Checker) instance(e *ast.NamedType, named *Named) Type {
 
 	targs := make([]Type, len(e.Args))
 	for i, arg := range e.Args {
-		targs[i] = c.typ(arg)
+		targs[i] = c.typeArg(arg, named.tparams[i], e.Name.Name)
 		if targs[i] == Typ[Invalid] {
 			return Typ[Invalid]
 		}
@@ -383,12 +379,9 @@ func (c *Checker) defaultsFit(f *ast.Field, t Type, defaults bool) bool {
 	return false
 }
 
-// shapeLen reports whether the length names the length of an arm's
-// shape, [N]E's N, and returns the parameter it stands for: in the
-// shape itself, where it makes the shape's array; anywhere else it is
-// refused and nil returned, since N is a value each instance gives and a
-// type whose size changed with the instance is one the function's one
-// check could not know.
+// shapeLen reports whether the length names a length parameter, N: int,
+// or the length an arm's shape binds, [N]E's N, and returns the
+// parameter it stands for, which each instance gives a Length.
 func (c *Checker) shapeLen(length ast.Expr) (*TypeParam, bool) {
 	id, ok := length.(*ast.Ident)
 	if !ok {
@@ -401,11 +394,6 @@ func (c *Checker) shapeLen(length ast.Expr) (*TypeParam, bool) {
 	}
 
 	c.lookup(id)
-	if !c.shaping {
-		c.errorf(id.Pos(), id.Name+" is the length the arm matched, a value; an array's length is a constant")
-		return nil, true
-	}
-
 	return shapeConst.length, true
 }
 

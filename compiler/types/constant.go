@@ -108,7 +108,12 @@ func folded(v Constant) (Constant, bool) { return v, true }
 // reaches the backend without one.
 func (c *Checker) constValue(x ast.Expr, t Type, what string) (operand, Constant) {
 	if bad := c.notConstantValue(x); bad != nil {
-		c.errorf(bad.Pos(), exprText(bad)+" is not constant")
+		if c.isLength(bad) {
+			c.errorf(bad.Pos(), exprText(bad)+" is a length each instance gives, not a constant: use it as a value")
+		} else {
+			c.errorf(bad.Pos(), exprText(bad)+" is not constant")
+		}
+
 		return invalidOperand, Constant{}
 	}
 
@@ -199,7 +204,12 @@ func constType(t Type) bool {
 // type, at least zero.
 func (c *Checker) arrayLen(e ast.Expr) int64 {
 	if bad := c.notConstant(e); bad != nil {
-		c.errorf(bad.Pos(), "array length must be a non-negative integer constant: "+exprText(bad)+" is not constant")
+		if c.isLength(bad) { // [N * 2]T: two such arrays are one type when their lengths are, which no arithmetic on N leaves to compare
+			c.errorf(bad.Pos(), "an array's length in a generic declaration is a length parameter or a constant")
+		} else {
+			c.errorf(bad.Pos(), "array length must be a non-negative integer constant: "+exprText(bad)+" is not constant")
+		}
+
 		return 0
 	}
 

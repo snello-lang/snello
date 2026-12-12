@@ -1,0 +1,90 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A bounded queue held in place: a ring of jobs over buffer.Fixed, the
+// queue's capacity a length parameter, N: int.
+//
+// The slots are part of the queue's own value, so a Queue<Job, 4> in a
+// function's frame is that frame's 4 slots and two counters, with
+// nothing allocated for them and nothing to free: the stack analysis
+// bounds a task holding one as it bounds one holding an array. A Push
+// into a full queue gives the job back, and the caller decides what to
+// do with it. The capacity is chosen where the queue is used, and a
+// function over queues of any capacity, Report, is written once.
+
+package ring
+
+import (
+	"buffer"
+	"fmt"
+)
+
+const capacity = 4
+
+// A Job is a piece of work, which owns its name.
+struct Job {
+	id   int
+	name string
+}
+
+// A Queue holds up to N values in arrival order; N is at least 1, the
+// slot a value is pushed into being counted modulo N.
+struct Queue<T, N: int> {
+	slots buffer.Fixed<T, N>
+	head  int
+}
+
+// Push adds v at the back and returns None, or gives v back when the
+// queue is full.
+func (q mut Queue<T, N>) Push(v T) T? {
+	return q.slots.Insert((q.head+q.slots.Count())%N, v)
+}
+
+// Pop takes the value at the front, or returns None when the queue is
+// empty.
+func (q mut Queue<T, N>) Pop() T? {
+	v := q.slots.Take(q.head)?
+	q.head = (q.head + 1) % N
+	return Some(v)
+}
+
+// Len returns the number of values queued.
+func (q ref Queue<T, N>) Len() int {
+	return q.slots.Count()
+}
+
+// Report prints how full a queue of any capacity is.
+func Report<T, N: int>(name ref string, q ref Queue<T, N>) {
+	fmt.Printf("%s: %d of %d\n", name, q.Len(), N)
+}
+
+func main() {
+	jobs := Queue<Job, capacity>{}
+	for i := 1; i <= 6; i++ {
+		if back := jobs.Push(Job{id: i, name: fmt.Sprintf("job-%d", i)}) {
+			fmt.Println("full, held back:", back.name)
+		}
+	}
+
+	Report("jobs", ref jobs)
+	for {
+		job := jobs.Pop() ?? break
+		fmt.Println("ran", job.id, job.name)
+		if job.id == 2 {
+			_ = jobs.Push(Job{id: 7, name: "retry-2".Clone()})
+		}
+	}
+
+	Report("jobs", ref jobs)
+	ticks := Queue<int, 64>{}
+	for t := 0; t < 100; t++ {
+		if ticks.Push(t).IsSome() {
+			_ = ticks.Pop()
+			_ = ticks.Push(t)
+		}
+	}
+
+	Report("ticks", ref ticks)
+	fmt.Println("oldest tick", ticks.Pop() ?? -1)
+}

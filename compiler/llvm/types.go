@@ -64,6 +64,11 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 	case *types.Slice:
 		return "%sn_slice"
 	case *types.Array:
+		if t.LenParam() != nil { // every array of a length an instance gives has it once substituted: one that has not would be checked against no length
+			e.bug(pos, "an array of a length no instance gave, "+t.String())
+			return "[0 x i8]"
+		}
+
 		if t.Len() == 0 {
 			return "[0 x i8]" // holds no element, so its element's representation and alignment are nobody's: a marker field pads nothing
 		}

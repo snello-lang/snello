@@ -1,0 +1,14 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: in a type, an array's length is a length parameter or a
+// constant: two array types are one type when their lengths are, which
+// arithmetic on N would leave to show for every N. Fix: a length
+// parameter of its own for the other length, M: int.
+
+package p
+
+struct Pair<T, N: int> {
+	both [N * 2]T // ERROR "an array's length in a generic declaration is a length parameter or a constant"
+}

@@ -27,6 +27,10 @@ var typeArgToken = newKindSet(
 	token.TYPE, // the type of a field a loop over a type's fields gives, f.type
 )
 
+// lengthArgEnd is the set of tokens no length argument's expression
+// holds, where the scan of a parenthesized one stops.
+var lengthArgEnd = newKindSet(token.EOF, token.SEMICOLON, token.LBRACE, token.RBRACE)
+
 // parseExpr parses an expression. The grammar, from loosest to tightest
 // binding, with the precedence of each binary level in token.Precedence:
 //
@@ -214,15 +218,25 @@ func (p *Parser) parseTypeArgsIfAny(x ast.Expr) []ast.Type {
 	}
 
 	saved := p.save()
-	depth := 0
-	for typeArgToken[p.tok] {
+	depth, parens := 0, 0 // inside parentheses, a length argument's expression takes any token
+	for typeArgToken[p.tok] || parens > 0 && !lengthArgEnd[p.tok] {
 		switch p.tok {
+		case token.LPAREN:
+			parens++
+		case token.RPAREN:
+			parens--
 		case token.LSS:
-			depth++
+			if parens == 0 {
+				depth++
+			}
 		case token.GTR:
-			depth--
+			if parens == 0 {
+				depth--
+			}
 		case token.SHR:
-			depth -= 2
+			if parens == 0 {
+				depth -= 2
+			}
 		}
 
 		p.next()

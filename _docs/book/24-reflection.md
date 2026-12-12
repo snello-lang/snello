@@ -65,7 +65,7 @@ func size<T>() int {
 }
 ```
 
-`N` is a value, not a constant: it gives no array its length, `[N]byte` in the arm is refused, `N is the length the arm matched, a value; an array's length is a constant`, and so is `const k = N`, assigning to it and lending it `mut`. A reflecting function reads and writes an array's elements, `v[i]`, through the borrow it was lent, but builds none of its own: a type parameter has no zero value (chapter 18), so `var a [N]E` is refused, and an array is filled where its caller made it, as `encoding/binary`'s `Read` fills one (chapter 43).
+`N` is a value, not a constant: `const k = N` is refused, and so are assigning to it and lending it `mut`. It gives an array its length as a length parameter does (chapter 48): `var b [N]byte` in the arm is an array of the length the arm matched. A reflecting function reads and writes an array's elements, `v[i]`, through the borrow it was lent, but builds none of its own: a type parameter has no zero value (chapter 18), so `var a [N]E` is refused, and an array is filled where its caller made it, as `encoding/binary`'s `Read` fills one (chapter 43).
 
 An arm may name a trait, `json.Marshaler => v.MarshalJSON()`, and takes any type that implements it; in the arm `T` is bounded by the trait, so its methods are called on a value and its functions on the type, `T.UnmarshalJSON(text)` (chapter 26). Put first, it lets a type with its own encoding be written its own way and every other by its fields. A match inside that arm is on `T` so bounded, and its `struct` or `enum` arm reaches the type's parts as any does, with the trait's methods and functions still at hand: `Tag => match T { struct => { for f := range fields(T) { ... } }, _ => T.Tag() }`.
 

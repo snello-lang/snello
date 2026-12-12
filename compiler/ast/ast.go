@@ -217,6 +217,15 @@ type ArrayType struct {
 	Elem   Type
 }
 
+// A LengthArg is a length given where a type argument goes, for a
+// parameter that is a length: an integer literal, Ring<byte, 1024>, or
+// a constant expression in parentheses, Ring<byte, (1 << 10)>. A name
+// of a constant given there is a NamedType, which the checker reads as
+// the constant it names.
+type LengthArg struct {
+	X Expr
+}
+
 // A MapType is map[K]V.
 type MapType struct {
 	Map   token.Pos
@@ -657,6 +666,7 @@ func (x *OptionType) Pos() token.Pos   { return x.Elem.Pos() }
 func (x *RefType) Pos() token.Pos      { return x.Ref }
 func (x *SliceType) Pos() token.Pos    { return x.Lbrack }
 func (x *ArrayType) Pos() token.Pos    { return x.Lbrack }
+func (x *LengthArg) Pos() token.Pos    { return x.X.Pos() }
 func (x *MapType) Pos() token.Pos      { return x.Map }
 func (x *ChanType) Pos() token.Pos     { return x.Begin }
 func (x *FuncType) Pos() token.Pos     { return x.Func }
@@ -769,6 +779,7 @@ func (*OptionType) typeNode()  {}
 func (*RefType) typeNode()     {}
 func (*SliceType) typeNode()   {}
 func (*ArrayType) typeNode()   {}
+func (*LengthArg) typeNode()   {}
 func (*MapType) typeNode()     {}
 func (*ChanType) typeNode()    {}
 func (*FuncType) typeNode()    {}

@@ -32,6 +32,7 @@ type TypeParam struct {
 	fields  []*Var   // the bounds' fields as this parameter sees them, made on first use
 	hidden  *hiding  // where a body puts a value of it in a trait value or a closure, which would hide a borrow it holds (hide.go)
 	arm     bool     // declared by an arm of a match on a type, or the type of a part: what is matched on, and so this, holds no borrow
+	length  bool     // a length parameter, N: int, which an instance maps to a Length
 }
 
 // NewTypeParam returns the index'th type parameter of a declaration,
@@ -366,21 +367,20 @@ func subst(t Type, m map[*TypeParam]Type) Type {
 	return t
 }
 
-// substArray returns the array t with m's types in place: a shape's
-// array whose length parameter m binds takes the length of the array it
-// is bound to, so [N]E becomes [4]byte in the instance that matched
-// [4]byte.
+// substArray returns the array t with m's types in place: an array
+// whose length parameter m binds takes the length it is bound to, so
+// [N]E becomes [4]byte in the instance that gives N the length 4.
 func substArray(t *Array, m map[*TypeParam]Type) Type {
 	elem := subst(t.elem, m)
 	if t.lenParam == nil {
 		return NewArray(elem, t.len)
 	}
 
-	if matched, ok := m[t.lenParam].(*Array); ok && matched.lenParam == nil {
-		return NewArray(elem, matched.len)
+	if length, ok := m[t.lenParam].(*Length); ok {
+		return NewArray(elem, length.n)
 	}
 
-	if renamed, ok := m[t.lenParam].(*TypeParam); ok { // an arm's parameter renamed, as an instance's are
+	if renamed, ok := m[t.lenParam].(*TypeParam); ok { // a parameter renamed, or passed on, as an instance's are
 		return NewShapeArray(elem, renamed)
 	}
 

@@ -132,6 +132,7 @@ func (c *Checker) typeParams(ps []*ast.TypeParam) []*TypeParam {
 	for i, p := range ps {
 		obj := NewTypeName(p.Name.Pos(), p.Name.Name, nil)
 		tparams[i] = NewTypeParam(obj, i)
+		tparams[i].length = c.lengthBound(p)
 		if seen.Insert(obj) != nil {
 			c.errorf(p.Name.Pos(), "duplicate type parameter "+p.Name.Name)
 		}
@@ -142,12 +143,19 @@ func (c *Checker) typeParams(ps []*ast.TypeParam) []*TypeParam {
 
 // openTypeParams opens a scope declaring the given type parameters
 // under the given names, for resolving a generic declaration or a
-// method's signature and body, and records each name's definition.
+// method's signature and body, and records each name's definition. A
+// length parameter's name is a constant whose length is the parameter,
+// a value in the body and an array's length in a type.
 func (c *Checker) openTypeParams(names []*ast.Ident, tparams []*TypeParam) *Scope {
 	scope := c.openScope()
 	for i, name := range names {
-		obj := tparams[i].obj
-		if name.Name != obj.name {
+		var obj Object = tparams[i].obj
+		switch {
+		case tparams[i].length:
+			length := NewConst(name.Pos(), name.Name, Typ[Int], Constant{})
+			length.length = tparams[i]
+			obj = length
+		case name.Name != tparams[i].obj.name:
 			obj = NewTypeName(name.Pos(), name.Name, tparams[i]) // a method may name a parameter differently
 		}
 

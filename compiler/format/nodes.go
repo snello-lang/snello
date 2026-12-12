@@ -1429,6 +1429,8 @@ func (p *printer) typ(typeNode ast.Type) {
 		p.expr(t.Len)
 		p.token(token.RBRACK, "]")
 		p.typ(t.Elem)
+	case *ast.LengthArg:
+		p.expr(t.X)
 	case *ast.MapType:
 		p.token(token.MAP, "map")
 		p.token(token.LBRACK, "[")

@@ -1,0 +1,14 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a length parameter is a value each instance gives, not a
+// constant of the language: the body is checked once for every
+// instance. Fix: use it as a value, half := N / 2.
+
+package p
+
+func half<N: int>() int {
+	const h = N / 2 // ERROR "N is a length each instance gives, not a constant: use it as a value"
+	return h
+}

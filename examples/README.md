@@ -39,6 +39,7 @@ The binary is written to the current directory, named after the file, or after t
 | lru/ | A map into a linked list kept in an arena; two `mut` paths into one slice refused |
 | containers/ | Containers of one's own over `buffer.Buffer<T>`: a bounded queue that gives a value back when full, and a slab that reuses the numbers of what it removed, every slot checked and none tagged |
 | mpsc/ | A bounded queue for many producers and one consumer, a ring over `buffer.Buffer<T>` guarded by a `sync.Mutex` with two `sync.Cond`s; for handing values between tasks a channel is this already, lock-free |
+| ring/ | A bounded queue held in place: a ring of jobs over `buffer.Fixed`, its capacity a length parameter `N: int`, with nothing allocated for its slots, and one function over queues of any capacity |
 | matrix/ | `Copy` types, operator traits, a `Grid` indexed `m[i][j]` through `Index` and `IndexMut`, no hidden allocation |
 | state-machine/ | Enum states, consuming transitions, a connection closed where its state is dropped |
 | iterators/ | Closure capture modes, an iterator over `iter.Iterator` and its adapters |
