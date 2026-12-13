@@ -16,6 +16,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A spawned task holds no borrow: a printing function, which lends what it is given, is spawned through a closure | spawn-lends |
 | Indexing lends; it does not move | move-out-of-slice |
 | Nothing moves out through a borrow | move-out-of-borrow |
+| A method taking its receiver by value, called through borrows and pointers, takes the value they reach: one that is not Copy cannot leave a borrow, a Copy one is read | value-receiver-not-copy, value-receiver-not-copy-through-pointer |
 | A partial move ends the whole | partial-move |
 | No part leaves a value whose type implements `Drop`, whose `Drop` reads it when the value goes: no move, return or pattern binding by value takes a field or a variant's part out | move-out-of-drop |
 | 4. Any number of `ref`, or exactly one `mut` | mut-while-ref, two-mut, two-slots |

@@ -278,6 +278,33 @@ func dropHolder(p place) (string, Type) {
 	return p.v.name + "." + p.path[:holder], held
 }
 
+// valueThrough returns the type of the value t, a borrow or a pointer,
+// reaches through its borrows and pointers, at the first layer whose
+// type is want's, and how many layers it went through; false when no
+// layer is, or t is neither. A field or a method is reached through any
+// number of them, so a receiver taken by value is the value found so.
+func valueThrough(t Type, want Type) (Type, int, bool) {
+	if want == nil || isBorrow(want) {
+		return nil, 0, false
+	}
+
+	reached := t
+	for layers := 1; ; layers++ {
+		switch u := reached.(type) {
+		case *Ref:
+			reached = u.elem
+		case *Pointer:
+			reached = u.elem
+		default:
+			return nil, 0, false
+		}
+
+		if Identical(reached, want) {
+			return reached, layers, true
+		}
+	}
+}
+
 // pointee returns what a borrow or an owned pointer t reaches, or t.
 func pointee(t Type) Type {
 	for {

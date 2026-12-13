@@ -158,3 +158,33 @@ func TestMoves(t *testing.T) {
 		}
 	}
 }
+
+// TestValueThrough follows borrows and owned pointers down to the value
+// a receiver taken by value wants, counting the layers, and finds none
+// for a type that is neither, for a want that is a borrow, and for a
+// value no layer reaches.
+func TestValueThrough(t *testing.T) {
+	pointer := NewPointer(Typ[Int])
+	tests := []struct {
+		name   string
+		t      Type
+		want   Type
+		found  Type
+		layers int
+	}{
+		{"through a ref", NewRef(Typ[Int], false), Typ[Int], Typ[Int], 1},
+		{"through a mut", NewRef(Typ[Int], true), Typ[Int], Typ[Int], 1},
+		{"through a pointer", pointer, Typ[Int], Typ[Int], 1},
+		{"through a borrow of a pointer", NewRef(pointer, true), Typ[Int], Typ[Int], 2},
+		{"the pointer a borrow reaches", NewRef(pointer, false), pointer, pointer, 1},
+		{"no borrow", Typ[Int], Typ[Int], nil, 0},
+		{"another type", NewRef(Typ[Int], false), Typ[String], nil, 0},
+		{"a borrow wanted", NewRef(Typ[Int], false), NewRef(Typ[Int], false), nil, 0},
+	}
+	for _, tt := range tests {
+		found, layers, ok := valueThrough(tt.t, tt.want)
+		if ok != (tt.found != nil) || ok && (!Identical(found, tt.found) || layers != tt.layers) {
+			t.Errorf("%s: valueThrough(%v, %v) = %v, %d layers, %v; want %v, %d layers", tt.name, tt.t, tt.want, found, layers, ok, tt.found, tt.layers)
+		}
+	}
+}

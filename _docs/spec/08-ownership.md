@@ -226,6 +226,33 @@ No part moves out of a value whose type implements `Drop` ([Types that implement
 
 Nothing moves out through a borrow: the owner keeps what it lends. A move of a borrowed value or of a part of one is refused, `cannot move n.value out of a borrow`.
 
+A method that takes its receiver by value, called through borrows and owned pointers with no `*` written, takes the value they reach, as `(*p).Area()` takes it ([selectors](06-expressions.md#selectors)): a Copy value is copied, and the borrow or the pointer stays as it was, used again after. A value that is not Copy moves: through a borrow that is a move out of a borrow, refused, `cannot move l out of a borrow`; through owned pointers alone it moves out of the box, which the pointer keeps and frees when it goes, and the pointer is not used again. An operator a type's method gives takes its operand so too through a borrow ([operator traits](09-traits-and-generics.md#operator-traits)).
+
+<!-- spec: declarations -->
+```go
+struct Square impl Copy, Clone { side int }
+
+func (s Square) Area() int { return s.side * s.side }
+
+struct Label { text string }
+
+func (l Label) Text() string { return l.text }
+
+func areas(s mut Square, owned *Square) int {
+	n := s.Area() + s.Area() + owned.Area()
+	s.side += 1
+	return n + owned.Area()
+}
+
+func boxed(owned *Label) string {
+	return owned.Text()
+}
+
+func text(l mut Label) string {
+	return l.Text() // ERROR "cannot move l out of a borrow"
+}
+```
+
 An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`.
 
 <!-- spec: declarations -->

@@ -400,7 +400,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 	r, ok := sig.recv.typ.(*Ref)
 	if !ok {
-		c.takeValue(e.X, x)
+		c.takeValue(e.X, x, sig.recv.typ)
 		return
 	}
 
@@ -1066,7 +1066,7 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 	t := readType(x)
 	if fn := OperatorMethod(t, e.Op, true); fn != nil {
 		sig := fn.typ.(*Signature)
-		c.takeValue(e.X, x)
+		c.takeValue(e.X, x, sig.recv.typ)
 		return operand{value, sig.results, nil, nil}
 	}
 
@@ -1166,7 +1166,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 // method's.
 func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 	sig := fn.typ.(*Signature)
-	c.takeValue(e.X, x)
+	c.takeValue(e.X, x, sig.recv.typ)
 	param := sig.params[0].typ
 	if y := c.expr(e.Y, param); y.mode != invalid {
 		c.assign(y, param, e.Y.Pos(), "the right operand of "+e.Op.String())
@@ -1176,11 +1176,23 @@ func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 }
 
 // takeValue checks the operand xe, whose value a method takes as its
-// receiver, by value: a borrow of a value that is not Copy cannot give
-// the value up, since it is not the borrower's to give. An owned value
-// moves unless its type is Copy, which the move pass decides.
-func (c *Checker) takeValue(xe ast.Expr, x operand) {
-	if isBorrow(x.typ) && !IsCopy(readType(x)) {
+// receiver, by value, as a value of type want: a borrow of a value that
+// is not Copy cannot give the value up, since it is not the borrower's
+// to give. The value is the one the borrow reaches through any borrows
+// and pointers between, as a method is reached through them; a Copy
+// one is read and the borrow stays. An owned value moves unless its
+// type is Copy, which the move pass decides.
+func (c *Checker) takeValue(xe ast.Expr, x operand, want Type) {
+	if !isBorrow(x.typ) {
+		return
+	}
+
+	taken := readType(x)
+	if reached, _, ok := valueThrough(x.typ, want); ok {
+		taken = reached
+	}
+
+	if !IsCopy(taken) {
 		c.errorf(xe.Pos(), "cannot move "+exprText(xe)+" out of a borrow")
 	}
 }

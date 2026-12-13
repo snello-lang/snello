@@ -223,6 +223,14 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 		return l.lendAs(p, e, l.ref(t, false), e.Pos())
 	}
 
+	if through, reached, ok := l.derefTo(p, t, want); ok { // a borrow or a pointer given where the value it reaches is wanted, as a receiver taken by value is: a Copy value is read through each deref, and the borrow or the pointer stays as it was; any other moves out through them, which a borrow refuses and an owned pointer gives, freeing its box when it goes
+		if IsCopy(reached) {
+			return l.takeOut(OpRead, through, e)
+		}
+
+		return l.takeOut(OpMove, through, e)
+	}
+
 	if r, ok := t.(*Ref); ok && want != nil && !isBorrow(want) && !isAny(want) && !IsCopy(r.elem) { // a borrow given where the value is wanted: a move out of what it points to, which is refused
 		through := l.sub(p, []byte("*"))
 		return l.takeOut(OpMove, through, e)
@@ -233,6 +241,28 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 	}
 
 	return l.takeOut(OpMove, p, e)
+}
+
+// derefTo returns the place that p, of type t, reaches through the
+// borrows and pointers of t, one deref for each layer valueThrough
+// goes through, down to the value of the type want, with that type;
+// false when it finds none, or want is any value.
+func (l *lowering) derefTo(p Operand, t Type, want Type) (Operand, Type, bool) {
+	if isAny(want) {
+		return p, nil, false
+	}
+
+	reached, layers, ok := valueThrough(t, want)
+	if !ok {
+		return p, nil, false
+	}
+
+	through := p
+	for range layers {
+		through = l.sub(through, []byte("*"))
+	}
+
+	return through, reached, true
 }
 
 // takeOut reads or moves the value at the place p, written as e, and

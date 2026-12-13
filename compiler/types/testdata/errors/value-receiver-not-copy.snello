@@ -1,0 +1,21 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a method that takes its receiver by value, called through a
+// borrow, takes the value the borrow reaches, which is not the
+// borrower's to give when it is not Copy; a Copy one is read, and the
+// borrow stays (value-receiver-through-borrow in the backend's
+// programs).
+// Fix: take the receiver ref, func (n ref Node) Name(), or list Clone
+// on Node and call n.Clone().Name().
+
+package p
+
+struct Node { name string }
+
+func (n Node) Name() string { return n.name }
+
+func name(n mut Node) string {
+	return n.Name() // ERROR "cannot move n out of a borrow"
+}

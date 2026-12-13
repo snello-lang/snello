@@ -189,6 +189,10 @@ var handledErrors = map[string]bool{
 	"move-out-of-slice.snello":   true,
 	"move-out-of-borrow.snello":  true,
 	"partial-move.snello":        true,
+	// A receiver taken by value through borrows and pointers is the value
+	// they reach: one that is not Copy cannot leave the borrow.
+	"value-receiver-not-copy.snello":                 true,
+	"value-receiver-not-copy-through-pointer.snello": true,
 	// Slice methods over their elements' bytes.
 	"copy-not-copy.snello":    true,
 	"copy-into-itself.snello": true,
