@@ -1,0 +1,15 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: x? on a borrow of a Result lends the value Ok holds, but gives
+// the error of an Err up to the caller, by value: an error that is not
+// Copy cannot leave the borrow.
+// Fix: match on the borrow and pass on a clone of the error.
+
+package p
+
+func size(r ref Result<string, string>) Result<int, string> {
+	s := r? // ERROR "cannot pass on the error of r through a borrow"
+	return Ok(len(s))
+}

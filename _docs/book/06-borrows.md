@@ -42,7 +42,21 @@ if !n.live { return }
 visit(n)
 ```
 
-Through a borrow, fields and methods are reached with a dot; no `*` is written. Replacing the whole value behind a `mut` is the one place `*` appears: `*cur = Some(&Node{...})`, and for a `mut int` named `n`, `*n += 1`. Writing `n = 5`, `n += 1` or `n++` instead is an error, because assigning to a borrow variable rebinds it to another place, as in `cur = mut n.left`.
+Through a borrow, fields and methods are reached with a dot; no `*` is written. A method that takes its receiver by value takes the value the borrow reaches: a Copy value is copied, and the borrow stays yours; a value that is not Copy cannot leave the borrow, so the method needs a `ref` receiver, or a clone to take:
+
+```go
+func grow(s mut Square) int {
+	before := s.Area() + s.Area()        // Square is Copy: each call reads a copy
+	s.side += 1                           // and s still changes the square
+	return before
+}
+
+func title(l mut Label) string {
+	return l.Text()                       // ERROR "cannot move l out of a borrow"
+}
+```
+
+Replacing the whole value behind a `mut` is the one place `*` appears: `*cur = Some(&Node{...})`, and for a `mut int` named `n`, `*n += 1`. Writing `n = 5`, `n += 1` or `n++` instead is an error, because assigning to a borrow variable rebinds it to another place, as in `cur = mut n.left`.
 
 ## The rules
 

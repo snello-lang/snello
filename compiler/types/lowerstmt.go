@@ -488,7 +488,7 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 		return
 	}
 
-	x := l.rangeSource(s.X, l.bindsMut(s), s.For) // before the loop's scope: a break or a continue leaves it be, the loop's end drops it
+	x := l.rangeSource(s.X, l.bindsMut(s), l.bindsOwned(s), s.For) // before the loop's scope: a break or a continue leaves it be, the loop's end drops it
 	l.openScope()
 	head, exit := l.openLoop(s.For)
 	body := l.newBlock()
@@ -529,8 +529,11 @@ func (l *lowering) rangeStmt(s *ast.RangeStmt) {
 // Next changes it, whatever the way to the place, and the borrow pass
 // refuses the lend where a ref is on that way. A channel is received
 // from through any borrow of it, so one reached through a ref is lent
-// ref. A loop of indexes or of copies lends ref.
-func (l *lowering) rangeSource(x ast.Expr, bindsMut bool, pos token.Pos) Operand {
+// ref. A loop of indexes or of copies lends ref. A loop that binds
+// owned values, bindsOwned, out of an element, which an index only
+// lends, would take them out of it: that is a move out of the
+// container, which the move pass refuses.
+func (l *lowering) rangeSource(x ast.Expr, bindsMut bool, bindsOwned bool, pos token.Pos) Operand {
 	t := l.typeOf(x)
 	changes := bindsMut || walksIterator(t)
 	if p, ok := l.placeOrPart(x); ok && t != nil {
@@ -538,6 +541,9 @@ func (l *lowering) rangeSource(x ast.Expr, bindsMut bool, pos token.Pos) Operand
 		case isBorrow(t): // a borrow variable is lent again, for the loop
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x, Pos: x.Pos()})
 			return l.lendLoop(p, x, changes || isMut(t) && isChan(pointee(t)) && !l.throughRef(p), pos)
+		case l.kindOf(p) == placeIndexed && bindsOwned && !isString(t) && !holdsBorrow(t): // an element's values taken by the loop: moved, and so refused
+			l.emit(Instr{Op: OpMove, Place: p, Expr: x, Pos: x.Pos()})
+			return p
 		case l.kindOf(p) != placeOwned: // reached through a borrow or an element: lent for the loop, since it cannot be moved out
 			return l.lendLoop(p, x, changes || isChan(t) && !l.throughRef(p), pos)
 		case isChan(t), IteratorNext(t) != nil:
@@ -592,6 +598,29 @@ func (l *lowering) bindsMut(s *ast.RangeStmt) bool {
 		}
 
 		if isMut(t) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// bindsOwned reports whether a range loop binds a key or a value it owns
+// that is not Copy, which it takes out of what it walks.
+func (l *lowering) bindsOwned(s *ast.RangeStmt) bool {
+	for _, e := range []ast.Expr{s.Key, s.Value} {
+		if e == nil || isBlank(e) {
+			continue
+		}
+
+		t := l.typeOf(e)
+		if id, ok := e.(*ast.Ident); ok && s.Tok == token.DEFINE {
+			if v, ok := l.c.info.Defs[id].(*Var); ok {
+				t = v.typ
+			}
+		}
+
+		if t != nil && !isBorrow(t) && !IsCopy(t) {
 			return true
 		}
 	}

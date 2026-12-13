@@ -158,3 +158,87 @@ func TestMoves(t *testing.T) {
 		}
 	}
 }
+
+// TestValueThrough follows borrows and owned pointers down to the value
+// a receiver taken by value wants, counting the layers, and finds none
+// for a type that is neither, for a want that is a borrow, and for a
+// value no layer reaches.
+func TestValueThrough(t *testing.T) {
+	pointer := NewPointer(Typ[Int])
+	tests := []struct {
+		name   string
+		t      Type
+		want   Type
+		found  Type
+		layers int
+	}{
+		{"through a ref", NewRef(Typ[Int], false), Typ[Int], Typ[Int], 1},
+		{"through a mut", NewRef(Typ[Int], true), Typ[Int], Typ[Int], 1},
+		{"through a pointer", pointer, Typ[Int], Typ[Int], 1},
+		{"through a borrow of a pointer", NewRef(pointer, true), Typ[Int], Typ[Int], 2},
+		{"the pointer a borrow reaches", NewRef(pointer, false), pointer, pointer, 1},
+		{"no borrow", Typ[Int], Typ[Int], nil, 0},
+		{"another type", NewRef(Typ[Int], false), Typ[String], nil, 0},
+		{"a borrow wanted", NewRef(Typ[Int], false), NewRef(Typ[Int], false), nil, 0},
+	}
+	for _, tt := range tests {
+		found, layers, ok := valueThrough(tt.t, tt.want)
+		if ok != (tt.found != nil) || ok && (!Identical(found, tt.found) || layers != tt.layers) {
+			t.Errorf("%s: valueThrough(%v, %v) = %v, %d layers, %v; want %v, %d layers", tt.name, tt.t, tt.want, found, layers, ok, tt.found, tt.layers)
+		}
+	}
+}
+
+// TestTakenOutOfPlaces holds ??, a match, an if that binds, ? and a
+// range by value to the rule that an index lends and never moves: a
+// value that is not Copy taken out of an element is refused, wherever
+// the element is reached from; through a borrow each lends, and a Copy
+// value is copied.
+func TestTakenOutOfPlaces(t *testing.T) {
+	const decls = "package p\n" +
+		"struct Row { name string?; count int?; tags []string }\n" +
+		"enum Item { Named(name string, n int); Blank }\n" +
+		"struct Table { rows []Row }\n" +
+		"func use(s string) {}\n" +
+		"func rows() []Row { return []Row{} }\n" +
+		"func first(xs ref []Row) ref Row { return ref xs[0] }\n"
+	tests := []struct {
+		name, src, want string
+	}{
+		{"?? on an array element", "func f(xs [2]string?) { use(xs[0] ?? \"-\") }", "cannot move xs[0] out of the array"},
+		{"?? on a field's element", "func f(t Table) { use(t.rows[0].name ?? \"-\") }", "cannot move t.rows[0].name out of the slice"},
+		{"?? on an element of an element", "func f(grid [][]string?) { use(grid[0][1] ?? \"-\") }", "cannot move grid[0][1] out of the slice"},
+		{"?? on a map's slice", "func f(m map[string][]string?) { use(m[\"k\"][0] ?? \"-\") }", "out of the slice"},
+		{"?? on a Result", "func f(rs []Result<string, int>) { use(rs[0] ?? \"-\") }", "cannot move rs[0] out of the slice"},
+		{"?? through a pointer to a slice", "func f(p *[]Row) { use(p[0].name ?? \"-\") }", "out of the slice"},
+		{"?? on a temporary's element", "func f() { use(rows()[0].name ?? \"-\") }", "out of a temporary"},
+		{"match on an enum element", "func f(xs []Item) { match xs[0] { Named(n, _) => use(n), Blank => {} } }", "cannot move xs[0] out of the slice"},
+		{"match on a tuple element", "func f(ps [](string?, int)) { match ps[0] { (Some(s), _) => use(s), _ => {} } }", "cannot move ps[0] out of the slice"},
+		{"generic element", "func f<T>(xs []T?, d T) T { return xs[0] ?? d }", "cannot move xs[0] out of the slice"},
+		{"? on a Result element", "func f(rs []Result<string, int>) Result<int, int> { s := rs[0]?; return Ok(len(s)) }", "cannot move rs[0] out of the slice"},
+		{"range over an element", "func f(xs []Row) { for _, t := range xs[0].tags { use(t) } }", "cannot move xs[0].tags out of the slice"},
+		{"element in a closure", "func f(xs []Row) { g := func() { use(xs[0].name ?? \"-\") }; g() }", "cannot move xs[0].name out of the slice"},
+		{"Copy value out of an element", "func f(xs []Row) int { return xs[0].count ?? 0 }", ""},
+		{"match binding Copy parts", "func f(xs []Item) int { return match xs[0] { Named(_, n) => n, Blank => 0 } }", ""},
+		{"match binding nothing", "func f(xs []Row) int { return match xs[0].name { Some(_) => 1, None => 0 } }", ""},
+		{"match lent mut", "func f(xs mut []Row) { match mut xs[0].name { Some(s) => *s = \"x\".Clone(), None => {} } }", ""},
+		{"match through a mut borrow", "func f(xs mut []Row) { match xs[0].name { Some(s) => *s = \"x\".Clone(), None => {} } }", ""},
+		{"?? lent", "func f(xs []Row) { s := ref xs[0].name ?? \"-\"; print(s) }", ""},
+		{"? through a borrow", "func f(r ref Row) int? { s := r.name?; return Some(len(s)) }", ""},
+		{"? on a call's borrow", "func f(xs ref []Row) int? { s := first(xs).name?; return Some(len(s)) }", ""},
+		{"? on a borrow of an option", "func f(o mut (Row?)) int? { r := o?; return Some(len(r.tags)) }", ""},
+		{"? Copy error through a borrow", "func f(r ref (Result<string, int>)) Result<int, int> { s := r?; return Ok(len(s)) }", ""},
+		{"range lent over an element", "func f(xs []Row) { for _, t := range ref xs[0].tags { print(t) } }", ""},
+		{"range of indexes over an element", "func f(xs []Row) int { n := 0; for i := range xs[0].tags { n += i }; return n }", ""},
+		{"? error through a borrow", "func f(r ref (Result<string, string>)) Result<int, string> { s := r?; return Ok(len(s)) }", "cannot pass on the error of r through a borrow: its type string is not Copy"},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, decls+tt.src)
+		switch {
+		case tt.want == "" && len(got) > 0:
+			t.Errorf("%s: %s\n  refused: %q", tt.name, tt.src, got)
+		case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+			t.Errorf("%s: %s\n  got %q\n  want one error containing %q", tt.name, tt.src, got, tt.want)
+		}
+	}
+}

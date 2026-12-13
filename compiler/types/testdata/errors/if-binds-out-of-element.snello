@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: an if that binds by value moves what it binds; out of an
+// element of a map, which reading only lends, that is a move out of
+// the map, refused.
+// Fix: if s := ref m["k"], which binds a ref string.
+
+package p
+
+func size(m map[string]string?) int {
+	if s := m["k"] { // ERROR "out of the map"
+		return len(s)
+	}
+
+	return 0
+}

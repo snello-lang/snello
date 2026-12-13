@@ -29,6 +29,33 @@ func TestLowerExpressions(t *testing.T) {
 	const decls = "struct Row { name string }\nstruct L { r ref Row; n int }\nstruct P { a string; n int }\ntype Name string\nenum E { A(string); B(int) }\n" +
 		"func stow(s string) {}\nfunc take(s string) int { return 0 }\nfunc mk() string { return \"a\".Clone() }\nfunc opt() string? { return None }\nfunc id(x ref string) ref string { return x }\n"
 	tests := []struct{ src, want string }{
+		// A receiver taken by value through borrows and owned pointers is the
+		// value they reach: a Copy one is read through each deref, and the
+		// borrow stays; any other moves out through them.
+		{"struct Pt impl Copy, Clone { x int }\nfunc (p Pt) X() int { return p.x }\nfunc f(p mut Pt) int { return p.X() + p.X() }", `b0:
+  read p.*
+  t0 = call(p.*)
+  read p.*
+  t1 = call(p.*)
+  t2 = make(t0, t1)
+  return(t2)
+  leave()
+  ->
+`},
+		{"struct Pt impl Copy, Clone { x int }\nfunc (p Pt) X() int { return p.x }\nfunc f(r ref *Pt) int { return r.X() }", `b0:
+  read r.*.*
+  t0 = call(r.*.*)
+  return(t0)
+  leave(r)
+  ->
+`},
+		{"func (r Row) Name() string { return r.name }\nfunc f(o *Row) string { return o.Name() }", `b0:
+  move o.*
+  t0 = call(o.*)
+  return(t0)
+  leave(o)
+  ->
+`},
 		{"func f() { e := A(mk()); stow(\"x\") }", `b0:
   t0 = call()
   t1 = make(t0)

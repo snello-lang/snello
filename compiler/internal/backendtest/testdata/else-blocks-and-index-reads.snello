@@ -1,0 +1,106 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A block after ?? that ends in a value gives it, an owned one made in
+// the block moved out to the result, a lent one a borrow of what
+// outlives it, and a block that leaves leaves; an element an index
+// trait lends, read by a match, an if that binds, ?? and ?, is lent
+// through the read method, and changed through the write one, written
+// mut; the container owns its elements after, read again and dropped
+// once.
+package main
+
+import (
+	"buffer"
+	"fmt"
+)
+
+struct Row { name string?; count int? }
+
+// sizeOr returns the length the option holds, or leaves with -1.
+func sizeOr(p string?) int {
+	s := p ?? {
+		return -1
+	}
+
+	return len(s)
+}
+
+// firstSize reads the first element's length through ?, which lends it.
+func firstSize(b ref buffer.Buffer<string?>) int? {
+	s := b[0]?
+	return Some(len(s))
+}
+
+func main() {
+	var none int? = None
+	n := none ?? {
+		base := 2
+		base + 3
+	}
+
+	fmt.Println("a value from the block:", n)
+
+	var missing string? = None
+	made := missing ?? {
+		text := "made in the block".Clone()
+		text
+	}
+
+	fmt.Println("an owned value from the block:", made)
+
+	held := Some("held".Clone())
+	kept := held ?? {
+		text := "not made".Clone()
+		text
+	}
+
+	fmt.Println("the held value, the block not run:", kept)
+
+	var absent string? = None
+	fallback := "fallback".Clone()
+	lent := ref absent ?? {
+		ref fallback
+	}
+
+	fmt.Println("a lent value from the block:", lent, fallback)
+
+	var failed Result<string, string> = Err("bad".Clone())
+	recovered := failed ?? {
+		text := "recovered".Clone()
+		text
+	}
+
+	fmt.Println("a Result's fallback:", recovered)
+	fmt.Println("a block that leaves:", sizeOr(None), sizeOr(Some("four".Clone())))
+
+	b := buffer.New<string?>(2) ?? return
+	_ = b.Insert(0, Some("first".Clone()))
+	_ = b.Insert(1, None)
+	match b[0] {
+		Some(s) => fmt.Println("matched:", s),
+		None => fmt.Println("matched none"),
+	}
+
+	if s := b[0] {
+		fmt.Println("bound:", s)
+	}
+
+	fmt.Println("with ??:", b[0] ?? "-", b[1] ?? "-")
+	fmt.Println("with ?:", firstSize(ref b) ?? -1)
+
+	rows := buffer.New<Row>(1) ?? return
+	_ = rows.Insert(0, Row{name: Some("row".Clone()), count: Some(3)})
+	fmt.Println("a field of an element:", rows[0].name ?? "-", rows[0].count ?? 0)
+
+	match mut b[0] {
+		Some(s) => *s = "changed".Clone(),
+		None => {},
+	}
+
+	fmt.Println("changed mut:", b[0] ?? "-")
+
+	b[1] = Some("assigned".Clone())
+	fmt.Println("still owned:", b[0] ?? "-", b[1] ?? "-", rows[0].name ?? "-")
+}

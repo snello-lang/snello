@@ -331,7 +331,7 @@ func (e *Emitter) unary(x *ast.UnaryExpr) value {
 		return e.op("xor "+v.typed()+", -1", v.typ)
 	case token.SUB:
 		t := e.typeOf(x.X)
-		if call, ok := e.operatorCall(t, x.Op, true, x.X, nil, x.Pos()); ok {
+		if call, ok := e.operatorCall(lower.ValueType(t), x.Op, true, x.X, nil, x.Pos()); ok { // a type's own operator, its operand reached through a borrow as a binary one's is
 			return call
 		}
 
@@ -674,7 +674,47 @@ func (e *Emitter) valueTo(x ast.Expr, want types.Type) value {
 		return e.rt("sn_chan_narrow", "ptr", e.expr(x), value{"i32", strconv.Itoa(kept)})
 	}
 
+	if e.info.Moves[x] && e.isPlace(x) && throughPointers(have, want) { // the value owned pointers reach, moved out where it is wanted, as a receiver taken by value: emptied in its box, which the pointer still frees when it goes
+		p := e.reachedPlace(x, have, want)
+		v := e.load(e.irType(want, x.Pos()), p)
+		e.zero(p, want, x.Pos())
+		return v
+	}
+
 	return e.derefTo(e.expr(x), have, want)
+}
+
+// throughPointers reports whether have reaches the pointer depth of
+// want through owned pointers alone, at least one.
+func throughPointers(have, want types.Type) bool {
+	if depth(have) <= depth(want) {
+		return false
+	}
+
+	for depth(have) > depth(want) {
+		p, ok := have.(*types.Pointer)
+		if !ok {
+			return false
+		}
+
+		have = p.Elem()
+	}
+
+	return true
+}
+
+// reachedPlace returns the address of the value the place x, of type
+// have, reaches through its owned pointers at the pointer depth of
+// want: each pointer is read from where the one before points, and a
+// debug build checks each before it is followed.
+func (e *Emitter) reachedPlace(x ast.Expr, have, want types.Type) string {
+	p := value{"ptr", e.lvalue(x)}
+	for depth(have) > depth(want) {
+		p = e.deref(e.load("ptr", p.s))
+		have = have.(*types.Pointer).Elem()
+	}
+
+	return p.s
 }
 
 // constAddr returns the address of the constant x denotes, which lives

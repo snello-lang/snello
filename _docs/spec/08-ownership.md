@@ -45,7 +45,7 @@ A value of a type that is not Copy moves out of its place into another when it i
 - put in a composite literal, a tuple, a variant, an option or a result;
 - sent on a channel, captured by a closure that runs once where it is written and consumes it, or captured by the closure a `spawn` runs ([Tasks and the memory model](11-tasks-and-memory-model.md));
 - ranged over by value, `for _, x := range xs`, which moves each element into the loop's variable and consumes the collection;
-- bound by value by a pattern out of an owned value, in a `match`, an `if` that binds or a `??`;
+- bound by value by a pattern out of an owned value, in a `match`, an `if` that binds, a `??` or a `?`;
 - converted between a declared type and its underlying type, which gives the same value under the other type;
 - given to the blank identifier, `_ = v`, which drops it.
 
@@ -226,7 +226,34 @@ No part moves out of a value whose type implements `Drop` ([Types that implement
 
 Nothing moves out through a borrow: the owner keeps what it lends. A move of a borrowed value or of a part of one is refused, `cannot move n.value out of a borrow`.
 
-An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`.
+A method that takes its receiver by value, called through borrows and owned pointers with no `*` written, takes the value they reach, as `(*p).Area()` takes it ([selectors](06-expressions.md#selectors)): a Copy value is copied, and the borrow or the pointer stays as it was, used again after. A value that is not Copy moves: through a borrow that is a move out of a borrow, refused, `cannot move l out of a borrow`; through owned pointers alone it moves out of the box, which the pointer keeps and frees when it goes, and the pointer is not used again. An operator a type's method gives takes its operand so too through a borrow ([operator traits](09-traits-and-generics.md#operator-traits)).
+
+<!-- spec: declarations -->
+```go
+struct Square impl Copy, Clone { side int }
+
+func (s Square) Area() int { return s.side * s.side }
+
+struct Label { text string }
+
+func (l Label) Text() string { return l.text }
+
+func areas(s mut Square, owned *Square) int {
+	n := s.Area() + s.Area() + owned.Area()
+	s.side += 1
+	return n + owned.Area()
+}
+
+func boxed(owned *Label) string {
+	return owned.Text()
+}
+
+func text(l mut Label) string {
+	return l.Text() // ERROR "cannot move l out of a borrow"
+}
+```
+
+An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. The value a `??`, a `match` or an `if` that binds, a `?` or a range by value takes out of an element is such a move, and is refused alike; lent, `ref xs[0].name ?? "-"`, `for _, t := range ref xs[0].tags`, it is a borrow of the element's. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`. A `match`, an `if` that binds, `??` and `?` only read the element, through `Index`, and bind or give `ref` borrows; a change through them is written `mut g[0]`, through `IndexMut`, `cannot assign to *s through a ref borrow`.
 
 <!-- spec: declarations -->
 ```go
@@ -239,6 +266,58 @@ func value(n ref Node) string {
 func first(xs []string) string {
 	s := xs[0] // ERROR "cannot move xs[0] out of the slice"
 	return s
+}
+
+struct Row { name string?; tags []string }
+
+func label(rows []Row) string {
+	return rows[0].name ?? "-" // ERROR "cannot move rows[0].name out of the slice"
+}
+
+func count(rows []Row) int {
+	n := 0
+	for _, t := range rows[0].tags { // ERROR "cannot move rows[0].tags out of the slice"
+		n += len(t)
+	}
+
+	return n
+}
+
+func lent(rows []Row) int {
+	n := len(ref rows[0].name ?? "-")
+	for _, t := range ref rows[0].tags {
+		n += len(t)
+	}
+
+	return n
+}
+
+struct Slots impl Index<int, string?>, IndexMut<int, string?> { items []string? }
+
+func (s ref Slots) Index(i int) ref (string?) { return ref s.items[i] }
+
+func (s mut Slots) IndexMut(i int) mut (string?) { return mut s.items[i] }
+
+func read(g Slots) int {
+	n := len(g[0] ?? "-")
+	match g[1] {
+		Some(s) => n += len(s),
+		None => {},
+	}
+
+	return n
+}
+
+func change(g Slots) {
+	match mut g[0] {
+		Some(s) => *s = "new".Clone(),
+		None => {},
+	}
+
+	match g[1] {
+		Some(s) => *s = "new".Clone(), // ERROR "cannot assign to *s through a ref borrow"
+		None => {},
+	}
 }
 ```
 

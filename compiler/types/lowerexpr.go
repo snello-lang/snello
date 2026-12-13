@@ -223,6 +223,14 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 		return l.lendAs(p, e, l.ref(t, false), e.Pos())
 	}
 
+	if through, reached, ok := l.derefTo(p, t, want); ok { // a borrow or a pointer given where the value it reaches is wanted, as a receiver taken by value is: a Copy value is read through each deref, and the borrow or the pointer stays as it was; any other moves out through them, which a borrow refuses and an owned pointer gives, freeing its box when it goes
+		if IsCopy(reached) {
+			return l.takeOut(OpRead, through, e)
+		}
+
+		return l.takeOut(OpMove, through, e)
+	}
+
 	if r, ok := t.(*Ref); ok && want != nil && !isBorrow(want) && !isAny(want) && !IsCopy(r.elem) { // a borrow given where the value is wanted: a move out of what it points to, which is refused
 		through := l.sub(p, []byte("*"))
 		return l.takeOut(OpMove, through, e)
@@ -233,6 +241,28 @@ func (l *lowering) use(p Operand, e ast.Expr, want Type) Operand {
 	}
 
 	return l.takeOut(OpMove, p, e)
+}
+
+// derefTo returns the place that p, of type t, reaches through the
+// borrows and pointers of t, one deref for each layer valueThrough
+// goes through, down to the value of the type want, with that type;
+// false when it finds none, or want is any value.
+func (l *lowering) derefTo(p Operand, t Type, want Type) (Operand, Type, bool) {
+	if isAny(want) {
+		return p, nil, false
+	}
+
+	reached, layers, ok := valueThrough(t, want)
+	if !ok {
+		return p, nil, false
+	}
+
+	through := p
+	for range layers {
+		through = l.sub(through, []byte("*"))
+	}
+
+	return through, reached, true
 }
 
 // takeOut reads or moves the value at the place p, written as e, and
@@ -901,13 +931,14 @@ func (l *lowering) armBody(arm *ast.MatchArm, result Operand) {
 	l.closeScope(arm.Arrow)
 }
 
-// scrutinee evaluates the value a match or an if-binding takes apart:
-// an owned place of a non-Copy type whose part a name binds by value is
-// moved before the arms; any other place is read, its parts bound
-// through a borrow or copied; a value made here is held for the arms.
+// scrutinee evaluates the value a match, an if that binds, ?? or ?
+// takes apart: a place of a non-Copy type whose part is taken by value
+// is moved before the arms, which an element refuses, since an index
+// only lends; a place reached through a borrow is read, its parts lent
+// or copied; a value made here is held for the arms.
 func (l *lowering) scrutinee(x ast.Expr, bindsByValue bool) Operand {
-	if p, ok := l.placeOrPart(x); ok { // a place, or a part of a value made here, which an arm's binding by value may not move out of
-		if t := l.typeOf(x); t != nil && !IsCopy(t) && !isBorrow(t) && l.kindOf(p) == placeOwned && bindsByValue {
+	if p, ok := l.placeOrPart(x); ok { // a place, or a part of a value made here
+		if t := l.typeOf(x); t != nil && !IsCopy(t) && !isBorrow(t) && l.takenOut(p) && bindsByValue { // a move: of a value the function owns, or out of an element, which the move pass refuses
 			l.emit(Instr{Op: OpMove, Place: p, Expr: x, Pos: x.Pos()})
 		} else {
 			l.emit(Instr{Op: OpRead, Place: p, Expr: x, Pos: x.Pos()})
@@ -917,6 +948,16 @@ func (l *lowering) scrutinee(x ast.Expr, bindsByValue bool) Operand {
 	}
 
 	return l.value(x, nil) // made here: the statement's, dropped at its end
+}
+
+// takenOut reports whether a value bound by value out of the place p
+// moves out of it: a place the function owns, which gives it, or an
+// element of a container it owns, which an index only lends, so that
+// the move is refused there. A place reached through a borrow gives a
+// borrow to a match, an if, ?? and ?, and is read.
+func (l *lowering) takenOut(p Operand) bool {
+	kind := l.kindOf(p)
+	return kind == placeOwned || kind == placeIndexed
 }
 
 // reachMut records that an arm matched through a mut borrow of the
@@ -971,6 +1012,8 @@ func (l *lowering) coalesce(x *ast.CoalesceExpr) Operand {
 	switch e := x.Else.(type) {
 	case ast.Expr:
 		l.armValue(e, result)
+	case *ast.BlockStmt:
+		l.blockValue(e, result) // a block ending in an expression gives the value, as a match arm's does
 	case ast.Stmt:
 		l.stmt(e)
 	}

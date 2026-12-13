@@ -1,0 +1,20 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a method that takes its receiver by value is reached through
+// any number of borrows and pointers, and takes the value at the end:
+// through a borrow of an owned pointer to a value that is not Copy,
+// that value is not the borrower's to give.
+// Fix: take the receiver ref, func (n ref Node) Name(), or list Clone
+// on Node and call n.Clone().Name().
+
+package p
+
+struct Node { name string }
+
+func (n Node) Name() string { return n.name }
+
+func name(n ref *Node) string {
+	return n.Name() // ERROR "cannot move n out of a borrow"
+}

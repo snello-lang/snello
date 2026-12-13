@@ -318,23 +318,24 @@ func (m *formMoves) movable(in *Instr) bool {
 	}
 
 	v := m.f.Vars[in.Place.Var]
-	if m.f.closure != token.NoPos && !m.f.once && capturedBy(v, m.f.closure) {
-		m.c.errorf(e.Pos(), outOfClosureMessage(m.text(in.Place))) // a second run would find it gone
-		return false
-	}
-
-	switch kind, fields := placeKindOf(v.typ, in.Place.Path); kind {
+	kind, fields := placeKindOf(v.typ, in.Place.Path)
+	switch kind { // a move no closure could make either, out of a borrow or an element, is refused for what it is first
 	case placeBorrowed:
 		m.c.errorf(e.Pos(), outOfBorrowMessage(exprText(e)))
 		return false
 	case placeIndexed:
 		m.c.errorf(e.Pos(), outOfContainerMessage(e, m.c.containerName(e)))
 		return false
-	default:
-		if holder, t := dropHolder(place{v, fields}); holder != "" {
-			m.c.errorf(e.Pos(), dropHolderMessage(e, holder, t))
-			return false
-		}
+	}
+
+	if m.f.closure != token.NoPos && !m.f.once && capturedBy(v, m.f.closure) {
+		m.c.errorf(e.Pos(), outOfClosureMessage(m.text(in.Place))) // a second run would find it gone
+		return false
+	}
+
+	if holder, t := dropHolder(place{v, fields}); holder != "" {
+		m.c.errorf(e.Pos(), dropHolderMessage(e, holder, t))
+		return false
 	}
 
 	return true

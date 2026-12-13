@@ -1,0 +1,124 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A method that takes its receiver by value, called through borrows and
+// pointers with no * written: the Copy value they reach is read, and
+// the borrow or the pointer stays the caller's, used again after.
+package main
+
+import "fmt"
+
+struct Point impl Copy, Clone { x int }
+
+func (p Point) X() int { return p.x }
+
+struct Vec impl Copy, Clone, Add, Neg { x int }
+
+func (a Vec) Add(o Vec) Vec { return Vec{x: a.x + o.x} }
+
+func (a Vec) Neg() Vec { return Vec{x: -a.x} }
+
+struct Node { name string }
+
+func (n Node) Name() string { return n.name }
+
+trait Shape { func (s Self) Area() int }
+
+struct Square impl Copy, Clone, Shape { side int }
+
+func (s Square) Area() int { return s.side * s.side }
+
+struct Holder { point mut Point }
+
+// twice calls the by-value method through a mut parameter twice, then
+// changes the value through it.
+func twice(p mut Point) int {
+	sum := p.X() + p.X()
+	p.x += 1
+	return sum
+}
+
+// areas calls a trait's by-value method through a mut borrow of a type
+// parameter twice.
+func areas<T: Shape + Copy>(s mut T) int {
+	return s.Area() + s.Area()
+}
+
+func main() {
+	point := Point{x: 1}
+	p := mut point
+	fmt.Println("mut local:", p.X(), p.X())
+	p.x += 1
+	fmt.Println("after:", p.X())
+
+	r := ref point
+	fmt.Println("ref local:", r.X(), r.X())
+
+	owned := &Point{x: 3}
+	fmt.Println("owned pointer:", owned.X(), owned.X())
+	owned.x += 1
+	fmt.Println("after:", owned.X())
+
+	through := ref owned
+	fmt.Println("ref of a pointer:", through.X(), through.X())
+
+	changing := mut owned
+	fmt.Println("mut of a pointer:", changing.X(), changing.X())
+	changing.x += 1
+	fmt.Println("after:", changing.X())
+
+	param := Point{x: 10}
+	fmt.Println("mut parameter:", twice(mut param), param.x)
+
+	points := []Point{{x: 1}, {x: 2}}
+	for _, each := range mut points {
+		fmt.Println("range element:", each.X(), each.X())
+		each.x *= 10
+	}
+
+	fmt.Println("after:", points[0].x, points[1].x)
+
+	field := Point{x: 5}
+	holder := Holder{point: mut field}
+	fmt.Println("field holding a borrow:", holder.point.X(), holder.point.X())
+	holder.point.x += 1
+	fmt.Println("after:", holder.point.X())
+
+	a := Point{x: 7}
+	b := Point{x: 8}
+	lent := []mut Point{mut a, mut b}
+	fmt.Println("element that is a borrow:", lent[1].X(), lent[1].X())
+	lent[1].x += 1
+	fmt.Println("after:", lent[1].X())
+
+	maybe := Point{x: 9}
+	option := Some(mut maybe)
+	if found := option {
+		fmt.Println("borrow out of an option:", found.X(), found.X())
+	}
+
+	value := Vec{x: 2}
+	v := mut value
+	sum := v + v
+	fmt.Println("operator through a mut borrow:", sum.x, (v + v).x)
+	v.x += 1
+	fmt.Println("after:", (v + v).x)
+
+	fmt.Println("negation through a mut borrow:", (-v).x, (-v).x)
+
+	copied := Point{x: 12}
+	c := mut copied
+	var read Point = c
+	c.x += 1
+	fmt.Println("a Copy value read where it is wanted:", read.x, c.X())
+
+	boxed := &Node{name: "boxed".Clone()}
+	fmt.Println("taken out of its box:", boxed.Name())
+
+	nested := &(&Node{name: "twice boxed".Clone()})
+	fmt.Println("taken out through two boxes:", nested.Name())
+
+	square := Square{side: 3}
+	fmt.Println("generic, through a mut borrow:", areas(mut square), areas(mut square))
+}

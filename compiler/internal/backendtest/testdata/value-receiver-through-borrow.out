@@ -1,0 +1,24 @@
+mut local: 1 1
+after: 2
+ref local: 2 2
+owned pointer: 3 3
+after: 4
+ref of a pointer: 4 4
+mut of a pointer: 4 4
+after: 5
+mut parameter: 20 11
+range element: 1 1
+range element: 2 2
+after: 10 20
+field holding a borrow: 5 5
+after: 6
+element that is a borrow: 8 8
+after: 9
+borrow out of an option: 9 9
+operator through a mut borrow: 4 4
+after: 6
+negation through a mut borrow: -3 -3
+a Copy value read where it is wanted: 12 13
+taken out of its box: boxed
+taken out through two boxes: twice boxed
+generic, through a mut borrow: 18 18

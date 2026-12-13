@@ -400,7 +400,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 	r, ok := sig.recv.typ.(*Ref)
 	if !ok {
-		c.takeValue(e.X, x)
+		c.takeValue(e.X, x, sig.recv.typ)
 		return
 	}
 
@@ -1066,7 +1066,7 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 	t := readType(x)
 	if fn := OperatorMethod(t, e.Op, true); fn != nil {
 		sig := fn.typ.(*Signature)
-		c.takeValue(e.X, x)
+		c.takeValue(e.X, x, sig.recv.typ)
 		return operand{value, sig.results, nil, nil}
 	}
 
@@ -1166,7 +1166,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 // method's.
 func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 	sig := fn.typ.(*Signature)
-	c.takeValue(e.X, x)
+	c.takeValue(e.X, x, sig.recv.typ)
 	param := sig.params[0].typ
 	if y := c.expr(e.Y, param); y.mode != invalid {
 		c.assign(y, param, e.Y.Pos(), "the right operand of "+e.Op.String())
@@ -1176,11 +1176,23 @@ func (c *Checker) operatorCall(e *ast.BinaryExpr, x operand, fn *Func) operand {
 }
 
 // takeValue checks the operand xe, whose value a method takes as its
-// receiver, by value: a borrow of a value that is not Copy cannot give
-// the value up, since it is not the borrower's to give. An owned value
-// moves unless its type is Copy, which the move pass decides.
-func (c *Checker) takeValue(xe ast.Expr, x operand) {
-	if isBorrow(x.typ) && !IsCopy(readType(x)) {
+// receiver, by value, as a value of type want: a borrow of a value that
+// is not Copy cannot give the value up, since it is not the borrower's
+// to give. The value is the one the borrow reaches through any borrows
+// and pointers between, as a method is reached through them; a Copy
+// one is read and the borrow stays. An owned value moves unless its
+// type is Copy, which the move pass decides.
+func (c *Checker) takeValue(xe ast.Expr, x operand, want Type) {
+	if !isBorrow(x.typ) {
+		return
+	}
+
+	taken := readType(x)
+	if reached, _, ok := valueThrough(x.typ, want); ok {
+		taken = reached
+	}
+
+	if !IsCopy(taken) {
 		c.errorf(xe.Pos(), "cannot move "+exprText(xe)+" out of a borrow")
 	}
 }
@@ -1198,7 +1210,7 @@ func (c *Checker) coalesce(e *ast.CoalesceExpr) operand {
 	}
 
 	inner := x.typ
-	through := borrowOf(x.mode) // a place reached through a borrow
+	through := borrowOf(c.readMode(e.X, x.mode)) // a place reached through a borrow
 	if r, ok := inner.(*Ref); ok {
 		through = r // a borrow variable
 		inner = r.elem
@@ -1232,7 +1244,16 @@ func (c *Checker) elseValue(n ast.Node, t Type) {
 		c.assign(c.expr(n, t), t, n.Pos(), "else value")
 	case *ast.BlockStmt:
 		v := c.blockValue(n, t)
-		if v.mode != invalid && !isNever(v.typ) {
+		var last *ast.ExprStmt // a block that ends in an expression gives its value, as an arm's does
+		if len(n.List) > 0 {
+			last, _ = n.List[len(n.List)-1].(*ast.ExprStmt)
+		}
+
+		switch {
+		case v.mode == invalid || isNever(v.typ):
+		case last != nil && (!Identical(v.typ, Unit) || Identical(t, Unit)):
+			c.assign(v, t, last.X.Pos(), "else value")
+		default:
 			c.errorf(n.Pos(), "the block after ?? must return, break or continue, or end in a value of type "+t.String())
 		}
 	case ast.Stmt:
@@ -1253,10 +1274,14 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 	}
 
 	xt, _ := deref(x)
+	lent := borrowOf(c.readMode(e.X, x.mode)) // x? on a borrow, or on a place reached through one, lends what it holds, as ?? does, and reads a Copy value
+	if r, ok := x.typ.(*Ref); ok {
+		lent = r
+	}
 	switch want := c.sig.results.Underlying().(type) {
 	case *Option:
 		if o, ok := xt.Underlying().(*Option); ok {
-			return operand{value, o.elem, nil, nil}
+			return operand{value, heldThrough(o.elem, lent), nil, nil}
 		}
 
 		if _, ok := xt.Underlying().(*Result); ok {
@@ -1265,11 +1290,16 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 		}
 	case *Result:
 		if r, ok := xt.Underlying().(*Result); ok {
+			if lent != nil && !IsCopy(r.err) {
+				c.errorf(e.Question, "cannot pass on the error of "+exprText(e.X)+" through a borrow: its type "+r.err.String()+" is not Copy")
+				return invalidOperand
+			}
+
 			if !Identical(r.err, want.err) {
 				c.passError(e, r.err, want.err)
 			}
 
-			return operand{value, r.val, nil, nil}
+			return operand{value, heldThrough(r.val, lent), nil, nil}
 		}
 
 		if _, ok := xt.Underlying().(*Option); ok {
@@ -1283,6 +1313,18 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 
 	c.errorf(e.Question, "? needs an option or a Result on its left, not "+x.typ.String())
 	return invalidOperand
+}
+
+// heldThrough returns the type of the value x? gives of an option or a
+// Result holding held: held itself, unless x is reached through lent, a
+// borrow or a place reached through one, and held is not Copy, when it
+// is a borrow of the same kind of it.
+func heldThrough(held Type, lent *Ref) Type {
+	if lent == nil || IsCopy(held) {
+		return held
+	}
+
+	return NewRef(held, lent.mut)
 }
 
 // passError settles how x? hands an error of type from to a function
