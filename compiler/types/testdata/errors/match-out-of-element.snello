@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a match that binds by value moves what it matches; matched on
+// an element, which an index only lends, that is a move out of the
+// container, refused.
+// Fix: match ref xs[0].name, which binds a ref string.
+
+package p
+
+struct Row { name string? }
+
+func size(xs []Row) int {
+	match xs[0].name { // ERROR "cannot move xs[0].name out of the slice"
+		Some(s) => return len(s),
+		None => return 0,
+	}
+}

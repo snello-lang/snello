@@ -193,6 +193,14 @@ var handledErrors = map[string]bool{
 	// they reach: one that is not Copy cannot leave the borrow.
 	"value-receiver-not-copy.snello":                 true,
 	"value-receiver-not-copy-through-pointer.snello": true,
+	// ??, a match, an if that binds and ? take the value out of the place
+	// they are given: out of an element, or through a borrow for ?, that
+	// is a move, refused; ? on a borrow gives up its error by value.
+	"coalesce-out-of-element.snello":  true,
+	"match-out-of-element.snello":     true,
+	"if-binds-out-of-element.snello":  true,
+	"try-out-of-element.snello":       true,
+	"try-error-through-borrow.snello": true,
 	// Slice methods over their elements' bytes.
 	"copy-not-copy.snello":    true,
 	"copy-into-itself.snello": true,

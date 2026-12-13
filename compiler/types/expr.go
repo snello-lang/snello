@@ -1265,10 +1265,14 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 	}
 
 	xt, _ := deref(x)
+	lent := borrowOf(x.mode) // x? on a borrow, or on a place reached through one, lends what it holds, as ?? does, and reads a Copy value
+	if r, ok := x.typ.(*Ref); ok {
+		lent = r
+	}
 	switch want := c.sig.results.Underlying().(type) {
 	case *Option:
 		if o, ok := xt.Underlying().(*Option); ok {
-			return operand{value, o.elem, nil, nil}
+			return operand{value, heldThrough(o.elem, lent), nil, nil}
 		}
 
 		if _, ok := xt.Underlying().(*Result); ok {
@@ -1277,11 +1281,16 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 		}
 	case *Result:
 		if r, ok := xt.Underlying().(*Result); ok {
+			if lent != nil && !IsCopy(r.err) {
+				c.errorf(e.Question, "cannot pass on the error of "+exprText(e.X)+" through a borrow: its type "+r.err.String()+" is not Copy")
+				return invalidOperand
+			}
+
 			if !Identical(r.err, want.err) {
 				c.passError(e, r.err, want.err)
 			}
 
-			return operand{value, r.val, nil, nil}
+			return operand{value, heldThrough(r.val, lent), nil, nil}
 		}
 
 		if _, ok := xt.Underlying().(*Option); ok {
@@ -1295,6 +1304,18 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 
 	c.errorf(e.Question, "? needs an option or a Result on its left, not "+x.typ.String())
 	return invalidOperand
+}
+
+// heldThrough returns the type of the value x? gives of an option or a
+// Result holding held: held itself, unless x is reached through lent, a
+// borrow or a place reached through one, and held is not Copy, when it
+// is a borrow of the same kind of it.
+func heldThrough(held Type, lent *Ref) Type {
+	if lent == nil || IsCopy(held) {
+		return held
+	}
+
+	return NewRef(held, lent.mut)
 }
 
 // passError settles how x? hands an error of type from to a function

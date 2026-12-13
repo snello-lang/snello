@@ -748,7 +748,27 @@ The postfix `?` takes the value out of an option or a `Result`, or returns from 
 - In a function whose result is an option, `x?` on an option `x` is the value `Some` holds, and when `x` is `None` the function returns `None`.
 - In a function whose result is `Result<T, E>`, `x?` on a `Result<U, F>` is the value `Ok` holds, and when `x` is `Err(e)` the function returns `Err` of the error `e`, passed on as an assignment would take it: as it is when `F` is `E`; as a trait value holding it when `E` is a trait that `F` implements; and wrapped in the variant when `E` is an enum with exactly one variant whose only field has type `F`. Two such variants are refused, `? cannot pass on an error of type strconv.Error from a function returning Result<int, Ambiguous>: Ambiguous holds a strconv.Error in First and in Second; convert it`, and an error type that converts in none of these ways is refused with the reason, `: no variant of ConfigError holds a strconv.Error` ([why](../design/05-standard-library.md#the-error-trait-whole-and-no-errors-package)).
 
-The kinds do not mix: `cannot use ? on a Result in a function returning an option`, `cannot use ? on an option in a function returning a Result`. `?` in a function whose result is neither is refused, `? is only allowed in a function returning an option or a Result`, and on an operand that is neither, `? needs an option or a Result on its left, not int`. In a closure, the closure's result decides ([Function literals](#function-literals)). On a borrow of an option or a `Result`, `x?` is a borrow of the same kind of the value it holds, and a Copy value is read through it: `o?` is a `ref string` for `o` of type `ref string?`, and an `int` for `o` of type `ref int?`.
+The kinds do not mix: `cannot use ? on a Result in a function returning an option`, `cannot use ? on an option in a function returning a Result`. `?` in a function whose result is neither is refused, `? is only allowed in a function returning an option or a Result`, and on an operand that is neither, `? needs an option or a Result on its left, not int`. In a closure, the closure's result decides ([Function literals](#function-literals)). When `x` is a borrow of an option or a `Result`, or a place reached through one, `x?` is a borrow of the same kind of the value it holds, as `??`'s is, and a Copy value is read through it: `o?` is a `ref string` for `o` of type `ref (string?)`, and an `int` for `o` of type `ref (int?)`; the error of an `Err` goes to the caller by value, so it is Copy there, or `?` is refused, `cannot pass on the error of r through a borrow: its type string is not Copy`. Otherwise `x?` moves the option or the `Result` out of `x`: out of an element, which an index only lends, that is refused, `cannot move xs[0].name out of the slice` ([moving out of an element](08-ownership.md#moving-out-of-a-borrow-or-an-element)).
+
+<!-- spec: declarations -->
+```go
+struct Row { name string?; total Result<int, string> }
+
+func size(r ref Row) int? {
+	s := r.name?
+	return Some(len(s))
+}
+
+func firstSize(rows []Row) int? {
+	s := rows[0].name? // ERROR "cannot move rows[0].name out of the slice"
+	return Some(len(s))
+}
+
+func total(r ref Row) Result<int, string> {
+	n := r.total? // ERROR "cannot pass on the error of r.total through a borrow: its type string is not Copy"
+	return Ok(n)
+}
+```
 
 <!-- spec: program -->
 ```go

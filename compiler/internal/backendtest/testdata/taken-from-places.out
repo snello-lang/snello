@@ -1,0 +1,18 @@
+lent with ??: first -
+Copy with ??: 2 0
+matched lent: first
+bound lent: first
+lent from a map: mapped
+through a borrow: first -
+? lent: 5 -1
+? on a borrow: 5
+? Copy through a borrow: 3
+? through mut: 7 renamed
+? on a borrowed Result: 6 -1 result
+moved out of a local: local
+matched a Copy part: 4 none
+matched mut: lent mut
+matched through mut: changed
+? through a call: 7
+? generic: 7
+still owned: changed mapped 2

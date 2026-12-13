@@ -1,0 +1,134 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The value an option or a Result holds, taken by ??, a match, an if
+// that binds and ?, out of places that own it, lend it or reach it
+// through a borrow: a Copy value is copied, a value lent is a borrow of
+// the place's, and the place still owns what it held after, read again
+// and dropped once.
+package main
+
+import "fmt"
+
+struct Row { name string?; count int? }
+
+enum Item { Named(name string, n int); Blank }
+
+// lentSize reads a row's name through a borrow of the option, which ?
+// lends.
+func lentSize(row ref Row) int? {
+	name := (ref row.name)?
+	return Some(len(name))
+}
+
+// borrowedSize reads the name a borrow of the option holds, which ?
+// lends.
+func borrowedSize(name ref (string?)) int? {
+	s := name?
+	return Some(len(s))
+}
+
+// countThrough reads a Copy value through a borrow of the rows, which ?
+// copies.
+func countThrough(rows ref []Row) int? {
+	n := rows[0].count?
+	return Some(n + 1)
+}
+
+// rename changes the name a mut borrow of the option holds, through
+// what ? lends.
+func rename(name mut (string?)) int? {
+	s := name?
+	*s = "renamed".Clone()
+	return Some(len(s))
+}
+
+// lengthOf reads the value a borrow of a Result holds, its error Copy
+// and passed on.
+func lengthOf(r ref Result<string, int>) Result<int, int> {
+	s := r?
+	return Ok(len(s))
+}
+
+// rowOf lends the first row, which ? reaches through.
+func rowOf(rows ref []Row) ref Row {
+	return ref rows[0]
+}
+
+// nameThroughCall reads a name through the borrow a call gives.
+func nameThroughCall(rows ref []Row) int? {
+	s := rowOf(rows).name?
+	return Some(len(s))
+}
+
+// renameFirst changes a row's name through a mut borrow of the rows,
+// which a match on the element lends mut.
+func renameFirst(rows mut []Row) {
+	match rows[0].name {
+		Some(s) => *s = "changed".Clone(),
+		None => {},
+	}
+}
+
+// lengthOfAny reads the value a borrow of a T? holds, for any T.
+func lengthOfAny<T>(o ref (T?), size func(t ref T) int) int? {
+	v := o?
+	return Some(size(v))
+}
+
+func main() {
+	rows := []Row{Row{name: Some("first".Clone()), count: Some(2)}, Row{name: None, count: None}}
+
+	fmt.Println("lent with ??:", ref rows[0].name ?? "-", ref rows[1].name ?? "-")
+	fmt.Println("Copy with ??:", rows[0].count ?? 0, rows[1].count ?? 0)
+	match ref rows[0].name {
+		Some(s) => fmt.Println("matched lent:", s),
+		None => fmt.Println("matched none"),
+	}
+
+	if s := ref rows[0].name {
+		fmt.Println("bound lent:", s)
+	}
+
+	byName := map[string]string?{"k": Some("mapped".Clone())}
+	fmt.Println("lent from a map:", ref byName["k"] ?? "-")
+
+	through := ref rows
+	fmt.Println("through a borrow:", through[0].name ?? "-", through[1].name ?? "-")
+	fmt.Println("? lent:", lentSize(ref rows[0]) ?? -1, lentSize(ref rows[1]) ?? -1)
+	fmt.Println("? on a borrow:", borrowedSize(ref rows[0].name) ?? -1)
+	fmt.Println("? Copy through a borrow:", countThrough(ref rows) ?? -1)
+
+	owned := Some("owned".Clone())
+	fmt.Println("? through mut:", rename(mut owned) ?? -1, owned ?? "-")
+
+	var good Result<string, int> = Ok("result".Clone())
+	var bad Result<string, int> = Err(7)
+	fmt.Println("? on a borrowed Result:", lengthOf(ref good) ?? -1, lengthOf(ref bad) ?? -1, good ?? "-")
+
+	local := Row{name: Some("local".Clone()), count: None}
+	fmt.Println("moved out of a local:", local.name ?? "-")
+
+	items := []Item{Named("item".Clone(), 4), Blank}
+	counted := match items[0] {
+		Named(_, n) => n,
+		Blank => 0,
+	}
+
+	fmt.Println("matched a Copy part:", counted, match rows[1].name { Some(_) => "some", None => "none" })
+
+	match mut rows[0].name {
+		Some(s) => *s = "lent mut".Clone(),
+		None => {},
+	}
+
+	fmt.Println("matched mut:", ref rows[0].name ?? "-")
+
+	renameFirst(mut rows)
+	fmt.Println("matched through mut:", ref rows[0].name ?? "-")
+	fmt.Println("? through a call:", nameThroughCall(ref rows) ?? -1)
+	fmt.Println("? generic:", lengthOfAny(ref rows[0].name, func(s ref string) int { return len(s) }) ?? -1)
+
+	fmt.Println("still owned:", ref rows[0].name ?? "-", ref byName["k"] ?? "-", len(items))
+}

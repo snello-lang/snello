@@ -45,7 +45,7 @@ A value of a type that is not Copy moves out of its place into another when it i
 - put in a composite literal, a tuple, a variant, an option or a result;
 - sent on a channel, captured by a closure that runs once where it is written and consumes it, or captured by the closure a `spawn` runs ([Tasks and the memory model](11-tasks-and-memory-model.md));
 - ranged over by value, `for _, x := range xs`, which moves each element into the loop's variable and consumes the collection;
-- bound by value by a pattern out of an owned value, in a `match`, an `if` that binds or a `??`;
+- bound by value by a pattern out of an owned value, in a `match`, an `if` that binds, a `??` or a `?`;
 - converted between a declared type and its underlying type, which gives the same value under the other type;
 - given to the blank identifier, `_ = v`, which drops it.
 
@@ -253,7 +253,7 @@ func text(l mut Label) string {
 }
 ```
 
-An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`.
+An index expression lends the element it names; it does not move it. A move of an element of a slice, an array or a map, or of a part of one, is refused, `cannot move xs[0] out of the slice`. A Copy element is copied. The value a `??`, a `match` or an `if` that binds, a `?` or a range by value takes out of an element is such a move, and is refused alike; lent, `ref xs[0].name ?? "-"`, `for _, t := range ref xs[0].tags`, it is a borrow of the element's. An element an index trait lends is a borrow of the container for as long as it lives, `ref` through `Index` and `mut` through `IndexMut`, as the method's returned borrow is ([returned borrows](#returned-borrows)): it is not moved out, `cannot move g[0] out of a borrow`, and while it lives the container is borrowed, `cannot borrow g as mut: g is borrowed as ref by first`.
 
 <!-- spec: declarations -->
 ```go
@@ -266,6 +266,30 @@ func value(n ref Node) string {
 func first(xs []string) string {
 	s := xs[0] // ERROR "cannot move xs[0] out of the slice"
 	return s
+}
+
+struct Row { name string?; tags []string }
+
+func label(rows []Row) string {
+	return rows[0].name ?? "-" // ERROR "cannot move rows[0].name out of the slice"
+}
+
+func count(rows []Row) int {
+	n := 0
+	for _, t := range rows[0].tags { // ERROR "cannot move rows[0].tags out of the slice"
+		n += len(t)
+	}
+
+	return n
+}
+
+func lent(rows []Row) int {
+	n := len(ref rows[0].name ?? "-")
+	for _, t := range ref rows[0].tags {
+		n += len(t)
+	}
+
+	return n
 }
 ```
 
