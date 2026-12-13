@@ -224,6 +224,12 @@ static const int64_t keeper_near = 20000; // 20 µs
 // after each look that finds nothing, up to pause_most.
 static const int64_t pause_most = 10000000; // 10 ms
 
+// A deadline wants a worker keeping time for it keeper_lead ahead and no
+// sooner, twice the monitor's longest pause: while a worker runs, the
+// monitor has a waiting worker keep time once the earliest deadline is
+// that near, so that a timer started far ahead wakes no one for it.
+static const int64_t keeper_lead = 20000000; // 20 ms
+
 // A worker whose running task has not let go for held_limit is held:
 // computing without a wait, or blocked in a read or a bound function.
 // With every worker held and a task queued, the monitor starts another
@@ -1165,7 +1171,9 @@ static worker *idle_head; // the workers blocked waiting for work, the last to w
 // keeping is read without it by a worker deciding whether to look at
 // the sockets' poller, which the keeper waits in. Whoever
 // starts a timer before wake_at wakes the keeper to read the deadlines
-// again, or a waiting worker to be the keeper: it writes the deadline
+// again, or a waiting worker to be the keeper, unless a worker runs and
+// the timer is more than keeper_lead ahead, which is left to that worker
+// and to the monitor, as sn_sched_timer_set says: it writes the deadline
 // before it reads how many are idle, and a worker counts itself idle
 // before it reads the deadlines, so one of the two sees the other. A
 // keeper that wakes looks at the deadlines again before it waits or
@@ -3754,6 +3762,7 @@ static sn_cond monitor_cond = SN_COND_INIT;
 // block_limit from then on: monitor_quick says it does.
 static _Atomic bool monitor_quick;
 static _Atomic int64_t hurried; // the times the monitor was put into its quick looks for a call, for a test
+static _Atomic int64_t told;    // the times a worker was woken to keep time for a deadline, for a test
 
 #if defined(_WIN32)
 // On Windows the monitor naps on a completion port of its own, as the
@@ -3949,9 +3958,13 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
 
         monitor_nap_wait(pause);
         int64_t now = sn_time_mono_here();
-        bool moved = sn_timers_fire(now); // what came due with every worker busy
-        if (moved) {
-            sn_sched_timer_set(sn_timers_next()); // a worker may wait by now, and for no deadline
+        // What came due with every worker busy is fired; a worker may wait
+        // by now, and for no deadline; and a deadline left to the monitor
+        // while it was far has a worker keep time for it once it is near.
+        bool moved = sn_timers_fire(now);
+        int64_t first = sn_timers_next();
+        if (moved || first - keeper_lead <= now) {
+            sn_sched_timer_set(first, first - now);
         }
 
         int n = workers_now();
@@ -4103,8 +4116,8 @@ SN_HELD_STATIC static void sched_run(runner *r) {
             now = sn_time_mono_here();
             bool fired = look ? sn_timers_fire(now) : sn_timers_fire_own(index, now);
             if (fired && atomic_load(&hot.idle) > 0) {
-                sn_sched_timer_set(
-                    sn_timers_next()); // what it fired may run long here: a waiting worker keeps time for the rest
+                int64_t rest = sn_timers_next(); // what it fired may run long here: a waiting worker keeps time for
+                sn_sched_timer_set(rest, rest - now); // the rest, when it is near
             }
         }
 
@@ -4127,10 +4140,10 @@ SN_HELD_STATIC static void sched_run(runner *r) {
                 atomic_store(&hot.spinning, 0);
             }
 
-            if (w->owes_at != INT64_MAX) { // the task may run long: a waiting worker keeps time
-                int64_t at = w->owes_at;
+            if (w->owes_at != INT64_MAX) { // the task may run long: a waiting worker keeps time for a deadline that
+                int64_t at = w->owes_at;   // is near, and the monitor sees to one that is far
                 w->owes_at = INT64_MAX;
-                sn_sched_timer_set(at);
+                sn_sched_timer_set(at, at - (now != 0 ? now : sn_time_mono_here()));
             }
 
             if (woken) {
@@ -4242,8 +4255,8 @@ SN_HELD_STATIC static void sched_run(runner *r) {
         bool first = atomic_fetch_sub(&hot.idle, 1) == workers_now();
         sn_qlock_give(&idle_mu);
         woken = true;
-        w->owes_at =
-            sn_timers_next(); // it may have been the keeper, or woken to be: before it runs a task, another keeps
+        w->owes_at = sn_timers_next(); // it may have been the keeper, or woken to be: before it runs a task, another
+                                       // keeps time for a deadline that is near
         // A keeper that leaves its wait on the poller's events runs the
         // task they woke at once, waking no worker to watch the sockets in
         // its place: the spinner, a worker whose task parks, the next
@@ -4595,6 +4608,8 @@ SN_HELD int64_t sn_sched_stacks(void) { return atomic_load_explicit(&stacks_cut,
 SN_HELD int64_t sn_sched_workers(void) { return workers_now(); }
 SN_HELD int64_t sn_sched_runners(void) { return atomic_load(&nrunners); }
 SN_HELD int64_t sn_sched_hurried(void) { return atomic_load(&hurried); }
+SN_HELD int64_t sn_sched_told(void) { return atomic_load(&told); }
+SN_HELD int64_t sn_sched_kept_until(void) { return atomic_load(&wake_at); }
 SN_HELD void sn_sched_set_worker_idle(int64_t ms) { atomic_store(&worker_idle_ms, ms); }
 
 // sn_sched_timer_set has a worker keep time for a timer started at
@@ -4606,19 +4621,38 @@ SN_HELD void sn_sched_set_worker_idle(int64_t ms) { atomic_store(&worker_idle_ms
 // tell: the first to wait reads the deadlines itself. A keeper that
 // watches the sockets alone waits with no deadline, wake_at the
 // greatest time, and is woken as any keeper is, not taken for none.
-SN_HELD void sn_sched_timer_set(int64_t when) {
+//
+// A deadline further than keeper_lead ahead wakes no one while a worker
+// runs: that worker reads the deadlines as it comes to wait, and until
+// then the monitor, which looks for as long as a worker runs, tells of
+// the deadline once it is near. A task woken on a socket whose deadline
+// is a minute away so runs with no other thread woken to keep time for
+// the few microseconds it takes. With every worker waiting no one looks,
+// and the one that starts the timer wakes its keeper at once.
+//
+// ahead is how far ahead when is, which whoever starts a timer was just
+// given and every other caller has read the clock for already, so that
+// no clock is read here, on a path a task's own stack may be on.
+SN_HELD void sn_sched_timer_set(int64_t when, int64_t ahead) {
     int64_t kept = atomic_load(&wake_at);
-    if (when >= kept || atomic_load(&hot.idle) == 0) {
+    int idle = atomic_load(&hot.idle);
+    if (when >= kept || idle == 0) {
+        return;
+    }
+
+    if (idle < workers_now() && ahead > keeper_lead) {
         return;
     }
 
     if (kept == INT64_MAX && !atomic_load(&keeping)) {
+        atomic_fetch_add_explicit(&told, 1, memory_order_relaxed);
         wake_idle();
         return;
     }
 
     sn_qlock_take(&idle_mu);
     if (keeping && when < atomic_load(&wake_at)) {
+        atomic_fetch_add_explicit(&told, 1, memory_order_relaxed);
         keeper_wake();
     }
 
@@ -4987,7 +5021,7 @@ SN_HELD void sn_block_begin(void) {
     }
 
     if (!behind && (atomic_load(&hot.idle) > 0 || (sn_timers_next() == INT64_MAX && sn_net_waiting() == 0))) {
-        return; // nothing waits behind it, and another worker keeps the time or there is none to keep
+        return; // nothing waits behind it, and another worker or the monitor sees to the time, or there is none to keep
     }
 
     monitor_hurry();
