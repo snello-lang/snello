@@ -472,7 +472,7 @@ SN_HELD_STATIC static bool wheel_fire(wheel *w, int64_t now, bool own) {
 
         wheel_unlock(w);
         if (tell && again) {
-            sn_sched_timer_set(next);
+            sn_sched_timer_set(next, next - now);
         }
 
         if (!again) { // an After's handle, or a Tick's no one can receive from
@@ -585,7 +585,7 @@ SN_HELD void sn_deadline_arm(sn_deadline *at, int64_t d, void (*fire)(void *), v
     }
 
     if (tell) {
-        sn_sched_timer_set(fresh.when);
+        sn_sched_timer_set(fresh.when, d);
     }
 }
 
@@ -609,7 +609,7 @@ SN_HELD void sn_deadline_arm_counted(sn_deadline *at, int64_t d, void (*fire)(vo
     }
 
     if (tell) {
-        sn_sched_timer_set(x->when);
+        sn_sched_timer_set(x->when, d);
     }
 }
 
@@ -710,7 +710,7 @@ SN_HELD void sn_time_startTimer(sn_chan *ch, int64_t d, int64_t every) {
     sn_chan_placeTimer(ch, (int64_t)(intptr_t)x);
     wheel_unlock(w);
     if (tell) {
-        sn_sched_timer_set(x->when);
+        sn_sched_timer_set(x->when, d);
     }
 }
 
@@ -894,7 +894,8 @@ SN_HELD_STATIC static __attribute__((noinline, cold)) bool sleep_cut(wheel *w, t
 // the task's own stack, which stands until the sleep is over, and in
 // the wheel of the worker the task is on. No one is woken to keep time
 // for it: the task parks now, and its worker, on its way to its next
-// task or to its wait, keeps time or has another keep it.
+// task or to its wait, keeps time or has another keep it, when the time
+// is near, and leaves a time far ahead to the monitor.
 SN_HELD void sn_sleep(int64_t d) {
     if (d <= 0) {
         return;

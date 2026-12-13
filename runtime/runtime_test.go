@@ -336,6 +336,7 @@ static inline probe_socket probe_connect_loopback(int64_t port) {
     return s;
 }
 static inline int probe_send(probe_socket s, const char *p, int n) { return (int)send(s, p, n, 0); }
+static inline int probe_recv(probe_socket s, char *p, int n) { return (int)recv(s, p, n, 0); }
 #endif
 `
 
@@ -3894,6 +3895,140 @@ int main(int argc, char **argv) {
 
 	if string(out) != "accepted: 0\n" {
 		t.Fatalf("got %q, want the connection accepted and the keeper at rest", out)
+	}
+}
+
+// TestFarDeadlineWakesNoKeeper holds a deadline far ahead to waking no
+// worker to keep time while a worker runs, and to its keeper all the
+// same by the time it is due. A task echoes a connection whose read
+// deadline is 75 s away: each byte wakes it out of the keeper's wait,
+// and no other worker is woken to keep time for the microseconds it
+// runs, where one was for every byte. Then the main task starts a timer
+// 1.2 s ahead, further than the lead a keeper is wanted at, and computes
+// past it without a wait: no worker is woken at the timer's start, and a
+// worker keeps time for it before it is due, the one the monitor woke
+// once the timer was near or one that came to wait meanwhile, so that
+// the task waiting on the timer runs at its time.
+func TestFarDeadlineWakesNoKeeper(t *testing.T) {
+	probe := `#include "internal.h"
+#include "probe.h"
+#include <stdio.h>
+enum { pings = 200 };
+static int64_t listener, port;
+static sn_chan *served, *parked, *fired, *woke;
+static void serve(void *arg) {
+    (void)arg;
+    int64_t conn = -1, code = sn_net_accept(listener, &conn);
+    if (code == 0) {
+        sn_net_setDeadline(conn, 0, INT64_C(75000000000), 1);
+        uint8_t byte;
+        for (;;) {
+            sn_slice_u8 buf = { &byte, 1, 1 };
+            int64_t n = 0;
+            if (sn_net_read(conn, &buf, &n) != 0 || n == 0 || sn_net_write(conn, buf, &n) != 0) {
+                break;
+            }
+        }
+
+        sn_net_closeConn(conn);
+    }
+
+    sn_chan_send(served, &code);
+}
+static void wait_timer(void *arg) {
+    (void)arg;
+    int64_t one = 1;
+    sn_chan_send(parked, &one);
+    sn_time at;
+    sn_chan_recv(fired, &at);
+    int64_t now = sn_time_mono();
+    sn_chan_send(woke, &now);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    probe_alarm(20);
+    sn_string call = SN_STR("", 0);
+    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+        puts("listen failed");
+        return 1;
+    }
+
+    served = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    parked = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    woke = sn_chan_make(sizeof(int64_t), 8, 1, "probe");
+    fired = sn_chan_make(sizeof(sn_time), 8, 1, "probe");
+    sn_spawn(serve, NULL, 0, 8, SN_UNBOUNDED);
+    probe_socket s = probe_connect_loopback(port);
+    if (s == PROBE_NO_SOCKET) {
+        puts("connect failed");
+        return 1;
+    }
+
+    char byte = 'a';
+    probe_send(s, &byte, 1); // the first byte, before the count: the task sets its deadline on its way to it
+    probe_recv(s, &byte, 1);
+    int64_t before = sn_sched_told();
+    for (int i = 0; i < pings; i++) {
+        if (probe_send(s, &byte, 1) != 1 || probe_recv(s, &byte, 1) != 1) {
+            puts("echo failed");
+            return 1;
+        }
+    }
+
+    int64_t echoing = sn_sched_told() - before;
+    if (echoing > pings / 10) {
+        printf("%lld workers woken to keep time over %d bytes echoed\n", (long long)echoing, pings);
+    }
+
+    sn_spawn(wait_timer, NULL, 0, 8, SN_UNBOUNDED);
+    int64_t one;
+    sn_chan_recv(parked, &one);
+    sn_sleep(10000000); // the task parks on its channel, and its worker waits
+    for (int64_t settled = sn_time_mono() + 2000000; sn_time_mono() < settled;) { // and a worker that spun on the main
+    }                                                                             // task's wake waits too, keeping no time
+
+    before = sn_sched_told();
+    int64_t start = sn_time_mono(), due = start + 1200000000;
+    sn_time_startTimer(sn_chan_clone(fired, SN_CHAN_SEND), due - start, 0);
+    int64_t starting = sn_sched_told() - before;
+    bool kept = false; // a keeper was found sleeping until the timer or sooner, before it was due
+    for (int64_t now = start; now < due + 100000000; now = sn_time_mono()) { // computing past the timer, with no wait
+        kept = kept || (now < due && sn_sched_kept_until() <= due + 1000000); // the timer's own time, read after due's
+    }
+
+    int64_t at;
+    sn_chan_recv(woke, &at);
+    int64_t for_timer = sn_sched_told() - before;
+    kept = kept || for_timer > 0; // or one was woken to keep time for it, which a sample of a busy machine may miss
+    printf("at the timer's start: %lld, by its time: %s\n", (long long)starting, kept ? "kept" : "no keeper");
+    if (at - due > 500000000) {
+        printf("the timer's task ran %lld ms late\n", (long long)((at - due) / 1000000));
+    }
+
+    fprintf(stderr, "woken to keep time: %lld echoing, %lld for the timer; its task %lld us after its time\n",
+            (long long)echoing, (long long)for_timer, (long long)((at - due) / 1000));
+    probe_close_socket(s);
+    int64_t code;
+    sn_chan_recv(served, &code);
+    sn_chan_drop(&served, SN_CHAN_BOTH);
+    sn_chan_drop(&parked, SN_CHAN_BOTH);
+    sn_chan_drop(&woke, SN_CHAN_BOTH);
+    sn_chan_drop(&fired, SN_CHAN_BOTH);
+    return sn_finish();
+}
+`
+	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
+	command := testproc.Command(bin)
+	var logged strings.Builder
+	command.Stderr = &logged
+	out, err := command.Output()
+	t.Log(strings.TrimSpace(logged.String()))
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, out, logged.String())
+	}
+
+	if string(out) != "at the timer's start: 0, by its time: kept\n" {
+		t.Fatalf("got %q, want no worker woken for a deadline far ahead, and a keeper by its time", out)
 	}
 }
 

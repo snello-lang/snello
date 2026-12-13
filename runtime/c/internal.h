@@ -377,13 +377,17 @@ int64_t sn_timers_pending(void);
 // parked task claimed, which the claimer alone may then queue, so that
 // a timer's lock is held across no queue), a look by the idle workers
 // at whether any task can still be woken, and someone to wake for a
-// timer started at when: now, or, for a task that parks on its own
-// timer, once its worker is on its way to its next task.
+// timer started at when, ahead from now: now, or, for a task that parks
+// on its own timer, once its worker is on its way to its next task; and
+// for a timer far ahead while a worker runs, once it is near.
 void sn_sched_start(void);
 int64_t sn_worker_index(void);
 int64_t sn_sched_workers(void);            // how many workers run tasks, settled before the first task runs
 int64_t sn_sched_runners(void);            // how many threads run workers or wait to, for a test
 int64_t sn_sched_hurried(void);            // how many times a call put the monitor into its quick looks, for a test
+int64_t sn_sched_told(void);               // how many times a worker was woken to keep time for a deadline, for a test
+int64_t sn_sched_kept_until(void);         // the time the keeper wakes at, the greatest when none keeps and the least
+                                           // while one is being woken, for a test
 void sn_sched_set_worker_idle(int64_t ms); // how long a runner waits for a worker before it ends, for a test
 void sn_alloc_thread_end(void);            // gives the ending thread's cache of blocks back; see alloc.c
 int64_t sn_sched_preempted(void);          // how many times a task was taken off its worker, for a test
@@ -407,7 +411,7 @@ static inline void sn_queue_claimed(sn_task *t) {
     }
 }
 void sn_sched_recheck(void);
-void sn_sched_timer_set(int64_t when);
+void sn_sched_timer_set(int64_t when, int64_t ahead);
 void sn_sched_owe(int64_t when);
 
 // sn_handoff_wake wakes t through h, and sn_handoff_claim is its first
