@@ -225,10 +225,13 @@ static const int64_t keeper_near = 20000; // 20 µs
 static const int64_t pause_most = 10000000; // 10 ms
 
 // A deadline wants a worker keeping time for it keeper_lead ahead and no
-// sooner, twice the monitor's longest pause: while a worker runs, the
-// monitor has a waiting worker keep time once the earliest deadline is
-// that near, so that a timer started far ahead wakes no one for it.
-static const int64_t keeper_lead = 20000000; // 20 ms
+// sooner: while a worker runs, the monitor has a waiting worker keep time
+// once the earliest deadline is that near, so that a timer started far
+// ahead wakes no one for it. The lead is a hundred of the monitor's
+// longest pauses, since a machine with more threads than processors may
+// keep the monitor from its look for many of them, and a timer nearer
+// than the lead has its keeper at once, whatever the monitor does.
+static const int64_t keeper_lead = 1000000000; // 1 s
 
 // A worker whose running task has not let go for held_limit is held:
 // computing without a wait, or blocked in a read or a bound function.

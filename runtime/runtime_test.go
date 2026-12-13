@@ -3904,11 +3904,11 @@ int main(int argc, char **argv) {
 // deadline is 75 s away: each byte wakes it out of the keeper's wait,
 // and no other worker is woken to keep time for the microseconds it
 // runs, where one was for every byte. Then the main task starts a timer
-// 100 ms ahead and computes past it without a wait: no worker is woken
-// at the timer's start, and a worker keeps time for it before it is
-// due, the one the monitor woke once the timer was near or one that came
-// to wait meanwhile, so that the task waiting on the timer runs at its
-// time.
+// 1.2 s ahead, further than the lead a keeper is wanted at, and computes
+// past it without a wait: no worker is woken at the timer's start, and a
+// worker keeps time for it before it is due, the one the monitor woke
+// once the timer was near or one that came to wait meanwhile, so that
+// the task waiting on the timer runs at its time.
 func TestFarDeadlineWakesNoKeeper(t *testing.T) {
 	probe := `#include "internal.h"
 #include "probe.h"
@@ -3988,7 +3988,7 @@ int main(int argc, char **argv) {
     }                                                                             // task's wake waits too, keeping no time
 
     before = sn_sched_told();
-    int64_t start = sn_time_mono(), due = start + 100000000;
+    int64_t start = sn_time_mono(), due = start + 1200000000;
     sn_time_startTimer(sn_chan_clone(fired, SN_CHAN_SEND), due - start, 0);
     int64_t starting = sn_sched_told() - before;
     bool kept = false; // a keeper was found sleeping until the timer or sooner, before it was due
