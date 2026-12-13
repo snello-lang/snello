@@ -848,10 +848,15 @@ func sizes(o int?, r Result<int, string>, items []int?) int {
 
 	c := o ?? { return 0 }
 	d := o ?? return 1
+	e := o ?? {
+		base := 2
+		base + 3
+	}
+	f := o ?? { print("none") } // ERROR "the block after ?? must return, break or continue, or end in a value of type int"
 	first := o ?? r ?? 2
 	same := o ?? 1 == 2 // ERROR "cannot use a value of type bool as int in else value"
 	plain := 3 ?? 0 // ERROR "?? needs an option or a Result on its left, not int"
-	return a + b + c + d + first
+	return a + b + c + d + e + first
 }
 ```
 

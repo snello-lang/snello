@@ -503,7 +503,7 @@ func (c *Checker) ifBind(s *ast.IfBindStmt) bool {
 	if x.mode != invalid {
 		inner, m := deref(x)
 		if o, ok := inner.Underlying().(*Option); ok {
-			b := borrowOf(m)
+			b := borrowOf(c.readMode(s.Value, m))
 			c.copies = !isBorrow(x.typ)
 			c.pattern(s.Pat, o.elem, b)
 			c.refuseMutMapBinding(s.Value, b, outer) // if o := o binds a new o out of the old

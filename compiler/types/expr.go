@@ -1210,7 +1210,7 @@ func (c *Checker) coalesce(e *ast.CoalesceExpr) operand {
 	}
 
 	inner := x.typ
-	through := borrowOf(x.mode) // a place reached through a borrow
+	through := borrowOf(c.readMode(e.X, x.mode)) // a place reached through a borrow
 	if r, ok := inner.(*Ref); ok {
 		through = r // a borrow variable
 		inner = r.elem
@@ -1244,7 +1244,16 @@ func (c *Checker) elseValue(n ast.Node, t Type) {
 		c.assign(c.expr(n, t), t, n.Pos(), "else value")
 	case *ast.BlockStmt:
 		v := c.blockValue(n, t)
-		if v.mode != invalid && !isNever(v.typ) {
+		var last *ast.ExprStmt // a block that ends in an expression gives its value, as an arm's does
+		if len(n.List) > 0 {
+			last, _ = n.List[len(n.List)-1].(*ast.ExprStmt)
+		}
+
+		switch {
+		case v.mode == invalid || isNever(v.typ):
+		case last != nil && (!Identical(v.typ, Unit) || Identical(t, Unit)):
+			c.assign(v, t, last.X.Pos(), "else value")
+		default:
 			c.errorf(n.Pos(), "the block after ?? must return, break or continue, or end in a value of type "+t.String())
 		}
 	case ast.Stmt:
@@ -1265,7 +1274,7 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 	}
 
 	xt, _ := deref(x)
-	lent := borrowOf(x.mode) // x? on a borrow, or on a place reached through one, lends what it holds, as ?? does, and reads a Copy value
+	lent := borrowOf(c.readMode(e.X, x.mode)) // x? on a borrow, or on a place reached through one, lends what it holds, as ?? does, and reads a Copy value
 	if r, ok := x.typ.(*Ref); ok {
 		lent = r
 	}

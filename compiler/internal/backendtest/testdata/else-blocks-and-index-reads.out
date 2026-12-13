@@ -1,0 +1,13 @@
+a value from the block: 5
+an owned value from the block: made in the block
+the held value, the block not run: held
+a lent value from the block: fallback fallback
+a Result's fallback: recovered
+a block that leaves: -1 4
+matched: first
+bound: first
+with ??: first -
+with ?: 5
+a field of an element: row 3
+changed mut: changed
+still owned: changed assigned row

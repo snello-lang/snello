@@ -455,3 +455,30 @@ func TestMutOfPackageConstant(t *testing.T) {
 		}
 	}
 }
+
+// TestElseBlocks holds a block after ?? to giving the value it ends in,
+// checked as any else value, its moves and borrows seen as any value's.
+func TestElseBlocks(t *testing.T) {
+	const decls = "package p\nfunc show(s ref string) {}\n"
+	tests := []struct {
+		name, src, want string
+	}{
+		{"a block's value", "func f(p int?) int { return p ?? { n := 2; n + 3 } }", ""},
+		{"an owned value made in the block", "func f(p string?) string { return p ?? { s := \"x\".Clone(); s } }", ""},
+		{"a block that leaves", "func f(p int?) int { n := p ?? { return -1 }; return n }", ""},
+		{"a block with no value", "func f(p int?) int { return p ?? { show(\"x\") } }", "the block after ?? must return, break or continue, or end in a value of type int"},
+		{"a block of another type", "func f(p int?) int { return p ?? { \"x\" } }", "cannot use a value of type string as int in else value"},
+		{"a block moves what it uses", "func f(p string?, s string) string { t := p ?? { s }; show(s); return t }", "use of moved value s"},
+
+		{"a borrow of a block's local", "func f(p string?) { s := ref p ?? { l := \"x\".Clone(); ref l }; show(s) }", "cannot keep a borrow of l: l is dropped at the end of its block"},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, decls+tt.src)
+		switch {
+		case tt.want == "" && len(got) > 0:
+			t.Errorf("%s: %s\n  refused: %q", tt.name, tt.src, got)
+		case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+			t.Errorf("%s: %s\n  got %q\n  want one error containing %q", tt.name, tt.src, got, tt.want)
+		}
+	}
+}

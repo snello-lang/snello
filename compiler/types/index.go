@@ -154,6 +154,35 @@ func indexMethods(t Type) (read, write *Func, option bool) {
 	return read, write, option
 }
 
+// readMode returns the mode a read of e, whose operand has mode m,
+// lends with. An element an index trait lends, or a part of one, is
+// typed mut, since a use may change it through the write method; a
+// match, an if that binds, ?? and ? only read it, through the read
+// method, which lends ref, so they lend ref. A change is written mut
+// e, which lends through the write method.
+func (c *Checker) readMode(e ast.Expr, m mode) mode {
+	if m != mutBorrowed {
+		return m
+	}
+
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.SelectorExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			if _, ok := c.indexed[x]; ok {
+				return borrowed
+			}
+
+			e = x.X
+		default:
+			return m
+		}
+	}
+}
+
 // traitIndex checks c[k] where c, whose operand is x, has a type that
 // implements an index trait: as the call of the read method, the key
 // its argument, giving the element, a place reached through the borrow

@@ -342,3 +342,42 @@ func TestIndexInstancesAcrossPackages(t *testing.T) {
 		}
 	}
 }
+
+// TestIndexReads holds a match, an if that binds, ?? and ? to reading an
+// element an index trait lends, or a part of one, through the read
+// method, ref, whatever the container is reached through: a change
+// through what they give is refused, and is written mut, through the
+// write method.
+func TestIndexReads(t *testing.T) {
+	const decls = "package p\nimport \"buffer\"\nfunc show(s ref string) {}\n" +
+		"struct Row { name string?; tags []string? }\n"
+	tests := []struct {
+		name, src, want string
+	}{
+		{"a match reads", "func f(b mut buffer.Buffer<string?>) { match b[0] { Some(s) => show(s), None => {} } }", ""},
+		{"an if reads", "func f(b mut buffer.Buffer<string?>) { if s := b[0] { show(s) } }", ""},
+		{"?? reads", "func f(b mut buffer.Buffer<string?>) { show(b[0] ?? \"-\") }", ""},
+		{"? reads", "func f(b mut buffer.Buffer<string?>) int? { s := b[0]?; return Some(len(s)) }", ""},
+		{"a match changes through a read", "func f(b mut buffer.Buffer<string?>) { match b[0] { Some(s) => *s = \"x\".Clone(), None => {} } }", "cannot assign to *s through a ref borrow"},
+		{"an if changes through a read", "func f(b mut buffer.Buffer<string?>) { if s := b[0] { *s = \"x\".Clone() } }", "cannot assign to *s through a ref borrow"},
+		{"?? changes through a read", "func f(b mut buffer.Buffer<string?>) { s := b[0] ?? return; *s = \"x\".Clone() }", "cannot assign to *s through a ref borrow"},
+		{"? changes through a read", "func f(b mut buffer.Buffer<string?>) int? { s := b[0]?; *s = \"x\".Clone(); return Some(len(s)) }", "cannot assign to *s through a ref borrow"},
+		{"a parenthesized element read", "func f(b mut buffer.Buffer<string?>) { show((b[0]) ?? \"-\") }", ""},
+		{"a parenthesized element changed", "func f(b mut buffer.Buffer<string?>) { s := (b[0]) ?? return; *s = \"x\".Clone() }", "cannot assign to *s through a ref borrow"},
+		{"a field of an element read", "func f(b mut buffer.Buffer<Row>) { show(b[0].name ?? \"-\") }", ""},
+		{"a field of an element changed", "func f(b mut buffer.Buffer<Row>) { s := b[0].name ?? return; *s = \"x\".Clone() }", "cannot assign to *s through a ref borrow"},
+		{"a slice in an element read", "func f(b mut buffer.Buffer<Row>) { show(b[0].tags[1] ?? \"-\") }", ""},
+		{"a slice in an element changed", "func f(b mut buffer.Buffer<Row>) int? { s := b[0].tags[1]?; *s = \"x\".Clone(); return Some(len(s)) }", "cannot assign to *s through a ref borrow"},
+		{"a change written mut", "func f(b mut buffer.Buffer<string?>) { match mut b[0] { Some(s) => *s = \"x\".Clone(), None => {} } }", ""},
+		{"an element taken by value", "func f(b buffer.Buffer<string?>) string { return b[0] ?? \"-\".Clone() }", "cannot use a value of type ref string as string"},
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, decls+tt.src)
+		switch {
+		case tt.want == "" && len(got) > 0:
+			t.Errorf("%s: %s\n  refused: %q", tt.name, tt.src, got)
+		case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+			t.Errorf("%s: %s\n  got %q\n  want one error containing %q", tt.name, tt.src, got, tt.want)
+		}
+	}
+}

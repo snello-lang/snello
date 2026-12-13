@@ -40,7 +40,7 @@ func (c *Checker) matchExpr(e *ast.MatchExpr, expected Type) operand {
 		scrutinee, m = deref(x)
 	}
 
-	b := borrowOf(m)
+	b := borrowOf(c.readMode(e.X, m))
 	result := operand{value, Typ[Never], nil, nil}
 	rows := make([][]pat, 0, len(e.Arms))
 	outer := c.scope

@@ -1012,6 +1012,8 @@ func (l *lowering) coalesce(x *ast.CoalesceExpr) Operand {
 	switch e := x.Else.(type) {
 	case ast.Expr:
 		l.armValue(e, result)
+	case *ast.BlockStmt:
+		l.blockValue(e, result) // a block ending in an expression gives the value, as a match arm's does
 	case ast.Stmt:
 		l.stmt(e)
 	}
