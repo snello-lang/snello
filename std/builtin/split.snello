@@ -1,0 +1,206 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package builtin
+
+import "unicode/utf8"
+
+// fewPieces is the most pieces a split finds the cuts of in one pass,
+// their places kept in an array of the function's own, so that the
+// pieces are made at their number with no search to count them first.
+const fewPieces = 16
+
+// stringSplit is a string's Split: the pieces of s between its seps,
+// views of s, the pieces counted first so that the slice is made at its
+// length. An empty sep splits after every UTF-8 sequence, a byte that
+// starts none counting as one, and gives no piece of an empty string.
+func stringSplit(keep s ref string, sep ref string) []ref string {
+	return stringSplitN(s, sep, maxInt, false)
+}
+
+// stringSplitN is a string's SplitN, SplitAfter and SplitAfterN: at most
+// n pieces, the last holding the rest, each keeping the sep that ends it
+// when after says so, so that the pieces join back to s; n of zero or
+// less gives none. A split into a few finds each cut once and keeps
+// its place; one into more counts the pieces first, then cuts.
+func stringSplitN(keep s ref string, sep ref string, n int, after bool) []ref string {
+	text := s.Bytes()
+	sepBytes := sep.Bytes()
+	if n <= 0 || len(sepBytes) == 0 && len(text) == 0 {
+		return []ref string{}
+	}
+
+	pieces := []ref string{}
+	start := 0
+	if n <= fewPieces && len(sepBytes) > 0 { // a few: each cut found once
+		var cuts [fewPieces]int
+		found := cutsOf(text, sepBytes, n-1, mut cuts[:])
+		pieces.Grow(found + 1)
+		for i := 0; i < found; i++ {
+			end := if after { cuts[i] + len(sepBytes) } else { cuts[i] }
+			pieces.Push(s[start:end])
+			start = cuts[i] + len(sepBytes)
+		}
+
+		pieces.Push(s[start:])
+		return pieces
+	}
+
+	total := pieceCount(text, sepBytes, n)
+	pieces.Grow(total)
+	if len(sepBytes) == 0 {
+		for i := 0; i < total-1; i++ {
+			width := runeWidth(text, start)
+			pieces.Push(s[start : start+width])
+			start += width
+		}
+	} else {
+		walk := matchesOf(text, sepBytes)
+		for i := 0; i < total-1; i++ {
+			at := if n == maxInt { walk.Next() ?? len(text) } else { cut(text, sepBytes, start) }
+			end := if after { at + len(sepBytes) } else { at }
+			pieces.Push(s[start:end])
+			start = at + len(sepBytes)
+		}
+	}
+
+	pieces.Push(s[start:])
+	return pieces
+}
+
+// split is a byte slice's Split, as a string's Split splits.
+func split(keep s ref []byte, sep ref []byte) []ref []byte {
+	return splitN(s, sep, maxInt, false)
+}
+
+// splitN is a byte slice's SplitN, SplitAfter and SplitAfterN, as a
+// string's split.
+func splitN(keep s ref []byte, sep ref []byte, n int, after bool) []ref []byte {
+	if n <= 0 || len(sep) == 0 && len(s) == 0 {
+		return []ref []byte{}
+	}
+
+	pieces := []ref []byte{}
+	start := 0
+	if n <= fewPieces && len(sep) > 0 { // a few: each cut found once
+		var cuts [fewPieces]int
+		found := cutsOf(s, sep, n-1, mut cuts[:])
+		pieces.Grow(found + 1)
+		for i := 0; i < found; i++ {
+			end := if after { cuts[i] + len(sep) } else { cuts[i] }
+			pieces.Push(s[start:end])
+			start = cuts[i] + len(sep)
+		}
+
+		pieces.Push(s[start:])
+		return pieces
+	}
+
+	total := pieceCount(s, sep, n)
+	pieces.Grow(total)
+	if len(sep) == 0 {
+		for i := 0; i < total-1; i++ {
+			width := runeWidth(s, start)
+			pieces.Push(s[start : start+width])
+			start += width
+		}
+	} else {
+		walk := matchesOf(s, sep)
+		for i := 0; i < total-1; i++ {
+			at := if n == maxInt { walk.Next() ?? len(s) } else { cut(s, sep, start) }
+			end := if after { at + len(sep) } else { at }
+			pieces.Push(s[start:end])
+			start = at + len(sep)
+		}
+	}
+
+	pieces.Push(s[start:])
+	return pieces
+}
+
+// stringReplace is a string's Replace, and ReplaceAll with n of maxInt:
+// s with its first n occurrences of old replaced by new, every one when
+// n is at least their number. The occurrences are counted first and the
+// length computed, so that the result is made in one allocation. An
+// empty old matches before every rune and at the end. The result is s's
+// copy when nothing matches or n is not positive.
+func stringReplace(s ref string, old ref string, new ref string, n int) string {
+	text := s.Bytes()
+	oldBytes := old.Bytes()
+	newBytes := new.Bytes()
+	if n <= 0 {
+		return s.Clone()
+	}
+
+	matches := countUpTo(text, oldBytes, n)
+	if matches == 0 {
+		return s.Clone()
+	}
+
+	out := []byte{}
+	out.Grow(len(text) + matches*(len(newBytes)-len(oldBytes))) // a length no int holds wraps, and makes no room: the result then grows as it is written, and fails as any allocation too large does
+	start := 0
+	if len(oldBytes) == 0 { // before every rune and at the end
+		for i := 0; i < matches; i++ {
+			at := if i > 0 && start < len(text) { start + runeWidth(text, start) } else { start }
+			out.Extend(ref text[start:at])
+			out.Extend(ref newBytes)
+			start = at
+		}
+	} else {
+		walk := matchesOf(text, oldBytes)
+		for i := 0; i < matches; i++ {
+			at := if n == maxInt { walk.Next() ?? len(text) } else { cut(text, oldBytes, start) }
+			out.Extend(ref text[start:at])
+			out.Extend(ref newBytes)
+			start = at + len(oldBytes)
+		}
+	}
+
+	out.Extend(ref text[start:])
+	return string(out)
+}
+
+// pieceCount is how many pieces a split of s at sep into at most n makes:
+// one more than the seps, counted up to n-1; for an empty sep, its runes,
+// at most n.
+func pieceCount(s ref []byte, sep ref []byte, n int) int {
+	if len(sep) == 0 {
+		return min(utf8.RuneCount(s), n)
+	}
+
+	limit := if n == maxInt { maxInt } else { n - 1 }
+	return 1 + countUpTo(s, sep, limit)
+}
+
+// cutsOf writes into cuts where each of the first seps of s is, at most
+// limit of them, which cuts has room for, and returns how many: one
+// search for each, each from past the sep before it.
+func cutsOf(s ref []byte, sep ref []byte, limit int, cuts mut []int) int {
+	found := 0
+	start := 0
+	for found < limit {
+		at := find(s[start:], sep) ?? break
+		cuts[found] = start + at
+		found++
+		start += at + len(sep)
+	}
+
+	return found
+}
+
+// cut is where the next sep of s at or after start is, which the pieces
+// counted say there is: a search for each cut of a split or replacement
+// of a few, which costs less than a walk's steps.
+func cut(s ref []byte, sep ref []byte, start int) int {
+	at := find(s[start:], sep) ?? return len(s)
+	return start + at
+}
+
+// runeWidth is how many bytes the rune at s[at] takes, one for a byte
+// that starts no valid sequence.
+func runeWidth(s ref []byte, at int) int {
+	_, width := utf8.DecodeRune(s[at:])
+	return width
+}

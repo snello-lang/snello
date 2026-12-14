@@ -298,6 +298,10 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 	}
 
 	if sig := builtinMethod(base, e.Sel.Name); sig != nil {
+		if BodyOf(base, e.Sel.Name) != "" || byteInInstance(base, e.Sel.Name) {
+			c.loadBodies(e.Sel.Pos())
+		}
+
 		if sl, ok := base.Underlying().(*Slice); ok {
 			if tr := elementBound(e.Sel.Name); tr != nil && !elementHas(sl.elem, tr) {
 				c.errorf(e.Sel.Pos(), e.Sel.Name+" needs the elements to be "+tr.obj.name+": "+sl.elem.String()+" is not")

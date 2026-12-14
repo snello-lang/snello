@@ -390,15 +390,8 @@ func importIn(m *Module, path, tests string, info *types.Info, o Options) error 
 // checkStd checks the standard package at path with the library's
 // privileges, the whole library read from stdDir, the std/ directory of
 // a checkout of the compiler, as snello test std/NAME reads it; tests
-// is the path of the package whose test files join it, or "". The
-// package builtin is documentation the compiler's own tables answer
-// for, which nothing compiles and its tests hold to the checker, so it
-// has nothing to check; its test package is checked as any other.
+// is the path of the package whose test files join it, or "".
 func checkStd(stdDir, path, tests string, info *types.Info, o Options) error {
-	if path == builtinPath {
-		return nil
-	}
-
 	imp := NewImporter(info)
 	imp.StdDir, imp.Tests = stdDir, tests
 	imp.Target, imp.Read, imp.Parsed, imp.At, imp.Recovered = o.Target, o.Read, o.Parsed, o.At, o.Recovered

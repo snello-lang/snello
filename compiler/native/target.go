@@ -169,21 +169,26 @@ func findsLinker(cc, name string) bool {
 }
 
 // TargetFlags are the options that make the compiler cc compile for t:
-// none for a Linux host, which every compiler builds for already; for
+// the processor level t's builds are compiled for, and nothing more for
+// a Linux host, which every compiler builds for already; for
 // another platform, and for macOS, whose triple names the oldest
 // version a program runs on, clang's target triple, which a gcc built
 // for t needs not and refuses, and the sysroot t names, when it names
 // one.
 func TargetFlags(cc string, t platform.Target) []string {
+	var flags []string
+	if cpu := t.CPU(); cpu != "" { // the level every function is compiled for, the runtime's and the program's alike, so that one is written into the other
+		flags = append(flags, platform.LevelFlag+cpu)
+	}
+
 	if t == platform.Host() && t.OS != platform.Darwin && t.OS != platform.Windows {
-		return nil
+		return flags
 	}
 
 	if t.OS == platform.Windows {
-		return []string{targetFlag + t.Triple()} // the SDK's headers are compileFlags', since a link takes none
+		return append(flags, targetFlag+t.Triple()) // the SDK's headers are compileFlags', since a link takes none
 	}
 
-	var flags []string
 	if !IsGCC(cc) {
 		flags = append(flags, targetFlag+t.Triple())
 	}

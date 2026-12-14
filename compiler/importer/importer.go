@@ -29,11 +29,14 @@ import (
 )
 
 // stdCheckout names the directory a checkout of the compiler keeps the
-// standard library's sources in, and builtinPath the package that
-// documents the predeclared names, which is never imported or compiled.
+// standard library's sources in; builtinPath the package of the
+// predeclared names, which no program imports and the checker loads for
+// the bodies of the methods written in Snello, and builtinDoc its file
+// that documents them, which is never compiled.
 const (
 	stdCheckout = "std"
-	builtinPath = "builtin"
+	builtinPath = types.BuiltinPath
+	builtinDoc  = types.BuiltinDoc
 )
 
 // stdSources is the standard library a build reads when no StdDir is
@@ -212,10 +215,6 @@ func (imp *Importer) Import(importPath string) (*types.Package, error) {
 // test file may import; the suffix is reserved for it, so that no
 // package of a program is ever named as a test package is.
 func (imp *Importer) ImportFrom(importPath, dir string) (*types.Package, error) {
-	if importPath == builtinPath {
-		return nil, errors.New("package builtin is not imported: its names are predeclared")
-	}
-
 	if err := checkImportPath(importPath); err != nil {
 		return nil, err
 	}
@@ -660,6 +659,10 @@ func (imp *Importer) stdFiles(importPath string, want func(string) bool) ([]stri
 	}
 
 	names, _ := choose(entries, want, imp.Target)
+	if importPath == builtinPath { // builtin.snello documents the predeclared names; the package's other files are compiled
+		names = slices.DeleteFunc(names, func(name string) bool { return name == builtinDoc })
+	}
+
 	srcs := make([][]byte, len(names))
 	for i, name := range names {
 		names[i] = importPath + "/" + name

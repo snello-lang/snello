@@ -13,12 +13,23 @@ import (
 	"github.com/snello-lang/snello/compiler/token"
 )
 
-// The places an attribute is written, and the trait that limits an
-// attribute to each: one that lists none of them may be written on any.
 const (
+	// The places an attribute is written, and the trait that limits an
+	// attribute to each: one that lists none of them may be written on
+	// any.
 	onField = iota // a struct's field or a variant's
 	onVariant
 	onType
+
+	// SimdPath is the package of the vector types, vectorName and
+	// maskName their names, and wordBytes the bytes of a word: a vector
+	// whose lanes fill more than a word is aligned to its size, as the
+	// processors' vector registers are, which the length of an instance
+	// decides and so no Align attribute can say.
+	SimdPath   = "simd"
+	vectorName = "Vector"
+	maskName   = "Mask"
+	wordBytes  = 8
 )
 
 var attrPlaces = [...]struct {
@@ -218,7 +229,7 @@ func (c *Checker) checkAlignedPlaces() {
 		for _, v := range en.variants {
 			for _, f := range v.fields {
 				if c.info.Aligned(f.typ) {
-					c.errorf(f.pos, "an aligned struct is not a variant's field: hold it in a struct, an option or a tuple")
+					c.errorf(f.pos, AlignedField(f.typ))
 				}
 			}
 		}
@@ -226,18 +237,48 @@ func (c *Checker) checkAlignedPlaces() {
 
 	for _, r := range c.resultUses {
 		if c.info.Aligned(r.typ.val) || c.info.Aligned(r.typ.err) {
-			c.errorf(r.pos, "an aligned struct is not a Result's value: hold it in a struct, an option or a tuple")
+			c.errorf(r.pos, AlignedResult(r.typ))
 		}
 	}
 }
 
+// AlignedField is the refusal of an aligned value of type t as a field
+// of an enum's variant, whose payload is words: the checker's for a
+// declared enum, the backend's for an instance of a generic one.
+func AlignedField(t Type) string {
+	return "an aligned struct is not a variant's field: hold it in a struct, an option or a tuple" + alignedVector(t)
+}
+
+// AlignedResult is the refusal of the Result r, whose value or error is
+// aligned past the words its payload is: the checker's for a Result the
+// program writes, the backend's for one an instance makes.
+func AlignedResult(r *Result) string {
+	return "an aligned struct is not a Result's value: hold it in a struct, an option or a tuple" + alignedVector(r.val) + alignedVector(r.err)
+}
+
+// alignedVector is what a refusal of an aligned value adds when t is a
+// vector, which no attribute marks: that a vector of 128 bits is such a
+// struct.
+func alignedVector(t Type) string {
+	if n, ok := t.(*Named); ok && vectorBytes(n) > wordBytes {
+		return " (" + n.String() + " is aligned to its 16 bytes)"
+	}
+
+	return ""
+}
+
 // AlignOf returns the alignment the Align attribute gives the struct t,
-// or zero when t is not a struct with one. An instance of a generic
-// struct has its declaration's.
+// or the one a vector of package simd wider than a word has, its size;
+// zero when t is neither. An instance of a generic struct has its
+// declaration's attribute.
 func (info *Info) AlignOf(t Type) int64 {
 	n, ok := t.(*Named)
 	if !ok {
 		return 0
+	}
+
+	if size := vectorBytes(n); size > wordBytes {
+		return size
 	}
 
 	a, ok := info.TypeAttr(n, Align)
@@ -252,9 +293,66 @@ func (info *Info) AlignOf(t Type) int64 {
 	return 0
 }
 
-// Aligned reports whether a value of t carries an alignment of an Align
-// attribute: a struct with one, a struct or a tuple with a field that
-// does, an array or an option of one.
+// SimdType reports whether n is an instance of package simd's Vector or
+// Mask, with its lane type and count given, and whether it is a Mask:
+// the one definition the checker's alignment and the backend's layout
+// both read.
+func SimdType(n *Named) (mask bool, ok bool) {
+	if n.obj == nil || n.obj.pkg == nil || n.obj.pkg.path != SimdPath || len(n.targs) != 2 {
+		return false, false
+	}
+
+	switch n.obj.name {
+	case vectorName:
+		return false, true
+	case maskName:
+		return true, true
+	}
+
+	return false, false
+}
+
+// vectorBytes returns the bytes of the lanes of n, an instance of a
+// vector type of package simd whose lane type and length are known, and
+// zero for any other type.
+func vectorBytes(n *Named) int64 {
+	if _, ok := SimdType(n); !ok {
+		return 0
+	}
+
+	st, ok := n.Underlying().(*Struct)
+	if !ok || len(st.fields) != 1 {
+		return 0
+	}
+
+	lanes, ok := st.fields[0].typ.(*Array)
+	if !ok || lanes.lenParam != nil {
+		return 0
+	}
+
+	lane, ok := lanes.elem.Underlying().(*Basic)
+	if !ok {
+		return 0
+	}
+
+	switch lane.kind {
+	case Int8, Uint8:
+		return lanes.len
+	case Int16, Uint16:
+		return 2 * lanes.len
+	case Int32, Uint32, Float32:
+		return 4 * lanes.len
+	case Int64, Uint64, Float64:
+		return 8 * lanes.len
+	}
+
+	return 0
+}
+
+// Aligned reports whether a value of t carries an alignment past a
+// word's: a struct with an Align attribute or a vector wider than a
+// word, a struct or a tuple with a field that does, an array or an
+// option of one.
 func (info *Info) Aligned(t Type) bool { return info.aligned(t, nil) }
 
 // aligned is Aligned, inside the declared types within: one that holds

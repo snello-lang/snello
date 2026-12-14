@@ -618,6 +618,10 @@ func (imp *fileImporter) Import(path string) (*Package, error) {
 			continue
 		}
 
+		if path == BuiltinPath && name == BuiltinDoc { // the documentation of the predeclared names, which nothing compiles
+			continue
+		}
+
 		src, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err

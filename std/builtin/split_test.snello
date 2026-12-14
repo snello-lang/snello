@@ -1,0 +1,241 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package builtin_test
+
+import (
+	"expect"
+	"unicode/utf8"
+)
+
+// The most pieces the reference takes: every split of the tests holds
+// fewer.
+const everyPiece = 1000000
+
+// piecesOf is the plain split the methods are held to: at most n pieces
+// of s at sep, the last the rest, each keeping its sep when after says
+// so; at an empty sep, each UTF-8 sequence, a byte that starts none
+// counting as one.
+func piecesOf(s ref []byte, sep ref []byte, n int, after bool) []string {
+	out := []string{}
+	if n <= 0 || len(sep) == 0 && len(s) == 0 {
+		return out
+	}
+
+	start := 0
+	for len(out) < n-1 {
+		match {
+			len(sep) == 0 => {
+				if start >= len(s) {
+					break
+				}
+
+				_, width := utf8.DecodeRune(s[start:])
+				if start+width == len(s) {
+					break
+				}
+
+				out.Push(string(s[start : start+width].Clone()))
+				start += width
+			},
+			_ => {
+				at := firstAt(s[start:], sep) ?? break
+				end := if after { start + at + len(sep) } else { start + at }
+				out.Push(string(s[start:end].Clone()))
+				start += at + len(sep)
+			},
+		}
+	}
+
+	out.Push(string(s[start:].Clone()))
+	return out
+}
+
+// replaced is the plain Replace: s with its first n occurrences of old
+// replaced by new, an empty old before every rune and at the end.
+func replaced(s ref []byte, old ref []byte, new ref []byte, n int) string {
+	out := []byte{}
+	start := 0
+	done := 0
+	for done < n {
+		if len(old) == 0 {
+			out.Extend(ref new)
+			done++
+			if start >= len(s) {
+				break
+			}
+
+			_, width := utf8.DecodeRune(s[start:])
+			out.Extend(ref s[start : start+width])
+			start += width
+			continue
+		}
+
+		at := firstAt(s[start:], old) ?? break
+		out.Extend(ref s[start : start+at])
+		out.Extend(ref new)
+		start += at + len(old)
+		done++
+	}
+
+	out.Extend(ref s[start:])
+	return string(out)
+}
+
+// same holds the pieces a split gave as strings to the reference's.
+func same(got ref []ref string, want ref []string) {
+	expect.Equal(len(got), len(want))
+	for i := 0; i < len(got) && i < len(want); i++ {
+		expect.Equal(ref *got[i], ref want[i])
+	}
+}
+
+// sameBytes holds the pieces a byte slice's split gave to the
+// reference's.
+func sameBytes(got ref []ref []byte, want ref []string) {
+	expect.Equal(len(got), len(want))
+	for i := 0; i < len(got) && i < len(want); i++ {
+		expect.Equal(ref string(got[i].Clone()), ref want[i])
+	}
+}
+
+// Every split of a string and of a byte slice gives the reference's
+// pieces: texts of a few letters and of runes, a byte that starts no
+// rune among them, at separators of none, one and several bytes, in at
+// most every count of pieces from none to past their number.
+func TestSplits() {
+	texts := []string{"", "a", ",", "a,b", ",a,,b,", "a,,b,,,c", "héllo, wörld", "\xff,\xfe,,a", "xx--yy--zz--", "--"}
+	seps := []string{",", "", "--", ",,", "z", "é"}
+	counts := []int{-1, 0, 1, 2, 3, 5, 16, 17, everyPiece}
+	for _, text := range ref texts {
+		s := text.Bytes()
+		for _, sep := range ref seps {
+			q := sep.Bytes()
+			same(ref text.Split(ref sep), ref piecesOf(s, q, everyPiece, false))
+			same(ref text.SplitAfter(ref sep), ref piecesOf(s, q, everyPiece, true))
+			sameBytes(ref s.Split(q), ref piecesOf(s, q, everyPiece, false))
+			sameBytes(ref s.SplitAfter(q), ref piecesOf(s, q, everyPiece, true))
+			for _, n := range ref counts {
+				same(ref text.SplitN(ref sep, *n), ref piecesOf(s, q, *n, false))
+				same(ref text.SplitAfterN(ref sep, *n), ref piecesOf(s, q, *n, true))
+				sameBytes(ref s.SplitN(q, *n), ref piecesOf(s, q, *n, false))
+				sameBytes(ref s.SplitAfterN(q, *n), ref piecesOf(s, q, *n, true))
+			}
+
+			match firstAt(s, q) {
+				Some(at) => {
+					if (before, after) := text.SplitOnce(ref sep) {
+						expect.Equal(ref *before, ref string(s[:at].Clone()))
+						expect.Equal(ref *after, ref string(s[at+len(q):].Clone()))
+					} else {
+						expect.Fail("SplitOnce found no sep")
+					}
+
+					if (front, back) := s.SplitOnce(q) {
+						expect.Equal(ref string(front.Clone()), ref string(s[:at].Clone()))
+						expect.Equal(ref string(back.Clone()), ref string(s[at+len(q):].Clone()))
+					} else {
+						expect.Fail("a byte slice's SplitOnce found no sep")
+					}
+				},
+				None => {
+					expect.True(text.SplitOnce(ref sep).IsNone())
+					expect.True(s.SplitOnce(q).IsNone())
+				},
+			}
+		}
+	}
+}
+
+// Every replacement gives the reference's text: of none, one, several
+// and every occurrence, of an empty old, and with a new longer, shorter
+// and empty.
+func TestReplace() {
+	texts := []string{"", "a", "aaa", "a,b,,c", "héllo", "\xff\xfea", "abcabcabc"}
+	olds := []string{"", "a", ",", "bc", "abc", "é", "z"}
+	news := []string{"", "X", "longer", "é"}
+	counts := []int{-1, 0, 1, 2, everyPiece}
+	for _, text := range ref texts {
+		for _, old := range ref olds {
+			for _, new := range ref news {
+				for _, n := range ref counts {
+					want := if *n <= 0 { text.Clone() } else { replaced(text.Bytes(), old.Bytes(), new.Bytes(), *n) }
+					expect.Equal(ref text.Replace(ref old, ref new, *n), ref want)
+				}
+
+				expect.Equal(ref text.ReplaceAll(ref old, ref new), ref replaced(text.Bytes(), old.Bytes(), new.Bytes(), everyPiece))
+			}
+		}
+	}
+}
+
+// Long texts of two letters, where candidates and overlaps are many,
+// split, counted and replaced as the references do, at separators of
+// one to six bytes taken from the text, past the sixty-four places a
+// step of the walk over the matches takes.
+func TestLongSplits() {
+	limits := []int{2, 7, 16, 17, 40}
+	for n := 100; n <= 300; n += 50 {
+		for seed := 3; seed < 30; seed += 7 {
+			text := []byte{}
+			for i := 0; i < n; i++ {
+				text.Push(if (seed*2654435761>>(i%29))&1 == 0 { 'a' } else { 'b' })
+			}
+
+			s := string(text.Clone())
+			for m := 1; m <= 6; m++ {
+				for from := 0; from+m <= n; from += 23 {
+					sep := string(text[from : from+m].Clone())
+					q := sep.Bytes()
+					same(ref s.Split(ref sep), ref piecesOf(ref text, q, everyPiece, false))
+					for _, n := range ref limits { // a few, found in one pass, at its most, one past it, and many
+						same(ref s.SplitN(ref sep, *n), ref piecesOf(ref text, q, *n, false))
+						same(ref s.SplitAfterN(ref sep, *n), ref piecesOf(ref text, q, *n, true))
+						sameBytes(ref text.SplitN(q, *n), ref piecesOf(ref text, q, *n, false))
+					}
+
+					sameBytes(ref text.Split(q), ref piecesOf(ref text, q, everyPiece, false))
+					expect.Equal(s.Count(ref sep), len(piecesOf(ref text, q, everyPiece, false))-1)
+					expect.Equal(ref s.ReplaceAll(ref sep, "<>"), ref replaced(ref text, q, "<>".Bytes(), everyPiece))
+				}
+			}
+		}
+	}
+}
+
+// A pattern that nearly matches at every place of a text spends the
+// walk's budget of comparisons; the copies of it after that are still
+// found, each once, two in a row and one at the very end too, and the
+// text is counted, split and replaced as the references do.
+func TestSplitsPastBudget() {
+	runs := []string{"a", "ab", "aab", "abc"}
+	for _, run := range ref runs {
+		filler := []byte{}
+		for len(filler) < 1200 {
+			filler.Extend(ref run.Bytes())
+		}
+
+		for m := 40; m <= 400; m += 120 {
+			pattern := filler[:m].Clone()
+			pattern[m-2] = 'z'
+			text := []byte{}
+			for copies := 0; copies < 4; copies++ {
+				text.Extend(ref filler)
+				text.Extend(ref pattern)
+			}
+
+			text.Extend(ref filler)
+			text.Extend(ref pattern)
+			text.Extend(ref pattern)
+			s := string(text.Clone())
+			sep := string(pattern.Clone())
+			expect.Equal(s.Count(ref sep), 6)
+			expect.Equal(text.Count(ref pattern), 6)
+			same(ref s.Split(ref sep), ref piecesOf(ref text, ref pattern, everyPiece, false))
+			same(ref s.SplitAfter(ref sep), ref piecesOf(ref text, ref pattern, everyPiece, true))
+			sameBytes(ref text.Split(ref pattern), ref piecesOf(ref text, ref pattern, everyPiece, false))
+			expect.Equal(ref s.ReplaceAll(ref sep, "<>"), ref replaced(ref text, ref pattern, "<>".Bytes(), everyPiece))
+		}
+	}
+}

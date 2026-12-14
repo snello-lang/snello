@@ -35,6 +35,10 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 			return s
 		}
 	case *types.Named:
+		if mask, ok := types.SimdType(t); ok { // a vector of package simd, an LLVM vector
+			return e.simdIR(t, mask, pos)
+		}
+
 		switch t.Underlying().(type) {
 		case *types.Struct, *types.Enum:
 			return e.defineNamed(t, pos)
@@ -56,8 +60,8 @@ func (e *Emitter) irType(t types.Type, pos token.Pos) string {
 
 		return e.aggregate([]types.Type{types.Typ[types.Bool], t.Elem()}, 0, pos)
 	case *types.Result:
-		if e.info.Aligned(t.Val()) || e.info.Aligned(t.Err()) { // an instance the checker could not see: a generic function's Result given an aligned struct
-			e.unsupported(pos, "an aligned struct as a Result's value or error, "+t.String()+": hold it in a struct, an option or a tuple")
+		if e.info.Aligned(t.Val()) || e.info.Aligned(t.Err()) { // an instance the checker could not see: a generic function's Result, or a task's handle, given an aligned struct
+			e.refused(pos, types.AlignedResult(t))
 		}
 
 		return "{ i1, [" + strconv.FormatInt(e.payloadWords(t.Val(), t.Err()), 10) + " x i64] }"
@@ -207,7 +211,7 @@ func (e *Emitter) defineNamed(t *types.Named, pos token.Pos) string {
 		for i := 0; i < u.NumVariants(); i++ {
 			for _, f := range u.Variant(i).Fields() {
 				if e.info.Aligned(f.Type()) { // an instance the checker could not see: a generic enum's variant given an aligned struct
-					e.unsupported(pos, "an aligned struct as a variant's field, "+f.Type().String()+": hold it in a struct, an option or a tuple")
+					e.refused(pos, types.AlignedField(f.Type()))
 				}
 			}
 		}
@@ -365,6 +369,10 @@ func (e *Emitter) align(t types.Type) int64 {
 	case *types.Basic:
 		return min(e.size(t), 8)
 	case *types.Named:
+		if _, ok := types.SimdType(t); ok { // a vector of package simd is aligned to its size, as LLVM aligns its vector
+			return e.size(t)
+		}
+
 		switch u := t.Underlying().(type) {
 		case *types.Struct:
 			a := max(int64(1), e.info.AlignOf(t)) // the attribute's, when the struct has one
@@ -591,6 +599,9 @@ func (e *Emitter) irAlign(t string) int64 {
 		return wordAlign
 	case strings.HasPrefix(t, "["): // [N x T]: the element's
 		return e.irAlign(t[strings.Index(t, " x ")+3 : len(t)-1])
+	case strings.HasPrefix(t, "<"): // <N x T>: a vector of package simd, aligned to its size
+		count, _ := strconv.ParseInt(t[1:strings.Index(t, " x ")], 10, 64)
+		return count * e.irAlign(t[strings.Index(t, " x ")+3:len(t)-1])
 	case strings.HasPrefix(t, "{"): // { A, B }: the largest member's
 		var a int64 = 1
 		for _, member := range irMembers(t) {

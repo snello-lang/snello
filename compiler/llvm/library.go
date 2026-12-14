@@ -45,6 +45,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		return e.crcCall(x, key)
 	}
 
+	if lower.SimdOp(key) {
+		return e.simdCall(x, strings.TrimPrefix(key, "simd."))
+	}
+
 	if width, toBits, ok := lower.FloatBits(key); ok { // a copy of the bits: a bitcast, which is a move or nothing
 		arg := e.operands(x.Args, e.paramTypes(x))[0]
 		float, integer := "double", "i64"

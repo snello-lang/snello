@@ -737,6 +737,10 @@ func TestCallSources(t *testing.T) {
 		got := []string{}
 		saved := checkedRegions
 		checkedRegions = func(p *regionPass) {
+			if p.sig == nil { // a package variable's value, of a package the check loads, which is no function
+				return
+			}
+
 			got = got[:0]
 			for _, i := range callSources(p.sig, p.sig.recv != nil, nil) {
 				got = append(got, string(rune('0'+i)))

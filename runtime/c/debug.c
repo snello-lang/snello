@@ -196,7 +196,8 @@ SN_HELD_STATIC static int check_at_exit(void) {
         // the deferred calls of the frames it abandons; the plain memory
         // those frames held stays allocated, and is among the blocks.
         fprintf(stderr,
-                "  %lld %s contained by a task's handle; the memory of the frames a panic abandons is not released\n",
+                "  %lld %s contained, by a task's handle or a test's catch; the memory of the frames a panic "
+                "abandons is not released\n",
                 (long long)panics, panics == 1 ? "panic was" : "panics were");
     }
 

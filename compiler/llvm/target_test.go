@@ -121,8 +121,8 @@ func TestTarget(t *testing.T) {
 		t.Skipf("this clang does not compile for linux on amd64: %v", err)
 	}
 
-	if !strings.Contains(other, `"target-cpu"="x86-64"`) {
-		t.Errorf("for linux on amd64: %q, want the x86-64 processor", other)
+	if want := `"target-cpu"="` + platform.X86Level + `"`; !strings.Contains(other, want) {
+		t.Errorf("for linux on amd64: %q, want the processor level every x86-64 build is compiled for, %s", other, want)
 	}
 }
 

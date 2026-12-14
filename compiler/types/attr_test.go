@@ -261,3 +261,39 @@ func TestAlign(t *testing.T) {
 		}
 	}
 }
+
+// TestVectorAligned holds a vector of package simd whose lanes fill 128
+// bits to the rule of an aligned struct, which no attribute marks it
+// as: it is no variant's field and no Result's value or error, itself
+// or inside a struct, since their payloads are words; a vector of half
+// a register, aligned as a word is, an option, a struct, a tuple and a
+// slice of one all hold one.
+func TestVectorAligned(t *testing.T) {
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{"enum E { A(v simd.Vector<u8, 16>); B }", []string{"an aligned struct is not a variant's field: hold it in a struct, an option or a tuple (simd.Vector<u8, 16> is aligned to its 16 bytes)"}},
+		{"enum E { A(m simd.Mask<f64, 2>); B }", []string{"an aligned struct is not a variant's field"}},
+		{"func f() Result<simd.Vector<f32, 4>, string> { return Err(\"no\") }", []string{"an aligned struct is not a Result's value: hold it in a struct, an option or a tuple (simd.Vector<f32, 4> is aligned to its 16 bytes)"}},
+		{"func f() Result<int, simd.Vector<i64, 2>> { return Ok(1) }", []string{"an aligned struct is not a Result's value"}},
+		{"struct Pair { low simd.Vector<u16, 8>; n int }\nenum E { A(p Pair) }", []string{"an aligned struct is not a variant's field"}},
+		{"enum E { A(v simd.Vector<u8, 8>); B(m simd.Mask<u32, 2>) }", nil},
+		{"func f() Result<simd.Vector<u16, 4>, string> { return Err(\"no\") }", nil},
+		{"struct Pair { low simd.Vector<u8, 16>; n int }\nfunc f(p Pair?, xs []simd.Vector<u8, 16>) (simd.Vector<u8, 16>, int)? { return None }", nil},
+		{"struct Vector<T: Copy, N: int> impl Copy { lanes [N]T }\nenum E { A(v Vector<u8, 16>); B }\nfunc f(v simd.Vector<u8, 8>) {}", nil}, // a type of another package named Vector is no vector
+	}
+	for _, tt := range tests {
+		got := checkErrors(t, "package p\nimport \"simd\"\n"+tt.src)
+		if len(got) != len(tt.want) {
+			t.Errorf("%q: got %d errors %q, want %q", tt.src, len(got), got, tt.want)
+			continue
+		}
+
+		for i := range got {
+			if !strings.Contains(got[i], tt.want[i]) {
+				t.Errorf("%q: error %q does not contain %q", tt.src, got[i], tt.want[i])
+			}
+		}
+	}
+}

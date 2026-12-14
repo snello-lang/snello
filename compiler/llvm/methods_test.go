@@ -53,6 +53,84 @@ func main() { rs := "añ".Runes(); print(len(rs)) }`), "sn_main")
 	}
 }
 
+// TestSearchBodies holds the predeclared methods written in Snello to
+// calls of builtin's functions, each call to its own, with no function
+// of the runtime's behind them; SplitOnce to the search alone, whose
+// offset the two views are made of; and the module to the bodies its
+// program calls, and no other.
+func TestSearchBodies(t *testing.T) {
+	out := emitSource(t, `package main
+func main() {
+	s := "key=value, other=thing"
+	b := s.Bytes()
+	at := s.Index("=") ?? -1
+	last := s.LastIndex("=") ?? -1
+	once := s.SplitOnce("=").IsSome()
+	few := len(s.SplitN(",", 2))
+	every := len(s.SplitAfter(","))
+	found := b.Find("other".Bytes()) ?? -1
+	first := b.Index(ref 'k') ?? -1
+	print(at, last, once, few, every, found, first, s.Contains("thing"), s.Count("e"), s.ReplaceAll("=", ":"))
+}`)
+	body := irFunction(t, out, "sn_main")
+	for _, call := range []string{
+		"@sn_builtin_stringIndex(",
+		"@sn_builtin_stringLastIndex(",
+		"@sn_builtin_stringSplitN(",
+		"@sn_builtin_find(",
+		"@sn_builtin_indexByte(",
+		"@sn_builtin_stringContains(",
+		"@sn_builtin_stringCount(",
+		"@sn_builtin_stringReplace(",
+	} {
+		if !strings.Contains(body, "call ") || !strings.Contains(body, call) {
+			t.Errorf("main does not call %s:\n%s", call, body)
+		}
+	}
+
+	if n := strings.Count(body, "@sn_builtin_stringIndex("); n != 2 { // Index, and SplitOnce's search
+		t.Errorf("main calls builtin's stringIndex %d times, want 2, for Index and for SplitOnce", n)
+	}
+
+	if n := strings.Count(body, "@sn_builtin_stringSplitN("); n != 2 { // SplitN and SplitAfter
+		t.Errorf("main calls builtin's stringSplitN %d times, want 2, for SplitN and for SplitAfter", n)
+	}
+
+	for _, gone := range []string{"@sn_string_index(", "@sn_string_contains(", "@sn_split_once(", "@sn_bytes_find(", "@sn_split_n(", "@sn_string_replace("} {
+		if strings.Contains(out, gone) {
+			t.Errorf("the module names %s, a function the runtime no longer has", gone)
+		}
+	}
+
+	for _, unreached := range []string{"@sn_builtin_stringSplit(", "@sn_builtin_stringIndexByte(", "@sn_builtin_split("} {
+		if strings.Contains(out, unreached) {
+			t.Errorf("the module holds %s, a body its program does not call", unreached)
+		}
+	}
+}
+
+// TestSplitShape holds each split method to the count and the flag
+// builtin's splitN takes for it: SplitN its own count and no separator
+// kept, SplitAfter every piece and SplitAfterN its count, each piece
+// keeping its separator.
+func TestSplitShape(t *testing.T) {
+	sep, count := value{"%sn_string", "%sep"}, value{"i64", "%n"}
+	for _, c := range []struct {
+		name     string
+		args     []value
+		n, after string
+	}{
+		{"SplitN", []value{sep, count}, "%n", "false"},
+		{"SplitAfter", []value{sep}, maxInt, "true"},
+		{"SplitAfterN", []value{sep, count}, "%n", "true"},
+	} {
+		n, after := splitShape(c.name, c.args)
+		if n.s != c.n || after.s != c.after {
+			t.Errorf("%s: count %s and after %s, want %s and %s", c.name, n.s, after.s, c.n, c.after)
+		}
+	}
+}
+
 // TestSliceGrowthCold holds the runtime calls by which Push and Extend
 // grow a slice to noinline cold, and no other call of the program.
 func TestSliceGrowthCold(t *testing.T) {

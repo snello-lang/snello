@@ -301,14 +301,37 @@ func (e *Emitter) textCall(name, ret string, pos token.Pos, args ...value) value
 		return value{ret, zero(ret)}
 	}
 
-	symbol := lower.ObjName(fn)
+	return e.callByName(fn, ret, args)
+}
 
+// bodyCall writes the call of the function of builtin name, the body of
+// the predeclared method a call at pos makes (types.BodyOf), with the
+// arguments args and the IR type ret of its result; the checker loads
+// builtin for any package that calls such a method.
+func (e *Emitter) bodyCall(name, ret string, pos token.Pos, args ...value) value {
+	fn := e.reach.Body(name)
+	switch {
+	case fn == nil:
+		e.bug(pos, "this call needs builtin's "+name+", in a program without builtin")
+		return value{ret, zero(ret)}
+	case !e.reach.Func(fn): // the walk of what the program reaches and this call disagree
+		e.bug(pos, "this call needs builtin's "+name+", which the walk of what the program reaches did not reach")
+		return value{ret, zero(ret)}
+	}
+
+	return e.callByName(fn, ret, args)
+}
+
+// callByName writes the call of fn, a function of a library the code a
+// backend writes calls by name, with the arguments args and the IR type
+// ret of its result.
+func (e *Emitter) callByName(fn *types.Func, ret string, args []value) value {
 	typed := make([]string, len(args))
 	for i, a := range args {
 		typed[i] = a.typed()
 	}
 
-	return e.op("call "+ret+" @"+symbol+"("+strings.Join(typed, ", ")+")", ret)
+	return e.op("call "+ret+" @"+lower.ObjName(fn)+"("+strings.Join(typed, ", ")+")", ret)
 }
 
 // truncatedText cuts s to its first prec characters, as %.2s does: a

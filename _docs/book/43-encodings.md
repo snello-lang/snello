@@ -129,14 +129,14 @@ Input that ends inside a varint is `UnexpectedEOF`; one longer than ten bytes, o
 
 ## How fast
 
-Measured on an Apple M1, macOS 27.2.1, against Go 1.27.4's packages, the median of three runs:
+Measured on an Apple M1, 8 cores, 16 GB, macOS 27.2.1, Snello with Apple clang 21.0.0, against Go 1.27.4's packages:
 
 | | Snello | Go |
 |---|---|---|
-| hex, encode 16 KB | 5.2 µs | 13.2 µs |
-| hex, decode 32 KB of digits | 9.0 µs | 13.8 µs |
-| base64, encode 8 KB | 3.25 µs | 3.84 µs |
-| base64, decode 8 KB | 3.8 µs | 4.0 µs |
+| hex, encode 16 KB | 1.14 µs | 12.5 µs |
+| hex, decode 32 KB of digits | 1.99 µs | 13.6 µs |
+| base64, encode 8 KB | 1.23 µs | 4.1 µs |
+| base64, decode 8 KB | 2.13 µs | 4.2 µs |
 | binary, encode a 65-byte struct | 52 ns | 168 ns |
 | binary, decode a 65-byte struct | 48 ns | 208 ns |
 | varint of 1 byte | 4.1 ns | 5.6 ns |

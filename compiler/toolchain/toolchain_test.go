@@ -130,6 +130,25 @@ func TestChecksOldClang(t *testing.T) {
 	}
 }
 
+// TestCCArgs compiles the C compiler check's program for the processor
+// level a build names: x86-64's on an x86-64 target, so that a compiler
+// that does not know it fails the check, and none on arm64.
+func TestCCArgs(t *testing.T) {
+	cases := []struct {
+		target platform.Target
+		want   string
+	}{
+		{platform.Target{OS: platform.Linux, Arch: platform.AMD64}, "-c -march=" + platform.X86Level + " -o probe.o probe.c"},
+		{platform.Target{OS: platform.Windows, Arch: platform.AMD64}, "-c -march=" + platform.X86Level + " -o probe.o probe.c"},
+		{platform.Target{OS: platform.Darwin, Arch: platform.ARM64}, "-c -o probe.o probe.c"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(ccArgs(c.target, "probe.o", "probe.c"), " "); got != c.want {
+			t.Errorf("ccArgs(%v) = %q, want %q", c.target, got, c.want)
+		}
+	}
+}
+
 // TestChecksMissing fails clang and the C compiler where none can be
 // started, with the fix, the Build Tools among them on Windows, and
 // notes, without failing, a command whose directory is not on the
