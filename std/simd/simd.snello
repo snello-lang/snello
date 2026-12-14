@@ -1,0 +1,628 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package simd holds vectors: a number of lanes of one number type held
+// in one register of the processor, which one instruction works on at
+// once. Sixteen bytes are compared with sixteen others in the time one
+// pair takes, four 32-bit integers are added to four others, a table of
+// sixteen bytes is looked up sixteen times. A loop over bytes written
+// with vectors runs several times faster than the same loop a byte at a
+// time: the searches, the checks and the encodings of text are the work
+// it is for.
+//
+// # Vectors and masks
+//
+// A Vector<T, N> holds N lanes of T. T is one of i8, i16, i32, i64, u8,
+// u16, u32, u64, f32 and f64, and the lanes fill a whole register of 128
+// bits, or half of one, 64 bits, for a run too short for a whole one:
+//
+//	Lanes        128 bits           64 bits
+//	8-bit        Vector<u8, 16>     Vector<u8, 8>
+//	16-bit       Vector<i16, 8>     Vector<i16, 4>
+//	32-bit       Vector<f32, 4>     Vector<u32, 2>
+//	64-bit       Vector<f64, 2>     Vector<i64, 1>
+//
+// Any other pair is refused where the program is compiled, with the
+// pairs that are allowed. A vector is a Copy value of 16 or 8 bytes, as
+// cheap to pass and return as a number; it never allocates.
+//
+// A vector of 128 bits is aligned to its 16 bytes. It is a variable, a
+// parameter, a field of a struct, an element of a tuple, an array, a
+// slice or a map, and the value of an option; it is not the value or
+// the error of a Result nor a field of an enum's variant, whose payloads
+// are words, and a program that makes it one is refused where it is
+// compiled. A half vector is any of them.
+//
+// Comparing two vectors gives a Mask<T, N>, a lane true or false for
+// each lane, which a loop tests, Any and All, counts, Count, finds the
+// first true lane of, FirstSet, or reads as one integer, a bit a lane,
+// ToBits; and which picks lanes from two vectors, Select.
+//
+// # A search
+//
+// The loop below finds the first line break in a text. Each step loads
+// sixteen bytes, compares them with sixteen line breaks at once and asks
+// the mask for its first true lane; the last step loads the last sixteen
+// bytes again, which may overlap the step before, and drops the lanes
+// already looked at; a text of fewer than sixteen bytes is looked at a
+// byte at a time:
+//
+//	func lineBreak(text ref []u8) int? {
+//		needle := simd.Vector<u8, 16>.Splat('\n')
+//		at := 0
+//		for at+16 <= len(text) {
+//			block := simd.Vector<u8, 16>.Load(text, at) ?? break
+//			if first := block.Equal(needle).FirstSet() {
+//				return Some(at + first)
+//			}
+//
+//			at += 16
+//		}
+//
+//		if at < len(text) && len(text) >= 16 {
+//			last := simd.Vector<u8, 16>.Load(text, len(text)-16) ?? return None
+//			found := last.Equal(needle).ToBits() >> u64(at-(len(text)-16))
+//			if found != 0 {
+//				return Some(at + bits.TrailingZeros64(found))
+//			}
+//
+//			return None
+//		}
+//
+//		for i := at; i < len(text); i++ {
+//			if text[i] == '\n' {
+//				return Some(i)
+//			}
+//		}
+//
+//		return None
+//	}
+//
+// # A table looked up sixteen times
+//
+// Shuffle looks each lane of a vector of indices up in a table of sixteen
+// bytes, an index past 15 giving 0. It turns sixteen values into sixteen
+// digits, letters or classes at once, which is how text is encoded and
+// checked. The digits of sixteen bytes in hexadecimal:
+//
+//	digits := simd.Vector<u8, 16>.FromArray([16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'})
+//	high := digits.Shuffle(bytes.ShiftRight(4))
+//	low := digits.Shuffle(bytes.And(simd.Vector<u8, 16>.Splat(0x0f)))
+//	first, second := high.Interleave(low)  // each byte's two digits, in order
+//
+// # Fast loops
+//
+// A loop of vectors runs as fast as the processor allows when:
+//
+//   - each step slices its window once, window := data[at:at+64], and
+//     loads its vectors from the window at fixed places, so that the
+//     window's one check of bounds stands for every load's;
+//   - a step of several vectors joins their masks, a.Or(b).Or(c).Or(d),
+//     and tests the join once, Any, looking at each mask only once one is
+//     true;
+//   - a run of 8 to 15 bytes is read as two half vectors, Vector<u8, 8>,
+//     one at its start and one at its end, rather than a byte at a time.
+//
+// Every method of a vector is written into the function that calls it,
+// in a build that does not optimize too, so a vector stays in a register.
+//
+// # The processors
+//
+// Every operation runs on every processor Snello builds for: arm64's
+// NEON, and x86-64 from the level every Snello build for it names,
+// x86-64-v2, which Intel's processors have had since 2008 and AMD's
+// since 2011, their low-power ones since 2013. Each gives the same lanes
+// for the same inputs, a float's sum included; the one thing not
+// specified is which of a zero and a negative zero, equal as they are,
+// the least or the greatest of float lanes is, which may differ between
+// processors and between builds.
+//
+// # Safety
+//
+// No operation panics and none is undefined for any input. A load or a
+// store checks the slice's bounds once for all its lanes, and gives None
+// or false, touching nothing, where the lanes do not fit; a shift by the
+// lane's width or more gives zero lanes, or the sign in every bit; a
+// shuffle's index past 15 gives a zero lane; an integer lane wraps; v[i]
+// past the lanes stops the program as an array's index does. A vector
+// holds no pointer and nothing to drop.
+package simd
+
+import "math/bits"
+
+// A Vector holds N lanes of T in one register, T a number type and the
+// lanes 128 bits or 64. It is a Copy value of 16 or 8 bytes, aligned to
+// its size. + - * and, for float lanes, / work lane by lane, an integer
+// lane wrapping as integer arithmetic does; -v negates each lane; a == b
+// is true when every lane of a equals b's, and a NaN lane equals
+// nothing. v[i] is lane i, and stops the program at an index past the
+// lanes, as an array's index does.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.Splat(10)
+//	sum := a + b          // 11 12 13 14
+//	twice := sum * sum    // 121 144 169 196
+//	third := twice[2]     // 169
+struct Vector<T: Copy, N: int> impl Copy, Eq, Add, Sub, Mul, Div, Neg, Index<int, T> {
+	lanes [N]T
+}
+
+// Vector.Splat returns a vector whose every lane is value: the needle a
+// search compares each block with, or a constant to add to every lane.
+//
+//	newlines := simd.Vector<u8, 16>.Splat('\n')
+//	ones := simd.Vector<f32, 4>.Splat(1.0)
+func Vector<T, N>.Splat(value T) Vector<T, N> {
+	return vectorSplat<T, N>(value)
+}
+
+// Vector.FromArray returns a vector of the lanes given, lane i the
+// array's element i: a table to look up with Shuffle, or the constants of
+// a step.
+//
+//	steps := simd.Vector<i32, 4>.FromArray([4]i32{0, 1, 2, 3})
+func Vector<T, N>.FromArray(lanes [N]T) Vector<T, N> {
+	return vectorFromArray<T, N>(lanes)
+}
+
+// Vector.Load returns the vector of the N elements of a slice from the
+// index at, or None when fewer than N are there from it, or at is
+// negative: the one check of bounds a load takes for all its lanes. The
+// elements need no alignment.
+//
+//	block := simd.Vector<u8, 16>.Load(text, at) ?? break
+//
+// A loop of several loads a step slices the step's window once and loads
+// from it at fixed places, so that the window's check stands for every
+// load's:
+//
+//	window := text[at:at+32]
+//	front := simd.Vector<u8, 16>.Load(window, 0) ?? break
+//	back := simd.Vector<u8, 16>.Load(window, 16) ?? break
+func Vector<T, N>.Load(from ref []T, at int) Vector<T, N>? {
+	if at < 0 || at > len(from)-N {
+		return None
+	}
+
+	return Some(vectorLoad<T, N>(from, at))
+}
+
+// ToArray returns the lanes as an array, element i lane i.
+func (v Vector<T, N>) ToArray() [N]T {
+	return vectorToArray<T, N>(v)
+}
+
+// Store writes the lanes into a slice from the index at, and reports
+// whether it could: with fewer than N elements there from at, or at
+// negative, it writes nothing and returns false. The elements need no
+// alignment.
+//
+//	_ = encoded.Store(mut out, 2*at)
+func (v Vector<T, N>) Store(into mut []T, at int) bool {
+	if at < 0 || at > len(into)-N {
+		return false
+	}
+
+	vectorStore<T, N>(v, into, at)
+	return true
+}
+
+// Index lends lane i, and stops the program at an index past the lanes,
+// as an array's index does; v[i] calls it.
+func (v ref Vector<T, N>) Index(i int) ref T {
+	return vectorLane<T, N>(v, i)
+}
+
+// Eq reports whether every lane of v equals o's; a NaN lane equals
+// nothing, itself included. a == b calls it.
+func (v ref Vector<T, N>) Eq(o ref Vector<T, N>) bool {
+	return vectorEqual<T, N>(*v, *o).All()
+}
+
+// Add adds the lanes, an integer lane wrapping; a + b calls it.
+func (v Vector<T, N>) Add(o Vector<T, N>) Vector<T, N> {
+	return vectorAdd<T, N>(v, o)
+}
+
+// Sub subtracts o's lanes from v's, an integer lane wrapping; a - b
+// calls it.
+func (v Vector<T, N>) Sub(o Vector<T, N>) Vector<T, N> {
+	return vectorSub<T, N>(v, o)
+}
+
+// Mul multiplies the lanes, an integer lane wrapping; a * b calls it.
+func (v Vector<T, N>) Mul(o Vector<T, N>) Vector<T, N> {
+	return vectorMul<T, N>(v, o)
+}
+
+// Div divides v's lanes by o's, for float lanes alone, since no
+// processor divides integer lanes; a / b calls it.
+func (v Vector<T, N>) Div(o Vector<T, N>) Vector<T, N> {
+	return match T {
+		f32 | f64 => vectorDiv<T, N>(v, o),
+		_ => refuse("simd divides float lanes alone: no processor divides integer lanes"),
+	}
+}
+
+// Neg negates the lanes, an integer lane wrapping; -v calls it.
+func (v Vector<T, N>) Neg() Vector<T, N> {
+	return vectorNeg<T, N>(v)
+}
+
+// Min returns the lesser of each pair of lanes, signed or unsigned as
+// the lane type is; of a float lane and a NaN, the float, so that a NaN
+// is passed over, and of a zero and a negative zero, which are equal,
+// either.
+//
+//	clamped := values.Max(lowest).Min(highest)
+func (v Vector<T, N>) Min(o Vector<T, N>) Vector<T, N> {
+	return vectorMin<T, N>(v, o)
+}
+
+// Max returns the greater of each pair of lanes, signed or unsigned as
+// the lane type is; of a float lane and a NaN, the float, and of a zero
+// and a negative zero, either.
+func (v Vector<T, N>) Max(o Vector<T, N>) Vector<T, N> {
+	return vectorMax<T, N>(v, o)
+}
+
+// AddSaturated adds the lanes, a sum past the lane type's ends stopping
+// at the end, for 8- and 16-bit integer lanes: 250 + 10 is 255 in a u8
+// lane, and -100 + -100 is -128 in an i8 one. Brightness, volume and
+// counts that must not wrap are its work. Wider lanes are refused where
+// the program is compiled, since x86-64 has no instruction for them.
+func (v Vector<T, N>) AddSaturated(o Vector<T, N>) Vector<T, N> {
+	return match T {
+		i8 | u8 | i16 | u16 => vectorAddSaturated<T, N>(v, o),
+		_ => refuse("simd saturates 8- and 16-bit integer lanes alone: x86-64 has no saturating instruction for wider ones"),
+	}
+}
+
+// SubSaturated subtracts o's lanes from v's, a difference past the lane
+// type's ends stopping at the end, for 8- and 16-bit integer lanes: 5 -
+// 10 is 0 in a u8 lane.
+func (v Vector<T, N>) SubSaturated(o Vector<T, N>) Vector<T, N> {
+	return match T {
+		i8 | u8 | i16 | u16 => vectorSubSaturated<T, N>(v, o),
+		_ => refuse("simd saturates 8- and 16-bit integer lanes alone: x86-64 has no saturating instruction for wider ones"),
+	}
+}
+
+// And returns the bits set in both lanes of each pair.
+func (v Vector<T, N>) And(o Vector<T, N>) Vector<T, N> {
+	return vectorAnd<T, N>(v, o)
+}
+
+// Or returns the bits set in either lane of each pair.
+func (v Vector<T, N>) Or(o Vector<T, N>) Vector<T, N> {
+	return vectorOr<T, N>(v, o)
+}
+
+// Xor returns the bits set in one lane of each pair and not the other.
+func (v Vector<T, N>) Xor(o Vector<T, N>) Vector<T, N> {
+	return vectorXor<T, N>(v, o)
+}
+
+// AndNot returns the bits set in v's lane and not in o's.
+func (v Vector<T, N>) AndNot(o Vector<T, N>) Vector<T, N> {
+	return vectorAndNot<T, N>(v, o)
+}
+
+// Not returns each lane's bits flipped.
+func (v Vector<T, N>) Not() Vector<T, N> {
+	return vectorNot<T, N>(v)
+}
+
+// ShiftLeft shifts each integer lane left by count bits, the same count
+// for every lane; a count of the lane's width or more, or below 0, gives
+// zero lanes, as Snello's shifts of integers do. Float lanes are refused
+// where the program is compiled.
+func (v Vector<T, N>) ShiftLeft(count int) Vector<T, N> {
+	return match T {
+		f32 | f64 => refuse("simd shifts integer lanes alone: a float lane has no bits to shift"),
+		_ => vectorShiftLeft<T, N>(v, count),
+	}
+}
+
+// ShiftRight shifts each integer lane right by count bits, an unsigned
+// lane with zeros and a signed one with its sign; a count of the lane's
+// width or more, or below 0, gives zero lanes, or every bit the sign for
+// a signed lane. Float lanes are refused where the program is compiled.
+func (v Vector<T, N>) ShiftRight(count int) Vector<T, N> {
+	return match T {
+		f32 | f64 => refuse("simd shifts integer lanes alone: a float lane has no bits to shift"),
+		_ => vectorShiftRight<T, N>(v, count),
+	}
+}
+
+// Equal returns the mask of the lanes equal to o's; a NaN lane equals
+// nothing, itself included.
+//
+//	commas := block.Equal(simd.Vector<u8, 16>.Splat(','))
+func (v Vector<T, N>) Equal(o Vector<T, N>) Mask<T, N> {
+	return vectorEqual<T, N>(v, o)
+}
+
+// NotEqual returns the mask of the lanes not equal to o's, a NaN lane
+// among them.
+func (v Vector<T, N>) NotEqual(o Vector<T, N>) Mask<T, N> {
+	return vectorNotEqual<T, N>(v, o)
+}
+
+// Less returns the mask of the lanes less than o's, signed or unsigned as
+// the lane type is; a NaN is less than nothing, and nothing is less than
+// it.
+//
+//	digits := block.Sub(zero).Less(ten)   // the lanes '0' to '9', each one subtraction and one comparison
+func (v Vector<T, N>) Less(o Vector<T, N>) Mask<T, N> {
+	return vectorLess<T, N>(v, o)
+}
+
+// LessEqual returns the mask of the lanes less than or equal to o's.
+func (v Vector<T, N>) LessEqual(o Vector<T, N>) Mask<T, N> {
+	return vectorLessEqual<T, N>(v, o)
+}
+
+// Greater returns the mask of the lanes greater than o's.
+func (v Vector<T, N>) Greater(o Vector<T, N>) Mask<T, N> {
+	return vectorLess<T, N>(o, v)
+}
+
+// GreaterEqual returns the mask of the lanes greater than or equal to
+// o's.
+func (v Vector<T, N>) GreaterEqual(o Vector<T, N>) Mask<T, N> {
+	return vectorLessEqual<T, N>(o, v)
+}
+
+// ReduceSum returns the sum of the lanes, an integer sum wrapping and a
+// float sum taken lane after lane from the first, so that it is the
+// same on every processor.
+//
+//	total := counts.ReduceSum()
+func (v Vector<T, N>) ReduceSum() T {
+	return vectorReduceSum<T, N>(v)
+}
+
+// ReduceMin returns the least lane; of float lanes, a NaN is passed
+// over unless every lane is one.
+func (v Vector<T, N>) ReduceMin() T {
+	return vectorReduceMin<T, N>(v)
+}
+
+// ReduceMax returns the greatest lane; of float lanes, a NaN is passed
+// over unless every lane is one.
+func (v Vector<T, N>) ReduceMax() T {
+	return vectorReduceMax<T, N>(v)
+}
+
+// Shuffle returns the vector whose lane i is the lane of v that lane i of
+// indices names, or 0 where it names one past 15: a table of sixteen
+// bytes looked up sixteen times at once, for vectors of sixteen bytes.
+// It is how sixteen values become sixteen digits or letters at once, and
+// sixteen bytes sixteen classes:
+//
+//	hexDigits := simd.Vector<u8, 16>.FromArray([16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'})
+//	text := hexDigits.Shuffle(nibbles)
+//
+// It is one instruction, arm64's tbl, or two, x86-64's pshufb after a
+// saturating add. A vector of anything but sixteen bytes is refused
+// where the program is compiled.
+func (v Vector<T, N>) Shuffle(indices Vector<u8, 16>) Vector<u8, 16> {
+	return vectorShuffle(sixteenBytes<Vector<T, N>>(v), indices)
+}
+
+// Interleave returns the lanes of v and o in turn, v's lane 0, o's lane
+// 0, v's lane 1, o's lane 1, and so on: the first vector the turns of
+// the two vectors' first halves, the second of their second halves.
+//
+//	first, second := high.Interleave(low)   // the digits of each byte in order
+func (v Vector<T, N>) Interleave(o Vector<T, N>) (Vector<T, N>, Vector<T, N>) {
+	return (vectorInterleaveLow<T, N>(v, o), vectorInterleaveHigh<T, N>(v, o))
+}
+
+// Deinterleave undoes Interleave: of the lanes of v and then of o, the
+// first vector the even ones, the second the odd ones.
+func (v Vector<T, N>) Deinterleave(o Vector<T, N>) (Vector<T, N>, Vector<T, N>) {
+	return (vectorEvens<T, N>(v, o), vectorOdds<T, N>(v, o))
+}
+
+// As returns the same bits read as lanes of U, M of them, which fill as
+// many bits: the first lane's bytes the lowest, as both processors keep
+// them. A vector of bytes read as four 32-bit lanes, a float's bits as
+// an integer's:
+//
+//	bits := simd.Vector<f32, 4>.Splat(1.0).As<u32, 4>()   // 0x3f800000 in every lane
+//
+// A pair that fills other bits is refused where the program is compiled.
+func (v Vector<T, N>) As<U: Copy, M: int>() Vector<U, M> {
+	return vectorAs<T, N, U, M>(sameWidth<Vector<T, N>, Vector<U, M>>(v))
+}
+
+// A Mask holds a lane true or false for each lane of a Vector<T, N>, as
+// a comparison of two gives it.
+struct Mask<T: Copy, N: int> impl Copy {
+	lanes [N]T
+}
+
+// Any reports whether a lane is true.
+func (m Mask<T, N>) Any() bool {
+	return maskAny<T, N>(m)
+}
+
+// All reports whether every lane is true.
+func (m Mask<T, N>) All() bool {
+	return maskAll<T, N>(m)
+}
+
+// ToBits returns the lanes as an integer, lane i bit i: x86-64's pmovmskb,
+// a few instructions on arm64. A mask of sixteen lanes gives sixteen
+// bits, which several masks are joined into for a step of several
+// vectors:
+//
+//	newlines := block.Equal(simd.Vector<u8, 16>.Splat('\n')).ToBits()
+//	joined := first.ToBits() | second.ToBits() << 16
+func (m Mask<T, N>) ToBits() u64 {
+	return maskBits<T, N>(m)
+}
+
+// FirstSet returns the first lane that is true, or None when none is: the
+// offset of the first match of a search in its block.
+//
+//	if first := block.Equal(needle).FirstSet() {
+//		return Some(at + first)
+//	}
+func (m Mask<T, N>) FirstSet() int? {
+	first := maskFirst<T, N>(m)
+	if first < 0 {
+		return None
+	}
+
+	return Some(first)
+}
+
+// Count returns how many lanes are true.
+func (m Mask<T, N>) Count() int {
+	return bits.OnesCount64(maskBits<T, N>(m))
+}
+
+// Select returns the vector whose lane i is a's where lane i of the mask
+// is true and b's where it is false: an if over every lane at once, with
+// no branch.
+//
+//	values := isDigit.Select(block - zero, block.Or(caseBit) - letter + ten)
+func (m Mask<T, N>) Select(a Vector<T, N>, b Vector<T, N>) Vector<T, N> {
+	return maskSelect<T, N>(m, a, b)
+}
+
+// And returns the mask of the lanes true in both.
+func (m Mask<T, N>) And(o Mask<T, N>) Mask<T, N> {
+	return maskAnd<T, N>(m, o)
+}
+
+// Or returns the mask of the lanes true in either.
+func (m Mask<T, N>) Or(o Mask<T, N>) Mask<T, N> {
+	return maskOr<T, N>(m, o)
+}
+
+// Xor returns the mask of the lanes true in one and not the other.
+func (m Mask<T, N>) Xor(o Mask<T, N>) Mask<T, N> {
+	return maskXor<T, N>(m, o)
+}
+
+// Not returns the mask of the lanes false in m.
+func (m Mask<T, N>) Not() Mask<T, N> {
+	return maskNot<T, N>(m)
+}
+
+// The functions below are written by the compiler, each as the
+// processor's vector instructions in place of the call: an instance of
+// Vector or Mask is an LLVM vector, which Snello's code cannot take
+// apart.
+
+// vectorSplat returns a vector of value in every lane.
+func vectorSplat<T: Copy, N: int>(value T) Vector<T, N>
+
+// vectorFromArray returns a vector of the array's elements.
+func vectorFromArray<T: Copy, N: int>(lanes [N]T) Vector<T, N>
+
+// vectorToArray returns the lanes as an array.
+func vectorToArray<T: Copy, N: int>(v Vector<T, N>) [N]T
+
+// vectorLoad returns the vector of the N elements of from at at, which
+// are there.
+func vectorLoad<T: Copy, N: int>(from ref []T, at int) Vector<T, N>
+
+// vectorStore writes the lanes into the N elements of into at at, which
+// are there.
+func vectorStore<T: Copy, N: int>(v Vector<T, N>, into mut []T, at int)
+
+// vectorLane lends lane i of v, stopping the program at an index past
+// the lanes.
+func vectorLane<T: Copy, N: int>(keep v ref Vector<T, N>, i int) ref T
+
+// The lane-by-lane arithmetic, wrapping, and the saturating forms.
+func vectorAdd<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorSub<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorMul<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorDiv<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorNeg<T: Copy, N: int>(v Vector<T, N>) Vector<T, N>
+func vectorMin<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorMax<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorAddSaturated<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorSubSaturated<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+
+// The bitwise operations and the shifts, a count past the lane's width
+// giving the lane every shift past it would.
+func vectorAnd<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorOr<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorXor<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorAndNot<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorNot<T: Copy, N: int>(v Vector<T, N>) Vector<T, N>
+func vectorShiftLeft<T: Copy, N: int>(v Vector<T, N>, count int) Vector<T, N>
+func vectorShiftRight<T: Copy, N: int>(v Vector<T, N>, count int) Vector<T, N>
+
+// The comparisons, each lane of the mask all ones where true.
+func vectorEqual<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Mask<T, N>
+func vectorNotEqual<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Mask<T, N>
+func vectorLess<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Mask<T, N>
+func vectorLessEqual<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Mask<T, N>
+
+// The reductions of the lanes into one.
+func vectorReduceSum<T: Copy, N: int>(v Vector<T, N>) T
+func vectorReduceMin<T: Copy, N: int>(v Vector<T, N>) T
+func vectorReduceMax<T: Copy, N: int>(v Vector<T, N>) T
+
+// The interleavings, each one fixed shuffle of the lanes of a and then
+// of b: the turns of their first halves and of their second halves, and
+// the even lanes and the odd ones.
+func vectorInterleaveLow<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorInterleaveHigh<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorEvens<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func vectorOdds<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+
+// sixteenBytes is v, a vector of sixteen bytes, as one of u8 lanes; a
+// vector of any other shape is refused where the program is compiled,
+// at the call that shuffles it.
+func sixteenBytes<V: Copy>(v V) Vector<u8, 16> {
+	return match V {
+		Vector<u8, 16> => v,
+		Vector<i8, 16> => vectorAs<i8, 16, u8, 16>(v),
+		_ => refuse("simd shuffles vectors of sixteen bytes"),
+	}
+}
+
+// sameWidth is v, a vector of type From, when To fills as many bits: a
+// vector of 128 bits read as lanes of 128, or one of 64 as lanes of 64;
+// any other pair is refused where the program is compiled, at the call
+// that reads it.
+func sameWidth<From: Copy, To: Copy>(v From) From {
+	return match From {
+		Vector<u8, 16> | Vector<i8, 16> | Vector<u16, 8> | Vector<i16, 8> | Vector<u32, 4> | Vector<i32, 4> | Vector<f32, 4> | Vector<u64, 2> | Vector<i64, 2> | Vector<f64, 2> => match To {
+			Vector<u8, 16> | Vector<i8, 16> | Vector<u16, 8> | Vector<i16, 8> | Vector<u32, 4> | Vector<i32, 4> | Vector<f32, 4> | Vector<u64, 2> | Vector<i64, 2> | Vector<f64, 2> => v,
+			_ => refuse("simd reads a vector of 128 bits as lanes that fill 128 bits"),
+		},
+		_ => match To {
+			Vector<u8, 8> | Vector<i8, 8> | Vector<u16, 4> | Vector<i16, 4> | Vector<u32, 2> | Vector<i32, 2> | Vector<f32, 2> | Vector<u64, 1> | Vector<i64, 1> | Vector<f64, 1> => v,
+			_ => refuse("simd reads a vector of 64 bits as lanes that fill 64 bits"),
+		},
+	}
+}
+
+// vectorShuffle looks the lanes of indices up in v, an index past 15
+// giving 0.
+func vectorShuffle(v Vector<u8, 16>, indices Vector<u8, 16>) Vector<u8, 16>
+
+// vectorAs reads the bits of v as lanes of U.
+func vectorAs<T: Copy, N: int, U: Copy, M: int>(v Vector<T, N>) Vector<U, M>
+
+// The operations of masks.
+func maskAny<T: Copy, N: int>(m Mask<T, N>) bool
+func maskAll<T: Copy, N: int>(m Mask<T, N>) bool
+func maskBits<T: Copy, N: int>(m Mask<T, N>) u64
+func maskFirst<T: Copy, N: int>(m Mask<T, N>) int
+func maskSelect<T: Copy, N: int>(m Mask<T, N>, a Vector<T, N>, b Vector<T, N>) Vector<T, N>
+func maskAnd<T: Copy, N: int>(a Mask<T, N>, b Mask<T, N>) Mask<T, N>
+func maskOr<T: Copy, N: int>(a Mask<T, N>, b Mask<T, N>) Mask<T, N>
+func maskXor<T: Copy, N: int>(a Mask<T, N>, b Mask<T, N>) Mask<T, N>
+func maskNot<T: Copy, N: int>(m Mask<T, N>) Mask<T, N>

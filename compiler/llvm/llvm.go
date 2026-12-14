@@ -1239,6 +1239,18 @@ func (e *Emitter) unsupported(pos token.Pos, what string) {
 	e.errors = append(e.errors, e.file.Position(pos).String()+": the LLVM backend does not support "+what+" yet")
 }
 
+// refused records at pos a program the language refuses that only the
+// backend sees, an instance of a generic function or type the checker
+// did not, once per message, in the words the checker would use.
+func (e *Emitter) refused(pos token.Pos, msg string) {
+	if e.seen[msg] {
+		return
+	}
+
+	e.seen[msg] = true
+	e.errors = append(e.errors, e.file.Position(pos).String()+": "+msg)
+}
+
 // bug reports at pos what the backend found that the compiler's own
 // passes should have made impossible, once each: a compiler bug,
 // reported where it is found and not as a symbol the link cannot find.

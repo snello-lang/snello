@@ -24,15 +24,17 @@ var dynamicNames = []string{"Next", "Iter", "IterMut"}
 type Reach struct {
 	funcs map[*types.Func]bool
 	vars  map[*types.Var]bool
-	text  textFuncs // the packages of the text functions of the libraries loaded, a function found in them by its name (types.TextPackage)
+	named namedFuncs // the packages of the functions a backend calls by name among the libraries loaded
 	all   bool
 }
 
-// textFuncs are the packages of the text functions, strconv and fmt,
-// by path, which a function is looked up in by its name when it is
-// asked for, so that a package of them nothing prints through is not
-// read (types.LazyPackage).
-type textFuncs map[string]*types.Package
+// namedFuncs are the packages of the functions the code a backend writes
+// calls by name, by path: the text functions of strconv and fmt, which
+// printing calls (types.TextPackage), and builtin's bodies of the
+// predeclared methods written in Snello (types.BodyOf). A function is
+// looked up in its package by its name when it is asked for, so that a
+// package of them nothing calls is not read (types.LazyPackage).
+type namedFuncs map[string]*types.Package
 
 // A reachedWalk is one walk of Reached: each function's declaration,
 // each type's methods and functions by the type's name, the types seen
@@ -50,7 +52,7 @@ type reachedWalk struct {
 	dynamic      map[string]bool      // the names of the methods a call may find by a value's type
 	live         []*types.TypeName    // the named types a reached body holds a value of, whose methods a name made dynamic later reaches
 	isLive       map[*types.TypeName]bool
-	text         textFuncs                // the packages of the text functions printing calls, a function found in them by its name
+	named        namedFuncs               // the packages of the functions a backend calls by name, a function found in them by its name
 	values       map[*types.Var]ast.Expr  // each package variable's value, nil for none, walked when a reached body uses the variable
 	vars         map[*types.Var]bool      // the package variables reached
 	apart        map[*types.Package]bool  // the standard packages compiled apart, whose declarations are taken as the walk meets them
@@ -102,7 +104,7 @@ func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) 
 		return Everything(libraries)
 	}
 
-	text := textFuncObjects(libraries)
+	named := namedFuncObjects(libraries)
 
 	w := reachedWalk{info: info, decls: map[*types.Func]*ast.FuncDecl{}, methodsOf: map[*types.TypeName][]*types.Func{}, seen: map[types.Type]bool{}, reached: map[*types.Func]bool{}, traitMethods: map[*types.Func]bool{}, dynamic: map[string]bool{}, isLive: map[*types.TypeName]bool{}, values: map[*types.Var]ast.Expr{}, vars: map[*types.Var]bool{}, apart: map[*types.Package]bool{}, traits: map[*types.TypeName]bool{}}
 	for _, name := range dynamicNames {
@@ -128,7 +130,7 @@ func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) 
 		defaults = append(defaults, w.index(f)...)
 	}
 
-	w.text = text
+	w.named = named
 	for _, fn := range append([]*types.Func{main}, defaults...) {
 		w.reach(fn)
 	}
@@ -157,15 +159,16 @@ func Reached(info *types.Info, libraries []Library, fs []*ast.File, apart bool) 
 		}
 	}
 
-	return Reach{funcs: w.reached, vars: w.vars, text: text}
+	return Reach{funcs: w.reached, vars: w.vars, named: named}
 }
 
 // Everything is the reach that prunes nothing: every function and
 // variable of the libraries and of the program, as a program without
 // main and a standard package's own module, which any program may
-// call, have them; with the text functions of the libraries loaded.
+// call, have them; with the functions a backend calls by name of the
+// libraries loaded.
 func Everything(libraries []Library) Reach {
-	return Reach{text: textFuncObjects(libraries), all: true}
+	return Reach{named: namedFuncObjects(libraries), all: true}
 }
 
 // Func reports whether the program can call fn.
@@ -184,7 +187,14 @@ func (r Reach) Var(v *types.Var) bool {
 // backend writes for printing calls (types.PrintSite), or nil when the
 // program did not load its package.
 func (r Reach) Text(name string) *types.Func {
-	return r.text.get(name)
+	return r.named.lookup(types.TextPackage(name), name)
+}
+
+// Body is the function of builtin name, the body of a predeclared method
+// written in Snello (types.BodyOf), or nil when the program did not load
+// builtin.
+func (r Reach) Body(name string) *types.Func {
+	return r.named.lookup(types.BuiltinPath, name)
 }
 
 // index notes the functions f declares, each method and function of a
@@ -314,8 +324,9 @@ func (w *reachedWalk) walk(n ast.Node) {
 			return false
 		}
 
-		if x, ok := n.(*ast.CallExpr); ok { // a call that prints reaches the text functions its printing calls
+		if x, ok := n.(*ast.CallExpr); ok { // a call that prints reaches the text functions its printing calls, and a predeclared method its body
 			types.PrintSite(w.info, x, w.reachText)
+			types.BodySite(w.info, x, w.reachBody)
 		}
 
 		id, ok := n.(*ast.Ident)
@@ -487,7 +498,13 @@ func listedNames(n *types.Named) map[string]bool {
 // reachText reaches the text function name, when the program loaded
 // its package.
 func (w *reachedWalk) reachText(name string) {
-	w.reach(w.text.get(name))
+	w.reach(w.named.lookup(types.TextPackage(name), name))
+}
+
+// reachBody reaches the function of builtin name, the body of a
+// predeclared method, when the program loaded builtin.
+func (w *reachedWalk) reachBody(name string) {
+	w.reach(w.named.lookup(types.BuiltinPath, name))
 }
 
 // callable notes name as one a call may find by a value's type, and
@@ -551,14 +568,13 @@ func mainOf(info *types.Info, fs []*ast.File) *types.Func {
 	return nil
 }
 
-// textFuncObjects is the packages of the text functions the code a
-// backend writes for printing calls (types.PrintSite) among the
-// libraries: a function of a package the program did not load is
-// missing.
-func textFuncObjects(libraries []Library) textFuncs {
-	pkgs := textFuncs{}
+// namedFuncObjects is the packages among the libraries whose functions
+// the code a backend writes calls by name: a function of a package the
+// program did not load is missing.
+func namedFuncObjects(libraries []Library) namedFuncs {
+	pkgs := namedFuncs{}
 	for _, lib := range libraries {
-		if lib.Path == types.StrconvPath || lib.Path == types.FmtPath {
+		if lib.Path == types.StrconvPath || lib.Path == types.FmtPath || lib.Path == types.BuiltinPath {
 			pkgs[lib.Path] = lib.Pkg
 		}
 	}
@@ -566,10 +582,10 @@ func textFuncObjects(libraries []Library) textFuncs {
 	return pkgs
 }
 
-// get returns the text function name, looked up in its package, or nil
-// when the program did not load the package.
-func (t textFuncs) get(name string) *types.Func {
-	pkg := t[types.TextPackage(name)]
+// lookup returns the function name of the package at path, or nil when
+// the program did not load the package.
+func (n namedFuncs) lookup(path, name string) *types.Func {
+	pkg := n[path]
 	if pkg == nil {
 		return nil
 	}

@@ -12,6 +12,8 @@
 // but AppendRune, which grows the slice it writes to.
 package utf8
 
+import "simd"
+
 // RuneError is U+FFFD, the replacement character, read where the bytes
 // are not UTF-8 and written for a value that is not a code point.
 const RuneError rune = 0xFFFD
@@ -36,6 +38,77 @@ const firstFourByteRune rune = 0x10000
 const surrogateMin rune = 0xD800
 const surrogateMax rune = 0xDFFF
 
+// The bytes of a block validation reads at a time, and the least run it
+// reads in blocks: a shorter one is read a rune at a time, since each
+// block after the first reads the bytes before it, behindBytes of them,
+// the most a lead can sit before its last continuation. asciiRun is the
+// bytes of four blocks, which one test passes when all are ASCII, and
+// halfBlock the bytes of the half vector a short ASCII run is read by.
+const blockBytes = 16
+const leastBlocked = 32
+const asciiRun = 4 * blockBytes
+const halfBlock = 8
+const behindBytes = 3
+
+// The faults a pair of bytes can show, a bit each, as Keiser and Lemire
+// name them: each of the three tables gives, for the high or low half of
+// a byte or of the one before it, the faults it allows, and a pair is at
+// fault where all three allow one. A rune of two, three or four bytes
+// that is too short or too long, written longer than it needs, past
+// U+10FFFF, a surrogate, or a continuation with no lead.
+const tooShort byte = 1 << 0
+const tooLong byte = 1 << 1
+const overlong3 byte = 1 << 2
+const tooLarge byte = 1 << 3
+const surrogate byte = 1 << 4
+const overlong2 byte = 1 << 5
+const tooLarge1000 byte = 1 << 6
+const overlong4 byte = 1 << 6
+const twoContinuations byte = 1 << 7
+const carried byte = tooShort | tooLong | twoContinuations
+
+// highBit is the bit of a byte that is no ASCII, lowHalf the mask of a
+// byte's low four bits, and halfBits their count; thirdLead and
+// fourthLead raise a byte at least the first lead of three bytes or of
+// four past highBit by a saturating subtraction.
+const highBit byte = 0x80
+const lowHalf byte = 0x0f
+const halfBits = 4
+const thirdLead byte = 0xe0 - 0x80
+const fourthLead byte = 0xf0 - 0x80
+
+// The leads of two, three and four bytes, the least continuation and the
+// greatest, and the narrower second bytes after the leads 0xE0, 0xED,
+// 0xF0 and 0xF4, which keep a rune in its shortest form, off the
+// surrogates and at most U+10FFFF.
+const leadTwo byte = 0xc2
+const leadThree byte = 0xe0
+const leadFour byte = 0xf0
+const leadPast byte = 0xf5
+const continuationLeast byte = 0x80
+const continuationMost byte = 0xbf
+const threeOverlong byte = 0xe0
+const threeSurrogate byte = 0xed
+const fourOverlong byte = 0xf0
+const fourPast byte = 0xf4
+const threeOverlongLeast byte = 0xa0
+const threeSurrogateMost byte = 0x9f
+const fourOverlongLeast byte = 0x90
+const fourPastMost byte = 0x8f
+
+// firstHigh, firstLow and secondHigh are the tables of the faults the
+// high half of a byte, its low half, and the high half of the byte after
+// it allow, by the half's value.
+var firstHigh = [16]byte{tooLong, tooLong, tooLong, tooLong, tooLong, tooLong, tooLong, tooLong, twoContinuations, twoContinuations, twoContinuations, twoContinuations, tooShort | overlong2, tooShort, tooShort | overlong3 | surrogate, tooShort | tooLarge | tooLarge1000 | overlong4}
+var firstLow = [16]byte{carried | overlong3 | overlong2 | overlong4, carried | overlong2, carried, carried, carried | tooLarge, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000 | surrogate, carried | tooLarge | tooLarge1000, carried | tooLarge | tooLarge1000}
+var secondHigh = [16]byte{tooShort, tooShort, tooShort, tooShort, tooShort, tooShort, tooShort, tooShort, tooLong | overlong2 | twoContinuations | overlong3 | tooLarge1000 | overlong4, tooLong | overlong2 | twoContinuations | overlong3 | tooLarge, tooLong | overlong2 | twoContinuations | surrogate | tooLarge, tooLong | overlong2 | twoContinuations | surrogate | tooLarge, tooShort, tooShort, tooShort, tooShort}
+
+// unfinished holds, for each of a block's last three lanes, the greatest
+// byte that does not begin a rune the block would need more bytes to
+// end: a lead of four bytes in the third lane from the end, of three in
+// the second, of two in the last.
+var unfinished = [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, leadFour - 1, leadThree - 1, continuationMost}
+
 // ValidRune reports whether r is a code point UTF-8 can hold: 0 to
 // MaxRune, the surrogates U+D800 to U+DFFF left out.
 func ValidRune(r rune) bool {
@@ -58,7 +131,7 @@ func Valid(p ref []byte) bool {
 // ValidString reports whether s is UTF-8 throughout, as Valid does for
 // bytes.
 func ValidString(s ref string) bool {
-	return validString(s)
+	return valid(s.Bytes())
 }
 
 // RuneCount returns the number of runes in p, as a range over a string
@@ -234,13 +307,171 @@ func decode(p ref []byte, r mut rune) int
 // zero for no bytes. The runtime provides it.
 func decodeString(s ref string, r mut rune) int
 
-// valid reports whether p is UTF-8 throughout. The runtime provides
-// it, by the same decoder.
-func valid(p ref []byte) bool
+// valid reports whether p is UTF-8 throughout: sixteen bytes a step by
+// Keiser and Lemire's method, "Validating UTF-8 In Less Than One
+// Instruction Per Byte", a block of ASCII by one test; a run shorter
+// than leastBlocked a rune at a time.
+//
+// Each block's pairs of bytes are checked by three tables looked up at
+// once, the bytes two and three before each for the continuations a lead
+// needs, and the last block for a rune the input ends inside of.
+func valid(p ref []byte) bool {
+	n := len(p)
+	if n < leastBlocked {
+		return ascii(p) || validRunes(p)
+	}
 
-// validString reports whether s is UTF-8 throughout. The runtime
-// provides it.
-func validString(s ref string) bool
+	high := simd.Vector<byte, 16>.FromArray(firstHigh)
+	low := simd.Vector<byte, 16>.FromArray(firstLow)
+	second := simd.Vector<byte, 16>.FromArray(secondHigh)
+	limits := simd.Vector<byte, 16>.FromArray(unfinished)
+	faults := simd.Vector<byte, 16>.Splat(0)
+	first := simd.Vector<byte, 16>.Load(p, 0) ?? return false
+	lanes := first.ToArray()
+	behind := [behindBytes][blockBytes]byte{}
+	for back := 0; back < behindBytes; back++ {
+		for i := back + 1; i < blockBytes; i++ {
+			behind[back][i] = lanes[i-back-1]
+		}
+	}
+
+	faults = faults.Or(blockFaults(first, simd.Vector<byte, 16>.FromArray(behind[0]), simd.Vector<byte, 16>.FromArray(behind[1]), simd.Vector<byte, 16>.FromArray(behind[2]), high, low, second))
+	open := first.SubSaturated(limits)
+	at := blockBytes
+	top := simd.Vector<byte, 16>.Splat(highBit)
+	for at+asciiRun <= n { // four blocks of ASCII at once: one test for all four, a rune left open before them a fault
+		run := p[at : at+asciiRun]
+		a := simd.Vector<byte, 16>.Load(run, 0) ?? break
+		b := simd.Vector<byte, 16>.Load(run, blockBytes) ?? break
+		c := simd.Vector<byte, 16>.Load(run, 2*blockBytes) ?? break
+		d := simd.Vector<byte, 16>.Load(run, 3*blockBytes) ?? break
+		if !a.Or(b).Or(c.Or(d)).Less(top).All() {
+			break
+		}
+
+		faults = faults.Or(open)
+		open = simd.Vector<byte, 16>.Splat(0)
+		at += asciiRun
+	}
+
+	for at+blockBytes <= n {
+		window := p[at-behindBytes : at+blockBytes]
+		block := simd.Vector<byte, 16>.Load(window, behindBytes) ?? return false
+		if block.Less(top).All() { // ASCII: a rune left open before it is a fault
+			faults = faults.Or(open)
+		} else {
+			one := simd.Vector<byte, 16>.Load(window, behindBytes-1) ?? return false
+			two := simd.Vector<byte, 16>.Load(window, behindBytes-2) ?? return false
+			three := simd.Vector<byte, 16>.Load(window, behindBytes-3) ?? return false
+			faults = faults.Or(blockFaults(block, one, two, three, high, low, second))
+			open = block.SubSaturated(limits)
+		}
+
+		at += blockBytes
+	}
+
+	if at < n { // the last bytes, in a block over the end that reads again those before them
+		window := p[n-blockBytes-behindBytes : n]
+		block := simd.Vector<byte, 16>.Load(window, behindBytes) ?? return false
+		one := simd.Vector<byte, 16>.Load(window, behindBytes-1) ?? return false
+		two := simd.Vector<byte, 16>.Load(window, behindBytes-2) ?? return false
+		three := simd.Vector<byte, 16>.Load(window, behindBytes-3) ?? return false
+		faults = faults.Or(blockFaults(block, one, two, three, high, low, second))
+		open = block.SubSaturated(limits)
+	}
+
+	return faults.Or(open) == simd.Vector<byte, 16>.Splat(0)
+}
+
+// ascii reports whether a run shorter than leastBlocked is ASCII
+// throughout: two blocks or two half blocks, one at its start and one at
+// its end, which overlap where the run is shorter than both, or a byte
+// at a time below a half block.
+func ascii(p ref []byte) bool {
+	n := len(p)
+	if n >= blockBytes {
+		top := simd.Vector<byte, 16>.Splat(highBit)
+		front := simd.Vector<byte, 16>.Load(p, 0) ?? return false
+		back := simd.Vector<byte, 16>.Load(p, n-blockBytes) ?? return false
+		return front.Or(back).Less(top).All()
+	}
+
+	if n >= halfBlock {
+		top := simd.Vector<byte, 8>.Splat(highBit)
+		front := simd.Vector<byte, 8>.Load(p, 0) ?? return false
+		back := simd.Vector<byte, 8>.Load(p, n-halfBlock) ?? return false
+		return front.Or(back).Less(top).All()
+	}
+
+	for i := 0; i < n; i++ {
+		if p[i] >= highBit {
+			return false
+		}
+	}
+
+	return true
+}
+
+// blockFaults returns the faults of a block of bytes, a lane each, given
+// the bytes one, two and three before each: those all three tables allow
+// for a pair, and a continuation a lead two or three bytes before needs
+// that is missing, or one that is there and no lead needs.
+func blockFaults(block simd.Vector<byte, 16>, one simd.Vector<byte, 16>, two simd.Vector<byte, 16>, three simd.Vector<byte, 16>, high simd.Vector<byte, 16>, low simd.Vector<byte, 16>, second simd.Vector<byte, 16>) simd.Vector<byte, 16> {
+	half := simd.Vector<byte, 16>.Splat(lowHalf)
+	pairs := high.Shuffle(one.ShiftRight(halfBits)).And(low.Shuffle(one.And(half))).And(second.Shuffle(block.ShiftRight(halfBits)))
+	needed := two.SubSaturated(simd.Vector<byte, 16>.Splat(thirdLead)).Or(three.SubSaturated(simd.Vector<byte, 16>.Splat(fourthLead)))
+	return needed.And(simd.Vector<byte, 16>.Splat(highBit)).Xor(pairs)
+}
+
+// validRunes reports whether p is UTF-8 throughout, a rune at a time: a
+// lead and the continuations it needs, the second byte held to its
+// narrower range after the leads that would make an overlong form, a
+// surrogate or a rune past U+10FFFF.
+func validRunes(p ref []byte) bool {
+	i := 0
+	for i < len(p) {
+		lead := p[i]
+		if lead < highBit {
+			i++
+			continue
+		}
+
+		size := match {
+			lead < leadTwo => return false,
+			lead < leadThree => 2,
+			lead < leadFour => 3,
+			lead < leadPast => 4,
+			_ => return false,
+		}
+
+		if i+size > len(p) {
+			return false
+		}
+
+		least, most := continuationLeast, continuationMost
+		match {
+			lead == threeOverlong => least = threeOverlongLeast,
+			lead == threeSurrogate => most = threeSurrogateMost,
+			lead == fourOverlong => least = fourOverlongLeast,
+			lead == fourPast => most = fourPastMost,
+			_ => {},
+		}
+
+		if p[i+1] < least || p[i+1] > most {
+			return false
+		}
+
+		for k := 2; k < size; k++ {
+			if p[i+k] < continuationLeast || p[i+k] > continuationMost {
+				return false
+			}
+		}
+
+		i += size
+	}
+
+	return true
+}
 
 // count returns the number of runes in p. The runtime provides it.
 func count(p ref []byte) int

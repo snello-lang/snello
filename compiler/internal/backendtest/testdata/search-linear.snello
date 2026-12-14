@@ -1,0 +1,53 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The searches stay linear on a text and a pattern made to defeat a
+// filter: both repeat with a period of sixteen, the pattern's first and
+// last bytes match at every sixteenth place, and it fails only halfway
+// through, so that comparing it whole at every candidate would take the
+// text's length times half the pattern's over sixteen, minutes here,
+// where Two-Way, which the searches turn to once their comparisons cost
+// more than they move, takes milliseconds. The run has the tests' time
+// limit.
+package main
+
+import "fmt"
+
+// The text's length, the pattern's, which ends on its period's first
+// byte, the place the pattern is put at, a multiple of the period, and
+// the period.
+const textLength = 16000000
+const patternLength = 400001
+const place = 12800000
+const period = 16
+
+// periodic is n bytes repeating a, b and fourteen c's.
+func periodic(n int) []byte {
+	out := make([]byte, n)
+	for i := 0; i < n; i++ {
+		out[i] = match i % period {
+			0 => 'a',
+			1 => 'b',
+			_ => 'c',
+		}
+	}
+
+	return out
+}
+
+// report prints what each search finds of pattern in text.
+func report(name ref string, text ref []byte, pattern ref []byte) {
+	s := string(text.Clone())
+	t := string(pattern.Clone())
+	fmt.Println(name, s.Index(ref t) ?? -1, s.LastIndex(ref t) ?? -1, s.Count(ref t), s.Contains(ref t), text.Find(pattern) ?? -1, text.FindLast(pattern) ?? -1)
+}
+
+func main() {
+	pattern := periodic(patternLength)
+	pattern[patternLength/2] = 'd'
+	text := periodic(textLength)
+	report("absent", ref text, ref pattern)
+	text[place+patternLength/2] = 'd'
+	report("once", ref text, ref pattern)
+}

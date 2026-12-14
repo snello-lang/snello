@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/native"
+	"github.com/snello-lang/snello/compiler/platform"
 )
 
 // A release build optimizes the module and the runtime as one unit,
@@ -149,7 +150,8 @@ func target(triple string) (string, error) {
 		return "", err
 	}
 
-	sum := sha256.Sum256(fmt.Appendf(nil, "snello target 2\n%s\n%s\n", id, triple))
+	cpu := platform.TripleCPU(triple)
+	sum := sha256.Sum256(fmt.Appendf(nil, "snello target 3\n%s\n%s\n%s\n", id, triple, cpu))
 	key := hex.EncodeToString(sum[:])[:32]
 	if v, ok := targets.Load(key); ok {
 		return v.(string), nil
@@ -165,7 +167,12 @@ func target(triple string) (string, error) {
 		}
 	}
 
-	cmd := exec.Command(Compiler(), "-target", triple, "-O2", "-S", "-emit-llvm", "-x", "c", "-o", "-", "-")
+	args := []string{"-target", triple, "-O2", "-S", "-emit-llvm", "-x", "c", "-o", "-", "-"}
+	if cpu != "" { // the level the runtime's C is compiled for too
+		args = append(args, platform.LevelFlag+cpu)
+	}
+
+	cmd := exec.Command(Compiler(), args...)
 	cmd.Stdin = strings.NewReader("void f(void) {}\n")
 	out, err := cmd.Output()
 	if err != nil {

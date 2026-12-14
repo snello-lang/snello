@@ -411,7 +411,8 @@ func checkLTO(dir string, haveClang bool) Check {
 }
 
 // checkCC finds the C compiler, asks its version, and compiles a
-// program of C with it, in dir, as a debug build compiles.
+// program of C with it, in dir, as a debug build compiles, for the
+// processor level a build for this machine names.
 func checkCC(dir string) Check {
 	c := Check{Name: "C compiler", Needed: true}
 	cc := CC()
@@ -427,7 +428,7 @@ func checkCC(dir string) Check {
 		return c
 	}
 
-	if out, err := exec.Command(cc, compileFlag, outputFlag, filepath.Join(dir, cObject), src).CombinedOutput(); err != nil {
+	if out, err := exec.Command(cc, ccArgs(platform.Host(), filepath.Join(dir, cObject), src)...).CombinedOutput(); err != nil {
 		c.Detail = version + " cannot compile C" + reasonStart + said(out, err)
 		c.Fix = InstallFix(CCEnv)
 		return c
@@ -435,6 +436,19 @@ func checkCC(dir string) Check {
 
 	c.OK, c.Detail = true, version
 	return c
+}
+
+// ccArgs are the arguments the C compiler check compiles src into
+// object with, for a build for t: the processor level t's builds are
+// compiled for among them, so that a compiler that does not know the
+// level fails the check and not the first build.
+func ccArgs(t platform.Target, object, src string) []string {
+	args := []string{compileFlag}
+	if cpu := t.CPU(); cpu != "" {
+		args = append(args, platform.LevelFlag+cpu)
+	}
+
+	return append(args, outputFlag, object, src)
 }
 
 // checkGit finds git on the path, and asks its version, which a build

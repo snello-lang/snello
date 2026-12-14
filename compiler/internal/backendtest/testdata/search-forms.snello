@@ -1,0 +1,68 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The forms a search of bytes is called in beside the plain ones: an
+// argument with an effect, evaluated once; Index on a slice of a type
+// parameter, in a function and in a method of a generic type, and on a
+// slice of a type declared over one, which searches bytes in the
+// instance of a byte and compares elements in any other; and a slice of
+// borrows of bytes, compared by what each borrow points at.
+package main
+
+import "fmt"
+
+// A Letters gives a letter a call and counts its calls.
+struct Letters {
+	calls int
+}
+
+func (l mut Letters) Next() byte {
+	l.calls++
+	return 'a'
+}
+
+// A Bag holds elements of any type that compares.
+struct Bag<T: Eq> {
+	items []T
+}
+
+func (b ref Bag<T>) Place(v ref T) int {
+	return b.items.Index(v) ?? -1
+}
+
+// A Wrap is a value of any type under a name of its own.
+type Wrap<T> T
+
+// wrapped is the place of v in xs, a slice of a type declared over T,
+// or -1.
+func wrapped<T: Eq>(xs ref []Wrap<T>, v ref Wrap<T>) int {
+	return xs.Index(v) ?? -1
+}
+
+// where is the place of v in xs, or -1.
+func where<T: Eq>(xs ref []T, v ref T) int {
+	return xs.Index(v) ?? -1
+}
+
+func main() {
+	letters := Letters{calls: 0}
+	word := "banana"
+	first := word.IndexByte(letters.Next()) ?? -1
+	last := word.LastIndexByte(letters.Next()) ?? -1
+	fmt.Println(first, last, "calls", letters.calls)
+
+	bytes := []u8{5, 2, 9}
+	signed := Bag<i8>{items: []i8{4, 7, -3}}
+	words := []u16{5, 2, 9}
+	texts := []string{"a", "b"}
+	fmt.Println(where<u8>(ref bytes, ref 2), signed.Place(ref -3), where<u16>(ref words, ref 9), where<string>(ref texts, ref "b"), where<u8>(ref bytes, ref 7))
+
+	wrappedBytes := []Wrap<u8>{1, 2, 3}
+	wrappedWords := []Wrap<u16>{1, 2, 3}
+	fmt.Println(wrapped<u8>(ref wrappedBytes, ref 3), wrapped<u16>(ref wrappedWords, ref 1), wrapped<u8>(ref wrappedBytes, ref 4))
+
+	a, b, c := u8(7), u8(2), u8(7)
+	borrowed := []ref u8{ref a, ref b}
+	fmt.Println(borrowed.Index(ref ref c) ?? -1, borrowed.Index(ref ref b) ?? -1)
+}

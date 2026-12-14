@@ -221,6 +221,70 @@ func TestDecoderLarge() {
 	expect.EqualSlice(ref expect.IsOk(io.ReadAll(mut dec)), ref data)
 }
 
+// The digits are read sixteen bytes a step: a byte that is no digit is
+// found at its own offset wherever it falls among the steps, digits of
+// either case read alike, and every byte is encoded and read back at
+// every length on both sides of a step.
+func TestSteps() {
+	data := make([]byte, 80)
+	for i := 0; i < len(data); i++ {
+		data[i] = byte(i*37 + 11)
+	}
+
+	for n := 0; n <= len(data); n++ {
+		text := hex.EncodeToString(ref data[:n])
+		expect.EqualSlice(ref expect.IsOk(hex.DecodeString(text)), ref data[:n])
+		expect.EqualSlice(ref expect.IsOk(hex.DecodeString(text.ToUpper())), ref data[:n])
+	}
+
+	text := []byte(hex.EncodeToString(ref data))
+	for at := 0; at < len(text); at++ {
+		bad := text.Clone()
+		bad[at] = 'g'
+		out := make([]byte, len(data))
+		err := expect.IsErr(hex.Decode(mut out, ref bad))
+		expect.Equal(err.Offset, at)
+		bad[at] = '/'
+		expect.Equal(expect.IsErr(hex.Decode(mut out, ref bad)).Offset, at)
+	}
+
+	for c := 0; c < 256; c++ { // every byte as a digit's text, the first and the second of a pair inside a step
+		for at := 36; at <= 37; at++ {
+			one := text.Clone()
+			one[at] = byte(c)
+			out := make([]byte, len(data))
+			value := -1
+			match {
+				c >= '0' && c <= '9' => value = c - '0',
+				c >= 'a' && c <= 'f' => value = c - 'a' + 10,
+				c >= 'A' && c <= 'F' => value = c - 'A' + 10,
+				_ => {},
+			}
+
+			if value < 0 {
+				expect.Equal(expect.IsErr(hex.Decode(mut out, ref one)).Offset, at)
+				continue
+			}
+
+			expect.Equal(expect.IsOk(hex.Decode(mut out, ref one)), len(data))
+			want := data.Clone()
+			place := at / 2
+			want[place] = if at%2 == 0 { byte(value)<<4 | want[place]&0x0f } else { want[place]&0xf0 | byte(value) }
+			expect.EqualSlice(ref out, ref want)
+		}
+	}
+
+	for c := 0; c < 256; c++ {
+		every := make([]byte, 64)
+		for i := 0; i < 64; i++ {
+			every[i] = byte(c)
+		}
+
+		text := hex.EncodeToString(ref every)
+		expect.EqualSlice(ref expect.IsOk(hex.DecodeString(text)), ref every)
+	}
+}
+
 func BenchmarkEncode() {
 	data := make([]byte, 16384)
 	out := make([]byte, 32768)

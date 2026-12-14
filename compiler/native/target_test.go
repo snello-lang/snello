@@ -135,20 +135,20 @@ func TestCheckTargetGCC(t *testing.T) {
 func TestTargetFlags(t *testing.T) {
 	clang := toolchainClang(t)
 	host := TargetFlags(clang, platform.Host())
-	if want := []string{"--target=" + platform.Host().Triple()}; platform.Host().OS == platform.Darwin && !slices.Equal(host, want) {
+	if want := leveled(platform.Host(), "--target="+platform.Host().Triple()); platform.Host().OS == platform.Darwin && !slices.Equal(host, want) {
 		t.Errorf("macOS's flags: %v, want %v, which names the oldest macOS", host, want)
-	} else if platform.Host().OS == platform.Linux && host != nil {
-		t.Errorf("the Linux host's flags: %v", host)
+	} else if want := leveled(platform.Host()); platform.Host().OS == platform.Linux && !slices.Equal(host, want) {
+		t.Errorf("the Linux host's flags: %v, want %v", host, want)
 	}
 
 	target := otherLinux()
 	t.Setenv(target.SysrootVariable(), "/opt/sysroot")
-	if got, want := TargetFlags(clang, target), []string{"--target=" + target.Triple(), "--sysroot=/opt/sysroot"}; !slices.Equal(got, want) {
+	if got, want := TargetFlags(clang, target), leveled(target, "--target="+target.Triple(), "--sysroot=/opt/sysroot"); !slices.Equal(got, want) {
 		t.Errorf("clang's flags: %v, want %v", got, want)
 	}
 
 	if IsGCC("gcc") {
-		if got, want := TargetFlags("gcc", target), []string{"--sysroot=/opt/sysroot"}; !slices.Equal(got, want) {
+		if got, want := TargetFlags("gcc", target), leveled(target, "--sysroot=/opt/sysroot"); !slices.Equal(got, want) {
 			t.Errorf("gcc's flags: %v, want %v", got, want)
 		}
 	}
@@ -247,6 +247,30 @@ func TestFindsLinker(t *testing.T) {
 	}
 }
 
+// leveled returns the flags a build for t is given after the level of
+// its processor, which every x86-64 build names and no arm64 one does.
+func leveled(t platform.Target, flags ...string) []string {
+	if t.Arch == platform.AMD64 {
+		return append([]string{"-march=" + platform.X86Level}, flags...)
+	}
+
+	return append([]string{}, flags...)
+}
+
+// Every x86-64 build, whatever its system, is compiled for the x86-64
+// level, the host's own as another's, and no arm64 one names a level.
+func TestTargetLevel(t *testing.T) {
+	for _, target := range []platform.Target{
+		{OS: platform.Darwin, Arch: platform.AMD64}, {OS: platform.Linux, Arch: platform.AMD64}, {OS: platform.Windows, Arch: platform.AMD64},
+		{OS: platform.Darwin, Arch: platform.ARM64}, {OS: platform.Linux, Arch: platform.ARM64}, {OS: platform.Windows, Arch: platform.ARM64},
+	} {
+		flags := TargetFlags("clang", target)
+		if got := slices.Contains(flags, "-march="+platform.X86Level); got != (target.Arch == platform.AMD64) {
+			t.Errorf("%s: names the x86-64 level %v, in %v", target, got, flags)
+		}
+	}
+}
+
 // TestWindowsFlags gives a build for Windows the target's triple, the
 // C runtime's define and, from a sysroot, the SDK's headers in the
 // layout xwin writes; and its link LLVM's COFF linker and the SDK's
@@ -256,7 +280,7 @@ func TestWindowsFlags(t *testing.T) {
 	for _, arch := range []string{platform.AMD64, platform.ARM64} {
 		target := platform.Target{OS: platform.Windows, Arch: arch}
 		t.Setenv(target.SysrootVariable(), sysroot)
-		if got, want := TargetFlags("clang", target), []string{"--target=" + target.Triple()}; !slices.Equal(got, want) {
+		if got, want := TargetFlags("clang", target), leveled(target, "--target="+target.Triple()); !slices.Equal(got, want) {
 			t.Errorf("%s: target flags %v, want %v", target, got, want)
 		}
 

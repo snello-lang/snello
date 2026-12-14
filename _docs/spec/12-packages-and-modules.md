@@ -50,6 +50,8 @@ A file is chosen for a platform by its name, and by nothing inside it. The platf
 
 The systems a name may give are `aix`, `android`, `darwin`, `dragonfly`, `freebsd`, `hurd`, `illumos`, `ios`, `js`, `linux`, `nacl`, `netbsd`, `openbsd`, `plan9`, `solaris`, `wasip1`, `windows` and `zos`, and `unix` for the Unix systems among them; the processors are `386`, `amd64`, `amd64p32`, `arm`, `armbe`, `arm64`, `arm64be`, `loong64`, `mips`, `mipsle`, `mips64`, `mips64le`, `mips64p32`, `mips64p32le`, `ppc`, `ppc64`, `ppc64le`, `riscv`, `riscv64`, `s390`, `s390x`, `sparc`, `sparc64` and `wasm`. A program is built for the systems `darwin`, `linux` and `windows` and the processors `amd64` and `arm64`, so a file named for any other system or processor is chosen for no build. A word that is no system's and no processor's, a misspelling among them, is part of the name and chooses nothing.
 
+A program built for `amd64` runs on a processor of the x86-64-v2 level, one with SSSE3, SSE4.1, SSE4.2 and POPCNT, and one built for `arm64` on any processor of the architecture, each of which has its vector instructions, Advanced SIMD. The reasons are in the design note on vectors, [`21-simd.md`](../design/21-simd.md).
+
 | File | Chosen for |
 |---|---|
 | `poll.snello`, `linux.snello`, `string_builder.snello` | every platform |
@@ -64,7 +66,7 @@ The rule chooses the source files, the test files and the C files ([the boundary
 
 ## Import paths
 
-An import path is one or more elements separated by `/`. An element is not empty and is not `.` or `..`, and holds only the letters `a` to `z` and `A` to `Z`, the digits, `.`, `-` and `_`. A path that breaks one of these is refused, `malformed import path`, with the rule it breaks: `empty path element`, `a relative path; name the package by its directory under the module`, or `invalid character`. The path `builtin` names the documentation of the predeclared names and is refused, `package builtin is not imported: its names are predeclared`. A path whose last element ends in `_test`, `shapes_test`, names the external tests of the package at the path before the suffix, found as that path is, and only a test file imports it ([packages](#packages)).
+An import path is one or more elements separated by `/`. An element is not empty and is not `.` or `..`, and holds only the letters `a` to `z` and `A` to `Z`, the digits, `.`, `-` and `_`. A path that breaks one of these is refused, `malformed import path`, with the rule it breaks: `empty path element`, `a relative path; name the package by its directory under the module`, or `invalid character`. The path `builtin` names the package of the predeclared names, their documentation and the bodies of the methods among them the implementation writes in Snello, and is refused, `package builtin is not imported: its names are predeclared`. A path whose last element ends in `_test`, `shapes_test`, names the external tests of the package at the path before the suffix, found as that path is, and only a test file imports it ([packages](#packages)).
 
 An import path is found in three places, in this order, and the first that has it answers:
 

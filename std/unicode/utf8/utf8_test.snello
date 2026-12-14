@@ -142,3 +142,114 @@ func BenchmarkDecodeRune() {
 		expect.True(r > 0 && n > 0)
 	}
 }
+
+// byRunes reports whether p is UTF-8 throughout by decoding it rune by
+// rune, a byte that starts no valid sequence read as RuneError of width
+// one: the reference the blocked validation is held to.
+func byRunes(p ref []byte) bool {
+	i := 0
+	for i < len(p) {
+		r, width := utf8.DecodeRune(ref p[i:])
+		if r == utf8.RuneError && width == 1 {
+			return false
+		}
+
+		i += width
+	}
+
+	return true
+}
+
+// Valid reads sixteen bytes a step past 32: every lead with the second
+// bytes at the edges of each range, and its continuations, at every
+// offset of a run, across the steps and cut off at the run's end, is
+// judged as decoding rune by rune judges it.
+func TestValidBlocks() {
+	seconds := []byte{0x00, 0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xff}
+	rests := []byte{0x80, 0xbf, 0x7f, 0xc0}
+	for lead := 0xc0; lead <= 0xff; lead++ {
+		for _, b := range ref seconds {
+			for _, c := range ref rests {
+				for _, d := range ref rests {
+					sequence := []byte{byte(lead), *b, *c, *d}
+					for length := 2; length <= 4; length++ {
+						for at := 0; at < 48; at += 3 {
+							run := make([]byte, 48)
+							for i := 0; i < len(run); i++ {
+								run[i] = 'a'
+							}
+
+							for k := 0; k < length && at+k < len(run); k++ {
+								run[at+k] = sequence[k]
+							}
+
+							expect.Equal(utf8.Valid(ref run), byRunes(ref run))
+							cut := run[:min(len(run), at+length-1)]
+							expect.Equal(utf8.Valid(ref cut), byRunes(ref cut))
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Valid gives the same answer for a text of many runes of every width
+// at every length, short and blocked, and for the text broken at each
+// place by a stray continuation.
+func TestValidLengths() {
+	text := "aé€😀bü日本 Ünïcödé — 𝄞 ok".Bytes()
+	long := []byte{}
+	for len(long) < 200 {
+		long.Extend(text)
+	}
+
+	for n := 0; n <= len(long); n++ {
+		part := long[:n]
+		expect.Equal(utf8.Valid(ref part), byRunes(ref part))
+		expect.Equal(utf8.ValidString(string(part)), byRunes(ref part))
+	}
+
+	for at := 0; at < 120; at++ {
+		broken := long.Clone()
+		broken[at] = 0x80
+		expect.Equal(utf8.Valid(ref broken), byRunes(ref broken))
+	}
+}
+
+// Valid passes four blocks of ASCII by one test: a rune of every width,
+// whole or cut short, at every place of a text long enough for that
+// step, a lead left open before the four blocks and a rune after them
+// among them, is judged as decoding rune by rune judges it.
+func TestValidAsciiRuns() {
+	sequences := [][]byte{
+		[]byte{0xc3, 0xa9},
+		[]byte{0xe2, 0x82, 0xac},
+		[]byte{0xf0, 0x9f, 0x98, 0x80},
+		[]byte{0xc3},
+		[]byte{0xe2},
+		[]byte{0xe2, 0x82},
+		[]byte{0xf0},
+		[]byte{0xf0, 0x9f},
+		[]byte{0xf0, 0x9f, 0x98},
+		[]byte{0x80},
+	}
+
+	lengths := []int{80, 81, 95, 96, 144, 160, 211}
+	for _, n := range lengths {
+		for _, sequence := range ref sequences {
+			for at := 0; at < n; at++ {
+				text := make([]byte, n)
+				for i := 0; i < n; i++ {
+					text[i] = 'a'
+				}
+
+				for k := 0; k < len(sequence) && at+k < n; k++ {
+					text[at+k] = sequence[k]
+				}
+
+				expect.Equal(utf8.Valid(ref text), byRunes(ref text))
+			}
+		}
+	}
+}

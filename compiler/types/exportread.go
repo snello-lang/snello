@@ -589,7 +589,7 @@ func (r *exportReader) newType(index int) Type {
 	case tagNamed:
 		return r.named(index)
 	case tagInstance:
-		return r.instance()
+		return r.instance(index)
 	case tagTypeParam:
 		return r.typeParam(index)
 	case tagTrait:
@@ -700,11 +700,17 @@ func (r *exportReader) named(index int) Type {
 	return n
 }
 
-// instance reads an instance of a generic type. A declaration still
-// being read, which a bound of its own parameters may name an instance
-// of, gets the instance on its list as Instantiate would add it; the
-// writer wrote each instance once, so the list holds no two alike.
-func (r *exportReader) instance() Type {
+// instance reads an instance of a generic type. It is the type of its
+// element from the first, so that a method of the declaration whose
+// signature holds the instance, read while the declaration is read
+// because the instance was read first, reads it as itself. A
+// declaration still being read, which a bound of its own parameters may
+// name an instance of, gets the instance on its list as Instantiate
+// would add it; the writer wrote each instance once, so the list holds
+// no two alike.
+func (r *exportReader) instance(index int) Type {
+	inst := &Named{}
+	r.types[index] = inst // named again while its declaration is read, through a method's signature that holds it, it reads as itself, as named's declaration does
 	orig, _ := r.typ().(*Named)
 	targs := r.typeList()
 	if r.err != nil || orig == nil || orig.obj == nil {
@@ -712,11 +718,23 @@ func (r *exportReader) instance() Type {
 		return nil
 	}
 
+	// An instance already kept is returned in place of the one made
+	// above, which nothing holds then: the writer wrote one element for
+	// each instance, so a declaration read just now, whose methods may
+	// hold the one above, keeps no other of the same arguments.
 	if len(orig.tparams) == len(targs) && orig.ready {
-		return Instantiate(orig, targs)
+		if isOwnParams(orig, targs) {
+			return orig
+		}
+
+		for _, other := range orig.instances { // one instance for one list of arguments, as Instantiate keeps them
+			if identicalLists(other.targs, targs) {
+				return other
+			}
+		}
 	}
 
-	inst := &Named{obj: orig.obj, orig: orig, targs: targs}
+	inst.obj, inst.orig, inst.targs = orig.obj, orig, targs
 	orig.instances = append(orig.instances, inst)
 	return inst
 }

@@ -25,7 +25,10 @@ func (c *Checker) collectImports(f *ast.File, scope *Scope) {
 		path := imp.Path.Value[1 : len(imp.Path.Value)-1] // strip the quotes
 		name := path[strings.LastIndexByte(path, '/')+1:]
 		pkg := NewPkgName(imp.Pos(), name, path)
-		if c.conf.Importer != nil {
+		if path == BuiltinPath { // its names are in scope everywhere; the compiler alone loads it, for the bodies of methods
+			c.errorf(imp.Path.Pos(), "package builtin is not imported: its names are predeclared")
+			pkg.missing = true
+		} else if c.conf.Importer != nil {
 			var loaded *Package
 			var err error
 			if from, ok := c.conf.Importer.(ImporterFrom); ok {

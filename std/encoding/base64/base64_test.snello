@@ -370,6 +370,121 @@ func TestDecoderErrors() {
 	expect.Contains(ref expect.IsErr(io.ReadAll(mut cut)).Error(), ref "illegal length")
 }
 
+// reference writes the text of data the plain way, a group of three
+// bytes at a time looked up in alphabet, with no padding.
+func reference(alphabet ref string, data ref []byte) string {
+	letters := alphabet.Bytes()
+	out := []byte{}
+	for at := 0; at < len(data); at += 3 {
+		group := uint(data[at]) << 16
+		chars := 2
+		if at+1 < len(data) {
+			group |= uint(data[at+1]) << 8
+			chars++
+		}
+
+		if at+2 < len(data) {
+			group |= uint(data[at+2])
+			chars++
+		}
+
+		for i := 0; i < chars; i++ {
+			out.Push(letters[(group>>uint(18-6*i))&0x3f])
+		}
+	}
+
+	return string(out)
+}
+
+// The text written sixteen characters a step is the plain one, for the
+// standard, URL and a custom alphabet, at every length around the steps'
+// edges and with every byte value in every place of a step.
+func TestSteps() {
+	alphabets := []string{
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+		"./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+	}
+
+	data := block()
+	for _, alphabet := range ref alphabets {
+		raw := expect.IsSome(base64.NewEncoding(alphabet)).WithoutPadding()
+		for n := 0; n <= 100; n++ {
+			expect.Equal(ref raw.EncodeToString(data[:n]), ref reference(alphabet, data[:n]))
+		}
+
+		for c := 0; c < 256; c++ {
+			every := make([]byte, 48)
+			for i := 0; i < len(every); i++ {
+				every[i] = byte(c + i*41)
+			}
+
+			expect.Equal(ref raw.EncodeToString(ref every), ref reference(alphabet, ref every))
+		}
+	}
+}
+
+// A text read sixteen characters a step decodes as the groups do, for
+// the standard, URL and a custom alphabet: a byte not of the alphabet
+// or one past ASCII inside the text is an Error at its very offset,
+// wherever it falls in a step, an ignored byte is passed over wherever
+// it falls, and every byte value is read or refused.
+func TestDecodeSteps() {
+	alphabets := []string{
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+		"./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+	}
+
+	whole := block()
+	data := whole[:120]
+	bad := []byte{'!', 0x80, 0xff, '\n'}
+	for _, alphabet := range ref alphabets {
+		encoding := expect.IsSome(base64.NewEncoding(alphabet))
+		text := []byte(encoding.EncodeToString(ref data))
+		expect.EqualSlice(ref expect.IsOk(encoding.DecodeString(string(text.Clone()))), ref data)
+		for at := 0; at < len(text); at++ {
+			for _, b := range ref bad {
+				broken := text.Clone()
+				broken[at] = b
+				out := make([]byte, len(data))
+				expect.Equal(expect.IsErr(encoding.Decode(mut out, ref broken)).Offset, at)
+			}
+		}
+
+		lines := expect.IsSome(encoding.Ignoring("\n"))
+		for at := 0; at <= len(text); at++ {
+			spaced := []byte{}
+			spaced.Extend(ref text[:at])
+			spaced.Push('\n')
+			spaced.Extend(ref text[at:])
+			expect.EqualSlice(ref expect.IsOk(lines.DecodeString(string(spaced))), ref data)
+		}
+
+		raw := encoding.WithoutPadding()
+		letters := alphabet.Bytes()
+		for c := 0; c < 256; c++ {
+			text := make([]byte, 64)
+			for i := 0; i < len(text); i++ {
+				text[i] = letters[(i*7)%64]
+			}
+
+			text[17] = byte(c)
+			out := make([]byte, 48)
+			match raw.Decode(mut out, ref text) {
+				Ok(n) => {
+					expect.True(alphabet.IndexByte(byte(c)).IsSome())
+					expect.Equal(n, 48)
+				},
+				Err(fault) => {
+					expect.True(alphabet.IndexByte(byte(c)).IsNone())
+					expect.Equal(fault.Offset, 17)
+				},
+			}
+		}
+	}
+}
+
 func BenchmarkEncode() {
 	data := make([]byte, 8192)
 	out := make([]byte, 10924)

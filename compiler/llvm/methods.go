@@ -14,12 +14,18 @@ import (
 	"github.com/snello-lang/snello/compiler/types"
 )
 
+// maxInt is the largest int, as the IR writes it: the count of a
+// replacement or a split that takes every occurrence.
+const maxInt = "9223372036854775807"
+
 // The predeclared methods of slices, maps, strings, bytes, options and
-// results, and the built-ins that work on them, are lowered here onto
-// the runtime, each onto the runtime function of the same meaning.
-// What snello.h writes as a static inline function, an index check or a
-// character class, is written here as the instructions it is, since
-// the IR cannot call what the C compiler never emits.
+// results, and the built-ins that work on them, are lowered here: onto
+// the runtime function of the same meaning, or, for the searches, the
+// counts, the splits and the replacements of a string and a byte slice,
+// onto the function of builtin that is the method's body
+// (types.BodyOf). What snello.h writes as a static inline function, an
+// index check or a character class, is written here as the instructions
+// it is, since the IR cannot call what the C compiler never emits.
 
 // methodCall writes a call of a predeclared method on sel.X.
 func (e *Emitter) methodCall(x *ast.CallExpr, sel *ast.SelectorExpr) value {
@@ -243,16 +249,11 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 		return unit
 	case "Index":
 		v := e.lookedAt(x.Args[0], elem)
-		var at value
-		if byteEqual(elem) { // memchr, when equality is the byte's
-			base := e.load("ptr", e.gep("%sn_slice", p, 0))
-			n := e.load("i64", e.gep("%sn_slice", p, 1))
-			at = e.rt("sn_slice_index_byte", "i64", base, n, e.load("i8", v))
-		} else {
-			at = e.op("call i64 @"+e.position(t, x.Pos())+"(ptr "+p+", ptr "+v+")", "i64")
+		if types.ByteEqual(elem) { // builtin's search, when equality is the byte's
+			return e.bodyCall(types.BodyIndexByte, e.irType(e.typeOf(x), x.Pos()), x.Pos(), e.load("%sn_slice", p), e.load("i8", v))
 		}
 
-		return e.someIndex(at, x)
+		return e.someIndex(e.op("call i64 @"+e.position(t, x.Pos())+"(ptr "+p+", ptr "+v+")", "i64"), x)
 	case "First", "Last":
 		rt := e.typeOf(x)
 		out := e.slot(e.irType(rt, x.Pos()))
@@ -330,7 +331,7 @@ func (e *Emitter) sliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.S
 	case "Equal":
 		return e.rt("sn_bytes_equal", "i1", e.load("%sn_slice", p), e.looked(x.Args[0], t))
 	case "Find":
-		return e.someIndex(e.rt("sn_bytes_find", "i64", e.load("%sn_slice", p), e.looked(x.Args[0], t)), x)
+		return e.bodyCall(types.BodyFind, e.irType(e.typeOf(x), x.Pos()), x.Pos(), e.load("%sn_slice", p), e.looked(x.Args[0], t))
 	}
 
 	if v, ok := e.byteSliceMethod(x, sel, t, p); ok {
@@ -355,7 +356,7 @@ func (e *Emitter) byteView(str value) value {
 // owned slice, and a slice of views has each piece marked a view.
 // false for any other method, and for a slice of any other element.
 func (e *Emitter) byteSliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Slice, p string) (value, bool) {
-	if !byteEqual(t.Elem()) {
+	if !types.ByteEqual(t.Elem()) {
 		return unit, false
 	}
 
@@ -378,10 +379,6 @@ func (e *Emitter) byteSliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *typ
 	switch name {
 	case "Text": // the bytes lent as a string, no copy: a view, owning nothing
 		return s, true
-	case "FindLast":
-		return e.someIndex(e.rt("sn_string_last_index", "i64", s, arg(0)), x), true
-	case "Count":
-		return e.rt("sn_string_count", "i64", s, arg(0)), true
 	case "HasPrefix":
 		return e.rt("sn_has_prefix", "i1", s, arg(0)), true
 	case "HasSuffix":
@@ -400,14 +397,20 @@ func (e *Emitter) byteSliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *typ
 		return pieces("sn_fields"), true
 	case "Lines":
 		return pieces("sn_lines"), true
-	case "Split":
-		return pieces("sn_split", arg(0)), true
-	case "SplitN":
-		return pieces("sn_split_n", arg(0), e.valueTo(x.Args[1], types.Typ[types.Int])), true
-	case "SplitAfter":
-		return pieces("sn_split_after", arg(0)), true
-	case "SplitAfterN":
-		return pieces("sn_split_after_n", arg(0), e.valueTo(x.Args[1], types.Typ[types.Int])), true
+	case "FindLast", "Count", "Split": // builtin's searches of the bytes
+		return e.bodyCall(types.BodyOf(t, name), e.irType(e.typeOf(x), x.Pos()), x.Pos(), e.load("%sn_slice", p), e.looked(x.Args[0], t)), true
+	case "SplitOnce":
+		sep := e.looked(x.Args[0], t)
+		at := e.bodyCall(types.BodyFind, "{ i1, i64 }", x.Pos(), e.load("%sn_slice", p), sep)
+		return e.splitOnceAt(x, s, e.extract(sep, 1, "i64"), at, view), true
+	case "SplitN", "SplitAfter", "SplitAfterN":
+		args := []value{e.looked(x.Args[0], t)}
+		if len(x.Args) > 1 {
+			args = append(args, e.valueTo(x.Args[1], types.Typ[types.Int]))
+		}
+
+		n, after := splitShape(name, args)
+		return e.bodyCall(types.BodySplitN, "%sn_slice", x.Pos(), e.load("%sn_slice", p), args[0], n, after), true
 	case "ContainsAny":
 		return e.op("icmp sge i64 "+e.rt("sn_string_index_any", "i64", s, arg(0)).s+", 0", "i1"), true
 	case "IndexAny":
@@ -430,13 +433,6 @@ func (e *Emitter) byteSliceMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *typ
 		e.store(value{"%sn_string", "zeroinitializer"}, rest) // None carries a zero view
 		has := e.rt(fn, "i1", s, arg(0), value{"ptr", rest})
 		return e.optionOf(e.typeOf(x), has, view(e.load("%sn_string", rest)), x.Pos()), true
-	case "SplitOnce":
-		before, after := e.slot("%sn_string"), e.slot("%sn_string")
-		has := e.rt("sn_split_once", "i1", s, arg(0), value{"ptr", before}, value{"ptr", after})
-		pair := e.irType(lower.ValueType(e.typeOf(x)).Underlying().(*types.Option).Elem(), x.Pos())
-		tuple := e.insert(value{pair, "zeroinitializer"}, view(e.load("%sn_string", before)), 0)
-		tuple = e.insert(tuple, view(e.load("%sn_string", after)), 1)
-		return e.optionOf(e.typeOf(x), has, tuple, x.Pos()), true
 	}
 
 	return unit, false
@@ -598,17 +594,47 @@ func (e *Emitter) forRange(lo, hi value, body func(i string)) {
 	e.label(done)
 }
 
-// byteEqual reports whether a value of type t is one byte compared as
-// the byte it is: u8 or i8, or a type declared over one that writes no
-// Eq of its own.
-func byteEqual(t types.Type) bool {
-	t = lower.ValueType(t)
-	if n, ok := t.(*types.Named); ok && written(n, "Eq") {
-		return false
+// byteOf is the integer v as the byte a body takes: itself when it is
+// one, its low byte when the argument was read as a wider integer.
+func (e *Emitter) byteOf(v value) value {
+	if v.typ == "i8" {
+		return v
 	}
 
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && (b.Kind() == types.Uint8 || b.Kind() == types.Int8)
+	return e.op("trunc "+v.typ+" "+v.s+" to i8", "i8")
+}
+
+// splitOnceAt writes SplitOnce's option from the search's result at, an
+// option of the offset of the sep in the text s, a string view of the
+// receiver: the views before the sep and after it, each made by view
+// the receiver's kind of view.
+func (e *Emitter) splitOnceAt(x *ast.CallExpr, s, sepLen, at value, view func(value) value) value {
+	has := e.extract(at, 0, "i1")
+	offset := e.extract(at, 1, "i64")
+	ptr := e.extract(s, 0, "ptr")
+	rest := e.op("add i64 "+offset.s+", "+sepLen.s, "i64")
+	before := e.insert(e.insert(value{"%sn_string", "zeroinitializer"}, ptr, 0), offset, 1)
+	tail := e.op("getelementptr i8, ptr "+ptr.s+", i64 "+rest.s, "ptr")
+	after := e.insert(e.insert(value{"%sn_string", "zeroinitializer"}, tail, 0), e.op("sub i64 "+e.extract(s, 1, "i64").s+", "+rest.s, "i64"), 1)
+	pair := e.irType(lower.ValueType(e.typeOf(x)).Underlying().(*types.Option).Elem(), x.Pos())
+	tuple := e.insert(e.insert(value{pair, "zeroinitializer"}, view(before), 0), view(after), 1)
+	return e.optionOf(e.typeOf(x), has, tuple, x.Pos())
+}
+
+// splitShape is the count and the after flag of builtin's splitN for the
+// split method name with the arguments args: SplitN's n, SplitAfter's
+// every piece, SplitAfterN's n, each keeping its sep.
+func splitShape(name string, args []value) (n, after value) {
+	n, after = value{"i64", maxInt}, value{"i1", "true"}
+	if len(args) > 1 {
+		n = args[1]
+	}
+
+	if name == "SplitN" {
+		after = value{"i1", "false"}
+	}
+
+	return n, after
 }
 
 // someIndex writes the option a search returns from the offset at, -1
@@ -1172,10 +1198,10 @@ func (e *Emitter) stringMethod(x *ast.CallExpr, sel *ast.SelectorExpr) value {
 	case "HasSuffix":
 		return e.rt("sn_has_suffix", "i1", s, args[0])
 	case "Contains":
-		return e.rt("sn_string_contains", "i1", s, args[0])
-	case "Fields", "Lines", "Split", "Runes":
+		return e.bodyCall(types.BodyStringContains, "i1", x.Pos(), s, args[0])
+	case "Fields", "Lines", "Runes":
 		out := e.slot("%sn_slice")
-		name := map[string]string{"Fields": "sn_fields", "Lines": "sn_lines", "Split": "sn_split", "Runes": "sn_runes"}[sel.Sel.Name]
+		name := map[string]string{"Fields": "sn_fields", "Lines": "sn_lines", "Runes": "sn_runes"}[sel.Sel.Name]
 		e.rt(name, "void", append(append([]value{s}, args...), value{"ptr", out})...)
 		return e.load("%sn_slice", out)
 	case "TrimSpace":
@@ -1185,35 +1211,19 @@ func (e *Emitter) stringMethod(x *ast.CallExpr, sel *ast.SelectorExpr) value {
 	case "TrimSuffix":
 		return e.rt("sn_trim_suffix", "%sn_string", s, args[0])
 	case "Index":
-		return e.someIndex(e.rt("sn_string_index", "i64", s, args[0]), x)
-	case "LastIndex":
-		return e.someIndex(e.rt("sn_string_last_index", "i64", s, args[0]), x)
-	case "Count":
-		return e.rt("sn_string_count", "i64", s, args[0])
-	case "Replace":
-		return e.rt("sn_string_replace", "%sn_string", s, args[0], args[1], args[2])
-	case "ReplaceAll":
-		return e.rt("sn_string_replace", "%sn_string", s, args[0], args[1], value{"i64", "9223372036854775807"})
-	case "SplitN":
-		out := e.slot("%sn_slice")
-		e.rt("sn_split_n", "void", s, args[0], args[1], value{"ptr", out})
-		return e.load("%sn_slice", out)
+		return e.bodyCall(types.BodyStringIndex, e.irType(e.typeOf(x), x.Pos()), x.Pos(), s, args[0])
+	case "LastIndex", "Count", "Split":
+		return e.bodyCall(types.BodyOf(types.Typ[types.String], sel.Sel.Name), e.irType(e.typeOf(x), x.Pos()), x.Pos(), s, args[0])
 	case "SplitOnce":
-		before, after := e.slot("%sn_string"), e.slot("%sn_string")
-		has := e.rt("sn_split_once", "i1", s, args[0], value{"ptr", before}, value{"ptr", after})
-		pair := e.irType(lower.ValueType(e.typeOf(x)).Underlying().(*types.Option).Elem(), x.Pos())
-		tuple := e.insert(value{pair, "zeroinitializer"}, e.load("%sn_string", before), 0)
-		tuple = e.insert(tuple, e.load("%sn_string", after), 1)
-		return e.optionOf(e.typeOf(x), has, tuple, x.Pos())
-	case "SplitAfter", "SplitAfterN":
-		out := e.slot("%sn_slice")
-		name := "sn_split_after"
-		if sel.Sel.Name == "SplitAfterN" {
-			name = "sn_split_after_n"
-		}
-
-		e.rt(name, "void", append(append([]value{s}, args...), value{"ptr", out})...)
-		return e.load("%sn_slice", out)
+		at := e.bodyCall(types.BodyStringIndex, "{ i1, i64 }", x.Pos(), s, args[0])
+		return e.splitOnceAt(x, s, e.extract(args[0], 1, "i64"), at, func(v value) value { return v })
+	case "Replace":
+		return e.bodyCall(types.BodyStringReplace, "%sn_string", x.Pos(), s, args[0], args[1], args[2])
+	case "ReplaceAll":
+		return e.bodyCall(types.BodyStringReplace, "%sn_string", x.Pos(), s, args[0], args[1], value{"i64", maxInt})
+	case "SplitN", "SplitAfter", "SplitAfterN":
+		n, after := splitShape(sel.Sel.Name, args)
+		return e.bodyCall(types.BodyStringSplitN, "%sn_slice", x.Pos(), s, args[0], n, after)
 	case "ContainsAny":
 		return e.op("icmp sge i64 "+e.rt("sn_string_index_any", "i64", s, args[0]).s+", 0", "i1")
 	case "IndexAny":
@@ -1221,9 +1231,9 @@ func (e *Emitter) stringMethod(x *ast.CallExpr, sel *ast.SelectorExpr) value {
 	case "LastIndexAny":
 		return e.someIndex(e.rt("sn_string_last_index_any", "i64", s, args[0]), x)
 	case "IndexByte":
-		return e.someIndex(e.rt("sn_string_index_byte", "i64", s, args[0]), x)
+		return e.bodyCall(types.BodyStringIndexByte, e.irType(e.typeOf(x), x.Pos()), x.Pos(), s, e.byteOf(args[0])) // the byte, evaluated once above
 	case "LastIndexByte":
-		return e.someIndex(e.rt("sn_string_last_index_byte", "i64", s, args[0]), x)
+		return e.bodyCall(types.BodyStringLastIndexByte, e.irType(e.typeOf(x), x.Pos()), x.Pos(), s, e.byteOf(args[0]))
 	case "TrimLeft":
 		return e.rt("sn_trim_left", "%sn_string", s, args[0])
 	case "TrimRight":

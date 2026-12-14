@@ -29,10 +29,6 @@ func TestPackages(t *testing.T) {
 	}
 
 	for _, path := range paths {
-		if path == "builtin" {
-			continue // documentation of the predeclared names, never imported: TestBuiltin reads it
-		}
-
 		imp := NewImporter(&types.Info{})
 		pkg, err := imp.Import(path)
 		if err != nil {

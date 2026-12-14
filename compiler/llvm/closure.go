@@ -63,6 +63,20 @@ func (e *Emitter) sizeBoxes() {
 	}
 }
 
+// alignedCopy returns the address of a copy, in a slot of the body's
+// own, of the value of IR type t a closure's box holds at the address
+// at: a value aligned past a word, a vector of 128 bits or a struct of
+// an Align attribute, is in the box at a word's alignment, since a
+// function value is kept wherever words are, and the body reads it
+// where it is aligned as its type says. A captured copy is never
+// assigned to, a closure that assigns to a variable capturing it by
+// borrow, so that the copy is all the body needs.
+func (e *Emitter) alignedCopy(t, at string) string {
+	slot := e.slot(t)
+	e.store(e.compute(t, "load ", t, ", ptr ", at, ", align ", strconv.Itoa(wordAlign)), slot)
+	return slot
+}
+
 // funcLit writes a closure: the lifted function into the module, the
 // environment's construction here, and returns the pair.
 func (e *Emitter) funcLit(x *ast.FuncLit) value {
@@ -110,6 +124,8 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 			at := e.gep(env, base, i)
 			if !cap.Copied {
 				at = e.load("ptr", at).s // the variable's own place
+			} else if t := e.sub(cap.Var.Type()); inline && e.align(t) > wordAlign {
+				at = e.alignedCopy(e.irType(t, cap.Var.Pos()), at)
 			}
 
 			reach[cap.Var] = at
@@ -125,7 +141,13 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 		box := e.gep(pair, slot, 1)
 		for i, cap := range captured {
 			t := e.sub(cap.Var.Type())
-			e.store(e.load(e.irType(t, cap.Var.Pos()), e.varSlot(cap.Var, x.Pos())), e.gep(env, box, i))
+			copied := e.load(e.irType(t, cap.Var.Pos()), e.varSlot(cap.Var, x.Pos()))
+			if e.align(t) > wordAlign { // the box is words, wherever the function value is kept: the copy is written as words are
+				e.inst("store ", copied.typ, " ", copied.s, ", ptr ", e.gep(env, box, i), ", align ", strconv.Itoa(wordAlign))
+				continue
+			}
+
+			e.store(copied, e.gep(env, box, i))
 		}
 
 		return e.load(pair, slot)

@@ -20,6 +20,7 @@ package hex
 
 import (
 	"io"
+	"simd"
 	"strconv"
 )
 
@@ -62,6 +63,20 @@ const newline byte = '\n'
 
 // errorPrefix begins every Error's message.
 const errorPrefix = "encoding/hex: "
+
+// The bytes of the digits' text a vector holds, the ten digits, and the
+// first letter of the six above them in lower case, which a letter of
+// either case becomes with caseBit set, letterValue its value.
+const vectorBytes = 16
+const decimalDigits byte = 10
+const letterDigits byte = 6
+const caseBit byte = 0x20
+const firstLetter byte = 'a'
+const letterValue byte = 10
+
+// digitLanes are the sixteen digits, lane i the digit of value i, for a
+// vector of values to look its digits up in.
+var digitLanes = [16]byte{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 
 // digitValues maps a byte to the value of the digit it is, upper or
 // lower case, or to invalid.
@@ -435,13 +450,68 @@ func (d mut Dumper<W>) flush() Result<(), io.Error> {
 // room for them.
 func encodeInto(dst mut []byte, src ref []byte) {
 	out := mut dst[:EncodedLen(len(src))]
-	at := 0
-	for _, b := range src {
-		pair := 2 * int(b)
-		out[at] = pairs[pair]
-		out[at+1] = pairs[pair+1]
-		at += 2
+	table := simd.Vector<byte, 16>.FromArray(digitLanes)
+	low := simd.Vector<byte, 16>.Splat(lowDigit)
+	done := 0
+	for done+vectorBytes <= len(src) { // sixteen bytes a step: each half looked up in the table of digits, the two digits of each byte put in turn
+		bytes := simd.Vector<byte, 16>.Load(src, done) ?? break
+		high := table.Shuffle(bytes.ShiftRight(int(digitBits)))
+		first, second := high.Interleave(table.Shuffle(bytes.And(low)))
+		_ = first.Store(mut out, 2*done)
+		_ = second.Store(mut out, 2*done+vectorBytes)
+		done += vectorBytes
 	}
+
+	for i := done; i < len(src); i++ {
+		pair := 2 * int(src[i])
+		out[2*i] = pairs[pair]
+		out[2*i+1] = pairs[pair+1]
+	}
+}
+
+// decodeVectors writes the bytes of the digits of text, an even count,
+// sixteen bytes a step, and returns how many it wrote: the digits of
+// each step split into the high ones and the low ones, each checked and
+// turned into its value lane by lane, a decimal digit by its distance
+// from '0', a letter of either case by its distance from 'a' less ten;
+// it stops before a step with a byte that is no digit, which the byte
+// loop after it finds the offset of.
+func decodeVectors(out mut []byte, text ref []byte) int {
+	zero := simd.Vector<byte, 16>.Splat('0')
+	ten := simd.Vector<byte, 16>.Splat(decimalDigits)
+	caseOf := simd.Vector<byte, 16>.Splat(caseBit)
+	letter := simd.Vector<byte, 16>.Splat(firstLetter)
+	six := simd.Vector<byte, 16>.Splat(letterDigits)
+	letterBase := simd.Vector<byte, 16>.Splat(letterValue)
+	done := 0
+	for 2*done+2*vectorBytes <= len(text) {
+		front := simd.Vector<byte, 16>.Load(text, 2*done) ?? break
+		back := simd.Vector<byte, 16>.Load(text, 2*done+vectorBytes) ?? break
+		highs, lows := front.Deinterleave(back)
+		values := [2]simd.Vector<byte, 16>{highs, lows}
+		ok := true
+		for i := 0; i < len(values); i++ {
+			decimal := values[i] - zero
+			lettered := values[i].Or(caseOf) - letter
+			isDecimal := decimal.Less(ten)
+			if !isDecimal.Or(lettered.Less(six)).All() {
+				ok = false
+				break
+			}
+
+			values[i] = isDecimal.Select(decimal, lettered+letterBase)
+		}
+
+		if !ok {
+			break
+		}
+
+		bytes := values[0].ShiftLeft(int(digitBits)).Or(values[1])
+		_ = bytes.Store(mut out, done)
+		done += vectorBytes
+	}
+
+	return done
 }
 
 // decodeInto writes the bytes the digits of src stand for at the start
@@ -452,7 +522,8 @@ func decodeInto(dst mut []byte, src ref []byte) Result<int, Error> {
 	count := DecodedLen(len(src))
 	text := src[:2*count]
 	out := mut dst[:count]
-	for i := 0; i < count; i++ {
+	first := decodeVectors(mut out, text)
+	for i := first; i < count; i++ {
 		high := digitValues[text[2*i]]
 		low := digitValues[text[2*i+1]]
 		if high|low > lowDigit { // a digit is at most lowDigit, the mark of no digit above it

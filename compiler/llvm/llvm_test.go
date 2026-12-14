@@ -462,7 +462,7 @@ func TestLazyNamed(t *testing.T) {
 // that reads a package's entry as a module names its symbols reads the
 // right one for each, and no symbol goes undeclared.
 func TestPackageSymbolsByPrefix(t *testing.T) {
-	paths := slices.DeleteFunc(importer.Paths(), func(path string) bool { return path == "builtin" }) // the predeclared names' documentation, never imported
+	paths := importer.Paths()
 	info, libs, err := checkStd(Config{}, paths)
 	if err != nil {
 		t.Fatal(err)
@@ -830,10 +830,6 @@ func TestLibraryNamesDistinct(t *testing.T) {
 	info := &types.Info{}
 	imp := importer.NewImporter(info)
 	for _, path := range importer.Paths() {
-		if path == "builtin" {
-			continue
-		}
-
 		if _, err := imp.Import(path); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}

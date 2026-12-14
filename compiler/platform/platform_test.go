@@ -152,3 +152,25 @@ func TestExecutable(t *testing.T) {
 		t.Errorf("linux: %q, want hello", got)
 	}
 }
+
+// Every x86-64 target is built for the x86-64 level, read from the
+// target or from its triple alike, and an arm64 one for none.
+func TestCPU(t *testing.T) {
+	for _, target := range []Target{
+		{OS: Darwin, Arch: AMD64}, {OS: Linux, Arch: AMD64}, {OS: Windows, Arch: AMD64},
+		{OS: Darwin, Arch: ARM64}, {OS: Linux, Arch: ARM64}, {OS: Windows, Arch: ARM64},
+	} {
+		want := ""
+		if target.Arch == AMD64 {
+			want = X86Level
+		}
+
+		if got := target.CPU(); got != want {
+			t.Errorf("%s: level %q, want %q", target, got, want)
+		}
+
+		if got := TripleCPU(target.Triple()); got != want {
+			t.Errorf("%s: the triple's level %q, want %q", target.Triple(), got, want)
+		}
+	}
+}

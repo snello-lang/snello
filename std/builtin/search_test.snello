@@ -1,0 +1,362 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package builtin_test
+
+import (
+	"expect"
+	"testing"
+)
+
+// The longest text the tests search through every place of, past the
+// steps of 128, 64 and 16 bytes and the vector over the end.
+const longest = 300
+
+// firstAt is the plain search the methods are held to: the first offset
+// at which t is in s, a place at a time.
+func firstAt(s ref []byte, t ref []byte) int? {
+	for at := 0; at+len(t) <= len(s); at++ {
+		same := true
+		for i := 0; i < len(t) && same; i++ {
+			same = s[at+i] == t[i]
+		}
+
+		if same {
+			return Some(at)
+		}
+	}
+
+	return None
+}
+
+// lastAt is the plain search from the end: the last offset at which t
+// is in s.
+func lastAt(s ref []byte, t ref []byte) int? {
+	for at := len(s) - len(t); at >= 0; at-- {
+		if firstAt(s[at:at+len(t)], t) == Some(0) {
+			return Some(at)
+		}
+	}
+
+	return None
+}
+
+// countOf is the plain count of the occurrences of t in s that do not
+// overlap, t not empty.
+func countOf(s ref []byte, t ref []byte) int {
+	found := 0
+	for at := 0; at+len(t) <= len(s); {
+		if firstAt(s[at:at+len(t)], t) == Some(0) {
+			found++
+			at += len(t)
+			continue
+		}
+
+		at++
+	}
+
+	return found
+}
+
+// letters is n bytes of the two letters a and b, the bits of seed in
+// turn, so that a pattern of them matches in part at many places.
+func letters(n int, seed int) []byte {
+	out := make([]byte, n)
+	for i := 0; i < n; i++ {
+		out[i] = if (seed>>(i%31))&1 == 0 { 'a' } else { 'b' }
+	}
+
+	return out
+}
+
+// The first byte of a value is found at every place of every length,
+// and none where none is, for a string, a byte slice and an i8 slice
+// alike, every byte value among them.
+func TestIndexByte() {
+	for n := 0; n <= longest; n++ {
+		data := make([]byte, n)
+		for i := 0; i < n; i++ {
+			data[i] = byte(i%200 + 1)
+		}
+
+		expect.True(data.Index(ref 0).IsNone())
+		expect.True(string(data.Clone()).IndexByte(0).IsNone())
+		for at := 0; at < n; at++ {
+			data[at] = 0
+			expect.Equal(data.Index(ref 0) ?? -1, at)
+			expect.Equal(string(data.Clone()).IndexByte(0) ?? -1, at)
+			if at+1 < n {
+				data[n-1] = 0 // a later one is not the first
+				expect.Equal(data.Index(ref 0) ?? -1, at)
+			}
+
+			data[at] = byte(at%200 + 1)
+			data[n-1] = byte((n-1)%200 + 1)
+		}
+	}
+
+	for c := 0; c < 256; c++ {
+		data := make([]byte, 40)
+		data[33] = byte(c)
+		want := if c == 0 { 0 } else { 33 }
+		expect.Equal(data.Index(ref byte(c)) ?? -1, want)
+		signed := make([]i8, 40)
+		signed[33] = i8(c - 128)
+		wantSigned := if c == 128 { 0 } else { 33 }
+		expect.Equal(signed.Index(ref i8(c-128)) ?? -1, wantSigned)
+	}
+}
+
+// A pattern is found where the plain search finds it: every pattern of
+// up to twenty letters of a and b, in texts of lengths up to 90, within
+// a step and past it, and of 150 to 290, past the steps that pass over
+// 128 places, in a byte slice, as a string's Index and as its Contains.
+func TestFind() {
+	expect.Equal(ref "abc".Index(""), ref Some(0))
+	expect.Equal(ref "".Index(""), ref Some(0))
+	expect.True("".Index("a").IsNone())
+	expect.True("ab".Index("abc").IsNone())
+	expect.True("abc".Contains(""))
+	lengths := []int{0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 150, 211, 290}
+	for _, n := range lengths {
+		for seed := 1; seed < 40; seed += 3 {
+			text := letters(n, seed*2654435761)
+			for m := 1; m <= 20; m++ {
+				for from := 0; from+m <= n; from += 5 {
+					pattern := text[from : from+m].Clone()
+					want := firstAt(ref text, ref pattern)
+					expect.Equal(ref text.Find(ref pattern), ref want)
+					s := string(text.Clone())
+					t := string(pattern.Clone())
+					expect.Equal(ref s.Index(ref t), ref want)
+					expect.True(s.Contains(ref t))
+				}
+
+				absent := letters(m, seed+7)
+				absent[m-1] = 'c'
+				expect.Equal(ref text.Find(ref absent), ref firstAt(ref text, ref absent))
+			}
+		}
+	}
+}
+
+// A pattern alone in a text of filler is found at every place it is
+// put, in texts of at most sixty-four places, searched at once, and in
+// longer ones, at the first place, those the 128 places a step pass
+// over, and the last ones after them, for patterns shorter and longer
+// than a vector.
+func TestFindEveryPlace() {
+	patterns := []string{"yz", "yxxxz", "y0123456789abcdez", "y0123456789abcdef0123456789abcdef012345z"}
+	for _, pattern := range ref patterns {
+		m := pattern.Len()
+		for n := m; n <= 300; n += if n < m+150 { 1 } else { 17 } {
+			for at := 0; at+m <= n; at++ {
+				text := make([]byte, n)
+				for i := 0; i < n; i++ {
+					text[i] = 'x'
+				}
+
+				for i := 0; i < m; i++ {
+					text[at+i] = pattern.Bytes()[i]
+				}
+
+				expect.Equal(ref text.Find(pattern.Bytes()), ref Some(at))
+			}
+		}
+	}
+}
+
+// A pattern longer than a vector is compared sixteen bytes at a time,
+// and a difference at any of its places is found.
+func TestFindLong() {
+	text := make([]byte, 400)
+	for i := 0; i < len(text); i++ {
+		text[i] = byte(i%26) + 'a'
+	}
+
+	for m := 16; m <= 70; m += 9 {
+		pattern := text[100 : 100+m].Clone()
+		expect.Equal(ref text.Find(ref pattern), ref firstAt(ref text, ref pattern))
+		for at := 1; at < m-1; at++ {
+			pattern[at] ^= 0x20
+			expect.Equal(ref text.Find(ref pattern), ref firstAt(ref text, ref pattern))
+			pattern[at] ^= 0x20
+		}
+	}
+}
+
+// A pattern that matches nearly everywhere, which spends the search's
+// budget on its candidates, is found by Two-Way where it is, or not
+// found, whether it repeats with a short period or not.
+func TestFindTwoWay() {
+	runs := []string{"a", "ab", "aab", "abc"}
+	for _, run := range ref runs {
+		for n := 600; n <= 2400; n += 600 {
+			text := []byte{}
+			for len(text) < n {
+				text.Extend(ref run.Bytes())
+			}
+
+			for m := 40; m <= 400; m += 120 {
+				pattern := text[:m].Clone()
+				pattern[m-2] = 'z'
+				expect.Equal(ref text.Find(ref pattern), ref firstAt(ref text, ref pattern))
+				end := text.Clone()
+				end.Extend(ref pattern)
+				expect.Equal(ref end.Find(ref pattern), ref firstAt(ref end, ref pattern))
+				middle := text.Clone()
+				middle.Extend(ref pattern)
+				middle.Extend(ref text)
+				expect.Equal(ref middle.Find(ref pattern), ref firstAt(ref middle, ref pattern))
+			}
+		}
+	}
+}
+
+// The last byte of a value is found at every place of every length, and
+// none where none is.
+func TestLastIndexByte() {
+	for n := 0; n <= longest; n++ {
+		data := make([]byte, n)
+		for i := 0; i < n; i++ {
+			data[i] = byte(i%200 + 1)
+		}
+
+		expect.True(string(data.Clone()).LastIndexByte(0).IsNone())
+		for at := 0; at < n; at++ {
+			data[at] = 0
+			expect.Equal(string(data.Clone()).LastIndexByte(0) ?? -1, at)
+			if at > 0 {
+				data[0] = 0 // an earlier one is not the last
+				expect.Equal(string(data.Clone()).LastIndexByte(0) ?? -1, at)
+				data[0] = 1
+			}
+
+			data[at] = byte(at%200 + 1)
+		}
+	}
+}
+
+// The last of a pattern is found where the plain search from the end
+// finds it, and the occurrences are counted as the plain count counts
+// them, for every pattern of up to twenty letters of a and b in texts
+// within a step and past the steps, as a string's and a byte slice's.
+func TestFindLastAndCount() {
+	expect.Equal(ref "abc".LastIndex(""), ref Some(3))
+	expect.True("".LastIndex("a").IsNone())
+	expect.Equal("héllo".Count(""), 6)
+	expect.Equal("".Count(""), 1)
+	expect.Equal("\xff\xfea".Count(""), 4)
+	lengths := []int{0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 150, 211, 290}
+	for _, n := range lengths {
+		for seed := 1; seed < 40; seed += 3 {
+			text := letters(n, seed*2654435761)
+			s := string(text.Clone())
+			for m := 1; m <= 20; m++ {
+				for from := 0; from+m <= n; from += 5 {
+					pattern := text[from : from+m].Clone()
+					t := string(pattern.Clone())
+					expect.Equal(ref text.FindLast(ref pattern), ref lastAt(ref text, ref pattern))
+					expect.Equal(ref s.LastIndex(ref t), ref lastAt(ref text, ref pattern))
+					expect.Equal(text.Count(ref pattern), countOf(ref text, ref pattern))
+					expect.Equal(s.Count(ref t), countOf(ref text, ref pattern))
+				}
+			}
+		}
+	}
+}
+
+// A pattern alone in filler is found last at every place it is put, and
+// counted once, in texts short and long.
+func TestFindLastEveryPlace() {
+	patterns := []string{"y", "yz", "yxxxz", "y0123456789abcdez", "y0123456789abcdef0123456789abcdef012345z"}
+	for _, pattern := range ref patterns {
+		m := pattern.Len()
+		for n := m; n <= 300; n += if n < m+150 { 1 } else { 17 } {
+			for at := 0; at+m <= n; at++ {
+				text := make([]byte, n)
+				for i := 0; i < n; i++ {
+					text[i] = 'x'
+				}
+
+				for i := 0; i < m; i++ {
+					text[at+i] = pattern.Bytes()[i]
+				}
+
+				expect.Equal(ref text.FindLast(pattern.Bytes()), ref Some(at))
+				expect.Equal(text.Count(pattern.Bytes()), 1)
+			}
+		}
+	}
+}
+
+// A byte is counted past the 255 steps of sixty-four that a lane of a
+// byte counts: a text of one byte, and one where every third byte is
+// it, a step short of a run, a byte past one, and past two.
+func TestCountByteRuns() {
+	lengths := []int{16256, 16320, 16321, 32641, 40000}
+	for _, n := range lengths {
+		text := make([]byte, n)
+		for i := 0; i < n; i++ {
+			text[i] = 'a'
+		}
+
+		expect.Equal(text.Count("a".Bytes()), n)
+		expect.Equal(string(text.Clone()).Count("a"), n)
+		expect.Equal(text.Count("b".Bytes()), 0)
+		for i := 0; i < n; i += 3 {
+			text[i] = 'b'
+		}
+
+		expect.Equal(text.Count("b".Bytes()), (n+2)/3)
+		expect.Equal(text.Count("a".Bytes()), n-(n+2)/3)
+	}
+}
+
+// A pattern that matches nearly everywhere is found last by Two-Way from
+// the end, where it is or not at all.
+func TestFindLastTwoWay() {
+	runs := []string{"a", "ab", "aab", "abc"}
+	for _, run := range ref runs {
+		for n := 600; n <= 2400; n += 600 {
+			text := []byte{}
+			for len(text) < n {
+				text.Extend(ref run.Bytes())
+			}
+
+			for m := 40; m <= 400; m += 120 {
+				pattern := text[len(text)-m:].Clone()
+				pattern[m-2] = 'z'
+				expect.Equal(ref text.FindLast(ref pattern), ref lastAt(ref text, ref pattern))
+				start := pattern.Clone()
+				start.Extend(ref text)
+				expect.Equal(ref start.FindLast(ref pattern), ref lastAt(ref start, ref pattern))
+				middle := text.Clone()
+				middle.Extend(ref pattern)
+				middle.Extend(ref text)
+				expect.Equal(ref middle.FindLast(ref pattern), ref lastAt(ref middle, ref pattern))
+			}
+		}
+	}
+}
+
+func BenchmarkIndexByte() {
+	data := make([]byte, 4096)
+	data[4000] = 1
+	for testing.Loop() {
+		_ = data.Index(ref 1)
+	}
+}
+
+func BenchmarkIndex() {
+	text := []byte{}
+	for len(text) < 4000 {
+		text.Extend(ref "the quick brown fox jumps over the lazy dog ".Bytes())
+	}
+
+	s := string(text)
+	for testing.Loop() {
+		_ = s.Index("lazy cat")
+	}
+}

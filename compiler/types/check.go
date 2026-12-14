@@ -152,6 +152,7 @@ type Checker struct {
 	// text functions (PrintSite), which notePrint, made for a package
 	// that loads strconv on use, notes as each call is checked.
 	printsNumber bool
+	bodiesLoaded bool // the package builtin loaded, for the bodies of the predeclared methods the package calls (loadBodies)
 	notePrint    func(name string)
 	// sawParts says the body being checked reaches a field with v.[f],
 	// which selectParts makes a selector once the body is checked.

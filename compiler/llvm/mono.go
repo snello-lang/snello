@@ -146,6 +146,13 @@ func (e *Emitter) writeInstance(inst instance) {
 	}
 
 	e.linkage = e.helperLinkage() // either module of a split program may write the instance
+
+	// A vector's operation is written into its caller, in a build that
+	// does not optimize too, so that the vector stays in a register.
+	if ofSimd(inst.fn, sig, lower.TypeOwner(e.info, inst.decl)) {
+		e.bodyAttrs = " alwaysinline"
+	}
+
 	e.writeBody(inst.name, lower.DisplayName(inst.fn, lower.RecvType(sig), inst.targs), e.sub(sig).(*types.Signature), params, nil, nil, inst.decl.Body, inst.decl.Pos())
 	e.subst, e.file = outer, outerFile
 }
@@ -198,4 +205,25 @@ func variantOf(t types.Type, v *types.Variant) *types.Variant {
 	}
 
 	return v
+}
+
+// ofSimd reports whether fn, with its declaration's signature sig, is a
+// function or a method of package simd: an instance's method is read by
+// its receiver's type, and a function of a type, Vector<T, N>.Splat, by
+// the type that owns it, whose declaration names the package.
+func ofSimd(fn *types.Func, sig *types.Signature, owner *types.Named) bool {
+	if fn.Pkg() != nil {
+		return fn.Pkg().Path() == types.SimdPath
+	}
+
+	if recv := sig.Recv(); recv != nil {
+		t := recv.Type()
+		if r, ok := t.(*types.Ref); ok {
+			t = r.Elem()
+		}
+
+		owner, _ = t.(*types.Named)
+	}
+
+	return owner != nil && owner.Obj() != nil && owner.Obj().Pkg() != nil && owner.Obj().Pkg().Path() == types.SimdPath
 }

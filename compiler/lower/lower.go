@@ -684,11 +684,20 @@ func Key(fn *types.Func) string {
 	}
 
 	key := fn.Pkg().Path() + "." + fn.Name()
-	if inPlace(key) || lowered[key] {
+	if inPlace(key) || lowered[key] || SimdOp(key) {
 		return key
 	}
 
 	return ""
+}
+
+// SimdOp reports whether key names a function of package simd without a
+// body, which the backend writes in place of the call as the
+// processor's vector instructions: each is named vector or mask and
+// what it does, vectorAdd, maskBits.
+func SimdOp(key string) bool {
+	name, found := strings.CutPrefix(key, types.SimdPath+".")
+	return found && (strings.HasPrefix(name, "vector") || strings.HasPrefix(name, "mask"))
 }
 
 // BitOp reads the key of a function of math/bits, which the backend

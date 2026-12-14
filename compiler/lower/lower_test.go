@@ -138,6 +138,23 @@ func TestCRCLoop(t *testing.T) {
 	}
 }
 
+// SimdOp names the functions of package simd without a body, each a
+// vector or a mask operation, and neither simd's own methods and
+// functions nor another package's of those names.
+func TestSimdOp(t *testing.T) {
+	for _, key := range []string{"simd.vectorAdd", "simd.vectorShuffle", "simd.vectorAs", "simd.maskBits", "simd.maskSelect"} {
+		if !SimdOp(key) {
+			t.Errorf("%s is not an operation the backend writes", key)
+		}
+	}
+
+	for _, key := range []string{"simd.Splat", "simd.Load", "simd.Vector", "simd.Mask", "sync.vectorAdd", "x/simd.maskBits", "simdx.vectorAdd"} {
+		if SimdOp(key) {
+			t.Errorf("%s is taken for an operation the backend writes", key)
+		}
+	}
+}
+
 // TestBitOp reads a function of math/bits from its key: the operation,
 // and the width its name ends with, 64 for the one on uint; and reads
 // no other function as one.

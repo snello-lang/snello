@@ -1,0 +1,1232 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package builtin
+
+import (
+	"math/bits"
+	"simd"
+	"unicode/utf8"
+)
+
+// The bytes of a vector, of half a one, and of the steps of the byte
+// search: eight vectors a step while no byte is found, four once one is
+// near.
+const vectorBytes = 16
+const halfBytes = 8
+const wideStep = 128
+const nearStep = 64
+
+// The work a pattern's search may spend comparing its candidates before
+// the rest of the text is searched by Two-Way: eight bytes for each the
+// search has moved past, and a start of 256 and four lengths of the
+// pattern, so that one near miss of the whole pattern is not yet taken
+// for a pattern of them.
+const workPerByte = 8
+const workStart = 256
+const workPerLength = 4
+
+// maxInt is the largest int, the count of a search that has no limit.
+const maxInt = 9223372036854775807
+
+// countRun is the most vectors of bytes counted into lanes of a byte
+// before the lanes are added up, which their 255 holds.
+const countRun = 255
+
+// laneByte keeps the low byte of a 16-bit lane, and byteBits is how far
+// its high byte is.
+const laneByte u16 = 0x00ff
+const byteBits = 8
+
+// A Candidates is what comparing a pattern at the places a filter marks
+// came to: found at a place, stopped at a place by the search's budget,
+// or missed at every one.
+enum Candidates {
+	// Found: the pattern is at the place.
+	Found(at int)
+
+	// Exhausted: the comparisons spent the budget at the place, past
+	// which Two-Way searches.
+	Exhausted(at int)
+
+	// Missed: the pattern is at none of the places.
+	Missed
+}
+
+// A Matches walks the occurrences of a pattern t in a text s that do
+// not overlap, the first first, in one pass of find's filter over the
+// text, so that a count, a replacement or a split pays for one search
+// and not one for each match: sixty-four places a step, four pairs of
+// vectors whose masks are joined before one test, the candidates of a
+// step compared in turn; then sixteen places a step, and the last by
+// the pair over the end. Once the comparisons outrun what the walk has
+// moved past, each match after is found by find, whose own budget keeps
+// the whole walk linear.
+struct Matches {
+	text    ref []byte
+	pattern ref []byte
+	first   simd.Vector<byte, 16>
+	last    simd.Vector<byte, 16>
+	step    int                   // the first place the next step takes
+	base    int                   // the place bit 0 of hits stands for
+	hits    u64                   // the candidates of the step taken not yet compared
+	next    int                   // the first place a match may start at, past the last one
+	work    int                   // the bytes the comparisons cost
+	spent   bool                  // the budget is spent: each match by find
+}
+
+// Next is the place of the next occurrence, none past the last.
+func (w mut Matches) Next() int? {
+	n := len(w.text)
+	m := len(w.pattern)
+	span := m - 1
+	for !w.spent {
+		for w.hits != 0 {
+			i := w.base + bits.TrailingZeros64(w.hits)
+			w.hits &= w.hits - 1
+			if i < w.next { // inside the last match
+				continue
+			}
+
+			same := mismatchAt(w.text, w.pattern, i)
+			if same == m {
+				w.next = i + m
+				return Some(i)
+			}
+
+			w.work += same + 1
+			if w.work > workPerByte*i+workStart+workPerLength*m {
+				w.spent = true
+				w.next = max(w.next, i+1)
+				break
+			}
+		}
+
+		if w.spent {
+			break
+		}
+
+		at := w.step
+		match {
+			at > n-m => return None,
+			at+span+nearStep <= n => {
+				window := w.text[at : at+span+nearStep]
+				f0 := simd.Vector<byte, 16>.Load(window, 0) ?? return None
+				f1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? return None
+				f2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? return None
+				f3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? return None
+				l0 := simd.Vector<byte, 16>.Load(window, span) ?? return None
+				l1 := simd.Vector<byte, 16>.Load(window, span+vectorBytes) ?? return None
+				l2 := simd.Vector<byte, 16>.Load(window, span+2*vectorBytes) ?? return None
+				l3 := simd.Vector<byte, 16>.Load(window, span+3*vectorBytes) ?? return None
+				m0 := f0.Equal(w.first).And(l0.Equal(w.last))
+				m1 := f1.Equal(w.first).And(l1.Equal(w.last))
+				m2 := f2.Equal(w.first).And(l2.Equal(w.last))
+				m3 := f3.Equal(w.first).And(l3.Equal(w.last))
+				w.base = at
+				w.step = at + nearStep
+				if m0.Or(m1).Or(m2.Or(m3)).Any() {
+					w.hits = m0.ToBits() | m1.ToBits()<<u64(vectorBytes) | m2.ToBits()<<u64(2*vectorBytes) | m3.ToBits()<<u64(3*vectorBytes)
+				}
+			},
+			at+span+vectorBytes <= n => {
+				front := simd.Vector<byte, 16>.Load(w.text, at) ?? return None
+				back := simd.Vector<byte, 16>.Load(w.text, at+span) ?? return None
+				w.base = at
+				w.step = at + vectorBytes
+				w.hits = front.Equal(w.first).And(back.Equal(w.last)).ToBits()
+			},
+			n >= span+vectorBytes => { // the last places, by the pair over the end, its places before at passed over
+				end := n - span - vectorBytes
+				front := simd.Vector<byte, 16>.Load(w.text, end) ?? return None
+				back := simd.Vector<byte, 16>.Load(w.text, end+span) ?? return None
+				w.base = at
+				w.step = n
+				w.hits = front.Equal(w.first).And(back.Equal(w.last)).ToBits() >> u64(at-end)
+			},
+			_ => { // a text shorter than a pattern and a vector: its places one at a time, as candidates
+				w.base = at
+				w.step = n
+				w.hits = 0
+				for i := at; i <= n-m; i++ {
+					if w.text[i] == w.pattern[0] && w.text[i+span] == w.pattern[span] {
+						w.hits |= u64(1) << u64(i-at)
+					}
+				}
+			},
+		}
+	}
+
+	if w.next > n-m {
+		return None
+	}
+
+	found := find(w.text[w.next:], w.pattern) ?? return None
+	at := w.next + found
+	w.next = at + m
+	return Some(at)
+}
+
+// stringIndexByte is a string's IndexByte: the offset of the first byte
+// value in text.
+func stringIndexByte(text ref string, value byte) int? {
+	return indexByte(text.Bytes(), value)
+}
+
+// stringIndex is a string's Index: the offset of the first pattern in
+// text.
+func stringIndex(text ref string, pattern ref string) int? {
+	return find(text.Bytes(), pattern.Bytes())
+}
+
+// stringContains is a string's Contains: whether pattern is in text.
+func stringContains(text ref string, pattern ref string) bool {
+	return find(text.Bytes(), pattern.Bytes()).IsSome()
+}
+
+// stringLastIndexByte is a string's LastIndexByte: the offset of the
+// last byte value in text.
+func stringLastIndexByte(text ref string, value byte) int? {
+	return lastIndexByte(text.Bytes(), value)
+}
+
+// stringLastIndex is a string's LastIndex: the offset of the last
+// pattern in text.
+func stringLastIndex(text ref string, pattern ref string) int? {
+	return findLast(text.Bytes(), pattern.Bytes())
+}
+
+// stringCount is a string's Count: the occurrences of pattern in text
+// that do not overlap.
+func stringCount(text ref string, pattern ref string) int {
+	return count(text.Bytes(), pattern.Bytes())
+}
+
+// indexByte is a byte slice's Index of one element, and the search of
+// every other: the offset of the first value in text. Fewer than
+// sixteen bytes are searched as two half vectors, or a byte at a time
+// below eight; more, the first sixteen here, where a search for a byte
+// that recurs ends, and the rest by indexByteFrom.
+func indexByte(text ref []byte, value byte) int? {
+	n := len(text)
+	if n < vectorBytes {
+		return indexShort(text, value)
+	}
+
+	head := simd.Vector<byte, 16>.Load(text, 0) ?? return None
+	if first := head.Equal(simd.Vector<byte, 16>.Splat(value)).FirstSet() { // the first sixteen bytes first
+		return Some(first)
+	}
+
+	return indexByteFrom(text, value)
+}
+
+// indexByteFrom is indexByte past the first sixteen bytes, apart from
+// it so that a search that ends there, which a caller may write in its
+// own code, sets up none of what a long one keeps: the second vector
+// alone, whose place is ready as soon as its compare is, and the next
+// two joined before one test, narrow steps for a byte found early; then
+// 128 bytes a step, eight vectors compared and their masks joined
+// before one test, the place taken from the step's own masks; a window
+// over the end's 128 bytes, which ends a search for a byte the text
+// lacks; then sixteen a step, and the last bytes by one vector over the
+// end.
+func indexByteFrom(text ref []byte, value byte) int? {
+	n := len(text)
+	needle := simd.Vector<byte, 16>.Splat(value)
+	at := vectorBytes
+	if at+3*vectorBytes <= n { // the rest of the first sixty-four bytes before the widest steps: a vector alone, whose place is ready as soon as its compare is, then two joined before one test
+		window := text[at : at+3*vectorBytes]
+		first := simd.Vector<byte, 16>.Load(window, 0) ?? return None
+		if lane := first.Equal(needle).FirstSet() {
+			return Some(at + lane)
+		}
+
+		second := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? return None
+		third := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? return None
+		b := second.Equal(needle)
+		d := third.Equal(needle)
+		if b.Or(d).Any() {
+			if lane := b.FirstSet() {
+				return Some(at + vectorBytes + lane)
+			}
+
+			return Some(at + 2*vectorBytes + (d.FirstSet() ?? 0))
+		}
+
+		at += 3 * vectorBytes
+	}
+
+	for at+wideStep <= n {
+		window := text[at : at+wideStep]
+		v0 := simd.Vector<byte, 16>.Load(window, 0) ?? break
+		v1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? break
+		v2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? break
+		v3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? break
+		v4 := simd.Vector<byte, 16>.Load(window, 4*vectorBytes) ?? break
+		v5 := simd.Vector<byte, 16>.Load(window, 5*vectorBytes) ?? break
+		v6 := simd.Vector<byte, 16>.Load(window, 6*vectorBytes) ?? break
+		v7 := simd.Vector<byte, 16>.Load(window, 7*vectorBytes) ?? break
+		m0 := v0.Equal(needle)
+		m1 := v1.Equal(needle)
+		m2 := v2.Equal(needle)
+		m3 := v3.Equal(needle)
+		m4 := v4.Equal(needle)
+		m5 := v5.Equal(needle)
+		m6 := v6.Equal(needle)
+		m7 := v7.Equal(needle)
+		low := m0.Or(m1).Or(m2.Or(m3))
+		high := m4.Or(m5).Or(m6.Or(m7))
+		if low.Or(high).Any() { // found in the step: its place from the step's own masks
+			if low.Any() {
+				return Some(at + firstOfFour(m0, m1, m2, m3))
+			}
+
+			return Some(at + nearStep + firstOfFour(m4, m5, m6, m7))
+		}
+
+		at += wideStep
+	}
+
+	if at < n && n >= wideStep && !holdsByte(text[n-wideStep:], needle) { // the window over the end's 128 bytes, past at, none of which is value
+		return None
+	}
+
+	for at+vectorBytes <= n {
+		v := simd.Vector<byte, 16>.Load(text, at) ?? break
+		if first := v.Equal(needle).FirstSet() {
+			return Some(at + first)
+		}
+
+		at += vectorBytes
+	}
+
+	if at < n { // the last bytes, by the vector over the end's sixteen, its lanes before at passed over
+		v := simd.Vector<byte, 16>.Load(text, n-vectorBytes) ?? return None
+		found := v.Equal(needle).ToBits() >> u64(at-(n-vectorBytes))
+		if found != 0 {
+			return Some(at + bits.TrailingZeros64(found))
+		}
+	}
+
+	return None
+}
+
+// find is a byte slice's Find, and the search of a string's Index and
+// Contains: the offset of the first pattern in text. An empty pattern
+// is at 0, and one byte is indexByte's. A longer one is filtered by its
+// first and its last byte, as Muła's search filters a pattern: a vector
+// of text compared with the first byte and the vector m-1 bytes on with
+// the last, the places where both match compared whole; a text of at
+// most sixty-four places by findFew, and a longer one by findMany. The
+// bytes the comparisons of a long text cost are counted, and once they
+// outrun what the search moved, the rest of text is searched by
+// Two-Way, so that no pattern, however close to matching everywhere,
+// makes a search cost more than in proportion to the lengths.
+func find(text ref []byte, pattern ref []byte) int? {
+	n := len(text)
+	m := len(pattern)
+	match {
+		m == 0 => return Some(0),
+		m > n => return None,
+		m == 1 => return indexByte(text, pattern[0]),
+		_ => {},
+	}
+
+	if n-m < nearStep {
+		return findFew(text, pattern)
+	}
+
+	return findMany(text, pattern)
+}
+
+// findMany is find over more than sixty-four places, apart from find so
+// that a short search sets up none of what a long one keeps. The first
+// sixty-four places are searched as findFew searches a short text,
+// written out here, since a call for them costs a search that ends
+// there more than the search: a text without the pattern's first byte
+// there passes them in one test, and a match found there has loaded no
+// step past its own. Past them, 128 places a step are passed over while
+// none begins with the pattern's first byte, at the byte search's
+// speed, and a step that has one is filtered sixty-four places at a
+// time, four pairs of vectors with their masks joined before one test;
+// then sixteen places a step, and the last by one pair over the end.
+func findMany(text ref []byte, pattern ref []byte) int? {
+	n := len(text)
+	m := len(pattern)
+	first := simd.Vector<byte, 16>.Splat(pattern[0])
+	last := simd.Vector<byte, 16>.Splat(pattern[m-1])
+	span := m - 1 // from a place's first byte to its last
+	work := 0
+	at := 0
+	fronts := text[:nearStep] // the first sixty-four places' first bytes, and their last: the text has more places, and no load of them is checked
+	backs := text[span : span+nearStep]
+	f0 := simd.Vector<byte, 16>.Load(fronts, 0) ?? return None
+	f1 := simd.Vector<byte, 16>.Load(fronts, vectorBytes) ?? return None
+	f2 := simd.Vector<byte, 16>.Load(fronts, 2*vectorBytes) ?? return None
+	f3 := simd.Vector<byte, 16>.Load(fronts, 3*vectorBytes) ?? return None
+	m0 := f0.Equal(first)
+	m1 := f1.Equal(first)
+	m2 := f2.Equal(first)
+	m3 := f3.Equal(first)
+	if m0.Or(m1).Or(m2.Or(m3)).Any() { // a place of them begins with the pattern's first byte; when none does, this test is all they cost
+		from := -1 // the first step with a place both bytes match, and its places, as findFew finds it
+		both := m0
+		if m0.Any() {
+			back := simd.Vector<byte, 16>.Load(backs, 0) ?? return None
+			both = m0.And(back.Equal(last))
+			if both.Any() {
+				from = 0
+			}
+		}
+
+		if from < 0 && m1.Any() {
+			back := simd.Vector<byte, 16>.Load(backs, vectorBytes) ?? return None
+			both = m1.And(back.Equal(last))
+			if both.Any() {
+				from = vectorBytes
+			}
+		}
+
+		if from < 0 && m2.Any() {
+			back := simd.Vector<byte, 16>.Load(backs, 2*vectorBytes) ?? return None
+			both = m2.And(back.Equal(last))
+			if both.Any() {
+				from = 2 * vectorBytes
+			}
+		}
+
+		if from < 0 && m3.Any() {
+			back := simd.Vector<byte, 16>.Load(backs, 3*vectorBytes) ?? return None
+			both = m3.And(back.Equal(last))
+			if both.Any() {
+				from = 3 * vectorBytes
+			}
+		}
+
+		if from >= 0 {
+			i := from + (both.FirstSet() ?? 0) // the first candidate compared here; when it fails, the sixty-four places again, each candidate in turn under the budget
+			same := mismatchAt(text, pattern, i)
+			if same == m {
+				return Some(i)
+			}
+
+			work += same + 1
+			match pairs(text, pattern, 0, first, last, mut work) {
+				Found(j) => return Some(j),
+				Exhausted(j) => return twoWayAfter(text, pattern, j),
+				Missed => {},
+			}
+		}
+	}
+
+	at = nearStep
+	for at+span+wideStep <= n {
+		if !holdsByte(text[at:at+wideStep], first) { // no place of the 128 begins with the pattern's first byte
+			at += wideStep
+			continue
+		}
+
+		for stop := at + wideStep; at < stop; at += nearStep {
+			match pairs(text, pattern, at, first, last, mut work) {
+				Found(i) => return Some(i),
+				Exhausted(i) => return twoWayAfter(text, pattern, i),
+				Missed => {},
+			}
+		}
+	}
+
+	if at > n-m {
+		return None
+	}
+
+	if n >= span+wideStep && !holdsByte(text[n-span-wideStep:n-span], first) { // the window over the end's 128 places, past at, none of which begins with the pattern's first byte
+		return None
+	}
+
+	for at+span+nearStep <= n {
+		match pairs(text, pattern, at, first, last, mut work) {
+			Found(i) => return Some(i),
+			Exhausted(i) => return twoWayAfter(text, pattern, i),
+			Missed => {},
+		}
+
+		at += nearStep
+	}
+
+	for at+span+vectorBytes <= n {
+		front := simd.Vector<byte, 16>.Load(text, at) ?? break
+		back := simd.Vector<byte, 16>.Load(text, at+span) ?? break
+		both := front.Equal(first).And(back.Equal(last))
+		if both.Any() {
+			match candidates(text, pattern, at, both.ToBits(), mut work) {
+				Found(i) => return Some(i),
+				Exhausted(i) => return twoWayAfter(text, pattern, i),
+				Missed => {},
+			}
+		}
+
+		at += vectorBytes
+	}
+
+	if at > n-m {
+		return None
+	}
+
+	end := n - span - vectorBytes // the first place of the pair over the end, whose places before at are passed over; a text of more than sixty-four places has it
+	front := simd.Vector<byte, 16>.Load(text, end) ?? return None
+	back := simd.Vector<byte, 16>.Load(text, end+span) ?? return None
+	match candidates(text, pattern, at, front.Equal(first).And(back.Equal(last)).ToBits()>>u64(at-end), mut work) {
+		Found(i) => return Some(i),
+		Exhausted(i) => return twoWayAfter(text, pattern, i),
+		Missed => return None,
+	}
+}
+
+// findFew is find over at most sixty-four places, the text at most
+// sixty-three bytes longer than the pattern. Every place is tested for
+// the pattern's first byte at once, four vectors whose masks are joined
+// before one test, which is all a text without it costs; where a place
+// begins with it, the pattern's last byte filters sixteen places a
+// step, the steps that hold the first byte alone and in turn, so that a
+// search that ends early has loaded no step past its own. The first
+// place both bytes match is compared here, and findSteps takes the
+// places after it when it fails: sixty-four comparisons of pattern at
+// most, linear in its length, so that they need no budget. Fewer than
+// sixteen places are taken one at a time.
+func findFew(text ref []byte, pattern ref []byte) int? {
+	n := len(text)
+	m := len(pattern)
+	span := m - 1
+	places := n - span
+	if places < vectorBytes {
+		for at := 0; at < places; at++ {
+			if text[at] == pattern[0] && text[at+span] == pattern[span] && mismatchAt(text, pattern, at) == m {
+				return Some(at)
+			}
+		}
+
+		return None
+	}
+
+	first := simd.Vector<byte, 16>.Splat(pattern[0])
+	last := simd.Vector<byte, 16>.Splat(pattern[span])
+	end := places - vectorBytes
+	second := min(vectorBytes, end) // the steps' first places, each moved back to the last when the text is shorter, over places compared already, which fail again
+	third := min(2*vectorBytes, end)
+	fronts := text[:places] // each place's first byte, and its last: windows of the places' number, so that no load of them is checked
+	backs := text[span:]
+	f0 := simd.Vector<byte, 16>.Load(fronts, 0) ?? return None
+	f1 := simd.Vector<byte, 16>.Load(fronts, second) ?? return None
+	f2 := simd.Vector<byte, 16>.Load(fronts, third) ?? return None
+	f3 := simd.Vector<byte, 16>.Load(fronts, end) ?? return None
+	m0 := f0.Equal(first)
+	m1 := f1.Equal(first)
+	m2 := f2.Equal(first)
+	m3 := f3.Equal(first)
+	if !m0.Or(m1).Or(m2.Or(m3)).Any() { // no place begins with the pattern's first byte: all such a text costs
+		return None
+	}
+
+	from := -1 // the first step with a place both bytes match, and its places; a step without the pattern's first byte loads nothing more
+	both := m0
+	if m0.Any() {
+		back := simd.Vector<byte, 16>.Load(backs, 0) ?? return None
+		both = m0.And(back.Equal(last))
+		if both.Any() {
+			from = 0
+		}
+	}
+
+	if from < 0 && m1.Any() {
+		back := simd.Vector<byte, 16>.Load(backs, second) ?? return None
+		both = m1.And(back.Equal(last))
+		if both.Any() {
+			from = second
+		}
+	}
+
+	if from < 0 && m2.Any() {
+		back := simd.Vector<byte, 16>.Load(backs, third) ?? return None
+		both = m2.And(back.Equal(last))
+		if both.Any() {
+			from = third
+		}
+	}
+
+	if from < 0 && m3.Any() {
+		back := simd.Vector<byte, 16>.Load(backs, end) ?? return None
+		both = m3.And(back.Equal(last))
+		if both.Any() {
+			from = end
+		}
+	}
+
+	if from < 0 {
+		return None
+	}
+
+	i := from + (both.FirstSet() ?? 0) // the first candidate compared here; when it fails, the places after it a step at a time
+	if mismatchAt(text, pattern, i) == m {
+		return Some(i)
+	}
+
+	return findSteps(text, pattern, i+1)
+}
+
+// findSteps is find over the places of text from the place from, at
+// most sixty-four and at least sixteen in all, sixteen a step, each
+// step's candidates compared in turn: what findFew leaves to a plain
+// loop once its first candidate has failed.
+func findSteps(text ref []byte, pattern ref []byte, from int) int? {
+	span := len(pattern) - 1
+	places := len(text) - span
+	end := places - vectorBytes
+	first := simd.Vector<byte, 16>.Splat(pattern[0])
+	last := simd.Vector<byte, 16>.Splat(pattern[span])
+	for at := from; at < places; at += vectorBytes {
+		step := min(at, end) // the last step, moved back, its places before at passed over
+		front := simd.Vector<byte, 16>.Load(text, step) ?? return None
+		back := simd.Vector<byte, 16>.Load(text, step+span) ?? return None
+		hits := front.Equal(first).And(back.Equal(last)).ToBits() >> u64(at-step)
+		if found := matchAt(text, pattern, at, hits) {
+			return Some(found)
+		}
+	}
+
+	return None
+}
+
+// matchAt is the first place a bit of hits marks, the lowest first, bit
+// 0 the place base, at which pattern is in text.
+func matchAt(text ref []byte, pattern ref []byte, base int, hits u64) int? {
+	m := len(pattern)
+	for marks := hits; marks != 0; marks &= marks - 1 {
+		i := base + bits.TrailingZeros64(marks)
+		if mismatchAt(text, pattern, i) == m {
+			return Some(i)
+		}
+	}
+
+	return None
+}
+
+// holdsByte reports whether any of the 128 bytes of window is the byte
+// needle is sixteen of: eight vectors compared and their masks joined
+// before one test, as indexByte's widest step.
+func holdsByte(window ref []byte, needle simd.Vector<byte, 16>) bool {
+	v0 := simd.Vector<byte, 16>.Load(window, 0) ?? return true
+	v1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? return true
+	v2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? return true
+	v3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? return true
+	v4 := simd.Vector<byte, 16>.Load(window, 4*vectorBytes) ?? return true
+	v5 := simd.Vector<byte, 16>.Load(window, 5*vectorBytes) ?? return true
+	v6 := simd.Vector<byte, 16>.Load(window, 6*vectorBytes) ?? return true
+	v7 := simd.Vector<byte, 16>.Load(window, 7*vectorBytes) ?? return true
+	low := v0.Equal(needle).Or(v1.Equal(needle)).Or(v2.Equal(needle).Or(v3.Equal(needle)))
+	high := v4.Equal(needle).Or(v5.Equal(needle)).Or(v6.Equal(needle).Or(v7.Equal(needle)))
+	return low.Or(high).Any()
+}
+
+// pairs filters the sixty-four places of text from at by the pattern's
+// first byte and its last, four pairs of vectors with their masks
+// joined before one test, and compares pattern whole at each place both
+// match.
+func pairs(text ref []byte, pattern ref []byte, at int, first simd.Vector<byte, 16>, last simd.Vector<byte, 16>, work mut int) Candidates {
+	span := len(pattern) - 1
+	window := text[at : at+span+nearStep]
+	f0 := simd.Vector<byte, 16>.Load(window, 0) ?? return Missed
+	f1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? return Missed
+	f2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? return Missed
+	f3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? return Missed
+	l0 := simd.Vector<byte, 16>.Load(window, span) ?? return Missed
+	l1 := simd.Vector<byte, 16>.Load(window, span+vectorBytes) ?? return Missed
+	l2 := simd.Vector<byte, 16>.Load(window, span+2*vectorBytes) ?? return Missed
+	l3 := simd.Vector<byte, 16>.Load(window, span+3*vectorBytes) ?? return Missed
+	blocks := [4]simd.Mask<byte, 16>{f0.Equal(first).And(l0.Equal(last)), f1.Equal(first).And(l1.Equal(last)), f2.Equal(first).And(l2.Equal(last)), f3.Equal(first).And(l3.Equal(last))}
+	if !blocks[0].Or(blocks[1]).Or(blocks[2].Or(blocks[3])).Any() {
+		return Missed
+	}
+
+	for b := 0; b < len(blocks); b++ {
+		found := candidates(text, pattern, at+b*vectorBytes, blocks[b].ToBits(), mut work)
+		if found != Missed {
+			return found
+		}
+	}
+
+	return Missed
+}
+
+// candidates compares pattern whole with text at each place a bit of
+// hits marks, the lowest first, bit 0 the place base: the place where
+// pattern is, or, once the bytes compared, counted in work, outrun what
+// the search has moved past, the place where it stopped; or none.
+func candidates(text ref []byte, pattern ref []byte, base int, hits u64, work mut int) Candidates {
+	m := len(pattern)
+	for marks := hits; marks != 0; marks &= marks - 1 {
+		i := base + bits.TrailingZeros64(marks)
+		same := mismatchAt(text, pattern, i)
+		if same == m {
+			return Found(i)
+		}
+
+		*work += same + 1
+		if *work > workPerByte*i+workStart+workPerLength*m {
+			return Exhausted(i)
+		}
+	}
+
+	return Missed
+}
+
+// twoWayAfter is the offset of the first pattern in text past the place
+// from, by Two-Way, linear whatever the pattern.
+func twoWayAfter(text ref []byte, pattern ref []byte, from int) int? {
+	found := twoWayIn(text[from+1:], pattern, false) ?? return None
+	return Some(from + 1 + found)
+}
+
+// lastIndexByte is the offset of the last value in text, indexByte's
+// search from the end: the last sixteen bytes first, then 128 bytes a
+// step, eight vectors compared and their masks joined before one test,
+// the place taken from the step's own masks; then sixteen, and the
+// first bytes by the vector at 0, its lanes past them passed over.
+// Fewer than sixteen bytes are taken one at a time.
+func lastIndexByte(text ref []byte, value byte) int? {
+	n := len(text)
+	if n < vectorBytes {
+		for at := n - 1; at >= 0; at-- {
+			if text[at] == value {
+				return Some(at)
+			}
+		}
+
+		return None
+	}
+
+	needle := simd.Vector<byte, 16>.Splat(value)
+	tail := simd.Vector<byte, 16>.Load(text, n-vectorBytes) ?? return None
+	found := tail.Equal(needle)
+	if found.Any() { // the last sixteen bytes first
+		return Some(n - vectorBytes + lastLane(found.ToBits()))
+	}
+
+	end := n - vectorBytes // the bytes from end on are searched
+	for end >= wideStep {
+		window := text[end-wideStep : end]
+		v0 := simd.Vector<byte, 16>.Load(window, 0) ?? break
+		v1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? break
+		v2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? break
+		v3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? break
+		v4 := simd.Vector<byte, 16>.Load(window, 4*vectorBytes) ?? break
+		v5 := simd.Vector<byte, 16>.Load(window, 5*vectorBytes) ?? break
+		v6 := simd.Vector<byte, 16>.Load(window, 6*vectorBytes) ?? break
+		v7 := simd.Vector<byte, 16>.Load(window, 7*vectorBytes) ?? break
+		m0 := v0.Equal(needle)
+		m1 := v1.Equal(needle)
+		m2 := v2.Equal(needle)
+		m3 := v3.Equal(needle)
+		m4 := v4.Equal(needle)
+		m5 := v5.Equal(needle)
+		m6 := v6.Equal(needle)
+		m7 := v7.Equal(needle)
+		low := m0.Or(m1).Or(m2.Or(m3))
+		high := m4.Or(m5).Or(m6.Or(m7))
+		if low.Or(high).Any() { // found in the step: its place from the step's own masks
+			if high.Any() {
+				return Some(end - nearStep + lastOfFour(m4, m5, m6, m7))
+			}
+
+			return Some(end - wideStep + lastOfFour(m0, m1, m2, m3))
+		}
+
+		end -= wideStep
+	}
+
+	for end >= vectorBytes {
+		v := simd.Vector<byte, 16>.Load(text, end-vectorBytes) ?? break
+		found := v.Equal(needle)
+		if found.Any() {
+			return Some(end - vectorBytes + lastLane(found.ToBits()))
+		}
+
+		end -= vectorBytes
+	}
+
+	if end > 0 { // the first bytes, by the vector at 0, its lanes from end on passed over
+		v := simd.Vector<byte, 16>.Load(text, 0) ?? return None
+		found := v.Equal(needle).ToBits() & (u64(1)<<u64(end) - 1)
+		if found != 0 {
+			return Some(lastLane(found))
+		}
+	}
+
+	return None
+}
+
+// lastOfFour is the last lane set of four masks of sixteen lanes in a
+// row, one of which has one.
+func lastOfFour(first simd.Mask<byte, 16>, second simd.Mask<byte, 16>, third simd.Mask<byte, 16>, fourth simd.Mask<byte, 16>) int {
+	if fourth.Any() {
+		return 3*vectorBytes + lastLane(fourth.ToBits())
+	}
+
+	if third.Any() {
+		return 2*vectorBytes + lastLane(third.ToBits())
+	}
+
+	if second.Any() {
+		return vectorBytes + lastLane(second.ToBits())
+	}
+
+	return lastLane(first.ToBits())
+}
+
+// lastLane is the highest bit set of lanes, which has one.
+func lastLane(lanes u64) int {
+	return bits.Len64(lanes) - 1
+}
+
+// findLast is a byte slice's FindLast, and the search of a string's
+// LastIndex: the offset of the last pattern in text, find's search
+// mirrored. An empty pattern is at the end, and one byte is
+// lastIndexByte's. A longer one is filtered by its first and last bytes
+// sixteen places at a time from the last place back, the places both
+// match compared whole, the last first, and the first places by the
+// pair at 0; once the comparisons outrun what the search moved, the
+// rest of text is searched by Two-Way from the end.
+func findLast(text ref []byte, pattern ref []byte) int? {
+	n := len(text)
+	m := len(pattern)
+	match {
+		m == 0 => return Some(n),
+		m > n => return None,
+		m == 1 => return lastIndexByte(text, pattern[0]),
+		_ => {},
+	}
+
+	span := m - 1
+	top := n - m // the last place
+	first := simd.Vector<byte, 16>.Splat(pattern[0])
+	last := simd.Vector<byte, 16>.Splat(pattern[span])
+	work := 0
+	at := top - vectorBytes + 1 // the first of the sixteen places a step takes
+	for at >= 0 {
+		front := simd.Vector<byte, 16>.Load(text, at) ?? break
+		back := simd.Vector<byte, 16>.Load(text, at+span) ?? break
+		both := front.Equal(first).And(back.Equal(last))
+		if both.Any() {
+			match candidatesLast(text, pattern, at, both.ToBits(), top, mut work) {
+				Found(i) => return Some(i),
+				Exhausted(i) => return twoWayBefore(text, pattern, i),
+				Missed => {},
+			}
+		}
+
+		at -= vectorBytes
+	}
+
+	rest := at + vectorBytes // the places before rest are still to search
+	if rest <= 0 {
+		return None
+	}
+
+	if n < span+vectorBytes { // a text shorter than a pattern and a vector: a place at a time
+		for i := rest - 1; i >= 0; i-- {
+			if text[i] == pattern[0] && text[i+span] == pattern[span] && mismatchAt(text, pattern, i) == m {
+				return Some(i)
+			}
+		}
+
+		return None
+	}
+
+	front := simd.Vector<byte, 16>.Load(text, 0) ?? return None
+	back := simd.Vector<byte, 16>.Load(text, span) ?? return None
+	match candidatesLast(text, pattern, 0, front.Equal(first).And(back.Equal(last)).ToBits()&(u64(1)<<u64(rest)-1), top, mut work) {
+		Found(i) => return Some(i),
+		Exhausted(i) => return twoWayBefore(text, pattern, i),
+		Missed => return None,
+	}
+}
+
+// candidatesLast compares pattern whole with text at each place a bit
+// of hits marks, the highest first, bit 0 the place base: candidates'
+// search from the end, whose budget counts what it moved back from top.
+func candidatesLast(text ref []byte, pattern ref []byte, base int, hits u64, top int, work mut int) Candidates {
+	m := len(pattern)
+	for marks := hits; marks != 0; {
+		lane := lastLane(marks)
+		i := base + lane
+		same := mismatchAt(text, pattern, i)
+		if same == m {
+			return Found(i)
+		}
+
+		*work += same + 1
+		if *work > workPerByte*(top-i)+workStart+workPerLength*m {
+			return Exhausted(i)
+		}
+
+		marks &^= u64(1) << u64(lane)
+	}
+
+	return Missed
+}
+
+// twoWayBefore is the offset of the last pattern in text before the
+// place from, by Two-Way from the end, linear whatever the pattern.
+func twoWayBefore(text ref []byte, pattern ref []byte, from int) int? {
+	y := text[:from+len(pattern)-1]
+	found := twoWayIn(y, pattern, true) ?? return None
+	return Some(len(y) - len(pattern) - found)
+}
+
+// count is a byte slice's Count, and a string's: the occurrences of
+// pattern in text that do not overlap; an empty pattern counts the
+// places between the runes, their number and one more.
+func count(text ref []byte, pattern ref []byte) int {
+	return countUpTo(text, pattern, maxInt)
+}
+
+// countUpTo counts the occurrences of pattern in text that do not
+// overlap, up to limit, where it stops looking, as a Replace or a split
+// of a few needs no more: one byte with no limit counted by vector
+// compares; anything longer with no limit by one walk over the matches,
+// and with one by a search for each, which costs a few matches less
+// than a walk's steps.
+func countUpTo(text ref []byte, pattern ref []byte, limit int) int {
+	m := len(pattern)
+	if m == 0 {
+		return min(utf8.RuneCount(text)+1, limit)
+	}
+
+	if m == 1 && limit == maxInt {
+		return countByte(text, pattern[0])
+	}
+
+	found := 0
+	if limit != maxInt { // a few, each by one search, which stops at its match
+		for start := 0; found < limit; found++ {
+			at := find(text[start:], pattern) ?? break
+			start += at + m
+		}
+
+		return found
+	}
+
+	walk := matchesOf(text, pattern)
+	for walk.Next().IsSome() {
+		found++
+	}
+
+	return found
+}
+
+// countByte counts the bytes of text equal to value: sixty-four a step,
+// four vectors each counting its lanes' matches into its own lanes, so
+// that no add waits on another, in runs of 255 steps, which a byte
+// holds, the lanes added up after each run; then sixteen a step, and
+// the last bytes one at a time.
+func countByte(text ref []byte, value byte) int {
+	n := len(text)
+	needle := simd.Vector<byte, 16>.Splat(value)
+	one := simd.Vector<byte, 16>.Splat(1)
+	none := simd.Vector<byte, 16>.Splat(0)
+	total := 0
+	at := 0
+	for at+nearStep <= n {
+		a := none
+		b := none
+		d := none
+		e := none
+		for run := 0; run < countRun && at+nearStep <= n; run++ {
+			window := text[at : at+nearStep]
+			v0 := simd.Vector<byte, 16>.Load(window, 0) ?? break
+			v1 := simd.Vector<byte, 16>.Load(window, vectorBytes) ?? break
+			v2 := simd.Vector<byte, 16>.Load(window, 2*vectorBytes) ?? break
+			v3 := simd.Vector<byte, 16>.Load(window, 3*vectorBytes) ?? break
+			a = a + v0.Equal(needle).Select(one, none)
+			b = b + v1.Equal(needle).Select(one, none)
+			d = d + v2.Equal(needle).Select(one, none)
+			e = e + v3.Equal(needle).Select(one, none)
+			at += nearStep
+		}
+
+		total += laneSum(a) + laneSum(b) + laneSum(d) + laneSum(e)
+	}
+
+	for at+vectorBytes <= n {
+		v := simd.Vector<byte, 16>.Load(text, at) ?? break
+		total += v.Equal(needle).Count()
+		at += vectorBytes
+	}
+
+	for at < n {
+		if text[at] == value {
+			total++
+		}
+
+		at++
+	}
+
+	return total
+}
+
+// laneSum adds up the sixteen lanes of counts, each at most 255, as
+// 16-bit lanes, whose sum they cannot outgrow.
+func laneSum(counts simd.Vector<byte, 16>) int {
+	pairs := counts.As<u16, 8>()
+	return int(pairs.And(simd.Vector<u16, 8>.Splat(laneByte)).ReduceSum()) + int(pairs.ShiftRight(byteBits).ReduceSum())
+}
+
+// matchesOf is the walk of the occurrences of pattern, at least one
+// byte, in text.
+func matchesOf(keep text ref []byte, keep pattern ref []byte) Matches {
+	return Matches{text: text, pattern: pattern, first: simd.Vector<byte, 16>.Splat(pattern[0]), last: simd.Vector<byte, 16>.Splat(pattern[len(pattern)-1]), step: 0, base: 0, hits: 0, next: 0, work: 0, spent: false}
+}
+
+// firstOfFour is the first lane set of four masks of sixteen lanes in a
+// row, one of which has one.
+func firstOfFour(first simd.Mask<byte, 16>, second simd.Mask<byte, 16>, third simd.Mask<byte, 16>, fourth simd.Mask<byte, 16>) int {
+	if lane := first.FirstSet() {
+		return lane
+	}
+
+	if lane := second.FirstSet() {
+		return vectorBytes + lane
+	}
+
+	if lane := third.FirstSet() {
+		return 2*vectorBytes + lane
+	}
+
+	return 3*vectorBytes + (fourth.FirstSet() ?? 0)
+}
+
+// indexShort finds value in fewer than sixteen bytes: two half vectors
+// over eight or more, overlapping, and a byte at a time below eight.
+func indexShort(text ref []byte, value byte) int? {
+	n := len(text)
+	if n >= halfBytes {
+		needle := simd.Vector<byte, 8>.Splat(value)
+		front := simd.Vector<byte, 8>.Load(text, 0) ?? return None
+		if first := front.Equal(needle).FirstSet() {
+			return Some(first)
+		}
+
+		back := simd.Vector<byte, 8>.Load(text, n-halfBytes) ?? return None
+		if first := back.Equal(needle).FirstSet() {
+			return Some(n - halfBytes + first)
+		}
+
+		return None
+	}
+
+	for at := 0; at < n; at++ {
+		if text[at] == value {
+			return Some(at)
+		}
+	}
+
+	return None
+}
+
+// mismatchAt is how many bytes of pattern the place at of text agrees
+// on from the start, len(pattern) when pattern is there, for a place
+// whose first and last bytes a filter found equal to the pattern's: a
+// pattern of fewer than eight bytes is compared here, the bytes between
+// its ends alone, one at a time, in so little code that each search
+// holds it as its own and calls nothing for such a candidate; a longer
+// one by mismatch.
+func mismatchAt(text ref []byte, pattern ref []byte, at int) int {
+	m := len(pattern)
+	window := text[at : at+m]
+	if m >= halfBytes {
+		return mismatch(window, pattern)
+	}
+
+	for i := 1; i < m-1; i++ {
+		if window[i] != pattern[i] {
+			return i
+		}
+	}
+
+	return m
+}
+
+// mismatch is how many bytes one and other agree on from the start, the
+// length of the shorter when it begins the other: sixteen bytes a step
+// and the last sixteen, moved back over bytes compared already; eight
+// to fifteen bytes as two half vectors, the first eight and the last;
+// fewer one at a time.
+func mismatch(one ref []byte, other ref []byte) int {
+	m := min(len(one), len(other))
+	x := one[:m]
+	y := other[:m]
+	match {
+		m >= vectorBytes => {
+			for at := 0; at < m; at += vectorBytes {
+				from := min(at, m-vectorBytes)
+				left := simd.Vector<byte, 16>.Load(x, from) ?? break
+				right := simd.Vector<byte, 16>.Load(y, from) ?? break
+				if differ := left.NotEqual(right).FirstSet() {
+					return from + differ
+				}
+			}
+		},
+		m >= halfBytes => {
+			for at := 0; at < m; at += halfBytes {
+				from := min(at, m-halfBytes)
+				left := simd.Vector<byte, 8>.Load(x, from) ?? break
+				right := simd.Vector<byte, 8>.Load(y, from) ?? break
+				if differ := left.NotEqual(right).FirstSet() {
+					return from + differ
+				}
+			}
+		},
+		_ => {
+			for at := 0; at < m; at++ {
+				if x[at] != y[at] {
+					return at
+				}
+			}
+		},
+	}
+
+	return m
+}
+
+// twoWayIn is the offset of the first pattern in text, or with back,
+// from the end, of the last: the bytes of both read from their ends. It
+// is the Two-Way search of Crochemore and Perrin: linear in the lengths
+// whatever the text and the pattern, with no table and no allocation.
+// The pattern is cut where its two maximal suffixes, under the order of
+// bytes and its reverse, say: the right part is matched first, left to
+// right, and the left part after it, right to left; a mismatch moves
+// the window over the text by as much as the part matched allows, and a
+// pattern that repeats remembers how much of it matched already.
+func twoWayIn(text ref []byte, pattern ref []byte, back bool) int? {
+	n := len(text)
+	m := len(pattern)
+	if m > n {
+		return None
+	}
+
+	least, leastPeriod := maximalSuffix(pattern, false, back)
+	most, mostPeriod := maximalSuffix(pattern, true, back)
+	ell := least
+	per := leastPeriod
+	if most >= least {
+		ell = most
+		per = mostPeriod
+	}
+
+	periodic := per+ell+1 <= m
+	for i := 0; periodic && i <= ell; i++ {
+		periodic = byteOf(pattern, i, back) == byteOf(pattern, i+per, back)
+	}
+
+	if periodic {
+		memory := -1
+		for j := 0; j <= n-m; {
+			i := max(ell, memory) + 1
+			for i < m && byteOf(pattern, i, back) == byteOf(text, i+j, back) {
+				i++
+			}
+
+			if i < m {
+				j += i - ell
+				memory = -1
+				continue
+			}
+
+			i = ell
+			for i > memory && byteOf(pattern, i, back) == byteOf(text, i+j, back) {
+				i--
+			}
+
+			if i <= memory {
+				return Some(j)
+			}
+
+			j += per
+			memory = m - per - 1
+		}
+
+		return None
+	}
+
+	per = max(ell+1, m-ell-1) + 1
+	for j := 0; j <= n-m; {
+		i := ell + 1
+		for i < m && byteOf(pattern, i, back) == byteOf(text, i+j, back) {
+			i++
+		}
+
+		if i < m {
+			j += i - ell
+			continue
+		}
+
+		i = ell
+		for i >= 0 && byteOf(pattern, i, back) == byteOf(text, i+j, back) {
+			i--
+		}
+
+		if i < 0 {
+			return Some(j)
+		}
+
+		j += per
+	}
+
+	return None
+}
+
+// maximalSuffix is where the maximal suffix of pattern begins, less
+// one, and its period: under the order of bytes, or under its reverse
+// when reversed is true; with back, of pattern read from its end.
+func maximalSuffix(pattern ref []byte, reversed bool, back bool) (int, int) {
+	m := len(pattern)
+	a := -1
+	j := 0
+	k := 1
+	p := 1
+	for j+k < m {
+		u := byteOf(pattern, j+k, back)
+		v := byteOf(pattern, a+k, back)
+		match {
+			(u < v) != reversed && u != v => {
+				j += k
+				k = 1
+				p = j - a
+			},
+			u == v && k != p => k++,
+			u == v => {
+				j += p
+				k = 1
+			},
+			_ => {
+				a = j
+				j = a + 1
+				k = 1
+				p = 1
+			},
+		}
+	}
+
+	return (a, p)
+}
+
+// byteOf is the byte index of text, or with back, of text read from its
+// end.
+func byteOf(text ref []byte, index int, back bool) byte {
+	if back {
+		return text[len(text)-1-index]
+	}
+
+	return text[index]
+}

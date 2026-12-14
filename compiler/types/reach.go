@@ -50,6 +50,7 @@ type reachWalk struct {
 	errs  []reachErr
 
 	lengthIndexes map[*ast.IndexExpr]int64 // the constant indexes into arrays a length parameter sizes, the checker's
+	implicitDone  map[implicitKey]bool     // the methods the compiler calls on its own, each followed once for each type
 }
 
 // A reachErr is a mistake the walk found, at the call it began from.
@@ -98,7 +99,9 @@ func (p reachPart) name() string {
 }
 
 // reach walks from each call of the package's own code whose type
-// arguments are all known.
+// arguments are all known: in the functions' bodies, and in the values
+// of the package's variables, which the program computes when it
+// starts.
 func (c *Checker) reach(fs []*ast.File) {
 	if c.info.Arms == nil && !c.refuses && c.lengthIndexes == nil || len(c.errors) > 0 { // the questions are asked of a program that checked and reflects, refuses or indexes an array a length parameter sizes: every reflecting function matches on a type, and the tables are the build's
 		return
@@ -107,10 +110,13 @@ func (c *Checker) reach(fs []*ast.File) {
 	w := &reachWalk{info: c.info, pkg: c.pkg, seen: make(map[*Func][][]Type), lengthIndexes: c.lengthIndexes}
 	for k, f := range fs { // the bodies of the functions with their types known, in the order written, so that a mistake is reported at the first call that leads to it, the same in every check
 		for i, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				if fn, ok := c.fileState[k].objs[i].(*Func); ok && fn.decl == nil {
-					w.body(fd.Body, nil, c.pkg)
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if fn, ok := c.fileState[k].objs[i].(*Func); ok && fn.decl == nil && d.Body != nil {
+					w.body(d.Body, nil, c.pkg)
 				}
+			case *ast.VarDecl:
+				w.body(d, nil, c.pkg)
 			}
 		}
 	}
@@ -137,6 +143,26 @@ func anyParam(ts []Type) bool {
 // or Self of a trait's default, with sub in place, once they are all
 // known. A call met outside any generic body begins the chain there.
 func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]Type) {
+	w.callAt(id.Pos(), id, fn, recv, sub)
+}
+
+// operator walks the method an arithmetic operator at pos calls on an
+// operand of the type operand, as a call of it by name is walked; an
+// operator of the numbers, built in, calls none. A comparison calls Eq,
+// which implicitAt walks with what the operand holds.
+func (w *reachWalk) operator(pos token.Pos, operand Type, op token.Kind, unary bool, sub map[*TypeParam]Type) {
+	if operand == nil {
+		return
+	}
+
+	if fn := OperatorMethod(pointee(operand), op, unary); fn != nil {
+		w.callAt(pos, nil, fn, operand, sub)
+	}
+}
+
+// callAt is call for a method called at pos by the name id, or by an
+// operator, which has no name and gives no type arguments of its own.
+func (w *reachWalk) callAt(pos token.Pos, id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]Type) {
 	fn = implementation(fn, recv, sub)
 	origin := fn.Origin()
 	if origin.Decl() == nil {
@@ -145,9 +171,11 @@ func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]
 
 	osig := origin.typ.(*Signature)
 	targs := make([]Type, 0, len(osig.tparams)+2)
-	if inst, ok := w.info.Instances[id]; ok {
-		for _, t := range inst.TypeArgs {
-			targs = append(targs, Subst(t, sub))
+	if id != nil {
+		if inst, ok := w.info.Instances[id]; ok {
+			for _, t := range inst.TypeArgs {
+				targs = append(targs, Subst(t, sub))
+			}
 		}
 	}
 
@@ -172,7 +200,7 @@ func (w *reachWalk) call(id *ast.Ident, fn *Func, recv Type, sub map[*TypeParam]
 	}
 
 	if len(w.chain) == 0 {
-		w.root = id.Pos()
+		w.root = pos
 	}
 
 	w.instance(origin, params, targs)
@@ -323,6 +351,7 @@ func contains(t, u Type) bool {
 // instance being asked about, in a function of the package pkg.
 func (w *reachWalk) body(n ast.Node, sub map[*TypeParam]Type, pkg *Package) {
 	ast.Inspect(n, func(n ast.Node) bool {
+		w.implicitAt(n, sub)
 		switch x := n.(type) {
 		case *ast.MatchExpr:
 			if x.OnType {
@@ -351,7 +380,12 @@ func (w *reachWalk) body(n ast.Node, sub map[*TypeParam]Type, pkg *Package) {
 			}
 		case *ast.SelectorExpr: // a method, called on a value whose type gives its receiver's type arguments
 			if fn, ok := w.info.Uses[x.Sel].(*Func); ok {
-				w.call(x.Sel, fn, w.info.Types[x.X], sub)
+				pos := x.Sel.Pos()
+				if !pos.IsValid() { // the method c[k] calls, which no file spells: the chain begins at what is indexed
+					pos = x.X.Pos()
+				}
+
+				w.callAt(pos, x.Sel, fn, w.info.Types[x.X], sub)
 				w.body(x.X, sub, pkg)
 				return false
 			}
@@ -361,6 +395,14 @@ func (w *reachWalk) body(n ast.Node, sub map[*TypeParam]Type, pkg *Package) {
 			}
 		case *ast.IndexExpr:
 			w.lengthIndex(x, sub)
+		case *ast.BinaryExpr: // an operator of a declared type calls its method, as a call by name does
+			w.operator(x.OpPos, w.info.Types[x.X], x.Op, false, sub)
+		case *ast.UnaryExpr:
+			w.operator(x.OpPos, w.info.Types[x.X], x.Op, true, sub)
+		case *ast.AssignStmt:
+			if op := x.Tok.Binary(); op != x.Tok && len(x.Lhs) == 1 { // a op= b
+				w.operator(x.TokPos, w.info.Types[x.Lhs[0]], op, false, sub)
+			}
 		case *ast.CallExpr:
 			if id, ok := x.Fun.(*ast.Ident); ok {
 				if b, ok := w.info.Uses[id].(*Builtin); ok && b.id == BuiltinRefuse {

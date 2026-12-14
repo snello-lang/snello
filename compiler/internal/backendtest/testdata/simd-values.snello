@@ -1,0 +1,99 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Vectors of package simd where a value is kept: copied into a closure
+// that is returned, kept in a slice of function values and called from
+// there, beside a struct of an Align attribute; in an option, a struct,
+// a tuple, a slice and a map; a vector of half a register in a Result
+// and in a variant, which hold words. A vector of 128 bits is aligned to
+// its sixteen bytes wherever it is kept, and a closure's box, which is
+// words, gives the body a copy that is.
+package main
+
+import (
+	"fmt"
+	"simd"
+)
+
+// A Wide is aligned as a vector of 128 bits is.
+struct Wide impl Copy @Align(16) {
+	a int
+	b int
+}
+
+// A Pair holds a vector beside a word.
+struct Pair {
+	lanes simd.Vector<u8, 16>
+	count int
+}
+
+// A Shape holds a vector of half a register in a variant.
+enum Shape {
+	Dot
+	Half(lanes simd.Vector<u16, 4>)
+}
+
+func sum(w ref Wide) int {
+	return w.a + w.b
+}
+
+// lookup returns a function that adds lane i of table, w's two words and
+// k: three copies, two of them aligned past a word.
+func lookup(table simd.Vector<u8, 16>, w Wide, k int) func(int) int {
+	return func(i int) int { return int(table[i]) + sum(ref w) + k }
+}
+
+// halved gives a vector of half a register, or says why not.
+func halved(n int) Result<simd.Vector<u16, 4>, string> {
+	if n < 0 {
+		return Err("a negative lane")
+	}
+
+	return Ok(simd.Vector<u16, 4>.Splat(u16(n)))
+}
+
+// paired gives a vector and a lane of it, as one tuple.
+func paired() (simd.Vector<u8, 16>, int) {
+	return (ramp(), 7)
+}
+
+func ramp() simd.Vector<u8, 16> {
+	lanes := [16]u8{}
+	for i := 0; i < 16; i++ {
+		lanes[i] = u8(i * 3)
+	}
+
+	return simd.Vector<u8, 16>.FromArray(lanes)
+}
+
+func main() {
+	f := lookup(ramp(), Wide{a: 100, b: 20}, 1000)
+	fs := []func(int) int{f, f, f}
+	total := 0
+	for i := 0; i < 16; i++ {
+		total += fs[i%3](i)
+	}
+
+	fmt.Println(total, f(15))
+
+	var kept simd.Vector<u8, 16>? = Some(ramp())
+	pair := Pair{lanes: ramp(), count: 16}
+	lanes, place := paired()
+	many := []simd.Vector<u8, 16>{ramp(), ramp() + ramp()}
+	byName := map[string]simd.Vector<u8, 16>{"ramp": ramp()}
+	some := kept ?? simd.Vector<u8, 16>.Splat(0)
+	found := byName.Get("ramp") ?? return
+	fmt.Println(some[5], pair.lanes[pair.count-1], lanes[place], many[1][4], found[2])
+
+	match halved(9) {
+		Ok(v) => fmt.Println(v.ReduceSum()),
+		Err(why) => fmt.Println(why),
+	}
+
+	shape := Half(simd.Vector<u16, 4>.Splat(5))
+	match shape {
+		Half(lanes) => fmt.Println(lanes.ReduceSum()),
+		Dot => fmt.Println("dot"),
+	}
+}

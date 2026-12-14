@@ -109,31 +109,6 @@ int64_t sn_unicode__utf8_decodeString(sn_string s, int32_t *r) {
     return sn_utf8_decode(s.ptr, s.len, r);
 }
 
-// valid reports whether the n bytes at p are UTF-8 throughout: the
-// decoder reads a byte that starts no valid sequence as U+FFFD of
-// width one, where the rune itself takes three bytes.
-static bool valid(const uint8_t *p, int64_t n) {
-    for (int64_t i = 0; i < n;) {
-        if (p[i] < 0x80) {
-            i++;
-            continue;
-        }
-
-        int32_t r;
-        int w = sn_utf8_decode(p + i, n - i, &r);
-        if (r == 0xFFFD && w == 1) {
-            return false;
-        }
-
-        i += w;
-    }
-
-    return true;
-}
-
-bool sn_unicode__utf8_valid(sn_slice_u8 p) { return valid(p.ptr, p.len); }
-bool sn_unicode__utf8_validString(sn_string s) { return valid(s.ptr, s.len); }
-
 // count counts the runes of the n bytes at p as a range reads them.
 static int64_t count(const uint8_t *p, int64_t n) {
     int64_t k = 0;

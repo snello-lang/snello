@@ -76,6 +76,116 @@ func TestRefuse(t *testing.T) {
 	}
 }
 
+// TestRefuseThroughOperator reports a refuse an operator reaches, as one
+// a call by name reaches: the method a type's own + - * / % and unary -
+// call, the one a compound assignment calls, its written Eq behind ==
+// and !=, and the method c[k] calls, each directly and through a generic
+// function bounded by the operator's trait, with the place of the
+// operator; a type the refuse lets through passes.
+func TestRefuseThroughOperator(t *testing.T) {
+	const decls = `package p
+
+struct Box<T: Copy> impl Copy, Add, Sub, Mul, Div, Rem, Neg, Eq, Index<int, T> {
+	v T
+}
+
+func only<T: Copy>(v T) T {
+	return match T {
+		f64 => v,
+		_ => refuse("Box works on f64 alone"),
+	}
+}
+
+func (a Box<T>) Add(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a Box<T>) Sub(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a Box<T>) Mul(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a Box<T>) Div(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a Box<T>) Rem(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a Box<T>) Neg() Box<T> { return Box<T>{v: only<T>(a.v)} }
+func (a ref Box<T>) Eq(b ref Box<T>) bool { _ = only<T>(a.v); return true }
+func (a ref Box<T>) Index(i int) ref T { _ = only<T>(a.v); return ref a.v }
+
+func quotient<T: Div>(a T, b T) T { return a / b }
+func negated<T: Neg>(a T) T { return -a }
+func same<T: Eq>(a ref T, b ref T) bool { return *a == *b }
+
+func f(a Box<int>, b Box<int>, g Box<f64>) {
+	`
+	for _, tt := range []struct {
+		body string
+		want string // the chain and the message, or "" for a body that passes
+	}{
+		{"_ = a + b", "Box.Add<int>, only<int>: Box works on f64 alone"},
+		{"_ = a - b", "Box.Sub<int>, only<int>: Box works on f64 alone"},
+		{"_ = a * b", "Box.Mul<int>, only<int>: Box works on f64 alone"},
+		{"_ = a / b", "Box.Div<int>, only<int>: Box works on f64 alone"},
+		{"_ = a % b", "Box.Rem<int>, only<int>: Box works on f64 alone"},
+		{"_ = -a", "Box.Neg<int>, only<int>: Box works on f64 alone"},
+		{"c := a\n\tc /= b\n\t_ = c", "Box.Div<int>, only<int>: Box works on f64 alone"},
+		{"_ = a == b", "Box.Eq<int>, only<int>: Box works on f64 alone"},
+		{"_ = a != b", "Box.Eq<int>, only<int>: Box works on f64 alone"},
+		{"_ = a[0]", "Box.Index<int>, only<int>: Box works on f64 alone"},
+		{"_ = quotient<Box<int>>(a, b)", "quotient<Box<int>>, Box.Div<int>, only<int>: Box works on f64 alone"},
+		{"_ = negated<Box<int>>(a)", "negated<Box<int>>, Box.Neg<int>, only<int>: Box works on f64 alone"},
+		{"_ = same<Box<int>>(ref a, ref b)", "same<Box<int>>, Box.Eq<int>, only<int>: Box works on f64 alone"},
+		{"h := g / g\n\th += g\n\t_ = -h == g\n\t_ = h[0]\n\t_ = quotient<Box<f64>>(g, h)", ""},
+		{"_ = 1 + 2 == 3", ""}, // the numbers' own operators call nothing
+	} {
+		errs := checkErrors(t, decls+strings.ReplaceAll(tt.body, "\\n", "\n")+"\n}\n")
+		switch {
+		case tt.want == "" && len(errs) > 0:
+			t.Errorf("%s: refused, %v", tt.body, errs)
+		case tt.want != "" && (len(errs) != 1 || !strings.Contains(errs[0], tt.want)):
+			t.Errorf("%s: %v, want %q", tt.body, errs, tt.want)
+		case tt.want != "" && !strings.Contains(errs[0], ":28:") && !strings.Contains(errs[0], ":29:"): // the body's first line, or its second for the compound assignment
+			t.Errorf("%s: reported at %q, want the line of the operator", tt.body, errs[0])
+		}
+	}
+}
+
+// TestRefuseInPackageVariable refuses a package variable whose value
+// reaches a refuse, as a function's body is refused, at the line of the
+// variable: its value is computed when the program starts, and a refuse
+// left to then would stop the program before main.
+func TestRefuseInPackageVariable(t *testing.T) {
+	const decls = `package p
+
+struct Box<T: Copy> impl Copy, Div {
+	v T
+}
+
+func only<T: Copy>(v T) T {
+	return match T {
+		f64 => v,
+		_ => refuse("Box works on f64 alone"),
+	}
+}
+
+func (a Box<T>) Div(b Box<T>) Box<T> { return Box<T>{v: only<T>(a.v)} }
+
+`
+	for _, tt := range []struct {
+		value string
+		want  string // the chain and the message, or "" for a value that passes
+	}{
+		{"var z = only<int>(1)", "only<int>: Box works on f64 alone"},
+		{"var q = Box<int>{v: 6} / Box<int>{v: 2}", "Box.Div<int>, only<int>: Box works on f64 alone"},
+		{"var later = func() int { return only<int>(1) }", "only<int>: Box works on f64 alone"},
+		{"var fine = only<f64>(1.0)", ""},
+		{"var none Box<int>", ""},
+	} {
+		errs := checkErrors(t, decls+tt.value+"\n")
+		switch {
+		case tt.want == "" && len(errs) > 0:
+			t.Errorf("%s: refused, %v", tt.value, errs)
+		case tt.want != "" && (len(errs) != 1 || !strings.Contains(errs[0], tt.want)):
+			t.Errorf("%s: %v, want %q", tt.value, errs, tt.want)
+		case tt.want != "" && !strings.Contains(errs[0], ":16:"):
+			t.Errorf("%s: reported at %q, want the variable's line", tt.value, errs[0])
+		}
+	}
+}
+
 // TestRefuseMessage checks what refuse is given: one message of text
 // the compiler knows, and outside a generic function a refusal where it
 // is written.

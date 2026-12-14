@@ -59,6 +59,20 @@ const (
 	extension       = "."
 	testSuffix      = "test"
 	targetSeparator = "/"
+
+	// X86Level is the level of x86-64 every build for an x86-64 target
+	// is compiled for, the least its processors have: x86-64-v2, SSSE3's
+	// byte shuffle, SSE4.1, SSE4.2 and POPCNT, which Intel's processors
+	// have had since 2008 and AMD's since 2011, their low-power ones
+	// since 2013, and which Windows 11 and Red Hat Enterprise Linux 9
+	// require. The architecture's first level leaves the byte shuffle
+	// out, and the host's own processor gives a binary another machine
+	// may not run.
+	X86Level = "x86-64-v2"
+
+	// LevelFlag is the option before a level that makes a C compiler
+	// compile for it, -march=x86-64-v2, which clang and gcc both read.
+	LevelFlag = "-march="
 )
 
 var (
@@ -169,6 +183,17 @@ func (t Target) Triple() string {
 	return cpu + "-unknown-linux-gnu"
 }
 
+// CPU returns the processor level a build for t is compiled for: the
+// x86-64 level on x86-64, and nothing on arm64, whose first level has
+// every instruction Snello asks of it.
+func (t Target) CPU() string {
+	if t.Arch == AMD64 {
+		return X86Level
+	}
+
+	return ""
+}
+
 // Executable returns the name a program named name has on the target:
 // name itself, or with .exe after it on Windows.
 func (t Target) Executable(name string) string {
@@ -239,6 +264,16 @@ func (t Target) Builds(name string) bool {
 	}
 
 	return (system == "" || system == t.OS || system == Unix && unixSystems[t.OS]) && (arch == "" || arch == t.Arch)
+}
+
+// TripleCPU returns the processor level of a build for the triple, as
+// CPU returns it for its target.
+func TripleCPU(triple string) string {
+	if strings.HasPrefix(triple, "x86_64") {
+		return X86Level
+	}
+
+	return ""
 }
 
 // isSystemWord reports whether word names a system, or Unix, the family
