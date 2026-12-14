@@ -708,9 +708,8 @@ func lastIndexByte(text ref []byte, value byte) int? {
 
 	needle := simd.Vector<byte, 16>.Splat(value)
 	tail := simd.Vector<byte, 16>.Load(text, n-vectorBytes) ?? return None
-	found := tail.Equal(needle)
-	if found.Any() { // the last sixteen bytes first
-		return Some(n - vectorBytes + lastLane(found.ToBits()))
+	if last := tail.Equal(needle).LastSet() { // the last sixteen bytes first
+		return Some(n - vectorBytes + last)
 	}
 
 	end := n - vectorBytes // the bytes from end on are searched
@@ -747,9 +746,8 @@ func lastIndexByte(text ref []byte, value byte) int? {
 
 	for end >= vectorBytes {
 		v := simd.Vector<byte, 16>.Load(text, end-vectorBytes) ?? break
-		found := v.Equal(needle)
-		if found.Any() {
-			return Some(end - vectorBytes + lastLane(found.ToBits()))
+		if last := v.Equal(needle).LastSet() {
+			return Some(end - vectorBytes + last)
 		}
 
 		end -= vectorBytes
@@ -769,19 +767,19 @@ func lastIndexByte(text ref []byte, value byte) int? {
 // lastOfFour is the last lane set of four masks of sixteen lanes in a
 // row, one of which has one.
 func lastOfFour(first simd.Mask<byte, 16>, second simd.Mask<byte, 16>, third simd.Mask<byte, 16>, fourth simd.Mask<byte, 16>) int {
-	if fourth.Any() {
-		return 3*vectorBytes + lastLane(fourth.ToBits())
+	if lane := fourth.LastSet() {
+		return 3*vectorBytes + lane
 	}
 
-	if third.Any() {
-		return 2*vectorBytes + lastLane(third.ToBits())
+	if lane := third.LastSet() {
+		return 2*vectorBytes + lane
 	}
 
-	if second.Any() {
-		return vectorBytes + lastLane(second.ToBits())
+	if lane := second.LastSet() {
+		return vectorBytes + lane
 	}
 
-	return lastLane(first.ToBits())
+	return first.LastSet() ?? 0
 }
 
 // lastLane is the highest bit set of lanes, which has one.

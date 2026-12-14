@@ -77,7 +77,7 @@ Comparing two vectors gives a `Mask<T, N>`, one lane true or false for each lane
 | Method | What it gives |
 |---|---|
 | `m.Any()`, `m.All()` | whether a lane is true, or every lane |
-| `m.FirstSet()` | the first true lane, `None` when there is none |
+| `m.FirstSet()`, `m.LastSet()` | the first or the last true lane, `None` when there is none |
 | `m.Count()` | how many lanes are true |
 | `m.ToBits()` | the lanes as one integer, lane `i` bit `i` |
 | `m.Select(a, b)` | lane `i` of `a` where lane `i` of the mask is true, of `b` where it is false |

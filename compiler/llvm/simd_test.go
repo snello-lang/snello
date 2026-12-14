@@ -37,7 +37,7 @@ func every<T: Copy + Add, N: int>(seed T) {
 	d := m.Select(a.And(b).Or(c).Xor(a).AndNot(b).Not(), -c)
 	low, high := d.Interleave(c)
 	evens, odds := low.Deinterleave(high)
-	fmt.Println(d.ReduceSum(), d.ReduceMin(), d.ReduceMax(), m.ToBits(), m.FirstSet() ?? -1, m.Count(), m.Any(), m.All(), d == c, d.ToArray()[0], evens == d, odds == c)
+	fmt.Println(d.ReduceSum(), d.ReduceMin(), d.ReduceMax(), m.ToBits(), m.FirstSet() ?? -1, m.LastSet() ?? -1, m.Count(), m.Any(), m.All(), d == c, d.ToArray()[0], evens == d, odds == c)
 }
 
 func integers<T: Copy + Add, N: int>(seed T, count int) {

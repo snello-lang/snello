@@ -36,8 +36,9 @@
 //
 // Comparing two vectors gives a Mask<T, N>, a lane true or false for
 // each lane, which a loop tests, Any and All, counts, Count, finds the
-// first true lane of, FirstSet, or reads as one integer, a bit a lane,
-// ToBits; and which picks lanes from two vectors, Select.
+// first or the last true lane of, FirstSet and LastSet, or reads as one
+// integer, a bit a lane, ToBits; and which picks lanes from two
+// vectors, Select.
 //
 // # A search
 //
@@ -481,6 +482,21 @@ func (m Mask<T, N>) FirstSet() int? {
 	return Some(first)
 }
 
+// LastSet returns the last lane that is true, or None when none is: the
+// offset of the last match of a search from the end in its block.
+//
+//	if last := block.Equal(needle).LastSet() {
+//		return Some(at + last)
+//	}
+func (m Mask<T, N>) LastSet() int? {
+	last := maskLast<T, N>(m)
+	if last < 0 {
+		return None
+	}
+
+	return Some(last)
+}
+
 // Count returns how many lanes are true.
 func (m Mask<T, N>) Count() int {
 	return bits.OnesCount64(maskBits<T, N>(m))
@@ -621,6 +637,7 @@ func maskAny<T: Copy, N: int>(m Mask<T, N>) bool
 func maskAll<T: Copy, N: int>(m Mask<T, N>) bool
 func maskBits<T: Copy, N: int>(m Mask<T, N>) u64
 func maskFirst<T: Copy, N: int>(m Mask<T, N>) int
+func maskLast<T: Copy, N: int>(m Mask<T, N>) int
 func maskSelect<T: Copy, N: int>(m Mask<T, N>, a Vector<T, N>, b Vector<T, N>) Vector<T, N>
 func maskAnd<T: Copy, N: int>(a Mask<T, N>, b Mask<T, N>) Mask<T, N>
 func maskOr<T: Copy, N: int>(a Mask<T, N>, b Mask<T, N>) Mask<T, N>

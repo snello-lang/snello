@@ -473,23 +473,19 @@ func (e *Emitter) maskOp(name string, params []types.Type, args []value, at toke
 		fn := "llvm.vector.reduce.or.v" + strconv.Itoa(s.count) + "i1"
 		e.declare(fn, "declare i1 @"+fn+"("+s.bools()+")")
 		return e.op("call i1 @"+fn+"("+set(args[0]).typed()+")", "i1")
-	case "maskFirst": // the first lane set, or -1: the trailing zeros of the lanes as bits, a nibble a byte on arm64
-		var word value
-		per := 1
-		if hostArch(e.cfg.Arch) == "arm64" {
-			word = e.maskWord(s, args[0])
-			per = s.bits / 2 // four bits a byte of the lane
-			if s.width() == halfBits {
-				per = s.bits // a half vector's bytes are the word's
-			}
+	case "maskFirst", "maskLast": // the first or last lane set, or -1: from the trailing or the leading zeros of the lanes as bits, a nibble a byte on arm64
+		word, per := e.laneWord(s, args[0], set)
+		var bit value
+		if name == "maskFirst" {
+			e.declare("llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+			bit = e.op("call i64 @llvm.cttz.i64("+word.typed()+", i1 false)", "i64")
 		} else {
-			packed := e.op("bitcast "+set(args[0]).typed()+" to i"+strconv.Itoa(s.count), "i"+strconv.Itoa(s.count))
-			word = e.op("zext "+packed.typed()+" to i64", "i64")
+			e.declare("llvm.ctlz.i64", "declare i64 @llvm.ctlz.i64(i64, i1)")
+			zeros := e.op("call i64 @llvm.ctlz.i64("+word.typed()+", i1 false)", "i64")
+			bit = e.op("sub i64 63, "+zeros.s, "i64") // the highest bit set
 		}
 
-		e.declare("llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
-		zeros := e.op("call i64 @llvm.cttz.i64("+word.typed()+", i1 false)", "i64")
-		lane := e.op("udiv i64 "+zeros.s+", "+strconv.Itoa(per), "i64")
+		lane := e.op("udiv i64 "+bit.s+", "+strconv.Itoa(per), "i64")
 		none := e.op("icmp eq i64 "+word.s+", 0", "i1")
 		return e.op("select i1 "+none.s+", i64 -1, i64 "+lane.s, "i64")
 	case "maskAll":
@@ -515,6 +511,24 @@ func (e *Emitter) maskOp(name string, params []types.Type, args []value, at toke
 
 	e.bug(at, "simd's "+name+" has no lowering")
 	return unit
+}
+
+// laneWord writes a mask as one 64-bit word with per bits a lane, all
+// set where the lane is, for the first or last lane set to be read from
+// its trailing or leading zeros: on arm64 the word maskWord writes, a
+// nibble a byte of a whole vector, on x86-64 a bit a lane, pmovmskb.
+func (e *Emitter) laneWord(s vectorShape, mask value, set func(value) value) (value, int) {
+	if hostArch(e.cfg.Arch) == "arm64" {
+		per := s.bits / 2 // four bits a byte of the lane
+		if s.width() == halfBits {
+			per = s.bits // a half vector's bytes are the word's
+		}
+
+		return e.maskWord(s, mask), per
+	}
+
+	packed := e.op("bitcast "+set(mask).typed()+" to i"+strconv.Itoa(s.count), "i"+strconv.Itoa(s.count))
+	return e.op("zext "+packed.typed()+" to i64", "i64"), 1
 }
 
 // maskWord writes a mask as one 64-bit word in a general register on
