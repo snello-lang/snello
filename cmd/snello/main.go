@@ -19,7 +19,8 @@
 // into FILE.dSYM beside the binary. `snello debug FILE [ARGS]` builds it
 // so and runs lldb, or gdb on Linux, on it, with Snello's formatters and
 // tasks command loaded. `snello test DIR` builds the tests of a package, its
-// _test.snello files, with a generated main and runs them. `snello init
+// _test.snello files, with a generated main and runs them, and `snello
+// test DIR/...` those of every package below DIR in turn. `snello init
 // [DIR]` makes the current directory, or DIR, the root of a module,
 // writing its snello.mod with the version of this compiler, and
 // `snello version` prints that version, the commit, the channel and
