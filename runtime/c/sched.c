@@ -5270,9 +5270,10 @@ SN_HELD void sn_lazy_make(sn_lazy *o, void (*init)(void), const char *name) {
     sn_mutex_unlock(&lazy_mu);
 }
 
-// contained counts the panics a task's handle contained: the memory
-// of the frames each abandoned is never released, which the debug
-// build's report of what was not released says.
+// contained counts the panics a mark contained, a task's handle's or a
+// test's catch: the memory of the frames each abandoned is never
+// released, which the debug build's report of what was not released
+// says.
 static _Atomic int64_t contained;
 
 SN_HELD int64_t sn_panics_contained(void) { return atomic_load(&contained); }
@@ -5581,8 +5582,9 @@ SN_HELD_STATIC static void *panic_unwind(void *arg) {
         t->marks = m->prev;
         if (m->report) {
             print_panic(t, msg);
-            atomic_fetch_add(&contained, 1);
         }
+
+        atomic_fetch_add(&contained, 1); // printed or not, the frames it abandons keep their memory
 
         *m->out = sn_string_clone(msg); // before the unwinding drops what the message may be part of
         t->unwound = *m->out;

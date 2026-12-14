@@ -1109,9 +1109,11 @@ int main(int argc, char **argv) {
 	}
 }
 
-// TestCatchReport catches a panic under a mark that reports it: the
-// panic's line is printed once per panic, before what the program
-// prints next, and the count of contained panics grows by one each.
+// TestCatchReport catches a panic under a mark that reports it, a
+// task's handle's: the panic's line is printed once per panic, before
+// what the program prints next, and the count of contained panics grows
+// by one each; and under one that does not, a test's catch, which
+// prints nothing and is counted all the same.
 func TestCatchReport(t *testing.T) {
 	probe := `#include "snello.h"
 #include <stdio.h>
@@ -1128,6 +1130,10 @@ static void catcher(void *arg) {
         printf("caught %d %.*s contained %lld\n", caught, (int)msg.len, (const char *)msg.ptr, (long long)sn_panics_contained());
         sn_string_drop(&msg);
     }
+    sn_string quiet = SN_STR("", 0);
+    bool caught = sn_catch(boom, NULL, &quiet, false);
+    printf("quiet %d %.*s contained %lld\n", caught, (int)quiet.len, (const char *)quiet.ptr, (long long)sn_panics_contained());
+    sn_string_drop(&quiet);
     int64_t one = 1;
     sn_chan_send(done, &one);
 }
@@ -1148,7 +1154,7 @@ int main(int argc, char **argv) {
 `
 	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
 	out, err := testproc.Command(bin).CombinedOutput()
-	want := "panic: boom\ncaught 1 boom contained 1\npanic: boom\ncaught 1 boom contained 2\n"
+	want := "panic: boom\ncaught 1 boom contained 1\npanic: boom\ncaught 1 boom contained 2\nquiet 1 boom contained 3\n"
 	if err != nil || string(out) != want {
 		t.Fatalf("%v\n%s", err, out)
 	}

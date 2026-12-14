@@ -969,7 +969,7 @@ int sn_select(sn_case *cases, int n, bool has_default);
 int64_t sn_tasks_running(void);
 bool sn_tasks_settled(void);
 int64_t
-sn_panics_contained(void); // how many panics a task's handle has contained, whose frames' memory stays allocated
+sn_panics_contained(void); // panics a task's handle or a test's catch contained; their frames keep their memory
 void sn_timers_stop(void);
 bool sn_timer_abandon(sn_chan *c, int dir);
 int64_t sn_chan_timer(sn_chan *c);
