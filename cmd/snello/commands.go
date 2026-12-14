@@ -88,6 +88,7 @@ const (
 	dirArg      = "DIR"
 	optionalDir = "[DIR]"
 	debugArgs   = "FILE|DIR [ARGS...]" // what debug and run take: the program, then its arguments
+	testArgs    = "DIR|DIR/..."        // what test takes: a package, or every package below a directory
 	commandArg  = "[COMMAND]"
 	flagsArg    = "[flags]"
 	anyArgs     = -1
@@ -247,7 +248,7 @@ func commandsFor(start testrun.Command) []*command {
 		{name: parseCommand, args: fileArg, minArgs: 1, maxArgs: 1, short: "print the syntax tree of a source file, with its comments", declare: declareParse},
 		{name: removeCommand, args: removeArgs, minArgs: 1, maxArgs: anyArgs, short: "take dependencies out of snello.mod, once nothing imports them", declare: declareRemove},
 		{name: runCommand, args: debugArgs, minArgs: 1, maxArgs: anyArgs, short: "build a program, run it with ARGS, and leave no file", declare: declareRun(start)},
-		{name: testCommand, args: dirArg, minArgs: 1, maxArgs: 1, short: "build and run the tests of a package", declare: declareTest(start)},
+		{name: testCommand, args: testArgs, minArgs: 1, maxArgs: 1, short: "build and run the tests of a package, or of every package below a directory", declare: declareTest(start)},
 		{name: updateCommand, args: updateArgs, minArgs: 0, maxArgs: anyArgs, short: "raise dependencies to their latest compatible releases", declare: declareUpdate},
 		{name: versionCommand, minArgs: 0, maxArgs: 0, short: "print the version, commit, channel and platform", declare: declareVersion},
 	}
@@ -536,8 +537,17 @@ func declaredTest(fs *flag.FlagSet, stdout, stderr io.Writer, start testrun.Comm
 			return exitUsage
 		}
 
+		if *compileOnly && isPackagesPattern(args[0]) {
+			fmt.Fprintln(stderr, "snello test: -c builds the tests of one package into a program; give it a directory, not "+args[0])
+			return exitUsage
+		}
+
 		if *compileOnly {
 			return buildTests(args[0], *out, *debug, stderr)
+		}
+
+		if isPackagesPattern(args[0]) {
+			return runPackages(args[0], o.programFlags(), *asJSON, stdout, stderr, start)
 		}
 
 		return runTests(args[0], o.programFlags(), *asJSON, stdout, stderr, start)

@@ -67,7 +67,16 @@ FAIL
 FAIL	shapes	0.001s
 ```
 
-The exit code is 0 when every test passed and 1 otherwise, which is what a CI step checks; a run that outlives `-timeout` exits with 2. `snello test -v DIR` prints every test as it starts and ends, `=== RUN   TestArea` and `--- PASS: TestArea (0.00s)`, with the lines the test logged, and `PASS` before the package's line. The test build is a release build, in a temporary directory, never beside the package. One directory is tested per command; a script loops over the packages of a program.
+The exit code is 0 when every test passed and 1 otherwise, which is what a CI step checks; a run that outlives `-timeout` exits with 2. `snello test -v DIR` prints every test as it starts and ends, `=== RUN   TestArea` and `--- PASS: TestArea (0.00s)`, with the lines the test logged, and `PASS` before the package's line. The test build is a release build, in a temporary directory, never beside the package.
+
+`snello test DIR/...` tests every package below `DIR`, `DIR` itself included, one after another in the order of their paths, so `snello test ./...` at a module's root tests the whole module. It leaves out what a build leaves out, a hidden directory, one whose name starts with `_`, and `testdata`, with everything below them, and the root of another module, a directory with a `snello.mod` of its own, as `go test ./...` does. A package with no test file is named with `[no test files]`:
+
+```
+ok  	shapes	0.001s
+?   	shapes/cli	[no test files]
+```
+
+Every package runs even after one fails, and the exit code is the largest of the runs', 1 when any failed. A pattern that names no package fails. `-c` builds one package's tests into a program, so it takes a directory and not a pattern.
 
 ## The assertions
 

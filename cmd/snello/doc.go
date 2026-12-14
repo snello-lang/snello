@@ -466,8 +466,8 @@ func (l *docLoader) modulePaths() []string {
 			return nil
 		}
 
-		if path != l.module.Dir && (strings.HasPrefix(d.Name(), dirPrefix) || strings.HasPrefix(d.Name(), ignoredPrefix) || d.Name() == testdataDir) {
-			return filepath.SkipDir // a hidden directory, one a build leaves out, or test data
+		if path != l.module.Dir && leftOutDir(d.Name()) {
+			return filepath.SkipDir
 		}
 
 		if importPath, ok := l.module.PathOf(path); ok {
