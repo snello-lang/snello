@@ -675,6 +675,11 @@ func checkPackagesIndependent(t *testing.T, cfg Config) {
 
 	dir := t.TempDir()
 	for path, module := range written[1] {
+		module, err := Targeted(module) // the processor its functions are compiled for, as a build fills it in before it compiles a package's module
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		ir := filepath.Join(dir, strings.ReplaceAll(path, "/", "_")+".ll")
 		if err := os.WriteFile(ir, module, 0o644); err != nil {
 			t.Fatal(err)
