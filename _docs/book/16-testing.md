@@ -273,7 +273,7 @@ An example that panics fails as a test does, and one with no output comment is c
 
 An example's name says what it documents: `Example` the package, `ExampleRepeat` the name `Repeat`, `ExampleBuilder_WriteString` the method `WriteString` of `Builder`, and any of them may end in an underscore and a suffix in lower case, `ExampleRepeat_empty`, for a second example of the same name. An example whose name names nothing the package declares is refused before anything runs, `ExampleRepeatt names nothing in package strings`, so that an example is never silently not shown. `snello doc` shows each on the page of the name it documents (chapter 37).
 
-An example joins what it spawns: what a task writes after the example returns is not its own.
+An example's output is captured only while the example runs. An example that spawns a task waits for it before returning, by a channel or a task group's `Wait`; what a task prints after the example returns is not the example's, and goes to the run's own output instead.
 
 ## Golden files
 
