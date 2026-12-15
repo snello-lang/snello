@@ -332,10 +332,21 @@ enum { section_names_most = 1 << 20 };
 // and the extended state after them when the software-reserved words
 // at fp_sw_reserved carry fp_xstate_magic and the image's whole size.
 enum { fp_image_bytes = 512, fp_sw_reserved = 464, fp_xstate_magic = 0x46505853 };
+
+// Where the registers lie in that image: after the controls, and up to
+// what the system keeps for itself. An extended one then says, in a word
+// of a bit for each part, which parts it holds: the parts that are not
+// the wider registers are the two of the first 512 bytes and the keys
+// of protected memory, a control.
+enum { fp_controls = 32, fp_registers_end = 416, fp_parts = 512, fp_parts_kept = 0x203 };
 #elif defined(__linux__) && defined(__aarch64__)
 // The record the kernel leaves in a signal frame's reserved room when
 // it put part of the vector unit's state outside the frame.
 enum { context_extra_magic = 0x45585401 };
+
+// The records that hold the vector unit's registers, and the head of
+// each, its sizes and controls, which the registers follow.
+enum { context_fp_magic = 0x46508001, context_sve_magic = 0x53564501, vector_head = 16 };
 #endif
 
 // The keeper's own events, among which the poller's descriptor is one
@@ -365,38 +376,6 @@ void sn_switch(void **save, void *to);
 // stack and runs its drops with it, where a task's small stack, bound
 // to what its own code uses, has no room for either. ON_STACK, below,
 // calls it with the bounds of the stack, which Windows keeps.
-
-// SN_SYM is a symbol's name as the assembler spells it, and SN_TYPE
-// marks one a function, which the ELF symbol table records and the
-// Mach-O one does not: the trace of a panic reads the functions by
-// their type, since an aarch64 ELF object marks its code and data with
-// symbols of no type too.
-// SN_HELD_SECTION puts the routines below in the runtime's held section
-// (internal.h, SN_HELD), as the functions that call them are: a task is
-// never preempted inside a switch.
-#if defined(__APPLE__)
-#define SN_HELD_SECTION ".section __TEXT,__sn_held,regular,pure_instructions"
-#elif defined(_WIN32)
-#define SN_HELD_SECTION ".section .text$sn_held_m,\"xr\""
-#elif defined(__aarch64__)
-#define SN_HELD_SECTION ".section .sn_held,\"ax\",%progbits"
-#else
-#define SN_HELD_SECTION ".section .sn_held,\"ax\",@progbits"
-#endif
-
-#if defined(__APPLE__)
-#define SN_SYM(name)  "_" #name
-#define SN_TYPE(name) ""
-#elif defined(_WIN32)
-#define SN_SYM(name)  #name
-#define SN_TYPE(name) ".def " #name "\n.scl 2\n.type 32\n.endef\n" // an external function, in COFF's words
-#elif defined(__aarch64__)
-#define SN_SYM(name)  #name
-#define SN_TYPE(name) ".type " #name ", %function\n"
-#else
-#define SN_SYM(name)  #name
-#define SN_TYPE(name) ".type " #name ", @function\n"
-#endif
 
 // On Windows the switch also saves and restores the bounds of the stack
 // the thread is on, which the system keeps in the thread's information
@@ -844,6 +823,9 @@ struct sn_task {
     _Atomic int state;
     bool unwinding;       // beside state, in the room its alignment leaves, as each small field below is
     bool steady;          // it wants the processor's timing bit set while it runs, which crypto/subtle asks for
+    uint16_t secret;      // the calls of crypto/secret's Do it is in, its maker's counted: copies of its registers are
+                          // erased, and its stack as it ends
+    uint32_t arg_size;    // of the block in arg where the record has no room, for a task that works on a secret
     struct sn_task *next; // on a queue
     sn_scope_link scope;  // the scope it is in, scope.c's: beside next, early in the record, which every park and
                           // resume touches, so that a wait reads it with little more brought in
@@ -913,8 +895,9 @@ typedef struct runner {
     sn_cond given;             // signalled when the spare is given a worker
     bool main_thread;          // the main thread's, which never ends
     bool steady;               // the thread's timing bit is set
-    bool owes;      // its worker was handed on during its call: a promised wake, kept once its task is queued
-    int blocking;   // the calls announced and not yet ended on the thread, one inside another
+    bool stained; // its signal stack or its scheduler's may hold a piece of a running task's secret, till it is erased
+    bool owes;    // its worker was handed on during its call: a promised wake, kept once its task is queued
+    int blocking; // the calls announced and not yet ended on the thread, one inside another
     bool announced; // the outermost of them marked its worker blocked
 #if defined(_WIN32)
     HANDLE thread; // for the monitor to suspend, a handle of the thread's own
@@ -939,6 +922,7 @@ typedef struct worker {
     _Atomic(struct preempt_block *) spare; // a block the monitor keeps ready, which the preemption takes
     int preempt_tries;                     // attempts since the worker last switched, the monitor's
 #if defined(_WIN32)
+    bool stained;            // the room below holds the registers of a task that works on a secret
     uint8_t *restoring_room; // room for a context of the thread's own, which a preempted task's registers are put
                              // back from, off its block
 #endif
@@ -1007,6 +991,16 @@ typedef struct preempt_block {
 #endif
     _Alignas(16) uint8_t landing[landing_bytes];
 } preempt_block;
+
+#if !defined(_WIN32)
+// Where the registers lie in the block: after the errno and, where it
+// has one, their size, up to the landing stack.
+#if defined(__linux__) && defined(__x86_64__)
+enum { context_at = offsetof(preempt_block, regs) };
+#else
+enum { context_at = offsetof(preempt_block, context) };
+#endif
+#endif
 
 static _Atomic int64_t preempted;  // tasks taken off their workers, for a test
 static _Atomic int64_t stacks_cut; // small stacks cut from their blocks, for a test
@@ -1654,7 +1648,15 @@ static _Atomic uintptr_t main_low;
 static const uintptr_t main_stack_limit = (uintptr_t)1 << 30;
 #endif
 
+#if defined(__APPLE__)
+static uintptr_t main_room; // where the main thread's stack begins, all of which is mapped
+#endif
+
 void sn_main_stack(uintptr_t low, uintptr_t top) {
+#if defined(__APPLE__)
+    pthread_t self = pthread_self(); // the main thread, as the program starts: the main task may run on another later
+    main_room = (uintptr_t)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
+#endif
     main_top = top;
     atomic_store(&main_low, low);
 }
@@ -2381,6 +2383,201 @@ SN_HELD_STATIC static void stack_check(task *t) {
 }
 #endif
 
+// What crypto/secret's Do erases. A task counts the calls of Do it is in,
+// its maker's among them, from enter to leave. While it counts any, what
+// it works on is in three places, and each is erased when the task is
+// done with it:
+//
+//   - Its stacks: as Do ends, what is below Do's own frame. finish erases
+//     what lies far below, and leaves the near part, where its own frame
+//     is, to sweep, which has none (secret.c). As the task ends, by a
+//     panic that skipped finish too, the whole of them.
+//   - The thread it runs on: the registers, the signal stack, where a
+//     signal's frame holds them, and the scheduler's stack, where the
+//     task's calls of the C library run when its own stack is small. They
+//     are erased each time the task leaves the thread, and as Do ends.
+//   - The block that holds its registers while it is preempted: erased
+//     once they are put back.
+
+#if defined(_WIN32)
+static DWORD context_bytes; // the room a context takes, set below as the scheduler starts
+static sn_stack_bounds teb_bounds(uint8_t *teb);
+#endif
+static void *scheduler_top(sn_stack_bounds *on);
+
+// secret_near is the part of a stack below the running frame that is
+// written over, the rest being erased page by page as the system can: as
+// deep as most work on a key goes, and quick to write. It is deeper than
+// any call the runtime makes on the scheduler's stack for a task.
+enum { secret_near = 16 << 10 };
+
+// secret_stack_erase erases the whole of a stack of class c at s, which
+// no one runs on.
+SN_HELD_STATIC static void secret_stack_erase(uint8_t *s, int c) {
+    sn_secret_erase((uintptr_t)s + (c == guarded ? sn_page_size() : 0), (uintptr_t)s + class_size(c));
+}
+
+// secret_ended erases what an ended task that still counts a Do leaves:
+// one its maker spawned inside one, or that panicked there. It is its
+// stacks, and its arguments.
+SN_HELD_STATIC static void secret_ended(task *t) {
+    secret_stack_erase(t->stack, t->stack_class);
+    if (t->large != NULL) {
+        secret_stack_erase(t->large, guarded);
+    }
+
+    if (t->arg != t->args) {
+        memset(t->arg, 0, t->arg_size);
+    }
+
+    memset(t->args, 0, sizeof t->args);
+    __asm__ volatile("" ::"r"(t), "r"(t->arg)
+                     : "memory"); // the zeros are written, though both blocks may be freed next
+}
+
+// secret_stained reports whether the runner's thread may hold a piece of
+// a secret outside the registers and the task's stacks: on its signal
+// stack or its scheduler's, or on Windows in its worker's room for a
+// context.
+SN_HELD_STATIC static bool secret_stained(const runner *r) {
+#if defined(_WIN32)
+    if (r->worker != NULL && r->worker->stained) {
+        return true;
+    }
+#endif
+    return r->stained;
+}
+
+// secret_unstain erases what secret_stained reports, but for the
+// scheduler's stack, which its callers erase, each from where it runs.
+SN_HELD_STATIC static void secret_unstain(runner *r) {
+#if defined(_WIN32)
+    if (r->worker != NULL && r->worker->stained) {
+        memset(r->worker->restoring_room, 0, context_bytes);
+        r->worker->stained = false;
+    }
+#else
+    if (r->signal_stack != NULL) { // the main thread has none before the scheduler starts
+        memset(r->signal_stack, 0, signal_stack_bytes);
+    }
+#endif
+    r->stained = false;
+}
+
+// secret_sched_low is where the part of the scheduler's stack begins that
+// a call made on it for the running task may have written, up to top,
+// where such a call begins. On Windows a stack is given memory as it
+// grows, and what has none yet was never written.
+SN_HELD_STATIC static uintptr_t secret_sched_low(uintptr_t top) {
+    uintptr_t low = top - secret_near;
+#if defined(_WIN32)
+    MEMORY_BASIC_INFORMATION pages;
+    while (low < top && VirtualQuery((void *)low, &pages, sizeof pages) != 0 &&
+           (pages.State != MEM_COMMIT || (pages.Protect & PAGE_GUARD) != 0)) {
+        low = (uintptr_t)pages.BaseAddress + pages.RegionSize;
+    }
+#endif
+    return low;
+}
+
+// secret_left erases what a task that works on a secret leaves on the
+// runner's thread as it leaves it, to wait, to make room or for good,
+// before anything else runs there. It is called on the scheduler's
+// stack, just switched to. The registers are first, so that a signal
+// that comes after them finds nothing in them, and one that came before
+// has marked the thread.
+SN_HELD_STATIC static void secret_left(runner *r) {
+    uintptr_t from = sn_stack_pointer();
+    if (secret_stained(r)) {
+        sn_stack_bounds on = { 0 };
+        from = secret_sched_low((uintptr_t)scheduler_top(&on));
+    }
+
+    sn_crypto__secret_sweep(from);
+    if (secret_stained(r)) {
+        secret_unstain(r);
+    }
+}
+
+// sn_crypto__secret_enter counts a Do of the running task.
+SN_HELD void sn_crypto__secret_enter(void) {
+    task *t = sn_self();
+    if (t->secret < UINT16_MAX) { // so deep a nest counts no further, and its task's stack is erased as it ends
+        t->secret++;
+    }
+}
+
+// secret_main_low is the least address of the main thread's stack that
+// may hold anything, or zero where it is not known: where the system says
+// its mapping begins, below from, an address in it; on macOS its whole
+// room, noted as the program starts; on Windows what it has touched,
+// which the information block of the thread the main task runs on says.
+SN_HELD_STATIC static uintptr_t secret_main_low(uintptr_t from) {
+#if defined(_WIN32)
+    (void)from;
+    return (uintptr_t)teb_bounds((uint8_t *)NtCurrentTeb()).limit;
+#elif defined(__APPLE__)
+    (void)from;
+    return main_room;
+#else
+    return sn_secret_main_low(from);
+#endif
+}
+
+// sn_crypto__secret_finish erases the running task's stacks as a Do ends:
+// what is far below its own frame, and the guarded stack a cold call or a
+// panic ran on when that is not the running one. It returns where the
+// rest, up to the running frame, is to be erased from.
+SN_HELD uint64_t sn_crypto__secret_finish(void) {
+    task *t = sn_self();
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0), low;
+    bool on_large = t->large != NULL && here - (uintptr_t)t->large < stack_size;
+    if (on_large) {
+        low = (uintptr_t)t->large + sn_page_size();
+    } else if (t->stack != NULL) {
+        low = (uintptr_t)t->stack + (t->stack_class == guarded ? sn_page_size() : 0);
+    } else {
+        low = secret_main_low(here);
+    }
+
+    uintptr_t deepest = (here - secret_near) & ~(uintptr_t)(sn_page_size() - 1);
+    if (low == 0) {
+        low = deepest; // where the stack begins is not known: the near part is in it, and no more is sure to be
+    } else if (deepest > low && deepest < here) {
+        sn_secret_erase(low, deepest);
+        low = deepest;
+    }
+
+    if (t->large != NULL && !on_large) {
+        secret_stack_erase(t->large, guarded);
+    }
+
+    return (low + 7) & ~(uint64_t)7;
+}
+
+// sn_crypto__secret_leave ends a Do of the running task, once its stack
+// and the registers are erased: it erases what else the thread holds of
+// it, and counts the Do no more. It is last, so that the task counts the
+// Do for as long as a preemption or a signal may still find a piece of
+// the secret in the registers.
+SN_HELD void sn_crypto__secret_leave(void) {
+    task *t = sn_self();
+    runner *r = my_runner();
+    if (r != NULL && secret_stained(r)) {
+        if (r->sched_sp != NULL) {
+            sn_stack_bounds on = { 0 };
+            uintptr_t top = (uintptr_t)scheduler_top(&on), low = secret_sched_low(top);
+            memset((void *)low, 0, top - low);
+        }
+
+        secret_unstain(r);
+    }
+
+    if (t->secret < UINT16_MAX) {
+        t->secret--;
+    }
+}
+
 // settle finishes what the task that last switched to the scheduler
 // left behind: a task done is freed; a task parking is parked, or put
 // back on the queue if a wake reached it first. It runs on the
@@ -2398,6 +2595,10 @@ SN_HELD_STATIC static void settle(runner *r) {
 #ifdef SN_DEBUG
         stack_check(t);
 #endif
+        if (SN_UNLIKELY(t->secret > 0)) {
+            secret_ended(t); // before its stacks are given back
+        }
+
         if (t->large != NULL) {
             stack_free(w, t->large, guarded);
         }
@@ -2602,6 +2803,11 @@ SN_HELD_STATIC static void run_task(runner *r, task *t) {
     }
 
     sn_switch(&r->sched_sp, t->sp);
+    // While the task is still current: by it a signal that comes marks the thread.
+    if (SN_UNLIKELY(t->secret > 0 || secret_stained(r))) {
+        secret_left(r);
+    }
+
     current = NULL;
     settle(r);
 }
@@ -3323,7 +3529,6 @@ SN_HELD_STATIC static uintptr_t context_pc(const ucontext_t *uc) {
 #endif
 }
 
-#if defined(__APPLE__)
 // frame_copy and frame_clear copy into and clear a machine context in
 // the signal's handler without the C library, whose string functions
 // may use a 512-bit register: on x86-64 that gives the thread the
@@ -3337,6 +3542,7 @@ SN_HELD_STATIC static uintptr_t context_pc(const ucontext_t *uc) {
 #define SN_FRAME_LOOP
 #endif
 
+#if defined(__APPLE__)
 SN_FRAME_LOOP SN_HELD_STATIC static void frame_copy(uint8_t *to, const uint8_t *from, size_t n) {
     for (size_t i = 0; i < n; i++) {
         to[i] = from[i];
@@ -3344,13 +3550,11 @@ SN_FRAME_LOOP SN_HELD_STATIC static void frame_copy(uint8_t *to, const uint8_t *
 }
 #endif
 
-#if defined(__APPLE__) && defined(__x86_64__)
 SN_FRAME_LOOP SN_HELD_STATIC static void frame_clear(uint8_t *to, size_t n) {
     for (size_t i = 0; i < n; i++) {
         to[i] = 0;
     }
 }
-#endif
 
 // context_save copies the interrupted context into the block, whole,
 // and reports whether the block had room for what the kernel saved.
@@ -3425,6 +3629,64 @@ SN_HELD_STATIC static void context_restore(const preempt_block *b, ucontext_t *u
 #endif
 }
 
+// context_forget has the landing begin with no piece of a secret in the
+// registers, which it would leave on its own stack: it clears them in a
+// live context that has been saved, the general ones and the vector
+// unit's, and leaves the controls as they are. An extended image on
+// x86-64 is told to hold no wider registers, and the processor then
+// clears them. context_land sets the few the landing begins with.
+SN_HELD_STATIC static void context_forget(ucontext_t *uc) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    frame_clear((uint8_t *)uc->uc_mcontext->__ss.__x, sizeof uc->uc_mcontext->__ss.__x);
+    frame_clear((uint8_t *)uc->uc_mcontext->__ns.__v, sizeof uc->uc_mcontext->__ns.__v);
+#elif defined(__APPLE__)
+    uint64_t *of[] = { &uc->uc_mcontext->__ss.__rax, &uc->uc_mcontext->__ss.__rbx, &uc->uc_mcontext->__ss.__rcx,
+                       &uc->uc_mcontext->__ss.__rdx, &uc->uc_mcontext->__ss.__rdi, &uc->uc_mcontext->__ss.__rsi,
+                       &uc->uc_mcontext->__ss.__rbp, &uc->uc_mcontext->__ss.__r8,  &uc->uc_mcontext->__ss.__r9,
+                       &uc->uc_mcontext->__ss.__r10, &uc->uc_mcontext->__ss.__r11, &uc->uc_mcontext->__ss.__r12,
+                       &uc->uc_mcontext->__ss.__r13, &uc->uc_mcontext->__ss.__r14, &uc->uc_mcontext->__ss.__r15 };
+    for (size_t i = 0; i < sizeof of / sizeof of[0]; i++) {
+        *of[i] = 0;
+    }
+
+    uint8_t *vector = (uint8_t *)&uc->uc_mcontext->__fs.__fpu_stmm0; // after the controls, to the context's end
+    frame_clear(vector, (size_t)((uint8_t *)uc->uc_mcontext + uc->uc_mcsize - vector));
+#elif defined(__aarch64__)
+    memset(uc->uc_mcontext.regs, 0, sizeof uc->uc_mcontext.regs);
+    uint8_t *p = uc->uc_mcontext.__reserved, *end = p + sizeof uc->uc_mcontext.__reserved;
+    while (p + 2 * sizeof(uint32_t) <= end) { // the vector unit's records, each a head and what it holds
+        uint32_t magic, size;
+        memcpy(&magic, p, sizeof magic);
+        memcpy(&size, p + sizeof magic, sizeof size);
+        if (magic == 0 || size < vector_head || size > (size_t)(end - p)) {
+            break;
+        }
+
+        if (magic == context_fp_magic || magic == context_sve_magic) { // the head is the sizes and the controls
+            memset(p + vector_head, 0, size - vector_head);
+        }
+
+        p += size;
+    }
+#else
+    static const int of[] = { REG_RAX, REG_RBX, REG_RCX, REG_RDX, REG_RSI, REG_RDI, REG_RBP, REG_R8,
+                              REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
+    for (size_t i = 0; i < sizeof of / sizeof of[0]; i++) {
+        uc->uc_mcontext.gregs[of[i]] = 0;
+    }
+
+    uint8_t *fp = (uint8_t *)uc->uc_mcontext.fpregs;
+    size_t size = fp_image_size(fp);
+    memset(fp + fp_controls, 0, fp_registers_end - fp_controls);
+    if (size > fp_image_bytes) {
+        uint64_t parts;
+        memcpy(&parts, fp + fp_parts, sizeof parts);
+        parts &= fp_parts_kept;
+        memcpy(fp + fp_parts, &parts, sizeof parts);
+    }
+#endif
+}
+
 // context_land makes the live context return into fn(t) on the stack
 // whose top is top: the frame and link registers cleared, so that a
 // walk of the frames ends there, and on x86-64 a return address of
@@ -3476,10 +3738,18 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
     worker *w = self_worker;
     task *t = current;
     preempt_block *b = t != NULL ? atomic_load_explicit(&t->preempt, memory_order_relaxed) : NULL;
+    if (t != NULL && SN_UNLIKELY(t->secret > 0) && self_runner != NULL) {
+        self_runner->stained = true; // by this signal's frame and this function's, whatever it goes on to do
+    }
+
     if (b != NULL && b->restoring) { // the landing's own signal: the task resumes where it was interrupted
         b->restoring = false;
         context_restore(b, uc);
         errno = b->saved_errno;
+        if (SN_UNLIKELY(t->secret > 0)) {
+            frame_clear((uint8_t *)b + context_at, offsetof(preempt_block, landing) - context_at);
+        }
+
         preempt_release(w, t, b); // its landing stack is done with: the frames left there are never returned to
         return;
     }
@@ -3506,6 +3776,10 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
     }
 
     b->saved_errno = saved;
+    if (SN_UNLIKELY(t->secret > 0)) {
+        context_forget(uc);
+    }
+
     context_land(uc, preempt_land, b->landing + landing_bytes, t);
     atomic_fetch_add_explicit(&preempted, 1, memory_order_relaxed);
 }
@@ -3606,6 +3880,11 @@ SN_HELD_STATIC static _Noreturn void preempt_restore(task *t) {
     CONTEXT *from = b->context, *own = context_in(w->restoring_room);
     if (own != NULL && CopyContext(own, from->ContextFlags, from)) {
         own->ContextFlags = from->ContextFlags; // what was saved, and no more
+        if (SN_UNLIKELY(t->secret > 0)) {
+            memset(b + 1, 0, context_bytes); // the block's copy, with the wider registers
+            w->stained = true;
+        }
+
         from = own;
         preempt_release(w, t, b); // the landing stack is left by the restore and never returned to
     }
@@ -3731,6 +4010,10 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
         !preempt_safe((uintptr_t)c->Pc) ||
 #endif
         (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
+        if (t != NULL && t->secret > 0) { // read while its thread is suspended, as its state is
+            memset(b + 1, 0, context_bytes);
+        }
+
         ResumeThread(thread);
         return;
     }
@@ -3744,6 +4027,24 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
     CONTEXT land = *c; // the fixed part, of which the thread is set where it goes on and with what: the rest of its
                        // state stays as it is
     land.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (t->secret > 0) { // the landing begins with none of the task's registers, which it would leave on its stack
+        land.ContextFlags |= CONTEXT_FLOATING_POINT;
+#if defined(__x86_64__)
+        land.Rax = land.Rbx = land.Rdx = land.Rsi = land.Rdi = land.R8 = land.R9 = land.R10 = land.R11 = land.R12 =
+            land.R13 = land.R14 = land.R15 = 0;
+        memset(land.FltSave.FloatRegisters, 0, sizeof land.FltSave.FloatRegisters);
+        memset(land.FltSave.XmmRegisters, 0, sizeof land.FltSave.XmmRegisters);
+#else
+        for (int i = 0; i < 29; i++) {
+            if (i != 18) { // the thread's information block
+                land.X[i] = 0;
+            }
+        }
+
+        memset(land.V, 0, sizeof land.V);
+#endif
+    }
+
 #if defined(__x86_64__)
     memset(top - 5 * sizeof(void *), 0, sizeof(void *)); // a return address of zero above the home space
     land.Rip = (DWORD64)(uintptr_t)preempt_land;
@@ -4475,6 +4776,10 @@ SN_HELD_STATIC static bool hand_on(worker *w) {
 // it meanwhile finds none to act on: the main task may by then be
 // running, preempted or being put back on another worker.
 SN_HELD_STATIC static void sched_entry(void) {
+    if (SN_UNLIKELY(self_runner->last->secret > 0)) {
+        secret_left(self_runner); // as after any switch back (run_task)
+    }
+
     current = NULL;
     settle(self_runner);
     sched_loop(self_runner);
@@ -4815,6 +5120,11 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
 
     t->stack_class = c;
     t->steady = self->steady; // a secret's work split among tasks is the secret's work still
+    if (SN_UNLIKELY(self->secret > 0)) {
+        t->secret = 1;
+        t->arg_size = heap != NULL ? (uint32_t)size : 0;
+    }
+
     // A task of a small stack takes it as it first runs (task_start):
     // until then it holds its record alone, so that the tasks a spawning
     // loop queues faster than the workers run them hold a record each
@@ -5558,6 +5868,11 @@ SN_HELD const char *sn_with_room_strerror(int code) { return strerror(code); }
 SN_HELD void *sn_moved_call(void *(*fn)(void *), void *arg) {
     sn_stack_bounds on = { 0 };
     void *top = scheduler_top(&on);
+    task *t = my_task();
+    if (t != NULL && SN_UNLIKELY(t->secret > 0)) {
+        my_runner()->stained = true; // by what the call saves of the task's registers
+    }
+
     return ON_STACK(top, &on, fn, arg);
 }
 
@@ -5608,11 +5923,7 @@ SN_HELD_STATIC static void *panic_stack(void *arg) {
 // large_stack takes the running task's guarded stack, the one a panic
 // on its small stack runs on and a cold call moves to, on the
 // scheduler's stack as panic_stack asks: called on the small stack.
-SN_HELD_STATIC static void *large_stack(void) {
-    sn_stack_bounds on = { 0 };
-    void *sched = scheduler_top(&on);
-    return ON_STACK(sched, &on, panic_stack, NULL);
-}
+SN_HELD_STATIC static void *large_stack(void) { return sn_moved_call(panic_stack, NULL); }
 
 // sn_cold_call runs fn(arg) on the running task's guarded stack, taken
 // the first time and kept until the task ends, as a panic on the small

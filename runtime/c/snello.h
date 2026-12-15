@@ -564,8 +564,9 @@ void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out);
 void sn_map_release(sn_map *m);
 int64_t sn_map_next(const sn_map *m, int64_t i);
 void sn_hash_init(void);
-void sn_cpu_init(void);        // the processor's features the library chooses its paths by, read once (cpu.c)
-extern bool sn_cpu_timing_bit; // the processor has arm64's DIT and a program may set it
+void sn_cpu_init(void);                // the processor's features the library chooses its paths by, read once (cpu.c)
+extern bool sn_cpu_timing_bit;         // the processor has arm64's DIT and a program may set it
+extern bool sn_cpu_avx, sn_cpu_avx512; // the processor has x86-64's wider registers and the system saves them
 uint64_t sn_hash_bytes(const void *p, size_t n);
 uint64_t sn_hash_mix(uint64_t h, uint64_t v);
 uint64_t sn_hash__maphash_bytesKeyed(sn_slice_u8 b, uint64_t key);
@@ -689,6 +690,10 @@ uint64_t sn_math__bits_div64(uint64_t hi, uint64_t lo, uint64_t y, uint64_t *rem
 uint64_t sn_math__rand_random(void);
 int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got);
 bool sn_crypto__subtle_setTiming(bool on);
+void sn_crypto__secret_enter(void);          // a Do of the running task begins
+uint64_t sn_crypto__secret_finish(void);     // its function has returned: where sweep erases its stack from
+void sn_crypto__secret_sweep(uint64_t from); // the stack below the caller, and the registers
+void sn_crypto__secret_leave(void);          // and it ends, with what else its thread held
 bool sn_hash__crc32_hasInstructions(void);
 bool sn_hash__crc32_hasCarrylessMultiply(void);
 sn_string sn_io_reason(int64_t code);
@@ -970,8 +975,7 @@ void sn_handle_failed(sn_chan *done);
 int sn_select(sn_case *cases, int n, bool has_default);
 int64_t sn_tasks_running(void);
 bool sn_tasks_settled(void);
-int64_t
-sn_panics_contained(void); // panics a task's handle or a test's catch contained; their frames keep their memory
+int64_t sn_panics_contained(void); // panics a task's handle or a test's catch contained; their frames keep their memory
 void sn_timers_stop(void);
 bool sn_timer_abandon(sn_chan *c, int dir);
 int64_t sn_chan_timer(sn_chan *c);

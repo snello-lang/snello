@@ -41,7 +41,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Thirteen packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, `crypto/subtle`, `encoding/hex`, `encoding/base64` and `encoding/binary`, and `simd`. Each has its section below, marked when it is not built yet.
+**Fourteen packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, `crypto/subtle`, `crypto/secret`, `encoding/hex`, `encoding/base64` and `encoding/binary`, and `simd`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
@@ -1536,6 +1536,10 @@ Keys, tokens and nonces need the system's secure source, which `math/rand` must 
 #### `crypto/subtle`
 
 Operations on a secret that take the same time and touch the same memory whatever it is, kept so by the compiler. Its design is in `22-crypto-subtle.md`.
+
+#### `crypto/secret`
+
+Secrets wiped from memory once a program is done with them: a key held in one place and wiped as it is dropped, and the stack and registers erased after work on one. Its design is in `23-crypto-secret.md`.
 
 #### `cli`
 

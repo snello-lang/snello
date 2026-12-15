@@ -3102,8 +3102,9 @@ func TestTimingBitFollowsTask(t *testing.T) {
 #include <stdio.h>
 #include <stdatomic.h>
 SN_OPEN_CODE
-enum { steps = 60000000, most = 128 };
+enum { steps = 1000000, most = 128, enough = 20 };
 static _Atomic int64_t done, wrong;
+static _Atomic bool seen; // enough preemptions, or the time for them is up
 static inline bool bit(void) {
     uint64_t v;
     __asm__ volatile("mrs %0, s3_3_c4_c2_5" : "=r"(v)); // DIT, by its encoding
@@ -3116,9 +3117,11 @@ static void expect(bool want) {
 }
 __attribute__((noinline)) static void compute(bool want) {
     int64_t bad = 0;
-    for (int64_t i = 0; i < steps; i++) {
-        bad += bit() != want;
-    }
+    do {
+        for (int64_t i = 0; i < steps; i++) {
+            bad += bit() != want;
+        }
+    } while (!atomic_load(&seen));
 
     atomic_fetch_add(&wrong, bad);
 }
@@ -3168,9 +3171,12 @@ int main(int argc, char **argv) {
         sn_spawn(run, &i, sizeof i, 8, SN_UNBOUNDED);
     }
 
-    while (atomic_load(&done) < 2 * n) {
+    for (int waits = 0; atomic_load(&done) < 2 * n; waits++) {
         sn_sleep(10000000); // every wake finds the workers held and has one of the tasks moved
         expect(false);
+        if (sn_sched_preempted() >= enough || waits > 2000) {
+            atomic_store(&seen, true);
+        }
     }
 
     printf("%lld wrong, preempted %lld\n", (long long)atomic_load(&wrong), (long long)sn_sched_preempted());
@@ -3269,6 +3275,342 @@ int main(int argc, char **argv) {
 
 	if string(out) != "0 wrong\n" {
 		t.Fatalf("the timing bit on threads made while it was asked for: %s, want 0 wrong", out)
+	}
+}
+
+// TestSecretSweep fills the registers a call may change and the stack
+// below it, ends the work as crypto/secret's Do does, and reads both
+// back: every one is zero, the registers a call keeps are as they were,
+// and so is the stack above. It is done on the main thread's stack, on a
+// small one and on a guarded one, shallow and deeper than the part that
+// is written over.
+func TestSecretSweep(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <stdatomic.h>
+#include <string.h>
+static _Atomic int64_t done, wrong;
+static void expect(bool holds, const char *what) {
+    if (!holds) {
+        atomic_fetch_add(&wrong, 1);
+        fprintf(stderr, "%s\n", what);
+    }
+}
+
+// The registers a call may change, as ended leaves them: the general
+// ones but the one that carries its argument, and the vector ones.
+#if defined(__aarch64__)
+enum { general = 17, vectors = 32 };
+#else
+enum { general = 8, vectors = 16 };
+#endif
+typedef struct { uint64_t of[general]; _Alignas(16) uint64_t wide[vectors][2]; } registers;
+
+// ended loads every register a call may change with a pattern, and has
+// sweep erase from the address it is given.
+__attribute__((noinline)) static void ended(uint64_t from, registers *after) {
+#if defined(__aarch64__)
+    register uint64_t x0 __asm__("x0") = from;
+    register registers *kept __asm__("x19") = after;
+    __asm__ volatile(
+        "movi v0.16b, #0xa5\n movi v1.16b, #0xa5\n movi v2.16b, #0xa5\n movi v3.16b, #0xa5\n"
+        "movi v7.16b, #0xa5\n movi v8.16b, #0xa5\n movi v15.16b, #0xa5\n movi v16.16b, #0xa5\n movi v31.16b, #0xa5\n"
+        "mov x1, #0xa5a5\n mov x7, x1\n mov x8, x1\n mov x9, x1\n mov x15, x1\n mov x16, x1\n mov x17, x1\n"
+        "bl " SN_SYM(sn_crypto__secret_sweep) "\n"
+        "stp x1, x2, [%1, #0]\n stp x3, x4, [%1, #16]\n stp x5, x6, [%1, #32]\n stp x7, x8, [%1, #48]\n"
+        "stp x9, x10, [%1, #64]\n stp x11, x12, [%1, #80]\n stp x13, x14, [%1, #96]\n stp x15, x16, [%1, #112]\n str x17, [%1, #128]\n"
+        "add x9, %1, #144\n"
+        "stp q0, q1, [x9, #0]\n stp q2, q3, [x9, #32]\n stp q4, q5, [x9, #64]\n stp q6, q7, [x9, #96]\n"
+        "stp q8, q9, [x9, #128]\n stp q10, q11, [x9, #160]\n stp q12, q13, [x9, #192]\n stp q14, q15, [x9, #224]\n"
+        "stp q16, q17, [x9, #256]\n stp q18, q19, [x9, #288]\n stp q20, q21, [x9, #320]\n stp q22, q23, [x9, #352]\n"
+        "stp q24, q25, [x9, #384]\n stp q26, q27, [x9, #416]\n stp q28, q29, [x9, #448]\n stp q30, q31, [x9, #480]\n"
+        : "+r"(x0)
+        : "r"(kept)
+        : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+          "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+          "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+          "memory", "cc");
+#else
+    register registers *kept __asm__("rbx") = after;
+#if defined(_WIN32)
+    register uint64_t first __asm__("rcx") = from;
+#else
+    register uint64_t first __asm__("rdi") = from;
+#endif
+    __asm__ volatile(
+        "pcmpeqb %%xmm0, %%xmm0\n movaps %%xmm0, %%xmm1\n movaps %%xmm0, %%xmm2\n movaps %%xmm0, %%xmm3\n"
+        "movaps %%xmm0, %%xmm4\n movaps %%xmm0, %%xmm5\n"
+#if !defined(_WIN32)
+        "movaps %%xmm0, %%xmm6\n movaps %%xmm0, %%xmm7\n movaps %%xmm0, %%xmm8\n movaps %%xmm0, %%xmm15\n"
+        "movq $-1, %%rsi\n movq $-1, %%rcx\n"
+#endif
+        "movq $-1, %%rax\n movq $-1, %%rdx\n movq $-1, %%r8\n movq $-1, %%r9\n movq $-1, %%r10\n movq $-1, %%r11\n"
+        "subq $32, %%rsp\n callq " SN_SYM(sn_crypto__secret_sweep) "\n addq $32, %%rsp\n"
+        "movq %%rax, 0(%1)\n movq %%rcx, 8(%1)\n movq %%rdx, 16(%1)\n movq %%r8, 24(%1)\n"
+        "movq %%r9, 32(%1)\n movq %%r10, 40(%1)\n movq %%r11, 48(%1)\n"
+#if defined(_WIN32)
+        "movq $0, 56(%1)\n"
+#else
+        "movq %%rsi, 56(%1)\n"
+#endif
+        "movups %%xmm0, 64(%1)\n movups %%xmm1, 80(%1)\n movups %%xmm2, 96(%1)\n movups %%xmm3, 112(%1)\n"
+        "movups %%xmm4, 128(%1)\n movups %%xmm5, 144(%1)\n"
+#if !defined(_WIN32)
+        "movups %%xmm6, 160(%1)\n movups %%xmm7, 176(%1)\n movups %%xmm8, 192(%1)\n movups %%xmm15, 304(%1)\n"
+#endif
+        : "+r"(first)
+        : "r"(kept)
+        : "rax", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5",
+#if !defined(_WIN32)
+          "rsi", "rcx", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+#endif
+          "memory", "cc");
+#endif
+}
+
+// fill writes a pattern over bytes of the stack below its caller, and
+// notes where, in a place its caller gives and not in the thread's own,
+// since a task that waited may go on on another thread.
+typedef struct { volatile uint8_t *low, *high; } stretch;
+__attribute__((noinline)) static void fill(int depth, stretch *filled) {
+    volatile uint8_t block[4096];
+    for (size_t i = 0; i < sizeof block; i++) {
+        block[i] = 0xa5;
+    }
+
+    if (filled->low == NULL || block < filled->low) {
+        filled->low = block;
+    }
+
+    if (filled->high == NULL || block + sizeof block > filled->high) {
+        filled->high = block + sizeof block;
+    }
+
+    if (depth > 0) {
+        fill(depth - 1, filled);
+    }
+
+    block[0] = 0xa5; // no tail call
+}
+static void work(void *arg) {
+    int depth = (int)*(int64_t *)arg;
+    volatile uint64_t above[4] = { 1, 2, 3, 4 };
+    registers after;
+    memset(&after, 0xff, sizeof after);
+    stretch filled = { NULL, NULL };
+    sn_crypto__secret_enter();
+    fill(depth, &filled);
+    ended(sn_crypto__secret_finish(), &after);
+    sn_crypto__secret_leave();
+    int64_t left = 0; // whole words of the pattern: one byte of it may be an address's, which a frame holds
+    for (volatile uint64_t *p = (volatile uint64_t *)(((uintptr_t)filled.low + 7) & ~(uintptr_t)7);
+         (uintptr_t)(p + 1) <= (uintptr_t)filled.high; p++) { // no frame of this loop's is below work's own
+        left += *p == 0xa5a5a5a5a5a5a5a5;
+    }
+
+    expect(left == 0, "the stack is not erased");
+    expect(above[0] == 1 && above[3] == 4, "the stack above is changed");
+    for (int i = 0; i < general; i++) {
+        expect(after.of[i] == 0, "a general register is not erased");
+    }
+
+    for (int i = 0; i < vectors; i++) {
+#if defined(__aarch64__)
+        bool kept = i >= 8 && i < 16; // whose low halves a call keeps
+#else
+        bool kept = false;
+        if (i > 8 && i < 15) {
+            continue; // not looked at
+        }
+#if defined(_WIN32)
+        if (i >= 6) {
+            continue; // a call keeps these whole
+        }
+#endif
+#endif
+        expect(after.wide[i][1] == 0 && (kept || after.wide[i][0] == 0), "a vector register is not erased");
+    }
+
+#if defined(__aarch64__)
+
+    expect(after.wide[8][0] == 0xa5a5a5a5a5a5a5a5, "a register a call keeps is changed");
+#endif
+    atomic_fetch_add(&done, 1);
+}
+static void busy(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 40; i++) {
+        for (volatile int64_t n = 0; n < 200000; n++) {
+        }
+
+        sn_sleep(500000);
+    }
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    int64_t tasks = 0;
+    for (int64_t depth = 0; depth <= 40; depth += 10) {
+        work(&depth);
+        sn_spawn(work, &depth, sizeof depth, 8, SN_UNBOUNDED);
+        tasks += 2;
+    }
+
+    for (int64_t i = 0; i < 64; i++) { // enough for the main task to go on on another thread after its sleeps
+        sn_spawn(busy, &i, sizeof i, 8, SN_UNBOUNDED);
+    }
+
+    for (int64_t depth = 5; depth < 30; depth += 5) {
+        sn_sleep(3000000);
+        work(&depth);
+        tasks++;
+    }
+
+    int64_t shallow = 1;
+    sn_spawn(work, &shallow, sizeof shallow, 8, 60000); // a small stack
+    tasks++;
+    while (atomic_load(&done) < tasks) {
+        sn_sleep(1000000);
+    }
+
+    printf("%lld wrong of %lld\n", (long long)atomic_load(&wrong), (long long)tasks);
+    return 0;
+}
+`
+	for _, flag := range []string{"-O0", "-O2"} {
+		out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, flag))
+		if err != nil || !strings.Contains(string(out), "0 wrong of 16") {
+			t.Errorf("%s: %v\n%s", flag, err, out)
+		}
+	}
+}
+
+// TestSecretSchedulerStack has tasks of small stacks write a pattern on
+// the scheduler's stack, where their calls of the C library run, as they
+// work on a secret: it is gone once the work ends, and, where a task
+// waits in the middle, once it has left its thread.
+func TestSecretSchedulerStack(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <stdatomic.h>
+enum { words = 512, tasks = 32 };
+static _Atomic int64_t done, left, unwritten;
+
+// A task's pattern is its own, since another task may by then have
+// written at the same place, where it left its thread to it.
+typedef struct { uint64_t pattern; const volatile uint64_t *at; } written;
+
+// fill is the call: it writes the pattern and notes where.
+static void *fill(void *arg) {
+    written *w = arg;
+    volatile uint64_t block[words];
+    for (int i = 0; i < words; i++) {
+        block[i] = w->pattern;
+    }
+
+    w->at = (const volatile uint64_t *)(uintptr_t)block;
+    return NULL;
+}
+
+static int64_t found(const written *w) {
+    int64_t n = 0;
+    for (int i = 0; i < words; i++) {
+        n += w->at[i] == w->pattern;
+    }
+
+    return n;
+}
+
+static void work(void *arg) {
+    int64_t index = *(int64_t *)arg;
+    bool waits = index % 2 == 1;
+    written w = { .pattern = 0xa5a5a5a5a5a50000 + (uint64_t)index };
+    sn_crypto__secret_enter();
+    (void)sn_moved_call(fill, &w);
+    atomic_fetch_add(&unwritten, w.at == NULL);
+    if (waits) {
+        for (int i = 0; i < 100 && found(&w) > 0; i++) { // a sleep over before the task parks leaves it on its thread
+            sn_sleep(1000000);
+        }
+
+        atomic_fetch_add(&left, found(&w));
+    }
+
+    sn_crypto__secret_sweep(sn_crypto__secret_finish());
+    sn_crypto__secret_leave();
+    atomic_fetch_add(&left, found(&w));
+    atomic_fetch_add(&done, 1);
+}
+
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    for (int64_t i = 0; i < tasks; i++) {
+        sn_spawn(work, &i, sizeof i, 8, 8000); // a small stack
+    }
+
+    while (atomic_load(&done) < tasks) {
+        sn_sleep(1000000);
+    }
+
+    printf("%lld left, %lld unwritten\n", (long long)left, (long long)unwritten);
+    return 0;
+}
+`
+	for _, flag := range []string{"-O0", "-O2"} {
+		out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, flag))
+		if err != nil || string(out) != "0 left, 0 unwritten\n" {
+			t.Errorf("%s: %v\n%s", flag, err, out)
+		}
+	}
+}
+
+// TestSecretErase erases a stretch of memory that begins and ends within
+// a page: every byte of it is zero, and those beside it are as they were.
+// It is done too on pages locked in memory, which Linux refuses to take
+// back, so that the erasing is seen not to rest on their being taken.
+func TestSecretErase(t *testing.T) {
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#endif
+static int64_t wrong;
+static void erased(uint8_t *room, size_t size, size_t low, size_t high) {
+    memset(room, 0xa5, size);
+    sn_secret_erase((uintptr_t)room + low, (uintptr_t)room + high);
+    for (size_t i = 0; i < size; i++) {
+        wrong += room[i] != (i >= low && i < high ? 0 : 0xa5);
+    }
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    size_t page = sn_page_size(), size = 80 * page; // more pages than the system is asked of at once
+#if defined(_WIN32)
+    uint8_t *room = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    uint8_t *room = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
+    for (int locked = 0; locked < 2; locked++) {
+#if !defined(_WIN32)
+        if (locked && mlock(room, 8 * page) != 0) {
+            break; // a limit on what a program may lock
+        }
+#endif
+        erased(room, size, 0, size);
+        erased(room, size, 24, size - 40);
+        erased(room, size, page, 3 * page);
+        erased(room, size, page + 8, page + 64);
+        erased(room, size, page - 8, 2 * page + 8);
+        erased(room, size, 64, 64);
+    }
+
+    printf("%lld wrong\n", (long long)wrong);
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil || string(out) != "0 wrong\n" {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 

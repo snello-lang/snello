@@ -110,7 +110,7 @@ func assembly(t *testing.T, module []byte, target platform.Target, name string) 
 	}
 
 	// each function is kept out of its caller, so that its code is found by its name
-	filled = regexp.MustCompile(`(?m)^(define .*@sn__(?:plain|assign|swap|sum|joined|told|same|timed)\([^)]*\))`).ReplaceAll(filled, []byte("$1 noinline"))
+	filled = regexp.MustCompile(`(?m)^(define .*@sn__(?:plain|assign|swap|sum|joined|told|same|timed|wiped)\([^)]*\))`).ReplaceAll(filled, []byte("$1 noinline"))
 
 	dir := t.TempDir()
 	ir := filepath.Join(dir, "subtle.ll")

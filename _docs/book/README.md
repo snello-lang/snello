@@ -58,6 +58,7 @@ The book is written as the language is built: a chapter exists as soon as its fe
 | [48. Lengths as parameters](48-lengths-as-parameters.md) | a generic declaration's length, `N: int`: declared, given as a constant or inferred from an array, used as a value and as an array's length; zero values, `make([N]T, v)`, indexes checked for each length, `buffer.Fixed`, and what it costs |
 | [49. Vectors: `simd`](49-simd.md) | one instruction over many numbers: `Vector<T, N>` and its shapes, loads and stores that cannot fail silently, lane arithmetic, masks, a search, tables looked up with `Shuffle` and `Interleave`, how to write a fast loop, the processors, and what is left out |
 | [50. Secrets in constant time: `crypto/subtle`](50-secrets-in-constant-time.md) | checking a token without telling how much of it was right, `Choice`, a true or false that is still a secret, `Select`, `Assign` and `Swap`, why a mask of your own is undone, the processor's own timing, and what is left out |
+| [51. Wiping secrets from memory: `crypto/secret`](51-wiping-secrets.md) | a key that is wiped as it is dropped and never copied, `Box`, the stack and registers erased after work on a key, `Do`, a wipe the optimizer cannot leave out, `Zeroize`, and what is left out |
 | [Appendix A. Keywords and grammar notes](A-keywords-and-grammar.md) | the keywords and the grammar's fine points |
 | [Appendix B. Snello for Go programmers](B-snello-for-go-programmers.md) | per chapter, what carries over from Go and what to unlearn |
 

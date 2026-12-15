@@ -119,7 +119,9 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		return unit
 	case "crypto/subtle.barrier":
 		return e.barrierCall(x)
-	case "crypto/subtle.apart":
+	case "crypto/secret.kept":
+		return e.keptCall(x)
+	case "crypto/subtle.apart", "crypto/secret.apart":
 		return e.apartCall(x)
 	case "testing.Logf", "expect.Failf": // the format read at compile time as fmt's are, the line handed to the unformatted function with the place of this call
 		fn := e.info.Uses[x.Fun.(*ast.SelectorExpr).Sel].(*types.Func)
@@ -587,7 +589,17 @@ func (e *Emitter) barrierCall(x *ast.CallExpr) value {
 	return e.op("call i64 asm \"\", \"=r,0\"("+arg.typed()+")", "i64")
 }
 
-// apartCall writes crypto/subtle's call of a function kept apart: the
+// keptCall writes crypto/secret's kept: an empty piece of assembly given
+// the address of the slice, which says it may read any memory it
+// reaches, so that the optimizer leaves the writes to the slice's
+// elements made.
+func (e *Emitter) keptCall(x *ast.CallExpr) value {
+	arg := e.operands(x.Args, e.paramTypes(x))[0]
+	e.inst("call void asm sideeffect \"\", \"r,~{memory}\"(" + arg.typed() + ")")
+	return unit
+}
+
+// apartCall writes a call of a function kept apart: the
 // call of the function value itself, never replaced by the function's
 // body, whose arithmetic the optimizer could then do before or after the
 // calls around it. An empty piece of assembly is given the value's

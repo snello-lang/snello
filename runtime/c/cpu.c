@@ -23,6 +23,7 @@
 static bool crc_instructions;   // arm64's CRC instructions, or SSE4.2's crc32
 static bool carryless_multiply; // x86-64's PCLMULQDQ, with SSE4.1
 bool sn_cpu_timing_bit;         // arm64's DIT, which a program may set
+bool sn_cpu_avx, sn_cpu_avx512; // x86-64's wider registers, which the system saves and a program may use
 
 void sn_cpu_init(void) {
 #if defined(__x86_64__)
@@ -33,6 +34,14 @@ void sn_cpu_init(void) {
     if (__get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
         crc_instructions = (ecx & bit_SSE4_2) != 0;
         carryless_multiply = (ecx & bit_PCLMUL) != 0 && (ecx & bit_SSE4_1) != 0;
+        if ((ecx & bit_OSXSAVE) != 0 && (ecx & bit_AVX) != 0) {
+            unsigned int low = 0, high = 0;
+            __asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0)); // the registers the system saves
+            sn_cpu_avx = (low & 6) == 6;                                 // the 128- and the 256-bit ones
+            if (sn_cpu_avx && (low & 0xe0) == 0xe0 && __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx)) {
+                sn_cpu_avx512 = (ebx & bit_AVX512F) != 0;
+            }
+        }
     }
 #elif defined(__APPLE__)
     crc_instructions = true;

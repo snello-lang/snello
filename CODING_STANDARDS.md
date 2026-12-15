@@ -86,6 +86,7 @@ return tok, lit
 
 - A comment says why, or what a reader cannot see from the code. It never restates the code.
 - Every exported identifier has a doc comment that starts with its name.
+- So does every other function, type, constant block and variable of a package in the compiler, the runtime and `std/`, exported or not, where its name does not say it all: what it does, what it promises its callers, and why it is so where that is not plain. The next person to change it reads that first.
 - A comment that explains a subtle choice points at the precedent: "mirrors go/scanner", "see _docs/design/04-borrows-ref-and-mut.md".
 - No banner or separator comments (`// ---- Types ----`, `// =====`). Sections of a file are separated by the order of declarations and by blank lines, not by decorated comments.
 
