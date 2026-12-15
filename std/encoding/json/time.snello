@@ -1,0 +1,148 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// How a moment, a date and a time of day of package time are written and
+// read: as strings, a moment in RFC 3339's date-time, a date and a time
+// of day in its full-date and partial-time, and the two together, with
+// no offset, as ISO 8601 writes them.
+
+package json
+
+import (
+	"strconv"
+	"time"
+)
+
+// The layouts of the forms: a date and time without an offset, and RFC
+// 3339's partial-time, each with a fraction of a second when there is one.
+// Its full-date is time.DateOnly, and its date-time time.RFC3339Nano.
+const plainDateTimeLayout = "%Y-%m-%dT%H:%M:%S%.f"
+const plainTimeLayout = "%H:%M:%S%.f"
+
+// The offset RFC3339Nano ends a moment's text with, which is in UTC
+// always, and the letter written in its place, RFC 3339's Z, the form
+// most programs write.
+const zeroOffset = "+00:00"
+const utcDesignator = "Z"
+
+// Where the T of a date-time is, after a date of ten bytes, and the most
+// digits of a fraction of a second a time holds: RFC 3339 section 5.6
+// lets a text write the T and the Z in lower case, and any number of
+// digits.
+const clockDesignatorAt = 10
+const fractionDigits = 9
+
+// lastYear is the last year RFC 3339 writes, which has four digits for
+// one; the first is 0.
+const lastYear = 9999
+
+// What an error says a value should have been.
+const momentForm = "a time is an RFC 3339 string like \"2026-11-11T21:04:05Z\""
+const dateForm = "a date is a string like \"2026-11-11\""
+const clockForm = "a time of day is a string like \"21:04:05\""
+const dateClockForm = "a date and time is a string like \"2026-11-11T21:04:05\""
+
+// How a ParseError's message ends for a value out of its range, and what
+// is before its reason.
+const outOfRange = " out of range"
+const reasonSeparator = ": "
+
+// writeMoment writes t in UTC, "2026-11-11T21:04:05.250Z", with the
+// fraction of its second when it has one, in three digits, six or nine.
+func writeMoment(t time.Time, w mut writer) {
+	if !writableYear(t.Year(), mut w) {
+		return
+	}
+
+	text := t.Format(time.RFC3339Nano)
+	w.out.WriteByte(quotationMark)
+	w.out.WriteString(text[0 : len(text)-len(zeroOffset)])
+	w.out.WriteString(utcDesignator)
+	w.out.WriteByte(quotationMark)
+}
+
+// writePlain writes text, the ISO 8601 form of a value of the year,
+// which is RFC 3339's for a year of four digits.
+func writePlain(text ref string, year int, w mut writer) {
+	if !writableYear(year, mut w) {
+		return
+	}
+
+	w.out.WriteByte(quotationMark)
+	w.out.WriteString(text)
+	w.out.WriteByte(quotationMark)
+}
+
+// writableYear reports whether the year has a form in RFC 3339; for one
+// that has none it notes so, and writes null to keep the text whole.
+func writableYear(year int, w mut writer) bool {
+	if year >= 0 && year <= lastYear {
+		return true
+	}
+
+	if w.bad.IsNone() {
+		w.bad = Some("unsupported value: the year " + strconv.Itoa(year) + ", which RFC 3339 has no text for")
+	}
+
+	w.out.WriteString(literalNull)
+	return false
+}
+
+// readTimed reads a string and gives its text to parse, whose failure
+// is an error at the string's start that says the form it should have,
+// and for one that has it what is wrong, a day its month does not have.
+// What parse refuses is given to it again as it would write it, so that
+// a text in the usual form is read once. A fraction past a nanosecond is
+// cut, and a leap second, 60, is refused, since a time holds none.
+func readTimed<T>(r mut reader, form ref string, parse func(text ref string) Result<T, time.ParseError>) Result<T, Error> {
+	start := r.at
+	if r.at >= len(r.text) || r.text[r.at] != quotationMark {
+		return Err(Error{at: start, msg: form.Clone()})
+	}
+
+	text := r.readString()?
+	if value := parse(ref text).Ok() {
+		return Ok(value)
+	}
+
+	return match parse(ref usualForm(ref text)) {
+		Ok(value) => Ok(value),
+		Err(failure) => Err(Error{at: start, msg: form + reasonOf(ref failure.Error())}),
+	}
+}
+
+// usualForm returns text with the T and the Z of a date-time in upper
+// case and no more digits of a fraction than a time holds.
+func usualForm(text ref string) string {
+	bytes := []byte{}
+	digits := -1 // of the fraction, once its point is passed
+	for i, character := range text.Bytes() {
+		match {
+			*character == '.' => digits = 0,
+			*character < '0' || *character > '9' => digits = -1,
+			digits >= 0 => digits++,
+			_ => {},
+		}
+
+		match {
+			digits > fractionDigits => {},
+			i == clockDesignatorAt && *character == 't' => bytes.Push('T'),
+			i == len(text)-1 && *character == 'z' => bytes.Push('Z'),
+			_ => bytes.Push(*character),
+		}
+	}
+
+	return string(bytes)
+}
+
+// reasonOf returns what a ParseError's message says of a value out of its
+// range, after a colon, or nothing for a text that is not of the form.
+func reasonOf(message ref string) string {
+	if !message.HasSuffix(outOfRange) {
+		return "".Clone()
+	}
+
+	at := message.LastIndex(reasonSeparator) ?? return "".Clone()
+	return message[at:].Clone()
+}

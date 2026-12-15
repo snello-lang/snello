@@ -17,7 +17,11 @@
 // its fields, under the names they are declared with;
 // an enum's variant without fields is its name, "Dot", and one with
 // fields an object of one key, {"Rect":{"w":1,"h":2}}, or with Tag,
-// Content or Untagged on the enum, the layout they choose, below.
+// Content or Untagged on the enum, the layout they choose, below. A
+// time.Time is the string RFC 3339 writes a moment as, in UTC,
+// "2026-11-11T21:04:05Z", and read with any offset; a time.PlainDate and
+// a time.PlainTime are the parts of it, "2026-11-11" and "21:04:05", and
+// a time.PlainDateTime the two with no offset, as ISO 8601 writes them.
 // A struct of another package is reached through the fields it exports,
 // or through all of them when it lists Reflect. Attributes change the
 // keys and leave fields out: Name, OmitEmpty and Skip, below; a type
@@ -42,6 +46,7 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -1273,6 +1278,10 @@ func writeValue<T>(v ref T, w mut writer) {
 		f64 => writeFloat(v, strconv.FormatFloat(v, -1), mut w),
 		*E => writeValue(ref **v, mut w),
 		string => writeQuoted(v, mut w.out),
+		time.Time => writeMoment(*v, mut w),
+		time.PlainDate => writePlain(ref v.String(), v.Year(), mut w),
+		time.PlainTime => writePlain(ref v.String(), 0, mut w), // of no year
+		time.PlainDateTime => writePlain(ref v.String(), v.Date().Year(), mut w),
 		E? => match v {
 			Some(x) => writeValue(x, mut w),
 			None => w.out.WriteString(literalNull),
@@ -2019,6 +2028,10 @@ func readValue<T>(r mut reader) Result<T, Error> {
 		*E => Ok(&readValue<E>(mut r)?),
 		f64 => r.readFloat(),
 		string => r.readString(),
+		time.Time => readTimed(mut r, momentForm, func(text ref string) Result<time.Time, time.ParseError> { return time.Parse(time.RFC3339Nano, text) }),
+		time.PlainDate => readTimed(mut r, dateForm, func(text ref string) Result<time.PlainDate, time.ParseError> { return time.PlainDate.Parse(time.DateOnly, text) }),
+		time.PlainTime => readTimed(mut r, clockForm, func(text ref string) Result<time.PlainTime, time.ParseError> { return time.PlainTime.Parse(plainTimeLayout, text) }),
+		time.PlainDateTime => readTimed(mut r, dateClockForm, func(text ref string) Result<time.PlainDateTime, time.ParseError> { return time.PlainDateTime.Parse(plainDateTimeLayout, text) }),
 		E? => {
 			if r.skipLiteral(literalNull) {
 				return Ok(None)
