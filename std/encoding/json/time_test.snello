@@ -1,0 +1,79 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package json_test
+
+import (
+	"encoding/json"
+	"expect"
+	"time"
+)
+
+// An Event has a field of each type of package time that JSON has a
+// form for, the moment in an option, a slice and a map as well.
+struct Event {
+	At     time.Time
+	Day    time.PlainDate
+	Opens  time.PlainTime
+	Local  time.PlainDateTime
+	Ended  time.Time?
+	Seen   []time.Time
+	Marked map[string]time.PlainDate
+}
+
+func moment(text ref string) time.Time {
+	return time.Parse(time.RFC3339Nano, text).Expect("a time")
+}
+
+func TestTimes() {
+	event := Event{
+		At: moment("2026-11-11T23:04:05.25+02:00"),
+		Day: time.PlainDate.Of(2026, time.January, 31).Expect("a date"),
+		Opens: time.PlainTime.Of(9, 30, 0, 0).Expect("a time of day"),
+		Local: time.PlainDateTime.Of(2026, time.March, 1, 8, 0, 0, 5000000).Expect("a date and time"),
+		Ended: None,
+		Seen: []time.Time{time.Unix(0, 0), time.Unix(1, 1)},
+		Marked: map[string]time.PlainDate{"due": time.PlainDate.Of(1, time.January, 1).Expect("a date")},
+	}
+
+	text := json.Marshal(ref event).Expect("JSON")
+	expect.EqualText(ref text, `{"At":"2026-11-11T21:04:05.250Z","Day":"2026-01-31","Opens":"09:30:00","Local":"2026-03-01T08:00:00.005","Ended":null,"Seen":["1970-01-01T00:00:00Z","1970-01-01T00:00:01.000000001Z"],"Marked":{"due":"0001-01-01"}}`)
+
+	back := json.Unmarshal<Event>(ref text).Expect("an event")
+	expect.True(back.At == event.At && back.Day == event.Day && back.Opens == event.Opens && back.Local == event.Local)
+	expect.True(back.Ended.IsNone() && back.Seen[1] == event.Seen[1])
+	expect.EqualText(ref json.Marshal(ref back).Expect("JSON"), ref text)
+}
+
+// A moment is read with any offset, with any number of digits of a
+// fraction, with its letters in either case, and from a string written
+// with escapes.
+func TestTimeForms() {
+	for _, text := range []string{`"2026-11-11T21:04:05Z"`, `"2026-11-11T23:04:05+02:00"`, `"2026-11-11T16:04:05-05:00"`, `"2026-11-11T21:04:05.000Z"`, `"2026-11-11T21:04:05.0+00:00"`, `"2026-11-11t21:04:05z"`, `"2026-11-11T21:04:05.000000000999Z"`, ` "2026-11-11T21:04:05Z" `} {
+		expect.True(json.Unmarshal<time.Time>(text).Expect("a time") == moment("2026-11-11T21:04:05Z"))
+	}
+}
+
+func TestTimesRefused() {
+	for _, text := range []string{`1`, `null`, `""`, `"2026-11-11"`, `"2026-11-11 21:04:05Z"`, `"2026-11-11T21:04:05"`, `"2026-11-11T21:04:05.Z"`, `"2026-11-11T21:04:05Z "`} {
+		err := json.Unmarshal<time.Time>(text).Err().Expect("a refusal of " + text)
+		expect.EqualText(ref err.Error(), `json: a time is an RFC 3339 string like "2026-11-11T21:04:05Z" at offset 0`)
+	}
+
+	expect.EqualText(ref json.Unmarshal<[]time.PlainDate>(`["2026-01-31","2026-01-32"]`).Err().Expect("a refusal").Error(), `json: a date is a string like "2026-11-11": day out of range at offset 14`)
+	expect.EqualText(ref json.Unmarshal<time.Time>(`"2026-02-30T21:04:05Z"`).Err().Expect("a refusal").Error(), `json: a time is an RFC 3339 string like "2026-11-11T21:04:05Z": day out of range at offset 0`)
+	expect.True(json.Unmarshal<time.Time>(`"2016-12-31T23:59:60Z"`).IsErr())
+	expect.True(json.Unmarshal<time.PlainTime>(`"24:00:00"`).IsErr())
+	expect.True(json.Unmarshal<time.PlainDateTime>(`"2026-01-31T10:00:00Z"`).IsErr())
+}
+
+// A year RFC 3339 has no text for is refused, as a float that is not a
+// number is.
+func TestTimeYears() {
+	last := time.PlainDate.Of(9999, time.December, 31).Expect("a date")
+	expect.EqualText(ref json.Marshal(ref last).Expect("JSON"), `"9999-12-31"`)
+	expect.True(json.Marshal(ref last.AddDays(1)).IsErr())
+	expect.True(json.Marshal(ref moment("2026-11-11T21:04:05Z").AddDate(8000, 0, 0)).IsErr())
+	expect.True(json.Marshal(ref moment("2026-11-11T21:04:05Z").AddDate(-3000, 0, 0)).IsErr())
+}
