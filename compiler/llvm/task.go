@@ -284,7 +284,7 @@ func (e *Emitter) spawnValue(x *ast.CallExpr, sig *types.Signature, h *handle, p
 	wants, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
 	e.unframeLast(sig, x.Ellipsis.IsValid(), values) // the task outlives this frame
 	e.spawnCall(e.spawnStem(), sig.Results(), append([]types.Type{sig}, wants...), append([]value{f}, values...), func(args []value) value {
-		return e.callPair(e.spill(args[0]), sig, args[1:], pos) // the box the trampoline's copy of the pair holds
+		return e.callPair(e.spill(args[0]), sig, args[1:], "", pos) // the box the trampoline's copy of the pair holds
 	}, h, pos)
 }
 

@@ -1,0 +1,67 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle
+
+// Select returns a when choice is true and b when it is false, both
+// integers, with no branch.
+func Select<T: Copy>(choice Choice, a T, b T) T {
+	return mixed(masked<T>(choice), a, b)
+}
+
+// Assign copies from over into when choice is true, and leaves into as
+// it is when choice is false, reading every element of both and writing
+// every element of into either way. Slices of different lengths are left
+// as they are, and the answer is false: a length is no secret.
+func Assign<T: Copy>(choice Choice, into mut []T, from ref []T) bool {
+	if len(into) != len(from) {
+		return false
+	}
+
+	mask := masked<T>(choice)
+	for i := 0; i < len(into); i++ {
+		into[i] = mixed(mask, from[i], into[i])
+	}
+
+	return true
+}
+
+// Swap exchanges the elements of a and b when choice is true, and leaves
+// them as they are when it is false, reading and writing every element
+// of both either way: the step of a curve's ladder. Slices of different
+// lengths are left as they are, and the answer is false: a length is no
+// secret.
+//
+//	subtle.Swap(subtle.FromBit(scalar>>u64(i)), mut r0, mut r1)
+func Swap<T: Copy>(choice Choice, a mut []T, b mut []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	mask := masked<T>(choice)
+	for i := 0; i < len(a); i++ {
+		x := a[i]
+		y := b[i]
+		a[i] = mixed(mask, y, x)
+		b[i] = mixed(mask, x, y)
+	}
+
+	return true
+}
+
+// masked returns choice's mask at the width of T, an integer.
+func masked<T: Copy>(choice Choice) T {
+	return match T {
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => T(choice.mask),
+		_ => refuse("crypto/subtle works on the predeclared integer types: convert a declared one first"),
+	}
+}
+
+// mixed returns the bits of a where mask is set and b's where it is not.
+func mixed<T: Copy>(mask T, a T, b T) T {
+	return match T {
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => (a & mask) | (b & ^mask),
+		_ => refuse("crypto/subtle works on the predeclared integer types: convert a declared one first"),
+	}
+}

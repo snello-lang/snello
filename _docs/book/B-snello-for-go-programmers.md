@@ -319,6 +319,7 @@ Unchanged: the names and the arguments of `math`'s functions and their special c
 | `rand.N`, generic over any integer type or a `Duration` | not in the package: `IntN` for an `int` |
 | `NormFloat64` and `ExpFloat64` give the same numbers on every processor but where Go's own `Log` differs, assembly on amd64 | the same numbers as Go's for a seed but in the far tail, about one draw in two thousand, computed with the system's logarithm, which may differ in its last bit |
 | `crypto/rand.Read(b)` returns `n, err`, always `len(b), nil` since Go 1.24, and crashes the program if the system fails | `rand.Read(mut b)?` returns a `Result`, an `Err` with the system's reason if it fails, never a panic; `rand.Uint64()?` and `rand.IntN(n)?` draw numbers at once |
+| `subtle.ConstantTimeCompare(a, b)` returns an `int`, 1 or 0 | `subtle.EqualBytes(ref a, ref b)` returns a `Choice`, which an `if` does not take until `Declassify()` gives the `bool`; `ConstantTimeSelect` and `ConstantTimeCopy` are `Select` and `Assign`, over any integer type |
 
 ## Chapter 21: Constants
 

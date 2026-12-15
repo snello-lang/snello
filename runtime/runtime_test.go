@@ -3082,6 +3082,196 @@ int main(int argc, char **argv) {
 	}
 }
 
+// TestTimingBitFollowsTask has two tasks on every core compute without a
+// wait, one of each two with the processor's timing bit asked for, while
+// the main task wakes every 10 ms, so that each is taken off its worker
+// again and again and resumed on another thread: the bit, read at every
+// step, is always what the task asked for. A task that waits finds it
+// set when it goes on, one spawned by a task that asked has it, and none
+// does once no one asks.
+func TestTimingBitFollowsTask(t *testing.T) {
+	if runtime.GOARCH != "arm64" || runtime.GOOS == "windows" {
+		t.Skip("no timing bit a program may set")
+	}
+
+	if !opensCode() {
+		t.Skip("the probes' compiler cannot open code to preemption")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <stdatomic.h>
+SN_OPEN_CODE
+enum { steps = 60000000, most = 128 };
+static _Atomic int64_t done, wrong;
+static inline bool bit(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, s3_3_c4_c2_5" : "=r"(v)); // DIT, by its encoding
+    return (v >> 24) & 1;
+}
+static void expect(bool want) {
+    if (bit() != want) {
+        atomic_fetch_add(&wrong, 1);
+    }
+}
+__attribute__((noinline)) static void compute(bool want) {
+    int64_t bad = 0;
+    for (int64_t i = 0; i < steps; i++) {
+        bad += bit() != want;
+    }
+
+    atomic_fetch_add(&wrong, bad);
+}
+static void inherits(void *arg) {
+    (void)arg;
+    expect(true);
+    atomic_fetch_add(&done, 1);
+}
+static void run(void *arg) {
+    int64_t i = *(int64_t *)arg;
+    bool want = i % 2 == 1;
+    expect(false);
+    if (want) {
+        if (sn_crypto__subtle_setTiming(true)) {
+            atomic_fetch_add(&wrong, 1); // it had not asked before
+        }
+
+        expect(true);
+    }
+
+    compute(want);
+    sn_sleep(2000000);
+    expect(want);
+    if (want) {
+        sn_spawn(inherits, &i, sizeof i, 8, SN_UNBOUNDED);
+        if (!sn_crypto__subtle_setTiming(false)) {
+            atomic_fetch_add(&wrong, 1);
+        }
+    } else {
+        atomic_fetch_add(&done, 1);
+    }
+
+    expect(false);
+    sn_sleep(2000000);
+    expect(false);
+    atomic_fetch_add(&done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (!sn_cpu_timing_bit) {
+        printf("none\n");
+        return 0;
+    }
+
+    int64_t n = 2 * sn_cores() < most ? 2 * sn_cores() : most;
+    for (int64_t i = 0; i < n; i++) {
+        sn_spawn(run, &i, sizeof i, 8, SN_UNBOUNDED);
+    }
+
+    while (atomic_load(&done) < 2 * n) {
+        sn_sleep(10000000); // every wake finds the workers held and has one of the tasks moved
+        expect(false);
+    }
+
+    printf("%lld wrong, preempted %lld\n", (long long)atomic_load(&wrong), (long long)sn_sched_preempted());
+    return 0;
+}
+`
+	bin := buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2")
+	out, err := runProbe(bin)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if string(out) == "none\n" {
+		t.Skip("the processor has no timing bit")
+	}
+
+	var wrong, preempted int
+	if _, err := fmt.Sscanf(string(out), "%d wrong, preempted %d", &wrong, &preempted); err != nil {
+		t.Fatalf("unexpected output: %s", out)
+	}
+
+	if wrong != 0 || preempted < 10 {
+		t.Fatalf("the timing bit across preemptions: %s, want none wrong and many preemptions", out)
+	}
+}
+
+// TestTimingBitOfNewThreads has the scheduler start its threads while
+// the main task asks for the processor's timing bit, which Linux gives
+// each thread as its maker has it. Once the main task asks no more, no
+// task on any thread has the bit, and one that asks has it still.
+func TestTimingBitOfNewThreads(t *testing.T) {
+	if runtime.GOARCH != "arm64" || runtime.GOOS == "windows" {
+		t.Skip("no timing bit a program may set")
+	}
+
+	probe := `#include "internal.h"
+#include <stdio.h>
+#include <stdatomic.h>
+enum { reads = 50, tasks = 32 };
+static _Atomic int64_t done, wrong;
+static bool bit(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, s3_3_c4_c2_5" : "=r"(v)); // DIT, by its encoding
+    return (v >> 24) & 1;
+}
+static void first(void *arg) {
+    (void)arg;
+    atomic_fetch_add(&wrong, !bit()); // spawned by a task that asked
+    atomic_fetch_add(&done, 1);
+}
+static void look(void *arg) {
+    bool want = *(int64_t *)arg % 4 == 0;
+    if (want) {
+        (void)sn_crypto__subtle_setTiming(true);
+    }
+
+    for (int i = 0; i < reads; i++) {
+        atomic_fetch_add(&wrong, bit() != want);
+        sn_sleep(1000000);
+    }
+
+    atomic_fetch_add(&done, 1);
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    if (!sn_cpu_timing_bit) {
+        printf("none\n");
+        return 0;
+    }
+
+    int64_t i = 0;
+    (void)sn_crypto__subtle_setTiming(true);
+    sn_spawn(first, &i, sizeof i, 8, SN_UNBOUNDED);
+    sn_sleep(20000000);
+    (void)sn_crypto__subtle_setTiming(false);
+    for (i = 0; i < tasks; i++) {
+        sn_spawn(look, &i, sizeof i, 8, SN_UNBOUNDED);
+    }
+
+    while (atomic_load(&done) < tasks + 1) {
+        sn_sleep(1000000);
+    }
+
+    printf("%lld wrong\n", (long long)atomic_load(&wrong));
+    return 0;
+}
+`
+	out, err := runProbe(buildProbeAs(t, filepath.Join(t.TempDir(), "build"), probe, "-O2"))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if string(out) == "none\n" {
+		t.Skip("the processor has no timing bit")
+	}
+
+	if string(out) != "0 wrong\n" {
+		t.Fatalf("the timing bit on threads made while it was asked for: %s, want 0 wrong", out)
+	}
+}
+
 // TestPreemptedKeepsVectorRegisters has a task on every core load
 // every vector register with a pattern of its own, at the widest form
 // the system keeps, spin without touching one, and store them, while

@@ -255,13 +255,13 @@ func (e *Emitter) adapterName(symbol string) string {
 func (e *Emitter) callValue(x *ast.CallExpr, sig *types.Signature) value {
 	f := e.spill(e.valueTo(x.Fun, sig))
 	_, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
-	return e.callPair(f, sig, values, x.Pos())
+	return e.callPair(f, sig, values, "", x.Pos())
 }
 
 // callPair writes a call of the function value at the address f with
 // the arguments' values: its function with the address of its box
-// first.
-func (e *Emitter) callPair(f string, sig *types.Signature, values []value, pos token.Pos) value {
+// first, and attribute, an attribute of the call or nothing, after them.
+func (e *Emitter) callPair(f string, sig *types.Signature, values []value, attribute string, pos token.Pos) value {
 	pair := e.irType(sig, pos)
 	fn := e.load("ptr", e.gep(pair, f, 0))
 	parts := []string{"ptr " + e.gep(pair, f, 1)}
@@ -269,7 +269,7 @@ func (e *Emitter) callPair(f string, sig *types.Signature, values []value, pos t
 		parts = append(parts, v.typed())
 	}
 
-	call := "call " + e.resultType(sig.Results(), pos) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")"
+	call := "call " + e.resultType(sig.Results(), pos) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")" + attribute
 	if sig.Results() == types.Unit {
 		e.inst(call)
 		return unit

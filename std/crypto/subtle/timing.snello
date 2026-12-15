@@ -1,0 +1,37 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle
+
+// WithDataIndependentTiming runs body with the processor asked to take
+// the same time for every value an instruction works on, and returns
+// what body returned. Some arm64 processors, Apple's among them, run
+// even an addition faster for some values unless they are asked not to.
+// It goes around a whole operation on a secret, a message signed or
+// sealed, since asking costs more than a short operation does:
+//
+//	signature := subtle.WithDataIndependentTiming(func() Result<[]byte, Error> {
+//		return sign(ref key, message)
+//	})
+//
+// The setting is the running task's: it stays with the task wherever it
+// runs, the tasks body spawns have it too, and no other task does. Where
+// the processor has no such setting, or the system keeps it to itself,
+// as on x86-64 and on Windows, body just runs.
+func WithDataIndependentTiming<R>(body func() R) R {
+	before := setTiming(true)
+	defer setTiming(before)
+	return apart<R>(body)
+}
+
+// setTiming asks the processor for the same time for every value, for
+// the running task, or no longer, and returns whether it was asked
+// before. The runtime provides it, since the setting is a thread's and
+// the scheduler moves a task between threads.
+func setTiming(on bool) bool
+
+// apart calls body and returns what it returned. The compiler writes the
+// call so that nothing body does is moved before it or after it, past
+// the calls of setTiming on either side.
+func apart<R>(body func() R) R

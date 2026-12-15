@@ -564,7 +564,8 @@ void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out);
 void sn_map_release(sn_map *m);
 int64_t sn_map_next(const sn_map *m, int64_t i);
 void sn_hash_init(void);
-void sn_cpu_init(void); // the processor's features the library chooses its paths by, read once (cpu.c)
+void sn_cpu_init(void);        // the processor's features the library chooses its paths by, read once (cpu.c)
+extern bool sn_cpu_timing_bit; // the processor has arm64's DIT and a program may set it
 uint64_t sn_hash_bytes(const void *p, size_t n);
 uint64_t sn_hash_mix(uint64_t h, uint64_t v);
 uint64_t sn_hash__maphash_bytesKeyed(sn_slice_u8 b, uint64_t key);
@@ -687,6 +688,7 @@ uint64_t sn_math__bits_mul64(uint64_t x, uint64_t y, uint64_t *lo);
 uint64_t sn_math__bits_div64(uint64_t hi, uint64_t lo, uint64_t y, uint64_t *rem);
 uint64_t sn_math__rand_random(void);
 int64_t sn_crypto__rand_fill(sn_slice_u8 *buf, int64_t *got);
+bool sn_crypto__subtle_setTiming(bool on);
 bool sn_hash__crc32_hasInstructions(void);
 bool sn_hash__crc32_hasCarrylessMultiply(void);
 sn_string sn_io_reason(int64_t code);

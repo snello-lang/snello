@@ -16,7 +16,8 @@
 # which clang finds with no sysroot named, the binutils whose objdump
 # reads that processor's code for the stacks' analysis, and qemu's user
 # mode, which runs that processor's programs, so that a build for the
-# other Linux is tested, bounded and run; and the tools the targets need, make, git, curl
+# other Linux is tested, bounded and run; valgrind, whose memcheck the
+# test of crypto/subtle has follow a secret through a program; and the tools the targets need, make, git, curl
 # and its certificates.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
@@ -25,7 +26,7 @@ RUN other=$([ "$(dpkg --print-architecture)" = amd64 ] && echo arm64 || echo amd
     && cpu=$([ "$other" = amd64 ] && echo x86-64 || echo aarch64) \
     && apt-get update \
     && apt-get install -y --no-install-recommends black ca-certificates curl clang clang-format lld gcc gdb make git \
-        "libc6-dev-$other-cross" "libgcc-14-dev-$other-cross" "binutils-$cpu-linux-gnu" qemu-user \
+        "libc6-dev-$other-cross" "libgcc-14-dev-$other-cross" "binutils-$cpu-linux-gnu" qemu-user valgrind \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-$(dpkg --print-architecture).tar.gz" | tar -C /usr/local -xz

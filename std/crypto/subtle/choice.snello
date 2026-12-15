@@ -1,0 +1,60 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle
+
+import "fmt"
+
+// The text a Choice prints as, whatever it is.
+const choiceName = "subtle.Choice"
+
+// A Choice is a true or a false that is still a secret. It is no bool:
+// an if does not take one, two of them have no ==, and it prints as its
+// type's name. Select, Assign and Swap act by one in constant time, and
+// Declassify gives it as a bool once it is no secret.
+struct Choice impl Copy, Clone, fmt.Formatter {
+	mask u64 // all ones for true and all zeros for false, which has passed the barrier
+}
+
+// And returns whether both c and other are true.
+func (c Choice) And(other Choice) Choice {
+	return Choice{mask: c.mask & other.mask}
+}
+
+// Or returns whether c, other or both are true.
+func (c Choice) Or(other Choice) Choice {
+	return Choice{mask: c.mask | other.mask}
+}
+
+// Xor returns whether one of c and other is true and not the other.
+func (c Choice) Xor(other Choice) Choice {
+	return Choice{mask: c.mask ^ other.mask}
+}
+
+// Not returns whether c is false.
+func (c Choice) Not() Choice {
+	return Choice{mask: ^c.mask}
+}
+
+// Declassify returns c as a bool, which says that it is no secret from
+// here on: whether a token matched, once the answer is to be sent
+// anyway. The program may branch on it, so what it tells is told.
+func (c Choice) Declassify() bool {
+	return c.mask != 0
+}
+
+// Format writes the type's name, for every verb, so that a secret is not
+// printed by mistake.
+func (c ref Choice) Format(state mut fmt.State, verb rune) {
+	_ = state.Pad(choiceName)
+}
+
+// FromBit returns the lowest bit of bit as a Choice, true for 1; the
+// other bits are passed over. It is how a scalar's bits are taken one
+// after another:
+//
+//	choice := subtle.FromBit(scalar >> u64(i))
+func FromBit(bit u64) Choice {
+	return Choice{mask: barrier(0 - (bit & 1))}
+}

@@ -117,6 +117,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		e.inst("unreachable")
 		e.label(e.block("after." + fn)) // what follows is never reached
 		return unit
+	case "crypto/subtle.barrier":
+		return e.barrierCall(x)
+	case "crypto/subtle.apart":
+		return e.apartCall(x)
 	case "testing.Logf", "expect.Failf": // the format read at compile time as fmt's are, the line handed to the unformatted function with the place of this call
 		fn := e.info.Uses[x.Fun.(*ast.SelectorExpr).Sel].(*types.Func)
 		e.locate(x, fn)
@@ -569,6 +573,32 @@ func (e *Emitter) wideOp(x *ast.CallExpr, op string) value {
 
 	out := e.insert(value{pair, "zeroinitializer"}, first, 0)
 	return e.insert(out, second, 1)
+}
+
+// barrierCall writes crypto/subtle's barrier: an empty piece of assembly
+// that takes the word in a register and gives it back in the same one.
+// It is no instruction, and the optimizer, which does not read
+// assembly, must take the word for any at all: it no longer knows a
+// mask from a secret bit to be all ones or all zeros, and so has
+// nothing to make a choice of. It is not marked as having an effect, so
+// that it moves out of a loop and goes where its word is not used.
+func (e *Emitter) barrierCall(x *ast.CallExpr) value {
+	arg := e.operands(x.Args, e.paramTypes(x))[0]
+	return e.op("call i64 asm \"\", \"=r,0\"("+arg.typed()+")", "i64")
+}
+
+// apartCall writes crypto/subtle's call of a function kept apart: the
+// call of the function value itself, never replaced by the function's
+// body, whose arithmetic the optimizer could then do before or after the
+// calls around it. An empty piece of assembly is given the value's
+// address first, and says it may write any memory it reaches, so that
+// the optimizer must take the calls around this one to write what the
+// function reads, and leaves the function between them.
+func (e *Emitter) apartCall(x *ast.CallExpr) value {
+	sig := lower.ValueType(e.typeOf(x.Args[0])).(*types.Signature)
+	f := e.spill(e.operands(x.Args, []types.Type{e.typeOf(x.Args[0])})[0])
+	e.inst("call void asm sideeffect \"\", \"r,~{memory}\"(ptr " + f + ")")
+	return e.callPair(f, sig, nil, " noinline", x.Pos())
 }
 
 // fitsCall writes whether n elements of the call's type argument, after

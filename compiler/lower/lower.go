@@ -185,6 +185,10 @@ var crcLoops = map[string]bool{
 // does not; and testing.Catch
 // runs a function under the runtime's mark, which takes the function
 // as C takes one, through an adapter the backend writes.
+// crypto/subtle.barrier gives back the word it is given as one the
+// optimizer knows nothing of, which no Snello can say, and
+// crypto/subtle.apart calls a function that is written into no caller
+// and moved past no call beside it, which none can say either.
 // The functions of math/bits are written too, each as an instruction,
 // and BitOp and WideOp read their names; so are the float bits of math,
 // each a copy, which FloatBits reads, and the loops of hash/crc32,
@@ -204,6 +208,7 @@ var lowered = map[string]bool{
 	"buffer.rawFits": true, "buffer.rawAlloc": true, "buffer.rawFree": true, "buffer.rawPut": true, "buffer.rawTake": true,
 	"buffer.rawRef": true, "buffer.rawMut": true, "buffer.rawMove": true, "buffer.rawWord": true, "buffer.rawSetWord": true,
 	"buffer.rawSlice": true, "buffer.rawBounds": true, "buffer.rawEmpty": true,
+	"crypto/subtle.barrier": true, "crypto/subtle.apart": true,
 	"testing.Catch": true, "testing.Logf": true, "expect.Failf": true,
 }
 

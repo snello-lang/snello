@@ -5,9 +5,12 @@
 // The processor's features the library chooses its paths by, read once
 // at start-up, before any task runs, and never written after: on
 // x86-64, SSE4.2's crc32 instruction and carry-less multiplication with
-// SSE4.1, by cpuid; on arm64 the CRC instructions, from the kernel's
-// capability bits on Linux, IsProcessorFeaturePresent on Windows, and
-// on macOS always, every Apple processor having them.
+// SSE4.1, by cpuid; on arm64 the CRC instructions and the timing bit
+// (FEAT_DIT), from the kernel's capability bits on Linux, and on macOS
+// always, every Apple processor it runs on having them. On Windows
+// IsProcessorFeaturePresent answers for the CRC instructions, and
+// nothing documented answers for the timing bit, which is taken to be
+// missing.
 
 #include "internal.h"
 
@@ -19,6 +22,7 @@
 
 static bool crc_instructions;   // arm64's CRC instructions, or SSE4.2's crc32
 static bool carryless_multiply; // x86-64's PCLMULQDQ, with SSE4.1
+bool sn_cpu_timing_bit;         // arm64's DIT, which a program may set
 
 void sn_cpu_init(void) {
 #if defined(__x86_64__)
@@ -32,10 +36,12 @@ void sn_cpu_init(void) {
     }
 #elif defined(__APPLE__)
     crc_instructions = true;
+    sn_cpu_timing_bit = true;
 #elif defined(_WIN32)
     crc_instructions = IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE) != 0;
 #else
     crc_instructions = (getauxval(AT_HWCAP) & HWCAP_CRC32) != 0;
+    sn_cpu_timing_bit = (getauxval(AT_HWCAP) & (1UL << 24)) != 0; // HWCAP_DIT, which older headers do not name
 #endif
 }
 

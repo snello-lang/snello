@@ -843,6 +843,7 @@ struct sn_task {
                       // one
     _Atomic int state;
     bool unwinding;       // beside state, in the room its alignment leaves, as each small field below is
+    bool steady;          // it wants the processor's timing bit set while it runs, which crypto/subtle asks for
     struct sn_task *next; // on a queue
     sn_scope_link scope;  // the scope it is in, scope.c's: beside next, early in the record, which every park and
                           // resume touches, so that a wait reads it with little more brought in
@@ -911,6 +912,7 @@ typedef struct runner {
     struct runner *next_spare; // the spare that waited before it, under spare_mu
     sn_cond given;             // signalled when the spare is given a worker
     bool main_thread;          // the main thread's, which never ends
+    bool steady;               // the thread's timing bit is set
     bool owes;      // its worker was handed on during its call: a promised wake, kept once its task is queued
     int blocking;   // the calls announced and not yet ended on the thread, one inside another
     bool announced; // the outermost of them marked its worker blocked
@@ -2520,8 +2522,66 @@ SN_HELD_STATIC static void task_start(worker *w, task *t) {
     task_context(t);
 }
 
+// SN_TIMING_BIT is 1 where a program may set the processor's timing bit,
+// DIT (FEAT_DIT), by which the time of an arithmetic instruction does not
+// depend on its values: arm64, but for Windows, where nothing documented
+// says whether the processor has it. On x86-64 the same is the system's
+// to set.
+#if defined(__aarch64__) && !defined(_WIN32)
+#define SN_TIMING_BIT 1
+#else
+#define SN_TIMING_BIT 0
+#endif
+
+// steady_put sets the thread's timing bit to on and notes it on the
+// runner r, NULL for the main thread before the scheduler starts. The
+// bit is the thread's, and the two notes, the runner's and the task's,
+// are how it follows a task from thread to thread. The instructions are
+// written by their encodings, msr dit, #1 and msr dit, #0, since an
+// assembler takes the names only for a processor that has them. After
+// the bit is set, the instructions before are waited for and those after
+// are fetched anew, as Apple's documentation asks so that none runs
+// ahead of it; nothing is waited for when it is cleared.
+SN_HELD_STATIC static void steady_put(runner *r, bool on) {
+#if SN_TIMING_BIT
+    if (on) {
+        __asm__ volatile(".inst 0xd503415f\n  dsb nsh\n  isb" ::: "memory");
+    } else {
+        __asm__ volatile(".inst 0xd503405f" ::: "memory");
+    }
+#endif
+    if (r == NULL) {
+        r = &main_runner;
+    }
+
+    r->steady = on;
+}
+
+// sn_crypto__subtle_setTiming has the running task want the timing bit,
+// or want it no more, and returns whether it wanted it before; false on
+// a processor without the bit, where it does nothing. No preemption comes
+// between the bit and its notes, since the runtime's own code is never
+// interrupted.
+SN_HELD bool sn_crypto__subtle_setTiming(bool on) {
+    if (!SN_TIMING_BIT || !sn_cpu_timing_bit) {
+        return false;
+    }
+
+    task *t = sn_self();
+    bool before = t->steady;
+    if (before != on) {
+        t->steady = on;
+        steady_put(my_runner(), on);
+    }
+
+    return before;
+}
+
 // run_task switches the runner's worker to a task, and settles the task
-// when it switches back.
+// when it switches back. The thread's timing bit is made the task's here,
+// which is the one way a thread comes to a task: a preempted task's
+// registers are put back after it, the bit among them on Linux, where it
+// is the same, and not on macOS, which leaves the thread's.
 SN_HELD_STATIC static void run_task(runner *r, task *t) {
     worker *w = r->worker;
     int s = atomic_load(&t->state);
@@ -2537,6 +2597,10 @@ SN_HELD_STATIC static void run_task(runner *r, task *t) {
     r->last = t;
     atomic_store_explicit(&w->switches, atomic_load_explicit(&w->switches, memory_order_relaxed) + 1,
                           memory_order_relaxed); // its own thread alone writes it
+    if (SN_UNLIKELY(r->steady != t->steady)) {
+        steady_put(r, t->steady);
+    }
+
     sn_switch(&r->sched_sp, t->sp);
     current = NULL;
     settle(r);
@@ -4338,6 +4402,10 @@ SN_HELD_STATIC static void *worker_main(void *arg) {
     runner r = { .worker = NULL };
     sn_cond_init(&r.given);
     self_runner = &r;
+    if (sn_cpu_timing_bit) {
+        steady_put(&r, false); // Linux gives a thread the bit as its maker has it, which may be a task that asked
+    }
+
     preempt_thread_start(&r);
     runner_takes(&r, arg);
     sched_loop(&r);
@@ -4746,6 +4814,7 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     }
 
     t->stack_class = c;
+    t->steady = self->steady; // a secret's work split among tasks is the secret's work still
     // A task of a small stack takes it as it first runs (task_start):
     // until then it holds its record alone, so that the tasks a spawning
     // loop queues faster than the workers run them hold a record each
