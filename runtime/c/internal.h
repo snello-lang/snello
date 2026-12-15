@@ -1111,6 +1111,48 @@ const char *sn_moved_strerror(int code);
 size_t sn_stack_room_read(void);
 void *sn_cold_call(void *(*fn)(void *), void *arg);
 
+// SN_SYM is a symbol's name as the assembler spells it, and SN_TYPE
+// marks one a function, which the ELF symbol table records and the
+// Mach-O one does not: the trace of a panic reads the functions by
+// their type, since an aarch64 ELF object marks its code and data with
+// symbols of no type too.
+// SN_HELD_SECTION puts the assembly of sched.c and secret.c in the
+// runtime's held section, as SN_HELD does a function: a task is never
+// preempted inside a switch, nor while its stack is erased.
+#if defined(__APPLE__)
+#define SN_HELD_SECTION ".section __TEXT,__sn_held,regular,pure_instructions"
+#elif defined(_WIN32)
+#define SN_HELD_SECTION ".section .text$sn_held_m,\"xr\""
+#elif defined(__aarch64__)
+#define SN_HELD_SECTION ".section .sn_held,\"ax\",%progbits"
+#else
+#define SN_HELD_SECTION ".section .sn_held,\"ax\",@progbits"
+#endif
+
+#if defined(__APPLE__)
+#define SN_SYM(name)  "_" #name
+#define SN_TYPE(name) ""
+#elif defined(_WIN32)
+#define SN_SYM(name)  #name
+#define SN_TYPE(name) ".def " #name "\n.scl 2\n.type 32\n.endef\n" // an external function, in COFF's words
+#elif defined(__aarch64__)
+#define SN_SYM(name)  #name
+#define SN_TYPE(name) ".type " #name ", %function\n"
+#else
+#define SN_SYM(name)  #name
+#define SN_TYPE(name) ".type " #name ", @function\n"
+#endif
+
+// sn_secret_erase erases a stretch of a stack, from low to high, that no
+// frame is in (secret.c).
+void sn_secret_erase(uintptr_t low, uintptr_t high);
+
+#if defined(__linux__)
+// sn_secret_main_low returns how far down the main thread's stack is
+// mapped, looking from an address in it (secret.c).
+uintptr_t sn_secret_main_low(uintptr_t from);
+#endif
+
 // sn_on_scheduler_stack calls fn(arg), which needs need bytes of stack,
 // in place or on the scheduler's stack, and returns what fn returns.
 static inline void *sn_on_scheduler_stack(size_t need, void *(*fn)(void *), void *arg) {

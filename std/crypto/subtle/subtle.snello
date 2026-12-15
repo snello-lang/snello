@@ -1,0 +1,38 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package subtle works on secrets in constant time: a key compared, or
+// one of two values picked by a secret bit, takes the same time and
+// touches the same memory whatever the secret is.
+//
+//	if subtle.EqualBytes(ref given, ref expected).Declassify() {
+//		// the token is the one expected
+//	}
+//
+// The usual way to write such code is a mask, all ones or all zeros made
+// from the secret bit, and an optimizer may undo it: a loop that reads
+// two slices and keeps one by a mask is compiled to read only the one
+// the secret picks, which a program sharing the processor's cache can
+// see. The operations of this package are kept as they are written, in a
+// release build too. A mask a program makes itself is not: it uses a
+// Choice, which FromBit, Equal, Less and EqualBytes give, and Select,
+// Assign and Swap take.
+//
+// What the package cannot do is see a secret elsewhere in a program: a
+// branch on one, an index by one and a division of one take a time that
+// tells of it. Nor does it limit what a processor does ahead of time on
+// a guess, which is the system's and the processor's to limit.
+// The operations take the same steps for every value, and rest on the
+// processor taking the same time for each. Some arm64 processors,
+// Apple's among them, do so only when they are asked, which no operation
+// does on its own, since asking costs more than most of them:
+// WithDataIndependentTiming asks, around a whole piece of work.
+package subtle
+
+// barrier returns mask. The compiler writes it in place as no
+// instruction at all, and as something the optimizer cannot see
+// through: the value it returns may be any, as far as the optimizer
+// knows, so that nothing made from it is turned back into a choice
+// between two values or two addresses.
+func barrier(mask u64) u64

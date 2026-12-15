@@ -1,0 +1,89 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle_test
+
+import (
+	"crypto/subtle"
+	"expect"
+)
+
+// chosen checks Select, Assign and Swap on two integers of a type, both
+// ways.
+func chosen<T: Copy + Eq>(a T, b T) {
+	yes := subtle.FromBit(1)
+	no := subtle.FromBit(0)
+	expect.True(subtle.Select(yes, a, b) == a)
+	expect.True(subtle.Select(no, a, b) == b)
+
+	var into = []T{b, b, b}
+	expect.True(subtle.Assign(no, mut into, ref []T{a, a, a}))
+	expect.True(into[0] == b && into[2] == b)
+	expect.True(subtle.Assign(yes, mut into, ref []T{a, a, a}))
+	expect.True(into[0] == a && into[1] == a && into[2] == a)
+
+	var x = []T{a, b}
+	var y = []T{b, a}
+	expect.True(subtle.Swap(no, mut x, mut y))
+	expect.True(x[0] == a && x[1] == b && y[0] == b && y[1] == a)
+	expect.True(subtle.Swap(yes, mut x, mut y))
+	expect.True(x[0] == b && x[1] == a && y[0] == a && y[1] == b)
+}
+
+// Every integer type, with values whose every byte differs.
+func TestChosen() {
+	chosen<i8>(-128, 127)
+	chosen<i16>(-32768, 32767)
+	chosen<i32>(-2147483648, 2147483647)
+	chosen<i64>(-9223372036854775808, 9223372036854775807)
+	chosen<int>(-1, 0)
+	chosen<u8>(0xa5, 0x5a)
+	chosen<u16>(0xa5c3, 0x5a3c)
+	chosen<u32>(0xa5c3f00f, 0x5a3c0ff0)
+	chosen<u64>(0xa5c3f00f12345678, 0x5a3c0ff0edcba987)
+	chosen<uint>(1, 18446744073709551615)
+}
+
+// Slices of different lengths are left as they are, and the answer says
+// so.
+func TestDifferentLengths() {
+	yes := subtle.FromBit(1)
+	var a = []u8{1, 2, 3}
+	var b = []u8{4, 5}
+	expect.False(subtle.Assign(yes, mut a, ref b))
+	expect.False(subtle.Swap(yes, mut a, mut b))
+	expect.EqualSlice(ref a, ref []u8{1, 2, 3})
+	expect.EqualSlice(ref b, ref []u8{4, 5})
+}
+
+// power returns base to the power of exponent, modulo 2^64, by a ladder
+// that takes the same steps whatever the exponent is, as a curve's does.
+func power(base u64, exponent u64) u64 {
+	var low = []u64{1}
+	var high = []u64{base}
+	for i := 63; i >= 0; i-- {
+		bit := subtle.FromBit(exponent >> u64(i))
+		expect.True(subtle.Swap(bit, mut low, mut high))
+		high[0] = low[0] * high[0]
+		low[0] = low[0] * low[0]
+		expect.True(subtle.Swap(bit, mut low, mut high))
+	}
+
+	return low[0]
+}
+
+// The pieces together: a ladder of swaps gives the powers a plain loop
+// gives, and the smaller of two is picked by their order.
+func TestLadder() {
+	for _, base := range []u64{0, 1, 3, 10, 18446744073709551615} {
+		var expected u64 = 1
+		for exponent := u64(0); exponent < 70; exponent++ {
+			expect.Equal(ref power(base, exponent), ref expected)
+			expected *= base
+		}
+	}
+
+	expect.Equal(ref subtle.Select(subtle.Less(41, 17), 41, 17), ref 17)
+	expect.Equal(ref subtle.Select(subtle.Less(17, 41), 17, 41), ref 17)
+}

@@ -1,0 +1,110 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle_test
+
+import (
+	"crypto/subtle"
+	"expect"
+	"math/rand"
+	"testing"
+)
+
+// The ends of a signed and an unsigned word, and what lies next to them.
+var signedEnds = []i64{-9223372036854775808, -9223372036854775807, -1, 0, 1, 9223372036854775806, 9223372036854775807}
+var unsignedEnds = []u64{0, 1, 2, 9223372036854775807, 9223372036854775808, 18446744073709551614, 18446744073709551615}
+
+// agree checks Equal and Less against == and < on one pair.
+func agree<T: Copy>(a T, b T, equal bool, less bool) {
+	expect.Equal(ref subtle.Equal(a, b).Declassify(), ref equal)
+	expect.Equal(ref subtle.Less(a, b).Declassify(), ref less)
+}
+
+// Equal and Less answer as == and < do, at the ends of the types.
+func TestOrderAtTheEnds() {
+	for _, a := range ref signedEnds {
+		for _, b := range ref signedEnds {
+			agree(*a, *b, *a == *b, *a < *b)
+		}
+	}
+
+	for _, a := range ref unsignedEnds {
+		for _, b := range ref unsignedEnds {
+			agree(*a, *b, *a == *b, *a < *b)
+		}
+	}
+}
+
+// Every pair of bytes, unsigned and signed.
+func TestOrderOfBytes() {
+	for i := 0; i < 256; i++ {
+		for j := 0; j < 256; j++ {
+			agree(u8(i), u8(j), i == j, i < j)
+			agree(i8(i-128), i8(j-128), i == j, i < j)
+		}
+	}
+}
+
+// The widths between, and int and uint, on values drawn at random.
+func TestOrderOfRandomValues() {
+	for i := 0; i < 2000; i++ {
+		a := rand.Uint64()
+		b := if i%3 == 0 { a } else { rand.Uint64() }
+		agree(i16(a), i16(b), i16(a) == i16(b), i16(a) < i16(b))
+		agree(u16(a), u16(b), u16(a) == u16(b), u16(a) < u16(b))
+		agree(i32(a), i32(b), i32(a) == i32(b), i32(a) < i32(b))
+		agree(u32(a), u32(b), u32(a) == u32(b), u32(a) < u32(b))
+		agree(int(a), int(b), int(a) == int(b), int(a) < int(b))
+		agree(uint(a), uint(b), uint(a) == uint(b), uint(a) < uint(b))
+	}
+}
+
+// Slices are equal when every byte is: at every length to past four
+// vectors, a difference of one bit at every place is found, and slices
+// of different lengths are never equal.
+func TestEqualBytes() {
+	for length := 0; length <= 70; length++ {
+		var a = make([]byte, length)
+		for i := 0; i < length; i++ {
+			a[i] = byte(i*7 + 1)
+		}
+
+		var b = a.Clone()
+		expect.True(subtle.EqualBytes(ref a, ref b).Declassify())
+		for i := 0; i < length; i++ {
+			b[i] ^= byte(1 << u64(i%8))
+			expect.False(subtle.EqualBytes(ref a, ref b).Declassify())
+			b[i] = a[i]
+		}
+
+		b.Push(0)
+		expect.False(subtle.EqualBytes(ref a, ref b).Declassify())
+	}
+}
+
+// compared measures EqualBytes on two equal slices of length bytes.
+func compared(length int) {
+	a := make([]byte, length)
+	b := make([]byte, length)
+	var same = subtle.FromBit(1)
+	for testing.Loop() {
+		same = same.And(subtle.EqualBytes(ref a, ref b))
+	}
+
+	expect.True(same.Declassify())
+}
+
+// BenchmarkEqual16 and the two after it compare a key, a hash and a
+// message.
+func BenchmarkEqual16() {
+	compared(16)
+}
+
+func BenchmarkEqual32() {
+	compared(32)
+}
+
+func BenchmarkEqual1024() {
+	compared(1024)
+}

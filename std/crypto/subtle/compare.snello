@@ -1,0 +1,110 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle
+
+import (
+	"math/bits"
+	"simd"
+)
+
+// The bytes of the vectors EqualBytes reads at a step, whole and half,
+// and the bit that orders signed integers as unsigned ones once it is
+// turned.
+const vectorBytes = 16
+const halfBytes = 8
+const signBit u64 = 1 << 63
+
+// Equal returns whether a and b, integers, are equal.
+func Equal<T: Copy>(a T, b T) Choice {
+	return isZero(word(a) ^ word(b))
+}
+
+// Less returns whether a is less than b, integers, signed or unsigned
+// as their type is.
+func Less<T: Copy>(a T, b T) Choice {
+	_, borrow := bits.Sub64(ordered(a), ordered(b), 0)
+	return Choice{mask: barrier(0 - borrow)}
+}
+
+// EqualBytes returns whether a and b hold the same bytes, reading every
+// byte of both whatever the first difference. Slices of different
+// lengths are unequal at once: a length is no secret.
+//
+//	same := subtle.EqualBytes(ref given, ref expected).Declassify()
+func EqualBytes(a ref []byte, b ref []byte) Choice {
+	if len(a) != len(b) {
+		return FromBit(0)
+	}
+
+	if len(a) >= vectorBytes {
+		return isZero(differenceLong(a, b))
+	}
+
+	if len(a) >= halfBytes {
+		return isZero(halfAt(a, b, 0) | halfAt(a, b, len(a)-halfBytes))
+	}
+
+	var difference u64 = 0
+	for i := 0; i < len(a); i++ {
+		difference |= u64(a[i] ^ b[i])
+	}
+
+	return isZero(difference)
+}
+
+// differenceLong returns a word that is zero when a and b, of one length
+// of sixteen bytes or more, hold the same bytes: sixteen at a step, the
+// last step over the end, where it may read bytes a second time.
+func differenceLong(a ref []byte, b ref []byte) u64 {
+	last := len(a) - vectorBytes
+	var gathered = vectorAt(a, b, last)
+	for at := 0; at < last; at += vectorBytes {
+		gathered = gathered.Or(vectorAt(a, b, at))
+	}
+
+	halves := gathered.As<u64, 2>()
+	return halves[0] | halves[1]
+}
+
+// vectorAt returns where the sixteen bytes of a and of b from at differ,
+// which both have.
+func vectorAt(a ref []byte, b ref []byte, at int) simd.Vector<u8, vectorBytes> {
+	different := simd.Vector<u8, vectorBytes>.Splat(1) // the answer for bytes that are not there: the slices differ
+	x := simd.Vector<u8, vectorBytes>.Load(a, at) ?? return different
+	y := simd.Vector<u8, vectorBytes>.Load(b, at) ?? return different
+	return x.Xor(y)
+}
+
+// halfAt returns a word that is zero when the eight bytes of a and of b
+// from at, which both have, are the same.
+func halfAt(a ref []byte, b ref []byte, at int) u64 {
+	x := simd.Vector<u8, halfBytes>.Load(a, at) ?? return 1
+	y := simd.Vector<u8, halfBytes>.Load(b, at) ?? return 1
+	return x.Xor(y).As<u64, 1>()[0]
+}
+
+// isZero returns whether w is zero: the sign bit of w | -w is set for
+// every other word.
+func isZero(w u64) Choice {
+	return Choice{mask: barrier(((w | (0 - w)) >> 63) - 1)}
+}
+
+// word returns v, an integer, as a word, a signed one extended by its
+// sign.
+func word<T: Copy>(v T) u64 {
+	return match T {
+		i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint => u64(v),
+		_ => refuse("crypto/subtle works on the predeclared integer types: convert a declared one first"),
+	}
+}
+
+// ordered returns v, an integer, as a word that orders as v does among
+// unsigned ones.
+func ordered<T: Copy>(v T) u64 {
+	return match T {
+		i8 | i16 | i32 | i64 | int => u64(v) ^ signBit,
+		_ => word(v),
+	}
+}

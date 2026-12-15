@@ -41,7 +41,7 @@ The library is small on purpose and stays so: the goal decided is a lean core th
 
 **Complete per subject.** A package that is in covers its subject whole, held to the reference implementation and measured against Go's and Rust's. A survey of every package against Go's standard library and Rust's `std` found subjects left half done, and each package section below records how its subject was finished, with its references. Where a package left something out by name, the decision is reopened there by name, and where it is not reopened, it stands. Each subject lands with its package section extended, its chapter in the book and its measurement.
 
-**Twelve packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, `encoding/hex`, `encoding/base64` and `encoding/binary`, and `simd`. Each has its section below, marked when it is not built yet.
+**Fourteen packages join** beyond the first library, each because every program of its kind would otherwise write it, or because a library built on the core needs it: `slices`, `maps`, `btree`, `cli`, `hash/crc32` and `hash/fnv`, `hash/maphash`, `crypto/rand`, `crypto/subtle`, `crypto/secret`, `encoding/hex`, `encoding/base64` and `encoding/binary`, and `simd`. Each has its section below, marked when it is not built yet.
 
 **Left out, each by name:**
 
@@ -1532,6 +1532,14 @@ Keys, tokens and nonces need the system's secure source, which `math/rand` must 
 - **The runtime's own keys,** the maps' hash seed and `math/rand`'s ChaCha8 key, stay on `sn_system_random`, drawn once at start-up, where `ProcessPrng` is now looked up once and kept.
 
 **Measured** against Go's `crypto/rand`, nanoseconds a call, a megabyte in microseconds: on an Apple M1, macOS 27.2.1, Go 1.27.4, `Uint64` 39 against Go's 69, a 32-byte `Read` 218 against 252, a megabyte 307 against 315; on Linux 7.0 in Docker on the same machine, four cores, glibc 2.41, whose `getrandom` the vDSO serves, `Uint64` 38 against 49, 32 bytes 128 against 134, a megabyte 2,085 against 2,087, the kernel's generator setting the pace of both. Rust's standard library has no stable secure source to measure, and its `getrandom` crate is a download not made.
+
+#### `crypto/subtle`
+
+Operations on a secret that take the same time and touch the same memory whatever it is, kept so by the compiler. Its design is in `22-crypto-subtle.md`.
+
+#### `crypto/secret`
+
+Secrets wiped from memory once a program is done with them: a key held in one place and wiped as it is dropped, and the stack and registers erased after work on one. Its design is in `23-crypto-secret.md`.
 
 #### `cli`
 

@@ -1,0 +1,43 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle_test
+
+import (
+	"crypto/subtle"
+	"expect"
+	"task"
+	"time"
+)
+
+// What body returns is returned, a value or nothing, and one call inside
+// another is one setting.
+func TestWithDataIndependentTiming() {
+	a := 6
+	expect.Equal(ref subtle.WithDataIndependentTiming(func() int { return a * 7 }), ref 42)
+	var ran = false
+	subtle.WithDataIndependentTiming(func() {
+		expect.EqualText(ref subtle.WithDataIndependentTiming(func() string { return "inner" }), "inner")
+		ran = true
+	})
+
+	expect.True(ran)
+}
+
+// A body may wait, and the task it runs in may move to another thread.
+func TestTimingAcrossWaits() {
+	var group = task.NewGroup()
+	for i := 0; i < 20; i++ {
+		group.Add(spawn func(n int) {
+			total := subtle.WithDataIndependentTiming(func() int {
+				time.Sleep(time.Millisecond)
+				return n * 3
+			})
+
+			expect.Equal(ref total, ref (n * 3))
+		}(i))
+	}
+
+	expect.True(group.Wait().IsOk())
+}

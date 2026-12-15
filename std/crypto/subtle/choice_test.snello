@@ -1,0 +1,42 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package subtle_test
+
+import (
+	"crypto/subtle"
+	"expect"
+	"fmt"
+)
+
+// A bit's lowest bit alone makes a Choice, whatever is above it.
+func TestFromBit() {
+	expect.True(subtle.FromBit(1).Declassify())
+	expect.False(subtle.FromBit(0).Declassify())
+	expect.True(subtle.FromBit(7).Declassify())
+	expect.False(subtle.FromBit(18446744073709551614).Declassify())
+}
+
+// The four methods that join Choices, over every pair.
+func TestJoinedChoices() {
+	for _, a := range []bool{false, true} {
+		for _, b := range []bool{false, true} {
+			x := subtle.FromBit(if a { 1 } else { 0 })
+			y := subtle.FromBit(if b { 1 } else { 0 })
+			expect.Equal(ref x.And(y).Declassify(), ref (a && b))
+			expect.Equal(ref x.Or(y).Declassify(), ref (a || b))
+			expect.Equal(ref x.Xor(y).Declassify(), ref (a != b))
+			expect.Equal(ref x.Not().Declassify(), ref !a)
+		}
+	}
+}
+
+// A Choice prints as its type's name, alone, with a width and inside
+// another value, so that a secret is not printed by mistake.
+func TestChoiceIsNotPrinted() {
+	choice := subtle.FromBit(1)
+	expect.EqualText(ref fmt.Sprint(choice), "subtle.Choice")
+	expect.EqualText(ref fmt.Sprintf("%v|%16v", choice, choice), "subtle.Choice|   subtle.Choice")
+	expect.EqualText(ref fmt.Sprint(Some(choice)), "Some(\"subtle.Choice\")")
+}
