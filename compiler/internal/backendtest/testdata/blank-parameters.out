@@ -1,0 +1,78 @@
+function
+  dropped a
+unnamed
+  dropped a2
+several, beside b2
+  dropped b3
+  dropped b2
+  dropped b1
+receiver
+  dropped c
+  dropped d
+method of a trait
+  dropped e
+default
+  dropped f
+method of a trait
+  dropped g
+method of a trait
+  dropped h
+generic
+  dropped i
+generic
+  dropped j
+1
+later
+  dropped k
+2
+  dropped l
+Err("no")
+body
+deferred
+  dropped m
+option
+  dropped n
+option
+slice
+  dropped o1
+  dropped o2
+array
+  dropped p1
+  dropped p2
+tuple
+  dropped q
+pointer
+  dropped r
+struct
+  dropped s1
+  dropped s2
+enum
+  dropped t
+map
+  dropped u
+variadic
+  dropped v1
+  dropped v2
+variadic
+  dropped w1
+  dropped w2
+closure as an argument
+lent, dropped by the caller
+numbers
+text
+channel
+arc
+  dropped A
+  dropped returned
+  dropped B
+closure 3
+  dropped C
+spawned 4
+  dropped D
+spawned function 1
+  dropped E
+ended by a fault true
+end
+  dropped z
+  dropped y
+  dropped x
