@@ -16,8 +16,9 @@
 # type, its scope in bold before it, and its pull request's number
 # kept, which GitHub links in the notes. docs, test, ci, chore and
 # refactor are left out, since they change nothing a developer sees.
-# A pull request merged with a commit of its own of the same subject is
-# listed once, by the merge, which carries the pull request's number.
+# A pull request is listed once, by its merge, which carries its number:
+# the first parents alone are read, so that the commits of one merged with
+# its own commits kept are not listed beside it.
 # One git log and one awk: a few hundred commits take no time.
 # prepare.sh writes it into the release's file and the maintainer
 # reads it and keeps what reads well; the release workflow refuses a
@@ -41,7 +42,7 @@ since=${1:-$last}
 unit=$(printf '\037')   # parts a commit's hash, subject and body
 record=$(printf '\036') # ends a commit
 
-git log --format="%h$unit%s$unit%b$record" "${since:+$since..}HEAD" |
+git log --first-parent --format="%h$unit%s$unit%b$record" "${since:+$since..}HEAD" |
     awk -v version="$version" -v date="$(date -u +%Y-%m-%d)" -v RS="$record" -F"$unit" '
     function add(heading, line) { sections[heading] = sections[heading] line "\n" }
     NF >= 2 {

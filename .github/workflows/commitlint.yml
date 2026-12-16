@@ -31,4 +31,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # every commit of the pull request, not the merge alone
-      - uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6.2.1
+      # Run by Node and not as wagoid/commitlint-github-action, an image the
+      # runner pulls from Docker Hub before any step, which fails with Docker
+      # Hub and cannot log in to it first.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install commitlint
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "@commitlint/cli@$VERSION" "@commitlint/config-conventional@$VERSION"
+        env:
+          VERSION: 21.3.0 # raised by hand: Dependabot does not read it
+      - name: Check every commit of the change
+        run: npx --no-install commitlint --from "$FROM" --to "$TO" --verbose
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}

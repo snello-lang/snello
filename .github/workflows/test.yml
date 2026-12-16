@@ -32,10 +32,14 @@
 # through the same build/run.sh, so that a green run there and a green
 # job here mean the same thing; the image is built from the Dockerfile
 # with its layers cached by GitHub, so a run after an unchanged
-# Dockerfile pays nothing for it. The macOS jobs run natively, since
-# they cover kqueue, and so do the Windows jobs, with clang and
-# lld-link from LLVM, against the Build Tools' SDK and C runtime, which
-# clang finds by itself, and make under Git's Bash.
+# Dockerfile pays nothing for it. Each job that pulls an image logs in to
+# Docker Hub first, with the repository's variable DOCKERHUB_USERNAME and
+# its secret DOCKERHUB_TOKEN, an access token that only reads public
+# images: without it a pull goes with the login the runner came with, which
+# Docker Hub has refused. The macOS jobs run natively, since they cover
+# kqueue, and so do the Windows jobs, with clang and lld-link from LLVM,
+# against the Build Tools' SDK and C runtime, which clang finds by itself,
+# and make under Git's Bash.
 name: Tests
 
 # A change that touches no code, Markdown anywhere, the design and the
@@ -161,6 +165,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    env:
+      DOCKER_HUB_LOGIN: ${{ secrets.DOCKERHUB_TOKEN != '' }} # false on a fork's pull request and Dependabot's, which are given no secret
     defaults:
       run:
         shell: bash # Git's Bash on Windows, which make and the build's scripts run under
@@ -169,6 +175,12 @@ jobs:
       - name: Read the Go version
         if: runner.os == 'Linux'
         run: echo "GO_VERSION=$(awk '/^go /{print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Log in to Docker Hub # whose images the one below is built from
+        if: runner.os == 'Linux' && env.DOCKER_HUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: runner.os == 'Linux'
       - name: Build the image # the one the Makefile runs in, its layers cached under the Dockerfile's hash and the runner's processor
@@ -249,12 +261,20 @@ jobs:
             distros: debian ubuntu fedora arch
           - os: ubuntu-24.04-arm
             distros: debian ubuntu fedora
+    env:
+      DOCKER_HUB_LOGIN: ${{ secrets.DOCKERHUB_TOKEN != '' }} # false on a fork's pull request and Dependabot's, which are given no secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
+      - name: Log in to Docker Hub # which has each distribution's image
+        if: env.DOCKER_HUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Check the first five minutes in each distribution's images
         run: make distros
         env:
@@ -275,10 +295,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
+    env:
+      DOCKER_HUB_LOGIN: ${{ secrets.DOCKERHUB_TOKEN != '' }} # false on a fork's pull request and Dependabot's, which are given no secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the Go version
         run: echo "GO_VERSION=$(awk '/^go /{print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Log in to Docker Hub # whose images the one below is built from
+        if: env.DOCKER_HUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the image # the one the Makefile runs in, its layers cached under the Dockerfile's hash and the runner's processor
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
