@@ -1,0 +1,136 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A parameter named _, or not named, owns what it is given, as one with a
+// name does, and drops it when the function returns: the caller has given
+// it up. A value that says when it is dropped, through every form a
+// function has: a function, with others beside it, one that returns
+// early, by ?, with a defer and through a panic; a receiver, a method, a
+// trait's, its default and its function without a receiver, called
+// through a bound and through a value of the trait; a generic function; a
+// closure; and a spawned one. The value alone and in an option, a slice,
+// an array, a tuple, a pointer, a struct, an enum, a map and a variadic's
+// arguments. A borrow is not the function's to drop, and a string, a
+// closure, an Arc and a channel are released, which a debug build's leak
+// report holds it to.
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+// A held says when it is dropped.
+struct held impl Drop {
+	name string
+}
+
+func (h mut held) Drop() {
+	fmt.Println("  dropped", h.name)
+}
+
+func new(name ref string) held { return held{name: name.Clone()} }
+
+trait Sink {
+	func (s ref Self) Take(_ held)
+	func (s ref Self) TakeByDefault(_ held) { fmt.Println("default") }
+	func Make(_ held) Self
+}
+
+struct pipe impl Sink {}
+
+func (p ref pipe) Take(_ held) { fmt.Println("method of a trait") }
+func pipe.Make(_ held) pipe { return pipe{} }
+
+struct pair { one, two held }
+enum either {
+	Left(h held)
+	Right
+}
+
+func (_ held) receiver() { fmt.Println("receiver") }
+func one(_ held) { fmt.Println("function") }
+func unnamed(held) { fmt.Println("unnamed") }
+func several(_ held, kept held, _ int, _ held) { fmt.Println("several, beside", kept.name) }
+func generic<T>(_ T) { fmt.Println("generic") }
+func bounded<S: Sink>(s ref S, h held) { s.Take(h) }
+func dynamic(s Sink, h held) { s.Take(h) }
+
+func early(_ held, leave bool) int {
+	if leave {
+		return 1
+	}
+
+	fmt.Println("later")
+	return 2
+}
+
+func question(_ held, r Result<int, string>) Result<int, string> {
+	n := r?
+	return Ok(n)
+}
+func deferred(_ held) { defer fmt.Println("deferred"); fmt.Println("body") }
+func option(_ held?) { fmt.Println("option") }
+func slice(_ []held) { fmt.Println("slice") }
+func array(_ [2]held) { fmt.Println("array") }
+func tuple(_ (held, int)) { fmt.Println("tuple") }
+func pointer(_ *held) { fmt.Println("pointer") }
+func pairs(_ pair) { fmt.Println("struct") }
+func choice(_ either) { fmt.Println("enum") }
+func mapped(_ map[string]held) { fmt.Println("map") }
+func variadic(_ ...held) { fmt.Println("variadic") }
+func call(_ func() string) { fmt.Println("closure as an argument") }
+func lent(_ ref held, _ mut held) { fmt.Println("lent, dropped by the caller") }
+func numbers(_ int, _ bool, _ f64) { fmt.Println("numbers") }
+func text(_ string, _ []byte) { fmt.Println("text") }
+func sends(_ chan<- int) { fmt.Println("channel") }
+func counts(_ sync.Arc<int>) { fmt.Println("arc") }
+func passes(_ held) held { return new("returned") }
+
+func main() {
+	one(new("a"))
+	unnamed(new("a2"))
+	several(new("b1"), new("b2"), 1, new("b3"))
+	new("c").receiver()
+	p := pipe.Make(new("d"))
+	p.Take(new("e"))
+	p.TakeByDefault(new("f"))
+	bounded(ref p, new("g"))
+	dynamic(pipe{}, new("h"))
+	generic(new("i"))
+	generic(7)
+	fmt.Println(early(new("j"), true))
+	fmt.Println(early(new("k"), false))
+	fmt.Println(question(new("l"), Err("no")))
+	deferred(new("m"))
+	option(Some(new("n")))
+	option(None)
+	slice([]held{new("o1"), new("o2")})
+	array([2]held{new("p1"), new("p2")})
+	tuple((new("q"), 1))
+	pointer(&new("r"))
+	pairs(pair{one: new("s1"), two: new("s2")})
+	choice(Left(new("t")))
+	mapped(map[string]held{"k": new("u")})
+	variadic(new("v1"), new("v2"))
+	spread := []held{new("w1"), new("w2")}
+	variadic(spread...)
+	captured := new("x")
+	call(func() string { return captured.name.Clone() })
+	y, z := new("y"), new("z")
+	lent(ref y, mut z)
+	numbers(1, true, 2.5)
+	text(fmt.Sprint("made on the heap ", 1), []byte{1})
+	numbered, shared := make(chan int), sync.NewArc(5)
+	sends(numbered.Clone())
+	counts(shared.Clone())
+	_ = passes(new("A"))
+	f := func(_ held, n int) int { return n }
+	fmt.Println("closure", f(new("B"), 3))
+	fmt.Println("spawned", (spawn func(_ held) int { return 4 }(new("C"))).Join().Ok() ?? 0)
+	fmt.Println("spawned function", (spawn early(new("D"), true)).Join().Ok() ?? 0)
+	failed := (spawn func(_ held) { xs := []int{}; fmt.Println(xs[len(xs)]) }(new("E"))).Join()
+	fmt.Println("ended by a fault", failed.IsErr())
+	fmt.Println("end")
+}

@@ -192,7 +192,7 @@ func main() {
 
 ## The blank identifier
 
-`_`, the blank identifier, declares nothing where a declaration names it, and so is never redeclared: a local constant or variable named `_` is checked and its value dropped, a top-level constant named `_` is checked and written nowhere, a parameter or a receiver named `_` is passed and not named, and an import named `_` declares no name. A package variable is not named `_`, `a package variable cannot be named _: nothing could ever use it`. `_` is no value, and a use of it as one is refused, `cannot use _ as a value`; as the target of an assignment it drops what is assigned ([statements](07-statements.md)).
+`_`, the blank identifier, declares nothing where a declaration names it, and so is never redeclared: a local constant or variable named `_` is checked and its value dropped, a top-level constant named `_` is checked and written nowhere, a parameter or a receiver named `_` is passed and not named, and what it owns is dropped when the function returns, as a named one's is, and an import named `_` declares no name. A package variable is not named `_`, `a package variable cannot be named _: nothing could ever use it`. `_` is no value, and a use of it as one is refused, `cannot use _ as a value`; as the target of an assignment it drops what is assigned ([statements](07-statements.md)).
 
 <!-- spec: declarations -->
 ```go

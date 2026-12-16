@@ -1975,18 +1975,19 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 }
 
 // function writes the body of a function or closure into the function
-// being written: the parameters moved into slots of their own, the
-// statements, and for a body that falls off its end the drops of its
-// parameters and locals and the deferred calls, last registered first,
-// or the mark of code the checker proved unreachable. env, when not
-// nil, is the closure's environment, reached as closure.go says.
+// being written: the parameters moved into slots of their own, one
+// named _ too when it has something to drop, since the caller has given
+// it up; the statements, and for a body that falls off its end the drops
+// of its parameters and locals and the deferred calls, last registered
+// first, or the mark of code the checker proved unreachable. env, when
+// not nil, is the closure's environment, reached as closure.go says.
 func (e *Emitter) function(sig *types.Signature, params []*types.Var, env map[*types.Var]string, body *ast.BlockStmt) {
 	e.fn.captured = env
 	e.push(false)
 	framed, stays := lower.FramedVariadic(e.info, sig, body)
 	for i, p := range params {
-		if p.Name() == "" || p.Name() == "_" {
-			continue
+		if (p.Name() == "" || p.Name() == "_") && !needsDrop(e.sub(p.Type())) {
+			continue // nothing reads it, and there is nothing to drop
 		}
 
 		slot := e.parameter(p, i+1)
