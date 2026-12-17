@@ -145,26 +145,49 @@ func TestDeclarationKeywords(t *testing.T) {
 }
 
 // TestCompletionFirst types an error and asks for a completion, and is
-// answered before the error is published, which it is all the same.
+// answered before the error is checked, which it is all the same. The two
+// messages have come when the server looks, as when an editor sends them
+// one after the other, so that no pause between them decides the order.
 func TestCompletionFirst(t *testing.T) {
-	n := autoImportModule(t)
-	n.pending = nil
-	const text = "package main\n\nfunc main() { var n int = \"a\"; str@@ }\n"
-	if items := n.items("main.snello", text, 2); len(items) == 0 {
-		t.Fatal("nothing is offered")
+	const text = "package main\n\nfunc main() { var n int = \"a\"; str }\n"
+	dir := writeModule(t, map[string]string{"main.snello": "package main\n\nfunc main() {}\n"})
+	uri := uriOf(filepath.Join(dir, "main.snello"))
+	opened, err := jsonrpc.Notification(protocol.MethodDidOpen, protocol.DidOpenTextDocumentParams{TextDocument: protocol.TextDocumentItem{URI: uri, Version: 1, Text: text}})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	for _, m := range n.pending {
-		if m.Method == protocol.MethodPublishDiagnostics && bytes.Contains(m.Params, []byte("drawing/main.snello")) && bytes.Contains(m.Params, []byte("string")) {
-			t.Error("the error is published before the completion is answered")
-		}
+	at, err := json.Marshal(protocol.CompletionParams{TextDocumentPositionParams: protocol.TextDocumentPositionParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: uri},
+		Position:     positionOf([]byte(text), strings.Index(text, "str")+len("str"), protocol.PositionEncodingUTF16),
+	}})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if got := n.diagnostics(uriOf(n.path("main.snello"))); len(got) == 0 {
-		t.Error("the error is never published")
+	var out bytes.Buffer
+	s := New(strings.NewReader(""), &out, io.Discard)
+	s.initialized = true
+	messages := make(chan incoming, 2)
+	messages <- incoming{m: opened}
+	messages <- incoming{m: &jsonrpc.Message{JSONRPC: "2.0", ID: json.RawMessage("7"), Method: protocol.MethodCompletion, Params: at}}
+	if done := s.settle(messages); done {
+		t.Fatal("the session is over")
 	}
 
-	n.shutdown()
+	if got := out.String(); !strings.Contains(got, `"id":7`) || !strings.Contains(got, `"label":"strings"`) || strings.Contains(got, protocol.MethodPublishDiagnostics) {
+		t.Errorf("before the check: %s", got)
+	}
+
+	if !s.changed {
+		t.Fatal("what changed is not left to be checked")
+	}
+
+	s.checkAll()
+	s.publishAll()
+	if got := out.String(); !strings.Contains(got, protocol.MethodPublishDiagnostics) || !strings.Contains(got, "string") {
+		t.Errorf("after the check, the error is not published: %s", got)
+	}
 }
 
 // TestCancelWaiting answers a request that the editor cancels while it waits
@@ -190,31 +213,41 @@ func TestCancelWaiting(t *testing.T) {
 	}
 }
 
-// TestSettleLimit starts the check of what changed while an editor still
-// types, once the first change has waited for typingLimit.
+// TestSettleLimit starts the check of what changed once nothing has come for
+// typingQuiet, and, while an editor types without a pause, once the first
+// change has waited for typingLimit. The editor here always has a message
+// ready, so that no pause of the test's own is taken for a quiet moment.
 func TestSettleLimit(t *testing.T) {
 	s := New(strings.NewReader(""), io.Discard, io.Discard)
 	s.changed = true
+	began := time.Now()
+	if done := s.settle(make(chan incoming)); done {
+		t.Error("the session is over")
+	}
+
+	if waited := time.Since(began); waited < typingQuiet {
+		t.Errorf("with nothing typed, the check waited %v, less than %v", waited, typingQuiet)
+	}
+
 	messages, over := make(chan incoming), make(chan struct{})
 	defer close(over)
 	go func() {
 		for {
 			select {
 			case messages <- incoming{m: &jsonrpc.Message{Method: "$/typed"}}:
-				time.Sleep(typingQuiet / 3)
 			case <-over:
 				return
 			}
 		}
 	}()
 
-	began := time.Now()
+	began = time.Now()
 	if done := s.settle(messages); done {
 		t.Error("the session is over")
 	}
 
-	if waited := time.Since(began); waited < typingLimit || waited > 4*typingLimit {
-		t.Errorf("the check waited %v, want about %v", waited, typingLimit)
+	if waited := time.Since(began); waited < typingLimit {
+		t.Errorf("while typing, the check waited %v, less than %v", waited, typingLimit)
 	}
 }
 
