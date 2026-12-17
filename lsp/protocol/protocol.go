@@ -660,13 +660,22 @@ type CompletionList struct {
 	Items        []CompletionItem `json:"items"`
 }
 
-// A CompletionItem is a name a completion offers: what is written, its
-// kind, its declaration, the text an editor sorts it by, and the edit
-// that writes it, for one that is not a name.
+// A CompletionItem is a name a completion offers: what is written, what an
+// editor shows beside it, its kind, its declaration, the text an editor
+// sorts it by, the edit that writes it, for one that is not a name, and the
+// edits made elsewhere in the document when it is chosen.
 type CompletionItem struct {
-	Label    string             `json:"label"`
-	Kind     CompletionItemKind `json:"kind,omitempty"`
-	Detail   string             `json:"detail,omitempty"`
-	SortText string             `json:"sortText,omitempty"`
-	TextEdit *TextEdit          `json:"textEdit,omitempty"`
+	Label               string                      `json:"label"`
+	LabelDetails        *CompletionItemLabelDetails `json:"labelDetails,omitempty"`
+	Kind                CompletionItemKind          `json:"kind,omitempty"`
+	Detail              string                      `json:"detail,omitempty"`
+	SortText            string                      `json:"sortText,omitempty"`
+	TextEdit            *TextEdit                   `json:"textEdit,omitempty"`
+	AdditionalTextEdits []TextEdit                  `json:"additionalTextEdits,omitempty"`
+}
+
+// CompletionItemLabelDetails is what an editor shows beside the label of a
+// completion's item: where a name comes from.
+type CompletionItemLabelDetails struct {
+	Description string `json:"description,omitempty"`
 }

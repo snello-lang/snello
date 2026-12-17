@@ -22,7 +22,7 @@ main.snello:9:27: ? returns an io.Error to the caller, and size returns an int
   fix: let size fail with an Error too, so that its callers get a Result
      8 | func size(path ref string) Result<int, Error> {
        |                            ++++++++++++++++++
-       ...
+     9 |     text := os.ReadFile(path)?
     10 |     return Ok(len(text))
        |            +++++++++++++
 

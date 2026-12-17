@@ -404,11 +404,12 @@ func (p *Parser) keepAttrs(attrs []*ast.Attr, ns ...ast.Node) {
 
 // parseImportDecl parses a single import or a parenthesized group.
 func (p *Parser) parseImportDecl() []*ast.ImportSpec {
-	p.expect(token.IMPORT)
+	keyword := p.expect(token.IMPORT)
 
 	var specs []*ast.ImportSpec
 	if p.tok != token.LPAREN {
 		spec, ok := p.parseImportSpec()
+		spec.Import = keyword
 		specs = append(specs, spec)
 		if !ok || !p.expectSemi() {
 			p.advance(declStart)
@@ -417,9 +418,10 @@ func (p *Parser) parseImportDecl() []*ast.ImportSpec {
 		return specs
 	}
 
-	p.next()
+	lparen := p.expect(token.LPAREN)
 	for p.tok != token.RPAREN && p.tok != token.EOF {
 		spec, ok := p.parseImportSpec()
+		spec.Import, spec.Lparen = keyword, lparen
 		specs = append(specs, spec)
 		if !ok || !p.expectSemi() {
 			// Skip to the closing parenthesis. If a declaration start
@@ -438,7 +440,11 @@ func (p *Parser) parseImportDecl() []*ast.ImportSpec {
 		return specs
 	}
 
-	p.next() // the ')'
+	rparen := p.expect(token.RPAREN)
+	for _, spec := range specs {
+		spec.Rparen = rparen
+	}
+
 	if !p.expectSemi() {
 		p.advance(declStart)
 	}

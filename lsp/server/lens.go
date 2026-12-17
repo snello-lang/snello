@@ -5,7 +5,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -123,23 +122,6 @@ func (s *Server) resolveLens(m *jsonrpc.Message) {
 	}
 
 	s.lenses = append(s.lenses, lensRequest{m.ID, lens})
-}
-
-// cancelLens drops a waiting lens the editor no longer wants, as it does
-// when its document changes or it is scrolled out of sight, and answers
-// that it was. Any other request is answered all the same.
-func (s *Server) cancelLens(m *jsonrpc.Message) {
-	var p protocol.CancelParams
-	if err := json.Unmarshal(m.Params, &p); err != nil {
-		s.logf("%s: %v", m.Method, err)
-		return
-	}
-
-	i := slices.IndexFunc(s.lenses, func(r lensRequest) bool { return bytes.Equal(r.id, p.ID) })
-	if i >= 0 {
-		s.lenses = slices.Delete(s.lenses, i, i+1)
-		s.fail(p.ID, jsonrpc.RequestCancelled, "cancelled")
-	}
 }
 
 // stepLens does one step for the first waiting lens: it checks one

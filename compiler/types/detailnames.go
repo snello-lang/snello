@@ -38,6 +38,146 @@ type pathLister interface {
 	StdPaths() []string // the path of every standard package
 }
 
+// ImportEdits returns the edits that add an import of the path p to file,
+// whose syntax is f: in the order of the paths in its import block, as a
+// line among several imports that stand alone, as a block made of the one
+// import there is, or as a first import. A new line goes after the line of
+// the import before it, so that a comment beside an import, or above it,
+// stays with it. It returns nil when the package clause shares its line with
+// a declaration or ends the file, and when the import block is not closed.
+func ImportEdits(f *ast.File, file *token.File, p string) []scanner.Edit {
+	quoted := strconv.Quote(p)
+	specs, following := f.Imports, token.NoPos // following is the first thing after the imports
+	if len(f.Decls) > 0 {
+		following = f.Decls[0].Pos()
+	}
+
+	if i := slices.IndexFunc(specs, func(s *ast.ImportSpec) bool { return s.Lparen.IsValid() }); i >= 0 {
+		block := specs[i].Lparen
+		return importInto(slices.DeleteFunc(slices.Clone(specs), func(s *ast.ImportSpec) bool { return s.Lparen != block }), file, quoted)
+	}
+
+	if len(specs) == 0 { // on a line of its own after the package clause and its comment
+		line, ok := lineAfter(file, f.Name.NamePos, following)
+		if !ok {
+			return nil
+		}
+
+		return []scanner.Edit{{Pos: line, New: "\nimport " + quoted + "\n"}}
+	}
+
+	if len(specs) == 1 {
+		return blockOf(specs[0], file, quoted, following)
+	}
+
+	before := 0 // the import that the new one goes after: the first, when it comes before them all
+	for i, spec := range specs {
+		if sortsBefore(spec, quoted) {
+			before = i
+		}
+	}
+
+	if before+1 < len(specs) {
+		following = specs[before+1].Import
+	}
+
+	return []scanner.Edit{addedAfter(specs[before], file, "import "+quoted, following)}
+}
+
+// blockOf returns the edits that make an import block of spec, which stands
+// alone, and of the quoted path. following is what comes after spec.
+func blockOf(spec *ast.ImportSpec, file *token.File, quoted string, following token.Pos) []scanner.Edit {
+	old, at := importText(spec), file.Position(spec.Pos())
+	line, ok := lineAfter(file, spec.Pos(), following)
+	first := sortsBefore(spec, quoted)
+	switch {
+	case ok && first:
+		return []scanner.Edit{{Pos: at, Old: old, New: "(\n\t" + old}, {Pos: line, New: "\t" + quoted + "\n)\n"}}
+	case ok:
+		return []scanner.Edit{{Pos: at, Old: old, New: "(\n\t" + quoted + "\n\t" + old}, {Pos: line, New: ")\n"}}
+	case first:
+		return []scanner.Edit{{Pos: at, Old: old, New: "(\n\t" + old + "\n\t" + quoted + "\n)"}}
+	}
+
+	return []scanner.Edit{{Pos: at, Old: old, New: "(\n\t" + quoted + "\n\t" + old + "\n)"}}
+}
+
+// importInto returns the edits that add the quoted path to the import block
+// that holds specs, in the order of their paths. It returns nil when the
+// block is not closed.
+func importInto(specs []*ast.ImportSpec, file *token.File, quoted string) []scanner.Edit {
+	if !specs[0].Rparen.IsValid() {
+		return nil
+	}
+
+	after := slices.IndexFunc(specs, func(s *ast.ImportSpec) bool { return !sortsBefore(s, quoted) })
+	switch after {
+	case 0:
+		if line, ok := lineAfter(file, specs[0].Lparen, specs[0].Pos()); ok {
+			return []scanner.Edit{{Pos: line, New: indentOf(file, specs[0]) + quoted + "\n"}}
+		}
+
+		return []scanner.Edit{{Pos: file.Position(specs[0].Pos()), New: quoted + "; "}}
+	case -1:
+		return []scanner.Edit{addedAfter(specs[len(specs)-1], file, quoted, specs[0].Rparen)}
+	}
+
+	return []scanner.Edit{addedAfter(specs[after-1], file, quoted, specs[after].Pos())}
+}
+
+// addedAfter returns the edit that writes text after spec: on the line after
+// its own, or after a semicolon when following, what comes next in the file,
+// shares its line.
+func addedAfter(spec *ast.ImportSpec, file *token.File, text string, following token.Pos) scanner.Edit {
+	if line, ok := lineAfter(file, spec.Pos(), following); ok {
+		return scanner.Edit{Pos: line, New: indentOf(file, spec) + text + "\n"}
+	}
+
+	old := importText(spec)
+	return scanner.Edit{Pos: file.Position(spec.Pos()), Old: old, New: old + "; " + text}
+}
+
+// lineAfter returns the start of the line after the one of pos, and false
+// when there is none or when following, unless it is NoPos, is on the line
+// of pos too.
+func lineAfter(file *token.File, pos, following token.Pos) (token.Position, bool) {
+	line, lines := file.Position(pos).Line, file.Lines()
+	if line >= len(lines) || following.IsValid() && file.Position(following).Line == line {
+		return token.Position{}, false
+	}
+
+	return file.Position(file.Pos(lines[line])), true
+}
+
+// indentOf returns the spaces or the tab before spec, when it begins its
+// line.
+func indentOf(file *token.File, spec *ast.ImportSpec) string {
+	switch {
+	case !spec.Lparen.IsValid():
+		return ""
+	case file.Position(spec.Pos()).Column == 2 || file.Position(spec.Lparen).Line == file.Position(spec.Pos()).Line:
+		return "\t"
+	}
+
+	return strings.Repeat(" ", file.Position(spec.Pos()).Column-1)
+}
+
+// sortsBefore reports whether the path of spec comes before the quoted path,
+// whichever quotes spec is written in.
+func sortsBefore(spec *ast.ImportSpec, quoted string) bool {
+	return strings.Trim(spec.Path.Value, "`\"") < strings.Trim(quoted, "`\"")
+}
+
+// importText returns the text of an import: its path, after its name when it
+// has one.
+func importText(spec *ast.ImportSpec) string {
+	if spec.Name == nil {
+		return spec.Path.Value
+	}
+
+	return spec.Name.Name + " " + spec.Path.Value
+}
+
 // undefined reports that name is not defined. msg is the one-line message,
 // and names are the names that could have been meant. The fixes replace
 // name with a similar one, import the standard package of that name, or
@@ -165,50 +305,12 @@ func (c *Checker) tellImport(d *scanner.Detail, name *ast.Ident) {
 }
 
 // importing returns the edits that add an import of the path p to the file
-// that contains name. They add a line to the import block, turn a single
-// import into a block, or add a first import.
+// that contains name.
 func (c *Checker) importing(name *ast.Ident, p string) []scanner.Edit {
-	quoted := strconv.Quote(p)
-	for i, f := range c.syntax {
-		if !c.files[i].Holds(name.NamePos) {
-			continue
+	for i, file := range c.files {
+		if file.Holds(name.NamePos) {
+			return ImportEdits(c.syntax[i], file, p)
 		}
-
-		if len(f.Imports) == 0 { // on a line of its own after the package clause and its comment
-			line, lines := c.position(f.Name.NamePos).Line, c.files[i].Lines()
-			if line >= len(lines) {
-				return nil
-			}
-
-			return []scanner.Edit{{Pos: c.position(c.files[i].Pos(lines[line])), New: "\nimport " + quoted + "\n"}}
-		}
-
-		first := f.Imports[0]
-		at := c.position(first.Pos())
-		if at.Column > len("import ") && len(f.Imports) == 1 { // import "fmt", alone on its line
-			old := first.Path.Value
-			if first.Name != nil {
-				old = first.Name.Name + " " + old
-			}
-
-			lines := []string{old, quoted}
-			slices.SortFunc(lines, func(a, b string) int { return strings.Compare(a[strings.Index(a, `"`):], b[strings.Index(b, `"`):]) })
-			return []scanner.Edit{{Pos: at, Old: old, New: "(\n\t" + lines[0] + "\n\t" + lines[1] + "\n)"}}
-		}
-
-		for _, spec := range f.Imports { // in the order of their paths
-			if spec.Path.Value > quoted {
-				return []scanner.Edit{{Pos: c.position(spec.Pos()), New: quoted + "\n"}}
-			}
-		}
-
-		last := f.Imports[len(f.Imports)-1]
-		old := last.Path.Value
-		if last.Name != nil {
-			old = last.Name.Name + " " + old
-		}
-
-		return []scanner.Edit{{Pos: c.position(last.Pos()), Old: old, New: old + "\n" + quoted}}
 	}
 
 	return nil

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,45 @@ func (s *Server) answer() {
 	}
 
 	s.queries = nil
+}
+
+// complete answers the completions that wait, and reports whether there were
+// any. They come before the check of what changed, which they do not read:
+// each runs a check of its own, at its place, and the developer is typing.
+func (s *Server) complete() bool {
+	var waiting []*jsonrpc.Message
+	s.queries = slices.DeleteFunc(s.queries, func(m *jsonrpc.Message) bool {
+		if m.Method != protocol.MethodCompletion {
+			return false
+		}
+
+		waiting = append(waiting, m)
+		return true
+	})
+
+	for _, m := range waiting {
+		s.query(m)
+	}
+
+	return len(waiting) > 0
+}
+
+// cancel drops a request that waits and that the editor no longer wants, as
+// when its document changes or a lens is scrolled out of sight, and answers
+// that it was cancelled. A request already answered is passed over.
+func (s *Server) cancel(m *jsonrpc.Message) {
+	var p protocol.CancelParams
+	if err := json.Unmarshal(m.Params, &p); err != nil {
+		s.logf("%s: %v", m.Method, err)
+		return
+	}
+
+	waiting := len(s.lenses) + len(s.queries)
+	s.lenses = slices.DeleteFunc(s.lenses, func(r lensRequest) bool { return bytes.Equal(r.id, p.ID) })
+	s.queries = slices.DeleteFunc(s.queries, func(q *jsonrpc.Message) bool { return bytes.Equal(q.ID, p.ID) })
+	if len(s.lenses)+len(s.queries) < waiting {
+		s.fail(p.ID, jsonrpc.RequestCancelled, "cancelled")
+	}
 }
 
 // query answers one request about a document, and turns a panic in it

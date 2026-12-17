@@ -1,0 +1,20 @@
+package main
+
+import `fmt`
+
+func main() { fmt.Println(os.Args) }
+---
+main.snello:5:27: os is not imported
+
+  5 | func main() { fmt.Println(os.Args) }
+    |                           ^^ a package of the standard library
+
+  fix: import it
+    3 | import (
+      |        +
+    4 |     `fmt`
+    5 |     "os"
+      |     ++++
+    6 | )
+      | +
+

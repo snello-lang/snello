@@ -20,6 +20,6 @@ main.snello:7:9: s ends with name, so a borrow of it cannot be returned
 
   fix: return the string itself
     5 | func name() string {
-      ...
+    6 |     s := fmt.Sprint(1)
     7 |     return s
 

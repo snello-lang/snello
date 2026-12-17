@@ -12,7 +12,7 @@ main.snello:7:1: sign ends here without a value
 
   5 | func sign(x int) int {
     |                  --- sign returns an int
-    ...
+  6 |     if x > 0 { return 1 }
   7 | }
     | ^ reached when no return runs before it
 

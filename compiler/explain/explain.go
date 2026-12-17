@@ -325,6 +325,18 @@ func writeLines(b *strings.Builder, margin string, src []string, marks []mark) {
 		return y.from - x.from // the last first, so that what is said of one is not written over the next
 	})
 
+	for i := len(marks) - 1; i > 0; i-- {
+		between := marks[i].line - 1
+		if between-1 != marks[i-1].line {
+			continue
+		}
+
+		if code := strings.TrimLeft(src[between-1], " \t"); code != "" { // the line takes as much room as the dots for it
+			at := len(src[between-1]) - len(code)
+			marks = slices.Insert(marks, i, mark{line: between, from: at, to: at})
+		}
+	}
+
 	indent := len(commonIndent(src, marks))
 	width := len(strconv.Itoa(marks[len(marks)-1].line))
 	for i := 0; i < len(marks); {

@@ -20,6 +20,6 @@ main.snello:8:2: xs cannot change while first borrows it
 
   fix: copy the int as it is here, which borrows nothing
     7 | first := xs[0]
-      ...
+    8 | xs.Push(3)
     9 | fmt.Println(first)
 

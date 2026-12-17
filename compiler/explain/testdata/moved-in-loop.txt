@@ -18,7 +18,7 @@ main.snello:10:23: xs is gone after the first pass of the loop
      ...
    8 |     xs := []int{1}
      |     -- made once, before the loop
-     ...
+   9 |     for i := 0; i < 2; i += 1 {
   10 |         fmt.Println(len(eat(xs)))
      |                             ^^ moved into eat here, in every pass
 

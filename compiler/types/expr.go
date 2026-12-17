@@ -1290,7 +1290,7 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 
 		if _, ok := xt.Underlying().(*Result); ok {
 			c.errorDetail(e.Question, "cannot use ? on a Result in a function returning an option", c.passOnDetail(e, xt))
-			return invalidOperand
+			return c.notPassedOn(xt, lent)
 		}
 	case *Result:
 		if r, ok := xt.Underlying().(*Result); ok {
@@ -1308,14 +1308,30 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 
 		if _, ok := xt.Underlying().(*Option); ok {
 			c.errorDetail(e.Question, "cannot use ? on an option in a function returning a Result", c.passOnDetail(e, xt))
-			return invalidOperand
+			return c.notPassedOn(xt, lent)
 		}
 	default:
 		c.errorDetail(e.Question, "? is only allowed in a function returning an option or a Result", c.passOnDetail(e, xt))
-		return invalidOperand
+		return c.notPassedOn(xt, lent)
 	}
 
 	c.errorf(e.Question, "? needs an option or a Result on its left, not "+x.typ.String())
+	return invalidOperand
+}
+
+// notPassedOn returns what x? gives, of the type t, in a function that cannot
+// pass the failure on: nothing that can be used, but in a check a completion
+// asks for, where what x holds says which members come after it.
+func (c *Checker) notPassedOn(t Type, lent *Ref) operand {
+	if c.conf.At.IsValid() {
+		switch u := t.Underlying().(type) {
+		case *Option:
+			return operand{value, heldThrough(u.elem, lent), nil, nil}
+		case *Result:
+			return operand{value, heldThrough(u.val, lent), nil, nil}
+		}
+	}
+
 	return invalidOperand
 }
 

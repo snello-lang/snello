@@ -334,14 +334,14 @@ func isMainFile(name string, read func(name string) ([]byte, error)) bool {
 		return true
 	}
 
-	clause := packageName(src)
+	clause := PackageName(src)
 	return clause == "" || clause == mainPackage
 }
 
-// packageName returns the name a file's package clause gives, read from
+// PackageName returns the name a file's package clause gives, read from
 // the file's first two tokens, or "" when it opens with no clause, so
 // that what a file's package is is known without the file parsed.
-func packageName(src []byte) string {
+func PackageName(src []byte) string {
 	var s scanner.Scanner
 	s.Init(token.NewFile("", len(src)), src, func(token.Position, string) {})
 	if _, tok, _ := s.Scan(); tok != token.PACKAGE {

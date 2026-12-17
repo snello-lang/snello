@@ -77,8 +77,11 @@ type Attr struct {
 
 // An ImportSpec is one import path with an optional local name.
 type ImportSpec struct {
-	Name *Ident    // local name, or nil
-	Path *BasicLit // the string literal
+	Import token.Pos // the import keyword of its declaration, which a block's specs share
+	Lparen token.Pos // the ( of its block, or NoPos for an import alone
+	Rparen token.Pos // the ) of its block, or NoPos for an import alone and for a block that is not closed
+	Name   *Ident    // local name, or nil
+	Path   *BasicLit // the string literal
 }
 
 // An Ident is an identifier.

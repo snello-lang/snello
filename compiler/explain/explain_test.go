@@ -149,7 +149,7 @@ func TestWrite(t *testing.T) {
 
   3 | func add(words mut []ref string, name ref string) {
     |                                  ---- lent here
-    ...
+  4 |     if true {
   5 |         words.Push(name)
     |         ^^^^^^^^^^ kept here
 
@@ -224,7 +224,7 @@ func TestWrite(t *testing.T) {
   fix: keep it
     3 | func add(words mut []ref string, keep name ref string) {
       |                                  +++++
-      ...
+    4 |     if true {
     5 |         kept := name
       |         ++++++++++++
 

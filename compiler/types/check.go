@@ -58,7 +58,8 @@ type ImporterFrom interface {
 // borrows. Without an Importer, only the core library table answers an
 // import. At, when valid, is the position of a name a completion asks
 // about: the checker records in Info.Visible the names visible there,
-// as it resolves the name; a check with no position records nothing.
+// as it resolves the name, or in Info.Cases what a pattern that begins
+// there may name; a check with no position records nothing.
 type Config struct {
 	Importer Importer
 	Standard bool
@@ -84,6 +85,7 @@ type Info struct {
 	Parts     map[*Part][]*ast.SelectorExpr // the selectors each v.[f] of a part f became, whose field a backend names in each copy of the loop
 	Attrs     map[Object][]Attribute        // the attributes written on each field, variant and type name, by the declaration
 	Visible   []Object                      // the names visible at Config.At, the innermost scope's first, each scope's by name, a name an inner one hides left out
+	Cases     []Object                      // what the pattern at Config.At may name, nil when no pattern is there
 	Forms     map[*ast.BlockStmt]*Form      // each function's and closure's body as the program evaluates it, by its body, kept only when the caller makes the map (form.go)
 }
 

@@ -40,6 +40,15 @@ const (
 	exitAfterShutdown = 0
 	exitAbruptly      = 1
 	incomingPending   = 64
+
+	// typingQuiet is how long the editor has sent nothing before what changed
+	// is checked, so that the completion it asks for after a key comes first.
+	// It is too short to be seen in the errors.
+	typingQuiet = 30 * time.Millisecond
+
+	// typingLimit is the longest that the check of what changed waits for a
+	// developer who does not pause.
+	typingLimit = 500 * time.Millisecond
 )
 
 // A Server is the state of one editor's session: the documents it has
@@ -87,6 +96,8 @@ type Server struct {
 	usages   map[string]*usage     // what each package uses, by its directory
 	imported *imports              // who imports whom, until a file is opened, saved or closed
 	stamps   map[string]string     // the stamp of each package, for the messages handled together
+
+	libraries map[string][]library // the packages the files of each module may import, by its directory, kept as imported is
 }
 
 // An incoming is a message the reading goroutine read, or the error
@@ -123,7 +134,8 @@ func New(in io.Reader, out io.Writer, logs io.Writer) *Server {
 // handled together after it, and every package with an open document is
 // checked once after them, so that a burst of typing costs one check at
 // its end; a request about a document is answered after that check, on
-// the latest text, never on a check of text that came before it. A code
+// the latest text, never on a check of text that came before it, but a
+// completion, which is answered first with a check of its own. A code
 // lens is resolved a step at a time while no message comes. The reading
 // goroutine stops once the session is over, at its next message.
 func (s *Server) Run() int {
@@ -151,15 +163,8 @@ func (s *Server) Run() int {
 			return s.exitCode()
 		}
 
-		for drained := false; !drained; {
-			select {
-			case next := <-messages:
-				if done := s.receive(next); done {
-					return s.exitCode()
-				}
-			default:
-				drained = true
-			}
+		if done := s.settle(messages); done {
+			return s.exitCode()
 		}
 
 		if s.changed {
@@ -170,6 +175,55 @@ func (s *Server) Run() int {
 		}
 
 		s.answer()
+	}
+}
+
+// settle handles the messages that have come and answers the completions
+// among them, until there is nothing left to do but the check of what
+// changed, and reports whether the session is over. An editor asks for a
+// completion a moment after it sends the key typed, so the check, which a
+// completion would have to wait for, starts once nothing came for
+// typingQuiet, or at once when a request waits for it.
+//
+// Errors are not put off for longer than typingLimit, however fast the keys
+// come.
+func (s *Server) settle(messages <-chan incoming) bool {
+	for began := time.Now(); ; {
+		if done := s.drain(messages); done {
+			return true
+		}
+
+		completed := s.complete()
+		switch {
+		case !s.changed || len(s.queries) > 0 || time.Since(began) > typingLimit:
+			return false
+		case completed:
+			continue
+		}
+
+		select {
+		case in := <-messages:
+			if done := s.receive(in); done {
+				return true
+			}
+		case <-time.After(typingQuiet):
+			return false
+		}
+	}
+}
+
+// drain handles every message that has come, and reports whether the session
+// is over.
+func (s *Server) drain(messages <-chan incoming) bool {
+	for {
+		select {
+		case in := <-messages:
+			if done := s.receive(in); done {
+				return true
+			}
+		default:
+			return false
+		}
 	}
 }
 
@@ -318,7 +372,7 @@ func (s *Server) notification(m *jsonrpc.Message) bool {
 
 		s.changed = true // a file saved may join its package, and a package another imports is read from the disk
 	case protocol.MethodCancelRequest:
-		s.cancelLens(m)
+		s.cancel(m)
 	case protocol.MethodDidClose:
 		var p protocol.DidCloseTextDocumentParams
 		if err = json.Unmarshal(m.Params, &p); err == nil {
@@ -417,8 +471,8 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 
 // open keeps a document the editor opened, as its text and version.
 func (s *Server) open(item protocol.TextDocumentItem) {
-	s.close(item.URI) // an open of a document open already starts it again
-	s.imported = nil  // it may bring a module of its own
+	s.close(item.URI)                  // an open of a document open already starts it again
+	s.imported, s.libraries = nil, nil // it may bring a module of its own
 	s.opens++
 	d := &document{uri: item.URI, path: pathOf(item.URI), open: s.opens, version: item.Version, saved: item.Version, text: []byte(item.Text)}
 	s.docs[d.uri] = d

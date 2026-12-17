@@ -132,6 +132,10 @@ func Point.Origin() Point { return Point{X: 0, Y: 0} }
 
 struct Box<T> { v T }
 
+enum Color { Held; Blue; hid }
+
+func Paint() Color { return Blue }
+
 func Box<T>.Of(v T) Box<T> { return Box<T>{v: v} }
 `
 	const main = `package main
@@ -144,9 +148,18 @@ struct Held impl Drop { n int }
 
 func (h mut Held) Drop() {}
 
+enum Step { Start; Stop(code int) }
+
+enum Tree<T> { Leaf; Node(v T) }
+
+func load() Result<lib.Point, Error> { return Ok(lib.Point{X: 1, Y: 2}) }
+
 func use<T: lib.Maker>(x ref T) int { return x.Made() }
 
 func main() {
+	step := Start
+	tree := Node(1)
+	o2 := Some(Start)
 	r := lib.Point{X: 1, Y: 2}
 	xs := []int{1}
 	s := "text"
@@ -178,6 +191,19 @@ func main() {
 		{"a char literal", "c := 'a", "'a", nil, []string{"r"}},
 		{"no refused keyword", "f", "\n\tf", []string{"for", "match"}, []string{"switch"}},
 		{"no Drop by hand", "h := Held{n: 1}\n\th.", "h.", []string{"n"}, []string{"Drop"}},
+		{"after a short string", "\"a\".", "\"a\".", []string{"Len", "ToUpper"}, nil},
+		{"after a call with a short string", "s.Split(\",\").", "\").", []string{"Push", "Contains"}, nil},
+		{"after a ? the function cannot pass on", "load()?.", "load()?.", []string{"X", "Y"}, nil},
+		{"the cases of an enum", "match step {\n\t\tS\n\t}", "\t\tS", []string{"Start", "Stop"}, []string{"r", "for"}},
+		{"the cases after a whole arm", "match step {\n\t\tStart => 1\n\t\tS => 2\n\t}", "1\n\t\tS", []string{"Start", "Stop"}, []string{"r"}},
+		{"the cases in an empty match", "match step {\n\t\t\n\t}", "{\n\t\t", []string{"Start", "Stop"}, []string{"r"}},
+		{"the cases inside a case", "match o2 {\n\t\tSome(S) => 1\n\t}", "Some(S", []string{"Start", "Stop"}, []string{"Some"}},
+		{"the cases of an option in an if", "if S := o {\n\t}", "if S", nil, nil},
+		{"the cases of a Result", "match load() {\n\t\tO => 1\n\t}", "\t\tO", []string{"Ok", "Err"}, []string{"Some"}},
+		{"the cases of a bool", "match r.X > 0 {\n\t\tt => 1\n\t}", "\t\tt", []string{"true", "false"}, nil},
+		{"after a field of what ? gives", "load()?.X.", "?.X.", []string{"Abs"}, nil},
+		{"the cases of a generic enum", "match tree {\n\t\t\n\t}", "{\n\t\t", []string{"Leaf", "Node"}, []string{"r"}},
+		{"the cases of another package's enum, one hidden", "match lib.Paint() {\n\t\t\n\t}", "{\n\t\t", []string{"Blue"}, []string{"Held", "hid"}},
 		{"a name where a type is written", "var w Mi", "var w Mi", []string{"Mine", "Held", "lib", "int"}, []string{"r", "xs", "main"}},
 	}
 
