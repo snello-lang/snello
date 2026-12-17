@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct Bag { xs []int }
+
+struct Log { n []int }
+
+func (b ref Bag) Feed(to ref []int) { to.Push(len(b.xs)) }
+
+func (l ref Log) Feed(to ref []int) int { return len(to) + len(l.n) }
+
+func main() {
+	b := Bag{xs: []int{}}
+	l := Log{n: []int{}}
+	ys := []int{}
+	b.Feed(ref ys)
+	fmt.Println(l.Feed(ref ys))
+}
+---
+main.snello:9:39: to is lent for reading, and Push changes it
+
+  9 | func (b ref Bag) Feed(to ref []int) { to.Push(len(b.xs)) }
+    |                                       ^^ changed here
+    |                          --------- lent for reading
+
+  take to as mut []int, in every declaration of Feed
+

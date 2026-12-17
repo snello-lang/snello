@@ -55,7 +55,7 @@ The compiler computes each default once, when it checks the struct, and refuses 
 |---|---|
 | `n int = size()` | `size() is not constant` |
 | `n int = count`, `count` a `var` | `count is not constant` |
-| `n int = "four"` | `cannot use a value of type string as int in field default` |
+| `n int = "four"` | `field default is an int, and "four" is a string` |
 | `w, h int = 1` | `a default for each field: 2 names but 1 default` |
 | `item T = 0` in `struct Box<T>` | `a field of type T takes no default: no constant has every type a type parameter stands for` |
 | `var name string = "x"` in a trait | `a trait field takes no default: the type that implements the trait gives the field its value` |

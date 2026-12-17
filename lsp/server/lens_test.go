@@ -119,8 +119,8 @@ func TestLensPlaces(t *testing.T) {
 func TestLensCancelled(t *testing.T) {
 	s := New(nil, io.Discard, io.Discard)
 	s.lenses = []lensRequest{{id: json.RawMessage("1")}, {id: json.RawMessage("2")}}
-	s.cancelLens(&jsonrpc.Message{Method: protocol.MethodCancelRequest, Params: json.RawMessage(`{"id":1}`)})
-	s.cancelLens(&jsonrpc.Message{Method: protocol.MethodCancelRequest, Params: json.RawMessage(`{"id":7}`)})
+	s.cancel(&jsonrpc.Message{Method: protocol.MethodCancelRequest, Params: json.RawMessage(`{"id":1}`)})
+	s.cancel(&jsonrpc.Message{Method: protocol.MethodCancelRequest, Params: json.RawMessage(`{"id":7}`)})
 	if len(s.lenses) != 1 || string(s.lenses[0].id) != "2" {
 		t.Errorf("the lenses left: %+v", s.lenses)
 	}

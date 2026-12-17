@@ -3,9 +3,10 @@
 // license that can be found in the LICENSE file.
 
 // Package explain writes the errors of a program for a person at a
-// terminal: what is wrong in one sentence, the lines of the program it is
-// about with each place marked, and what to write instead where the
-// compiler knows it.
+// terminal. Each error has a headline, the lines of the program it is
+// about, with each place underlined and described, the reason, and what
+// to do: the corrected lines when a fix was proved, or the form to write
+// when a part of it is the reader's to choose.
 package explain
 
 import (
@@ -17,46 +18,51 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/snello-lang/snello/compiler/fix"
 	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
 const (
-	margin    = "  "   // before every line of the program shown
-	tabWidth  = "    " // a tab within a line, as wide as four spaces
-	bar       = " | "  // between a line's number and the line
-	mainMark  = "^"    // under the place of the error
-	otherMark = "-"    // under each other place it names
-	skipped   = "..."  // for lines between two that are shown
+	margin     = "  "   // before every line of the program shown
+	inFix      = "    " // before every line of a correction
+	tabWidth   = "    " // a tab within a line, as wide as four spaces
+	bar        = " | "  // between a line's number and the line
+	mainMark   = "^"    // under the place of the error
+	otherMark  = "-"    // under each other place it names
+	newMark    = "+"    // under what a correction puts in
+	skipped    = "..."  // for lines between two that are shown
+	newline    = "\n"
+	firstFix   = "fix: "
+	nextFix    = "or:  "
+	writeLabel = "write: "
 
 	fullFirst, fullLast       = 0xFF01, 0xFF60   // the full-width forms of letters
 	pictureFirst, pictureLast = 0x1F300, 0x1FAFF // pictures, which take two columns
 )
 
-// wide are the scripts whose letters take two columns.
+// wide holds the scripts whose letters take two columns of a terminal.
 var wide = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul}
 
-// advice holds the English words that begin what an error says to write,
-// its last clause: "xs is a ref []int; write mut xs". A last clause that
-// begins otherwise says more of what is wrong.
+// advice holds the verbs that begin an instruction. A clause of a message
+// that begins with one of them says what to do: "write mut xs".
 var advice = map[string]bool{
-	"build": true, "change": true, "clone": true, "convert": true, "defer": true, "give": true, "hold": true, "lend": true, "match": true,
-	"name": true, "pass": true, "range": true, "spawn": true, "take": true, "test": true, "use": true, "write": true,
+	"build": true, "change": true, "clone": true, "convert": true, "declare": true, "defer": true, "give": true, "hold": true, "keep": true,
+	"lend": true, "make": true, "match": true, "name": true, "pass": true, "range": true, "spawn": true, "take": true, "test": true, "use": true, "write": true,
 }
 
-// A mark is a place of one line to show: where it begins and ends in the
-// line, in bytes, and what is said of it.
+// A mark is a part of one line to underline.
 type mark struct {
-	line, from, to int
-	main           bool
-	text           string
+	line, from, to int    // the line, and the bytes of it to underline
+	under          string // the character to underline with, or "" to show the line alone
+	text           string // the note after the underline, or ""
 }
 
-// Write writes each error of err to w, with a blank line between two. read
-// returns the source of a file an error names; an error whose source is
-// not to be had is written as its sentence alone.
+// Write writes the errors of err to w, with a blank line after each. read
+// returns the text of a file that an error names. When a file cannot be
+// read, its errors are written in one line each.
 func Write(w io.Writer, err error, read func(name string) ([]byte, error)) error {
-	list, ok := err.(scanner.ErrorList)
+	list, ok := scanner.Reported(err)
 	if !ok {
 		_, failed := io.WriteString(w, err.Error()+"\n")
 		return failed
@@ -69,90 +75,177 @@ func Write(w io.Writer, err error, read func(name string) ([]byte, error)) error
 			lines, known := sources[name]
 			if !known {
 				if src, err := read(name); err == nil {
-					lines = strings.Split(string(src), "\n")
+					lines = strings.Split(string(src), newline)
 				}
 
 				sources[name] = lines
 			}
 
 			return lines
-		})
+		}, read)
 	}
 
 	_, failed := io.WriteString(w, b.String())
 	return failed
 }
 
-// write writes one error, with lines giving those of a file.
-func write(b *strings.Builder, e *scanner.Error, lines func(name string) []string) {
-	head, fix := Say(e)
-	label := ""
-	var others []scanner.Mark
+// Tell returns what a person is shown for e. That is its Detail, with Msg
+// as the headline when it has none. When e has no Detail, Tell makes one
+// from Msg, which is written as "headline: reason; instruction", where the
+// reason and the instruction may be absent.
+func Tell(e *scanner.Error) *scanner.Detail {
+	if e.Detail != nil && e.Detail.Head != "" {
+		return e.Detail
+	}
+
+	d := &scanner.Detail{}
 	if e.Detail != nil {
-		label, others = e.Detail.Label, e.Detail.Marks
+		*d = *e.Detail
+		d.Head = e.Msg
+		return d
 	}
 
-	src := lines(e.Pos.Filename)
-	if !shows(src, e.Pos) {
-		put(b, e.Error(), "\n")
-		return
-	}
-
-	put(b, e.Pos.String(), ": ", head, "\n\n")
-	marks := []mark{markAt(src, e.Pos, true, label)}
-	for _, o := range others {
-		if o.Pos.Filename == e.Pos.Filename && shows(src, o.Pos) {
-			marks = append(marks, markAt(src, o.Pos, false, o.Text))
+	d.Head, d.Advice = advised(e.Msg)
+	if i := reasonAt(d.Head); i > 0 && strings.Contains(d.Head[:i], " ") { // a single word before the colon is a name
+		d.Head, d.Why = d.Head[:i], d.Head[i+len(": "):]
+		if d.Advice == "" && advises(d.Why) {
+			d.Why, d.Advice = "", d.Why
 		}
 	}
 
-	writeLines(b, src, marks)
-	for _, o := range others { // of another file
+	return d
+}
+
+// write writes one error. lines returns the lines of a file, and read
+// returns its text.
+func write(b *strings.Builder, e *scanner.Error, lines func(name string) []string, read func(name string) ([]byte, error)) {
+	d, pos := Tell(e), e.Pos
+	if d.At != nil {
+		pos = *d.At
+	}
+
+	src := lines(e.Pos.Filename)
+	if !shows(src, pos) {
+		put(b, e.Error(), newline)
+		return
+	}
+
+	put(b, pos.String(), ": ", d.Head, "\n\n")
+	marks := []mark{markAt(src, pos, d.Of, mainMark, d.Label)}
+	for _, o := range d.Marks {
+		if o.Pos.Filename == e.Pos.Filename && shows(src, o.Pos) {
+			marks = append(marks, markAt(src, o.Pos, o.Of, otherMark, o.Text))
+		}
+	}
+
+	writeLines(b, margin, src, marks)
+	for _, o := range d.Marks { // of another file
 		if o.Pos.Filename == e.Pos.Filename || !o.Pos.IsValid() {
 			continue
 		}
 
 		there := lines(o.Pos.Filename)
 		if !shows(there, o.Pos) {
-			put(b, margin, "in ", o.Pos.String(), ": ", o.Text, "\n")
+			put(b, margin, "in ", o.Pos.String(), ": ", o.Text, newline)
 			continue
 		}
 
 		put(b, margin, "in ", filepath.Base(o.Pos.Filename), ":\n")
-		writeLines(b, there, []mark{markAt(there, o.Pos, false, o.Text)})
+		writeLines(b, margin, there, []mark{markAt(there, o.Pos, o.Of, otherMark, o.Text)})
 	}
 
-	switch {
-	case strings.HasSuffix(fix, "?"): // a guess
-		put(b, "\n", margin, fix, "\n")
-	case fix != "":
-		put(b, "\n", margin, "fix: ", fix, "\n")
+	if d.Why != "" {
+		put(b, newline, margin, "why: ", d.Why, newline)
 	}
 
-	put(b, "\n")
+	label := firstFix
+	for i := range d.Fixes {
+		if d.Fixes[i].Proved && writeFix(b, &d.Fixes[i], label, e.Pos.Filename, read) {
+			label = nextFix
+		}
+	}
+
+	if d.Write != "" {
+		put(b, newline, margin, writeLabel, strings.ReplaceAll(d.Write, newline, newline+margin+strings.Repeat(" ", len(writeLabel))), newline)
+	}
+
+	if d.Advice != "" && label == firstFix { // a proved fix says it better
+		put(b, newline, margin, d.Advice, newline)
+	}
+
+	put(b, newline)
 }
 
-// shows reports whether src has the line of pos.
+// writeFix writes a fix: label and what the fix does, then the lines it
+// changes, as they are with the fix applied, with the new text underlined.
+// file is the file of the error; lines of other files are written under
+// the file's name. It writes nothing and returns false when the fix cannot
+// be applied.
+func writeFix(b *strings.Builder, f *scanner.Fix, label, file string, read func(name string) ([]byte, error)) bool {
+	var names []string
+	for _, e := range f.Edits {
+		if !slices.Contains(names, e.Pos.Filename) {
+			names = append(names, e.Pos.Filename)
+		}
+	}
+
+	var lines strings.Builder
+	for _, name := range names {
+		src, err := read(name)
+		if err != nil {
+			return false
+		}
+
+		out, spans, ok := fix.Apply(src, name, f.Edits)
+		if !ok {
+			return false
+		}
+
+		if name != file {
+			put(&lines, inFix, "in ", filepath.Base(name), ":\n")
+		}
+
+		writeLines(&lines, inFix, strings.Split(string(out), newline), marksOf(out, spans))
+	}
+
+	put(b, newline, margin, label, f.Say, newline, lines.String())
+	return true
+}
+
+// marksOf returns the marks that underline spans in text, one for each
+// line of a span, without the indentation.
+func marksOf(text []byte, spans []fix.Span) []mark {
+	var marks []mark
+	for _, s := range spans {
+		line := 1 + strings.Count(string(text[:s.From]), newline)
+		from := s.From - (strings.LastIndex(string(text[:s.From]), newline) + 1)
+		for i, part := range strings.Split(string(text[s.From:s.To]), newline) {
+			if i > 0 {
+				from = 0
+			}
+
+			space := len(part) - len(strings.TrimLeft(part, " \t"))
+			from, part = from+space, part[space:]
+
+			switch {
+			case part != "":
+				marks = append(marks, mark{line: line + i, from: from, to: from + len(part), under: newMark})
+			case s.From == s.To: // text was only removed: the line is shown with nothing underlined
+				marks = append(marks, mark{line: line + i, from: from, to: from})
+			}
+		}
+	}
+
+	return marks
+}
+
+// shows reports whether src contains the line of pos.
 func shows(src []string, pos token.Position) bool {
 	return pos.IsValid() && pos.Line >= 1 && pos.Line <= len(src)
 }
 
-// Say returns what is wrong in one sentence, for a reader who is shown the
-// places, and what to write instead, or "".
-func Say(e *scanner.Error) (head, fix string) {
-	if e.Detail == nil {
-		return advised(e.Msg)
-	}
-
-	if e.Detail.Head == "" {
-		return e.Msg, e.Detail.Fix
-	}
-
-	return e.Detail.Head, e.Detail.Fix
-}
-
-// advised parts a message from what it says to write, its last clause when
-// that begins as advice does.
+// advised splits a message at its last semicolon when the clause after it
+// is an instruction. Otherwise it returns the whole message and "".
 func advised(msg string) (head, fix string) {
 	i := strings.LastIndex(msg, "; ")
 	if i < 0 {
@@ -160,24 +253,32 @@ func advised(msg string) (head, fix string) {
 	}
 
 	fix = msg[i+len("; "):]
-	first, _, _ := strings.Cut(fix, " ")
-	if !advice[first] {
+	if !advises(fix) {
 		return msg, ""
 	}
 
 	return msg[:i], fix
 }
 
-// markAt is the mark of the word at pos.
-func markAt(src []string, pos token.Position, main bool, text string) mark {
+// markAt returns the mark at pos. It covers the text of, when the line
+// contains it there, and the word at pos otherwise. under is the character
+// to underline with, and text is the note.
+func markAt(src []string, pos token.Position, of, under, text string) mark {
 	line := src[pos.Line-1]
 	from := min(max(pos.Column-1, 0), len(line))
-	return mark{pos.Line, from, wordEnd(line, from), main, text}
+	m := mark{pos.Line, from, wordEnd(line, from), under, text}
+	if of != "" {
+		if s, ok := fix.Extent([]byte(line), from, of); ok {
+			m.to = s.To
+		}
+	}
+
+	return m
 }
 
-// wordEnd is where the word of line that begins at from ends: a name, with
-// the fields after it, and after ref, mut and keep the name they are
-// before; or the one character there.
+// wordEnd returns the end of the word that begins at from: a name with the
+// fields after it, u.name, or a single character that is not in a name.
+// After ref, mut or keep, the name that follows is included.
 func wordEnd(line string, from int) int {
 	end := from
 	for end < len(line) {
@@ -212,9 +313,10 @@ func wordEnd(line string, from int) int {
 
 func inWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// writeLines writes the lines the marks are on, in order, each with its
-// marks under it, without the space they all begin with.
-func writeLines(b *strings.Builder, src []string, marks []mark) {
+// writeLines writes the lines of src that have marks, in order, each with
+// its marks under it. The indentation that the lines share is removed, and
+// margin is written before each line.
+func writeLines(b *strings.Builder, margin string, src []string, marks []mark) {
 	slices.SortStableFunc(marks, func(x, y mark) int {
 		if x.line != y.line {
 			return x.line - y.line
@@ -222,6 +324,18 @@ func writeLines(b *strings.Builder, src []string, marks []mark) {
 
 		return y.from - x.from // the last first, so that what is said of one is not written over the next
 	})
+
+	for i := len(marks) - 1; i > 0; i-- {
+		between := marks[i].line - 1
+		if between-1 != marks[i-1].line {
+			continue
+		}
+
+		if code := strings.TrimLeft(src[between-1], " \t"); code != "" { // the line takes as much room as the dots for it
+			at := len(src[between-1]) - len(code)
+			marks = slices.Insert(marks, i, mark{line: between, from: at, to: at})
+		}
+	}
 
 	indent := len(commonIndent(src, marks))
 	width := len(strconv.Itoa(marks[len(marks)-1].line))
@@ -242,13 +356,13 @@ func writeLines(b *strings.Builder, src []string, marks []mark) {
 		}
 
 		end := i + 1 // the marks of the line that say what m does
-		for end < len(marks) && marks[end].line == m.line && marks[end].main == m.main && marks[end].text == m.text {
+		for end < len(marks) && marks[end].line == m.line && marks[end].under == m.under && marks[end].text == m.text {
 			end++
 		}
 
-		char := otherMark
-		if m.main {
-			char = mainMark
+		if m.under == "" {
+			i = end
+			continue
 		}
 
 		put(b, margin)
@@ -259,7 +373,7 @@ func writeLines(b *strings.Builder, src []string, marks []mark) {
 			from := columns(line[indent:max(n.from, indent)])
 			length := max(columns(line[n.from:n.to]), 1)
 			fill(b, " ", from-column)
-			fill(b, char, length)
+			fill(b, m.under, length)
 			column = max(from, column) + length
 		}
 
@@ -272,23 +386,22 @@ func writeLines(b *strings.Builder, src []string, marks []mark) {
 	}
 }
 
-// put writes each of parts to b.
+// put writes parts to b.
 func put(b *strings.Builder, parts ...string) {
 	for _, part := range parts {
 		b.WriteString(part)
 	}
 }
 
-// fill writes s to b n times, none for an n below one.
+// fill writes s to b n times, or not at all when n is less than one.
 func fill(b *strings.Builder, s string, n int) {
 	for range n {
 		b.WriteString(s)
 	}
 }
 
-// columns is how many columns of a terminal a part of a line takes: none
-// for a mark written over the letter before it, two for a letter of the
-// wide scripts, and one for any other.
+// columns returns how many columns of a terminal s takes. A combining mark
+// takes none, and a letter of a wide script takes two.
 func columns(s string) int {
 	n := 0
 	for _, r := range shown(s) {
@@ -304,7 +417,7 @@ func columns(s string) int {
 	return n
 }
 
-// commonIndent is the space every line marked begins with.
+// commonIndent returns the indentation that all the marked lines share.
 func commonIndent(src []string, marks []mark) string {
 	common := ""
 	for i, m := range marks {
@@ -323,5 +436,39 @@ func commonIndent(src []string, marks []mark) string {
 	return common
 }
 
-// shown is a part of a line as a terminal shows it at any column.
+// shown returns s with each tab replaced by tabWidth, so that it takes the
+// same room at any column.
 func shown(s string) string { return strings.ReplaceAll(s, "\t", tabWidth) }
+
+// reasonAt returns the index of the colon before the reason in msg, or -1
+// when there is none. A colon inside quotes or brackets is part of the
+// program's text, and is skipped.
+func reasonAt(msg string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i+1 < len(msg); i++ {
+		switch c := msg[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '`':
+			quote = c
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+		case c == ':' && msg[i+1] == ' ' && depth == 0:
+			return i
+		}
+	}
+
+	return -1
+}
+
+// advises reports whether clause is an instruction: it begins with a word
+// of advice. "keep is a word of the language" is not one.
+func advises(clause string) bool {
+	first, rest, _ := strings.Cut(clause, " ")
+	return advice[first] && !strings.HasPrefix(rest, "is ")
+}

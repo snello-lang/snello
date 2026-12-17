@@ -419,7 +419,7 @@ func (s *Server) outdate(path string) {
 		}
 	}
 
-	s.imported = nil
+	s.imported, s.libraries = nil, nil
 }
 
 // referencesTo returns how many names refer to the declaration of key,

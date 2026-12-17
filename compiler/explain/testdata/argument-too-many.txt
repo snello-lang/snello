@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func add(a int, b int) int { return a + b }
+
+func main() { fmt.Println(add(1, 2, 3)) }
+---
+main.snello:7:30: add takes 2 arguments, and 3 are given
+
+  5 | func add(a int, b int) int { return a + b }
+    |      --- add is declared here
+    ...
+  7 | func main() { fmt.Println(add(1, 2, 3)) }
+    |                                     - one too many
+    |                              ^
+
+  give add 2 arguments
+

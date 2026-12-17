@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+func find() int? { return nil }
+
+func main() { fmt.Println(find()) }
+---
+main.snello:5:27: there is no nil: a value that may be absent is an option, and None when it is
+
+  5 | func find() int? { return nil }
+    |                           ^^^
+
+  fix: write None
+    5 | func find() int? { return None }
+      |                           ++++
+

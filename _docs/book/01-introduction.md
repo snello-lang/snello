@@ -39,25 +39,27 @@ func main() {
     }
 
     fmt.Println(canvas.name, total)
-    fmt.Println(len(canvas.shapes))      // COMPILE ERROR "use of moved value canvas.shapes"
+    fmt.Println(len(canvas.shapes))      // COMPILE ERROR "canvas.shapes is used after it was moved"
 }
 ```
 
 An enum holds one of several variants, each with its own data, and `match` takes it apart and must cover every one. A struct holds fields, and `Add` changes its canvas in place, which its `mut` receiver says. The loop takes the shapes by value, so they move out of the canvas: its name is still there, but the last line, which reads the shapes afterwards, is refused at compile time, before anything runs:
 
 ```
-shapes.snello:35:21: use of moved value canvas.shapes
+shapes.snello:35:21: canvas.shapes is used after it was moved into the loop
 
   30 | for _, s := range canvas.shapes {    // the loop takes the shapes: they move out of the canvas
-     |                   ------------- moved here
+     |                   ------------- moved here, since a []Shape is not copied
      ...
-  35 | fmt.Println(len(canvas.shapes))      // COMPILE ERROR "use of moved value canvas.shapes"
+  35 | fmt.Println(len(canvas.shapes))      // COMPILE ERROR "canvas.shapes is used after it was moved"
      |                 ^^^^^^^^^^^^^ used here
 
-  fix: lend it where it moves, with ref
+  fix: borrow it
+    30 | for _, s := range ref canvas.shapes {    // the loop takes the shapes: they move out of the canvas
+       |                   ++++
 ```
 
-Every error is told this way: what is wrong in one sentence, the lines it is about with each place marked, and what to write instead, where the compiler knows it.
+Every error is told this way: what is wrong in one sentence, the lines it is about with each place marked, and the lines corrected, which the compiler has checked before it shows them. Chapter 2 says how to read one.
 
 ## What a Snello program is made of
 

@@ -258,6 +258,15 @@ func (imp *Importer) ImportFrom(importPath, dir string) (*types.Package, error) 
 	})
 }
 
+// SetPlain makes the checks of every package report errors by their place
+// and message alone, for a check whose errors no one is shown. It is set
+// before anything is imported.
+func (imp *Importer) SetPlain(plain bool) { imp.own.Plain, imp.std.Plain = plain, plain }
+
+// StdPaths returns the import path of every standard package. The checker
+// uses it to suggest an import.
+func (imp *Importer) StdPaths() []string { return Paths() }
+
 // Error returns the package's path and its errors as one message.
 func (e *compileError) Error() string {
 	return "package " + e.path + " does not compile:\n" + e.err.Error()

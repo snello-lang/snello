@@ -101,7 +101,7 @@ An iterator that lends its items, an `iter.Iterator<ref T>`, holds the borrow of
 
 ```go
 evens := d.Iter().Filter(isEven)
-d.PushBack(2)              // ERROR: cannot borrow d as mut: d is borrowed as ref by evens at 3:5, used at 5:17
+d.PushBack(2)              // ERROR "d cannot change while evens borrows it"
 fmt.Println(evens.Count())
 ```
 
@@ -114,7 +114,7 @@ b := it.Next()         // fine: a borrows d, not it
 fmt.Println(a, b)
 ```
 
-That holds for every iterator that lists the trait, since listing it promises that `Next` gives only what the iterator borrows (below), and for what the call's arguments hold too. It holds where the iterator is a variable, a field or a temporary of the function; through a `mut` borrow of an iterator, `func pair(it mut iter.Slice<int>)`, the checker is conservative, and the two lines are refused as before. A type with `Next` that lists no trait ties its items to itself, as any method's result borrows its receiver, so the same two lines over it are refused: `cannot borrow w as mut: w is borrowed as ref by a`. Over borrowed items, a `Reduce` whose combiner returns one of two borrows cannot be written, a function with two borrowed parameters returning a borrow having no one source, so `Reduce` follows a `Map` to owned items; `MinBy` and `MaxBy` choose between items inside the library.
+That holds for every iterator that lists the trait, since listing it promises that `Next` gives only what the iterator borrows (below), and for what the call's arguments hold too. It holds where the iterator is a variable, a field or a temporary of the function; through a `mut` borrow of an iterator, `func pair(it mut iter.Slice<int>)`, the checker is conservative, and the two lines are refused as before. A type with `Next` that lists no trait ties its items to itself, as any method's result borrows its receiver, so the same two lines over it are refused: `w cannot change while a borrows it`. Over borrowed items, a `Reduce` whose combiner returns one of two borrows cannot be written, a function with two borrowed parameters returning a borrow having no one source, so `Reduce` follows a `Map` to owned items; `MinBy` and `MaxBy` choose between items inside the library.
 
 An item outlives nothing it borrows. `Collect` over borrowed items gives a slice of the borrows, which holds the deque as the iterator did, and lets it go after its own last use:
 
@@ -127,7 +127,7 @@ d.PushBack(10)                     // fine: xs is not used after this
 The rules that keep this safe are chapter 6's, with nothing new to write:
 
 - **An iterator over a borrow is a borrow.** It cannot go into a channel or a pointer, be sent, be spawned or become a trait value, and is returned only as a borrow is. `chan iter.Take<deque.Iter<int>, ref int>` is refused: `a channel cannot carry iter.Take<deque.Iter<int>, ref int>: it holds a borrow`; a slice or a map of adapters is a borrow of what each borrows (chapter 6). A struct with an adapter in a field holds the borrow too, as a struct with a `ref` field does.
-- **A function returns a chain only over what it was given.** `func evens(d ref deque.Deque<int>) iter.Filter<deque.Iter<int>, ref int>` returns `d.Iter().Filter(isEven)`, tied to `d`; the same chain over a deque the function made is refused, `cannot return a borrow of local d`.
+- **A function returns a chain only over what it was given.** `func evens(d ref deque.Deque<int>) iter.Filter<deque.Iter<int>, ref int>` returns `d.Iter().Filter(isEven)`, tied to `d`; the same chain over a deque the function made is refused, `d ends with ..., so a borrow of it cannot be returned`.
 - **A closure given to an adapter borrows nothing.** An adapter keeps its function, and a closure that borrows cannot be passed to a function that keeps it (chapter 6), so a test that reads a local string, or a closure that adds into a local, is refused: `closure captures n by borrow and cannot be passed to Map, which keeps f`. A closure that captures copies, a number it reads, goes anywhere; a test that needs a string it would borrow is written in the loop's body instead, `for x := range d.Iter() { if *x == target { ... } }`.
 
 `Filter`, `Any`, `All` and `Find` lend each item to their test, and a borrow of a borrow is a borrow of its target, so over borrowed items the test is the one written over owned ones, `func(x ref int) bool { return *x % 2 == 0 }`.
@@ -189,7 +189,7 @@ fmt.Println(sum(mut it))
 A type argument may hold a borrow, `ref int` here and `deque.Iter<int>` for `I`, and a generic function or type is checked once whatever its arguments are, so the checker follows the borrow from outside:
 
 - **What a generic call returns holds what its arguments hold.** `id(View{s: ref t})` holds `t`, and is refused where `t` goes first. A generic function cannot make a value of its type parameter out of nothing, so every such value it returns came from its arguments.
-- **A `mut` argument takes what the others hold.** With `func (b mut Bag<T>) Add(x T)`, `b.Add(ref t)` makes `b` hold `t`, and `b` used after `t` is gone is refused: `cannot keep a borrow of t in b: t is dropped at the end of its block`.
+- **A `mut` argument takes what the others hold.** With `func (b mut Bag<T>) Add(x T)`, `b.Add(ref t)` makes `b` hold `t`, and `b` used after `t` is gone is refused: `t is dropped before b, which borrows it`.
 - **A generic body hides no borrow.** A function that puts a value of its type parameter in a trait value or a closure takes no type argument that holds a borrow, `hide's T cannot hold View: it holds a borrow, which hide hides in a trait value at 30:50`, nor does one that passes its parameter on to such a function, nor one that lends a function it is given a value of its own, for the type that function makes, `last's K cannot hold ref string: it holds a borrow, which last may make of something that ends first`; nor a function that matches on its type parameter (chapter 24).
 - **Owned data the checker cannot see into holds no borrow.** An instance that would keep its argument in a channel or a pointer is refused, `a pointer cannot hold View: it holds a borrow`, so `deque.Deque<ref T>` and `rc.Rc<ref T>` are refused. A collection of borrows is a slice, the one `Collect` gives, which holds what the iterator held, or one a program builds, `[]ref int{}`, a map, `map[ref string]int{}`, or a set, `set.Set<ref string>` (chapter 6).
 

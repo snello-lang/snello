@@ -1,0 +1,21 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	text := os.ReadFile("a")?
+	fmt.Println(len(text))
+}
+---
+main.snello:9:26: ? returns an io.Error to the caller, and main returns nothing
+
+  8 | func main() {
+    |      ---- returns nothing
+  9 |     text := os.ReadFile("a")?
+    |                             ^ returns from main when ReadFile fails
+
+  write: match os.ReadFile("a") { Ok(value) => ...  Err(e) => ... }
+

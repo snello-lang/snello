@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+struct Set { all []ref string }
+
+func (s mut Set) Add(name ref string) { s.all.Push(name) }
+
+func main() {
+	s := Set{all: []ref string{}}
+	s.Add("a")
+	fmt.Println(len(s.all))
+}
+---
+main.snello:7:41: Add keeps name after it returns, and its signature does not say so
+
+  7 | func (s mut Set) Add(name ref string) { s.all.Push(name) }
+    |                                         ^^^^^^^^^^ kept here
+    |                      --------------- lent for the call alone
+
+  why: a caller reads the signature to know how long what it lends must live
+
+  fix: say that it is kept
+    7 | func (s mut Set) Add(keep name ref string) { s.all.Push(name) }
+      |                      +++++
+

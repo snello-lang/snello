@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+struct Point { x int }
+
+func main() { fmt.Println(Point{x: 1} == Point{x: 2}) }
+---
+main.snello:7:39: a Point cannot be compared with ==
+
+  5 | struct Point { x int }
+    |        ----- declared here
+    ...
+  7 | func main() { fmt.Println(Point{x: 1} == Point{x: 2}) }
+    |                                       ^
+    |                           ----------- a Point
+
+  fix: list Eq, which takes every field into account
+    5 | struct Point impl Eq { x int }
+      |              +++++++
+

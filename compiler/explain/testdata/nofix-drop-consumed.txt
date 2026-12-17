@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct File impl Drop { name string }
+
+func (f mut File) Drop() { fmt.Println(f.name) }
+
+func release(f File) {}
+
+func main() {
+	f := File{name: fmt.Sprint(1)}
+	release(f)
+	fmt.Println(f.name)
+}
+---
+main.snello:14:14: f is used after it was moved into release
+
+   9 | func release(f File) {}
+     |              ------ release asks for the File itself, not a borrow
+     ...
+  13 |     release(f)
+     |             - moved here, since a File is not copied
+  14 |     fmt.Println(f.name)
+     |                 ^^^^^^ used here
+
+  use f before it is moved, or make another
+

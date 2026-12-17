@@ -59,6 +59,7 @@ type Options struct {
 	Cached    bool
 	Parsed    func(file *token.File, syntax *ast.File)
 	At        Place
+	Plain     bool // as Importer.Plain says
 	Recovered bool
 }
 
@@ -125,6 +126,7 @@ type Load struct {
 	Cached     bool
 	Parsed     func(file *token.File, syntax *ast.File)
 	At         Place
+	Plain      bool // as Importer.Plain says
 	Recovered  bool
 	Exports    ExportCache // the standard packages' export data, as Importer.Exports
 }
@@ -142,6 +144,7 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 	imp.Read = l.Read
 	imp.Parsed = l.Parsed
 	imp.At = l.At
+	imp.SetPlain(l.Plain)
 	imp.Recovered = l.Recovered
 	imp.Exports = l.Exports
 	if l.Srcs == nil {
@@ -192,7 +195,7 @@ func LoadProgramFrom(l Load, info *types.Info) (*Importer, *Program, error) {
 		}
 	}
 
-	conf := types.Config{Importer: imp, At: imp.at}
+	conf := types.Config{Importer: imp, At: imp.at, Plain: l.Plain}
 	pkg, err := conf.CheckFiles("", files, syntax, info)
 	if failed := imp.failedStd(); failed != nil {
 		err = failed // what the program's check reported of such a package follows from its failure
@@ -274,7 +277,7 @@ func CheckTests(dir, path string, info *types.Info, o Options) error {
 // Load returns the load of the program of the files named, read as o
 // says.
 func (o Options) Load(names []string) Load {
-	return Load{Names: names, Target: o.Target, Read: o.Read, Cached: o.Cached, Parsed: o.Parsed, At: o.At, Recovered: o.Recovered}
+	return Load{Names: names, Target: o.Target, Read: o.Read, Cached: o.Cached, Parsed: o.Parsed, At: o.At, Recovered: o.Recovered, Plain: o.Plain}
 }
 
 // SourceFiles returns the .snello files of dir built for t, sorted by
@@ -331,14 +334,14 @@ func isMainFile(name string, read func(name string) ([]byte, error)) bool {
 		return true
 	}
 
-	clause := packageName(src)
+	clause := PackageName(src)
 	return clause == "" || clause == mainPackage
 }
 
-// packageName returns the name a file's package clause gives, read from
+// PackageName returns the name a file's package clause gives, read from
 // the file's first two tokens, or "" when it opens with no clause, so
 // that what a file's package is is known without the file parsed.
-func packageName(src []byte) string {
+func PackageName(src []byte) string {
 	var s scanner.Scanner
 	s.Init(token.NewFile("", len(src)), src, func(token.Position, string) {})
 	if _, tok, _ := s.Scan(); tok != token.PACKAGE {
@@ -383,6 +386,7 @@ func importIn(m *Module, path, tests string, info *types.Info, o Options) error 
 
 	imp := NewImporter(info)
 	imp.Module, imp.Target, imp.Read, imp.Parsed, imp.At, imp.Recovered, imp.Tests = m, o.Target, o.Read, o.Parsed, o.At, o.Recovered, tests
+	imp.SetPlain(o.Plain)
 	_, err := imp.ImportFrom(path, m.Dir)
 	return err
 }
@@ -395,6 +399,7 @@ func checkStd(stdDir, path, tests string, info *types.Info, o Options) error {
 	imp := NewImporter(info)
 	imp.StdDir, imp.Tests = stdDir, tests
 	imp.Target, imp.Read, imp.Parsed, imp.At, imp.Recovered = o.Target, o.Read, o.Parsed, o.At, o.Recovered
+	imp.SetPlain(o.Plain)
 	_, err := imp.Import(path)
 	if ce, ok := errors.AsType[*compileError](err); ok && ce.path == path {
 		return ce.err // the package's own errors, as a check of its directory reports them

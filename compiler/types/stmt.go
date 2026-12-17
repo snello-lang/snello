@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -287,7 +288,7 @@ func (c *Checker) define(s *ast.AssignStmt) {
 	}
 
 	if !declared {
-		c.errorf(s.TokPos, "no new variables on the left side of :=")
+		c.errorDetail(s.TokPos, "no new variables on the left side of :=", c.noNewDetail(s))
 	}
 }
 
@@ -443,7 +444,7 @@ func (c *Checker) send(s *ast.SendStmt) {
 // its count, whichever way it is written.
 func (c *Checker) returnStmt(s *ast.ReturnStmt) {
 	if c.sig == nil { // a package variable's initializer, which has no function to return from: x := v ?? return, or a match arm's
-		c.errorf(s.Return, "return is only allowed inside a function")
+		c.errorDetail(s.Return, "return is only allowed inside a function", &scanner.Detail{Head: "there is no function here to return from", Advice: "write it in a function"})
 		c.exprs(s.Results)
 		return
 	}
@@ -602,7 +603,7 @@ func (c *Checker) rangeStmt(s *ast.RangeStmt) {
 			if pair, isPair := item.Underlying().(*Tuple); isPair && pair.Len() == 2 {
 				key, val, ok = pair.At(0), pair.At(1), true
 			} else {
-				c.errorf(s.Value.Pos(), "range over "+exprText(s.X)+" yields one "+item.String()+" at a time, which takes one iteration variable")
+				c.errorDetail(s.Value.Pos(), "range over "+exprText(s.X)+" yields one "+item.String()+" at a time, which takes one iteration variable", &scanner.Detail{Head: "range over " + named(s.X) + " gives one value at a time, " + aType(item), Write: "for x := range " + named(s.X) + " { ... }"})
 			}
 		default:
 			if key, val, ok = rangeTypes(x); !ok {

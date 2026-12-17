@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -251,7 +252,7 @@ func (c *Checker) params(ps []*ast.Param) (vars []*Var, variadic bool) {
 
 		vars[i] = NewVar(p.Pos(), name, t)
 		if IsFormatArgs(t) && i != len(ps)-1 { // a call writes an Args's format and arguments in its place, which only the last parameter's can be; a variadic one holds no borrow
-			c.errorf(p.Type.Pos(), "fmt.Args is the last parameter of a function, once")
+			c.errorDetail(p.Type.Pos(), "fmt.Args is the last parameter of a function, once", &scanner.Detail{Write: "func name(format string, args fmt.Args)"})
 		}
 
 		switch {

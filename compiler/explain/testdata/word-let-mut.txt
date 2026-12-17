@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func main() {
+	let mut x = 3
+	x += 1
+	fmt.Println(x)
+}
+---
+main.snello:6:2: there is no let: a variable is made with :=
+
+  6 | let mut x = 3
+    | ^^^
+
+  fix: write :=
+    6 | x := 3
+      | ++++
+

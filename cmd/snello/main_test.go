@@ -360,7 +360,7 @@ func TestCheckStdCheckout(t *testing.T) {
 		}
 
 		code := -1
-		if got := stderrOf(t, func() { code = check(path, platform.Host()) }); code == 0 || !strings.Contains(got, filepath.Base(name)) || !strings.Contains(got, "cannot use a value of type string as int in return") {
+		if got := stderrOf(t, func() { code = check(path, platform.Host()) }); code == 0 || !strings.Contains(got, filepath.Base(name)) || !strings.Contains(got, "brokenHere returns an int, and \"x\" is a string") {
 			t.Errorf("check %s exited %d and said %q, want the error in it", name, code, got)
 		}
 	}

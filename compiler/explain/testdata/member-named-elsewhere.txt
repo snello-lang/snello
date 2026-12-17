@@ -1,0 +1,15 @@
+package main
+
+import "fmt"
+
+func main() { fmt.String(1) }
+---
+main.snello:5:19: fmt has no String
+
+  5 | func main() { fmt.String(1) }
+    |                   ^^^^^^
+
+  fix: write Sprint
+    5 | func main() { fmt.Sprint(1) }
+      |                   ++++++
+

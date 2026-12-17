@@ -1,0 +1,24 @@
+package main
+
+import "fmt"
+
+func load() string { return fmt.Sprint(1) }
+
+func main() {
+	s := fmt.Sprint(2)
+	i := len(s)
+	r := match i {
+		0 => ref load()
+		_ => ref s
+	}
+	fmt.Println(r)
+}
+---
+main.snello:11:8: this keeps a borrow of load(), which is dropped when the statement ends
+
+  11 | 0 => ref load()
+     |          ------ a value that no variable holds
+     |      ^^^^^^^^ borrowed here
+
+  keep it in a variable that lives as long as what borrows it
+

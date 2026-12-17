@@ -1,0 +1,18 @@
+package main
+
+import "fmt"
+
+func half(n int) f64 { return n / 2 }
+
+func main() { fmt.Println(half(1)) }
+---
+main.snello:5:31: half returns an f64, and n / 2 is an int
+
+  5 | func half(n int) f64 { return n / 2 }
+    |                               ^^^^^ an int
+    |                  --- half returns an f64
+
+  fix: convert before dividing, which keeps the fraction
+    5 | func half(n int) f64 { return f64(n) / 2 }
+      |                               ++++++
+

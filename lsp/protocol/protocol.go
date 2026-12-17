@@ -44,6 +44,10 @@ const (
 	MethodCodeLensResolve    = "codeLens/resolve"
 	MethodCodeLensRefresh    = "workspace/codeLens/refresh"
 	MethodCancelRequest      = "$/cancelRequest"
+	MethodCodeAction         = "textDocument/codeAction"
+
+	// QuickFix is the kind of a code action that corrects an error.
+	QuickFix = "quickfix"
 
 	// The units a position's character counts in, which the client
 	// offers and the server picks: UTF-16 code units, the protocol's
@@ -206,6 +210,13 @@ type TextDocumentClientCapabilities struct {
 	DocumentSymbol *DocumentSymbolClientCapabilities `json:"documentSymbol,omitempty"`
 	Rename         *RenameClientCapabilities         `json:"rename,omitempty"`
 	Diagnostics    *DiagnosticClientCapabilities     `json:"publishDiagnostics,omitempty"`
+	CodeAction     *CodeActionClientCapabilities     `json:"codeAction,omitempty"`
+}
+
+// CodeActionClientCapabilities says whether the client takes an action
+// as an edit, and not as a command alone.
+type CodeActionClientCapabilities struct {
+	CodeActionLiteralSupport *struct{} `json:"codeActionLiteralSupport,omitempty"`
 }
 
 // DiagnosticClientCapabilities says whether the client shows the other
@@ -269,6 +280,8 @@ type ServerCapabilities struct {
 	ImplementationProvider bool             `json:"implementationProvider,omitempty"`
 	CodeLensProvider       *CodeLensOptions `json:"codeLensProvider,omitempty"`
 
+	CodeActionProvider *CodeActionOptions `json:"codeActionProvider,omitempty"`
+
 	// Experimental announces the server's own requests.
 	Experimental *ExperimentalCapabilities `json:"experimental,omitempty"`
 }
@@ -313,6 +326,36 @@ type CompletionOptions struct {
 // lenses an editor shows, whose titles take a search.
 type CodeLensOptions struct {
 	ResolveProvider bool `json:"resolveProvider"`
+}
+
+// CodeActionOptions says which kinds of actions the server offers.
+type CodeActionOptions struct {
+	CodeActionKinds []string `json:"codeActionKinds,omitempty"`
+}
+
+// CodeActionParams is a stretch of a document what may be done about is
+// asked for, with the diagnostics the client shows there.
+type CodeActionParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Range        Range                  `json:"range"`
+	Context      CodeActionContext      `json:"context"`
+}
+
+// CodeActionContext is what the client shows where actions are asked
+// for.
+type CodeActionContext struct {
+	Diagnostics []Diagnostic `json:"diagnostics"`
+}
+
+// A CodeAction is an edit the client offers by its title: which
+// diagnostics it mends, and whether it is the one to make when one is
+// made without a choice.
+type CodeAction struct {
+	Title       string         `json:"title"`
+	Kind        string         `json:"kind,omitempty"`
+	Diagnostics []Diagnostic   `json:"diagnostics,omitempty"`
+	IsPreferred bool           `json:"isPreferred,omitempty"`
+	Edit        *WorkspaceEdit `json:"edit,omitempty"`
 }
 
 // CodeLensParams names the document whose lenses are asked for.
@@ -617,13 +660,22 @@ type CompletionList struct {
 	Items        []CompletionItem `json:"items"`
 }
 
-// A CompletionItem is a name a completion offers: what is written, its
-// kind, its declaration, the text an editor sorts it by, and the edit
-// that writes it, for one that is not a name.
+// A CompletionItem is a name a completion offers: what is written, what an
+// editor shows beside it, its kind, its declaration, the text an editor
+// sorts it by, the edit that writes it, for one that is not a name, and the
+// edits made elsewhere in the document when it is chosen.
 type CompletionItem struct {
-	Label    string             `json:"label"`
-	Kind     CompletionItemKind `json:"kind,omitempty"`
-	Detail   string             `json:"detail,omitempty"`
-	SortText string             `json:"sortText,omitempty"`
-	TextEdit *TextEdit          `json:"textEdit,omitempty"`
+	Label               string                      `json:"label"`
+	LabelDetails        *CompletionItemLabelDetails `json:"labelDetails,omitempty"`
+	Kind                CompletionItemKind          `json:"kind,omitempty"`
+	Detail              string                      `json:"detail,omitempty"`
+	SortText            string                      `json:"sortText,omitempty"`
+	TextEdit            *TextEdit                   `json:"textEdit,omitempty"`
+	AdditionalTextEdits []TextEdit                  `json:"additionalTextEdits,omitempty"`
+}
+
+// CompletionItemLabelDetails is what an editor shows beside the label of a
+// completion's item: where a name comes from.
+type CompletionItemLabelDetails struct {
+	Description string `json:"description,omitempty"`
 }

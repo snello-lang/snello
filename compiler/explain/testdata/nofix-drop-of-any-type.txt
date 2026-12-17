@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct File impl Drop { name string }
+
+func (f mut File) Drop() { fmt.Println(f.name) }
+
+func discard<T>(v T) {}
+
+func main() {
+	f := File{name: fmt.Sprint(1)}
+	discard(f)
+	fmt.Println(f.name)
+}
+---
+main.snello:14:14: f is used after it was moved into discard
+
+   9 | func discard<T>(v T) {}
+     |                 --- discard asks for the T itself, not a borrow
+     ...
+  13 |     discard(f)
+     |             - moved here, since a File is not copied
+  14 |     fmt.Println(f.name)
+     |                 ^^^^^^ used here
+
+  use f before it is moved, or make another
+

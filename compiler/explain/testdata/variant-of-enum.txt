@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+enum Way {
+	Up
+	Down
+	Left
+	Right
+}
+
+func main() { fmt.Println(Way.Up) }
+---
+main.snello:12:31: a variant is written without its enum, Up
+
+  12 | func main() { fmt.Println(Way.Up) }
+     |                               ^^ a variant of Way
+
+  fix: write Up
+    12 | func main() { fmt.Println(Up) }
+

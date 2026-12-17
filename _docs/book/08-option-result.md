@@ -133,7 +133,7 @@ func (p mut Parser) advance() Result<(), ParseError> {
 }
 ```
 
-The two kinds do not mix. `?` on a result inside a function returning an optional has nowhere to put the error, and the compiler says so: `cannot use ? on a Result in a function returning an option`. To turn one into the other, use `??` and choose a value for the failing case, or `match` and build the other kind.
+The two kinds do not mix. `?` on a result inside a function returning an optional has nowhere to put the error, and the compiler says so: `? returns an io.Error to the caller, and size returns an int?`. To turn one into the other, use `??` and choose a value for the failing case, or `match` and build the other kind.
 
 A result whose error type differs from the function's passes through `?` when the function's error type has a place for it: the one variant of its enum whose only field has the error's type, so `Unreadable(cause io.Error)` takes an `io.Error` with nothing written, or a trait value when the function returns `Result<T, Error>`. Anything else is refused, `? cannot pass on an error of type E1 from a function returning Result<T, E2>`, with the reason, and the conversion is a `MapErr` or a `match`. Chapter 17 has the rule and its refusals.
 
@@ -142,5 +142,5 @@ A result whose error type differs from the function's passes through `?` when th
 | Message | Program |
 |---|---|
 | `nil is not defined; an absent value is None` | `nil-used` |
-| `match is not exhaustive: missing Failed(_)` | `missing-arm` |
-| `cannot use ? on a Result in a function returning an option` | `wrong-question-kind` |
+| `this match does not cover Failed(_)` | `missing-arm` |
+| `? returns an io.Error to the caller, and size returns an int?` | `wrong-question-kind` |

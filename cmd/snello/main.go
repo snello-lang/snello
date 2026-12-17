@@ -45,6 +45,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/explain"
+	"github.com/snello-lang/snello/compiler/fix"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
@@ -203,19 +204,21 @@ func check(path string, target platform.Target) int {
 	}
 
 	warnModule(os.Stderr, names)
-	info := &types.Info{}
-	var err error
-	switch _, _, std := importer.StdPackage(filepath.Dir(path)); {
-	case dir:
-		err = importer.CheckDir(path, info, importer.Options{Target: target})
-	case std:
-		err = checkStdFile(path, target, info)
-	default:
-		_, _, err = importer.LoadProgram(names, target, info)
+	load := func(o importer.Options) error {
+		o.Target = target
+		switch _, _, std := importer.StdPackage(filepath.Dir(path)); {
+		case dir:
+			return importer.CheckDir(path, &types.Info{}, o)
+		case std:
+			return checkStdFile(path, o)
+		}
+
+		_, _, err := importer.LoadProgramFrom(o.Load(names), &types.Info{})
+		return err
 	}
 
-	if err != nil {
-		printErrors(os.Stderr, err)
+	if err := load(importer.Options{}); err != nil {
+		explainErrors(os.Stderr, err, load)
 		return exitFailure
 	}
 
@@ -225,21 +228,21 @@ func check(path string, target platform.Target) int {
 // checkStdFile checks name, a file of a standard package in a checkout
 // of the compiler, with the rest of its package: a test file with the
 // package's tests, as snello test builds them, and a file the build for
-// target leaves out for the first platform, in the order snello lists
-// them, whose build has it, so that the file named is always the one
-// checked.
-func checkStdFile(name string, target platform.Target, info *types.Info) error {
+// the target of o leaves out for the first platform, in the order snello
+// lists them, whose build has it, so that the file named is always the
+// one checked. o says how the package is read.
+func checkStdFile(name string, o importer.Options) error {
 	dir, base := filepath.Dir(name), filepath.Base(name)
-	if !importer.Chosen(base, target) {
+	if !importer.Chosen(base, o.Target) {
 		for _, t := range platform.Targets() {
 			if importer.Chosen(base, t) {
-				target = t
+				o.Target = t
 				break
 			}
 		}
 	}
 
-	o := importer.Options{Target: target}
+	info := &types.Info{}
 	if !importer.IsTestFile(base) {
 		return importer.CheckDir(dir, info, o)
 	}
@@ -350,7 +353,7 @@ func compile(path string, target platform.Target, debug bool, stderr io.Writer) 
 		var missing *toolchain.MissingError
 		var emitted *llvm.Error
 		if errors.As(err, &emitted) {
-			printErrors(stderr, err) // the program's, as a check reports them
+			printErrors(stderr, err) // the backend's, about a program that checked: they offer no fix
 		} else if errors.As(err, &missing) {
 			fmt.Fprintln(stderr, missing) // what to do, said as the doctor says it
 		} else {
@@ -400,14 +403,18 @@ func loadSource(path string, target platform.Target, exports importer.ExportCach
 	warnModule(stderr, names)
 	info := &types.Info{}
 	imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: names, Target: target, Exports: exports}, info)
-	if err == nil {
-		if err = prog.CheckMain(); err != nil {
-			err = errors.New(path + ": " + err.Error())
-		}
+	if err != nil {
+		explainErrors(stderr, err, func(o importer.Options) error {
+			o.Target = target
+			_, _, err := importer.LoadProgramFrom(o.Load(names), &types.Info{})
+			return err
+		})
+
+		return llvm.Program{}, nil, false
 	}
 
-	if err != nil {
-		printErrors(stderr, err)
+	if err := prog.CheckMain(); err != nil {
+		fmt.Fprintln(stderr, path+": "+err.Error())
 		return llvm.Program{}, nil, false
 	}
 
@@ -468,6 +475,18 @@ func programName(path string, dir bool) string {
 // takes them.
 func libraries(imp *importer.Importer) []lower.Library {
 	return lower.Libraries(imp.Packages())
+}
+
+// explainErrors writes each error of a program as printErrors does, with
+// the corrections that a check of the program proves. check checks it
+// again, read as it is told, and with its modules from the cache alone,
+// which the check that found the errors filled.
+func explainErrors(w io.Writer, err error, check func(o importer.Options) error) {
+	fix.Prove(err, os.ReadFile, func(read func(name string) ([]byte, error)) error {
+		return check(importer.Options{Read: read, Cached: true, Plain: true})
+	})
+
+	printErrors(w, err)
 }
 
 // printErrors writes each error of a list with the lines of the program it

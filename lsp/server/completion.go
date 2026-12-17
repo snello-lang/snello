@@ -76,16 +76,29 @@ type context struct {
 // contextKind is the kind of a context.
 type contextKind int
 
+// A typing is the place a completion asks about: the file, its text with
+// completionName written over the name being typed, the offset of that name,
+// and whether a dot is before it.
+type typing struct {
+	path  string
+	text  []byte
+	start int
+	dot   bool
+}
+
 // completion answers the names that may be written at the cursor, in
 // the order of their scopes and with no ranking, the same list for the
 // same place every time: after a dot, the members of what is before it;
 // on a name, or where one may begin, the names visible there, the
 // innermost scope's first, then the keywords; on the key of a struct's
 // literal, the struct's fields; in an import's path, the standard
-// library's packages and the module's; in a comment, any other string,
-// a number or a place no name is looked up at, nothing. The check that
-// holds the file is run, with what the parser recovered of a line typed
-// half way.
+// library's packages, the module's and those of the modules it requires;
+// where a pattern begins, the cases of what is matched; where a declaration
+// begins, the keywords that begin one; in a comment, any other string, a
+// number or a place no name is looked up at, nothing. A package that the
+// file does not import is offered too, and its members after its name and a
+// dot: choosing one adds the import. The check that holds the file is run,
+// with what the parser recovered of a line typed half way.
 func (s *Server) completion(m *jsonrpc.Message) {
 	var p protocol.CompletionParams
 	if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -125,24 +138,42 @@ func (s *Server) completion(m *jsonrpc.Message) {
 		return
 	}
 
-	over := map[string][]byte{path: slices.Concat(text[:start], []byte(completionName), text[end:])}
-	v := s.completionCheck(path, over, importer.Place{File: path, Offset: start})
-	if v != nil {
-		if file := v.fileNamedPath(path); file != nil {
-			list.Items = completions(v, file, file.Pos(start), start > 0 && text[start-1] == dotTrigger[0])
-		}
-	}
-
+	typed := typing{path: path, text: slices.Concat(text[:start], []byte(completionName), text[end:]), start: start, dot: start > 0 && text[start-1] == dotTrigger[0]}
+	list.Items = s.completionsAt(typed)
 	s.reply(m.ID, sorted(list))
 }
 
-// completionCheck runs the one check of the file at path's package that
-// holds the file, with the sources of over and the place at, for the
-// platform the file is built for, the parser's recovery of a file that
-// does not parse checked too: the program the file is, in a directory
-// of programs of one file; the package's tests, for a test file; and
-// the package's sources otherwise.
-func (s *Server) completionCheck(path string, over map[string][]byte, at importer.Place) *view {
+// completionsAt returns the items of the place typed.
+func (s *Server) completionsAt(typed typing) []protocol.CompletionItem {
+	v, file := s.completionCheck(typed)
+	if file == nil {
+		return nil
+	}
+
+	items := completions(v, file, file.Pos(typed.start), typed.dot)
+	switch {
+	case typed.dot && len(items) == 0:
+		return s.membersToImport(typed, v, file)
+	case typed.dot:
+		return items
+	case v.info.Visible != nil && !onKey(v, file, file.Pos(typed.start)):
+		return append(items, s.packagesToImport(typed, v, file)...)
+	case len(items) == 0 && v.info.Cases == nil:
+		return declarationKeywords(typed)
+	}
+
+	return items
+}
+
+// completionCheck runs the one check that holds the file typed in, with its
+// text and its place, for the platform the file is built for, the parser's
+// recovery of a file that does not parse checked too: the program the file
+// is, in a directory of programs of one file; the package's tests, for a
+// test file; and the package's sources otherwise. It returns the check and
+// the file in it, or nil for a file that the check did not reach.
+func (s *Server) completionCheck(typed typing) (*view, *token.File) {
+	path, over := typed.path, map[string][]byte{typed.path: typed.text}
+	at := importer.Place{File: path, Offset: typed.start}
 	dir, t := filepath.Dir(path), platformOf(path)
 	var v *view
 	switch programs := s.programsIn(dir, over, t); {
@@ -154,7 +185,11 @@ func (s *Server) completionCheck(path string, over map[string][]byte, at importe
 		_, v = s.checkSources(dir, over, t, at)
 	}
 
-	return v
+	if v == nil {
+		return nil, nil
+	}
+
+	return v, v.fileNamedPath(path)
 }
 
 // completions returns the items of the place pos of a file of the view's
@@ -204,6 +239,14 @@ func completions(v *view, file *token.File, pos token.Pos, dot bool) []protocol.
 	})
 
 	if found != nil || dot {
+		return found
+	}
+
+	if v.info.Cases != nil {
+		for _, obj := range v.info.Cases {
+			found = append(found, itemOf(obj, nil))
+		}
+
 		return found
 	}
 
@@ -421,35 +464,6 @@ func visibleFrom(t types.Type, name string, from *types.Package) bool {
 	return owner == nil || owner == from
 }
 
-// importPaths returns the items of the import paths that begin with
-// what the quoted text of ctx holds up to offset, in order: every
-// package of the standard library, and every package of the module of
-// the file at path that is no program, which no import reaches, its
-// root by the module's name, each written over the quoted text.
-func (s *Server) importPaths(path string, text []byte, ctx context, offset int) []protocol.CompletionItem {
-	paths := slices.DeleteFunc(importer.Paths(), func(p string) bool { return p == builtinPackage })
-	if m, err := importer.FindModule(filepath.Dir(path)); err == nil && m != nil {
-		for _, dir := range importer.Packages(m.Dir) {
-			names, err := importer.SourceFiles(dir, platform.Host())
-			if p, ok := m.PathOf(dir); ok && err == nil && !importer.IsProgram(names) {
-				paths = append(paths, p)
-			}
-		}
-	}
-
-	slices.Sort(paths)
-	typed := string(text[ctx.start:offset])
-	r := protocol.Range{Start: positionOf(text, ctx.start, s.encoding), End: positionOf(text, ctx.end, s.encoding)}
-	items := []protocol.CompletionItem{}
-	for _, p := range slices.Compact(paths) {
-		if strings.HasPrefix(p, typed) {
-			items = append(items, protocol.CompletionItem{Label: p, Kind: protocol.CompletionItemKindModule, TextEdit: &protocol.TextEdit{Range: r, NewText: p}})
-		}
-	}
-
-	return items
-}
-
 // itemOf returns the item of obj: its name, its kind, and its
 // declaration as hover writes it, of a function of the type of.
 func itemOf(obj types.Object, of *types.TypeName) protocol.CompletionItem {
@@ -533,7 +547,7 @@ func contextAt(path string, text []byte, offset int) context {
 		}
 
 		start := file.Offset(pos)
-		end := start + max(len(lit), len(tok.String()))
+		end := start + len(lit)
 		if (tok == token.STRING || tok == token.CHAR) && start < offset && (offset < end || offset == end && !closed(lit)) {
 			found = context{kind: inString, start: start + 1, end: end}
 			if closed(lit) {

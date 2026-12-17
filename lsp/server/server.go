@@ -40,6 +40,15 @@ const (
 	exitAfterShutdown = 0
 	exitAbruptly      = 1
 	incomingPending   = 64
+
+	// typingQuiet is how long the editor has sent nothing before what changed
+	// is checked, so that the completion it asks for after a key comes first.
+	// It is too short to be seen in the errors.
+	typingQuiet = 30 * time.Millisecond
+
+	// typingLimit is the longest that the check of what changed waits for a
+	// developer who does not pause.
+	typingLimit = 500 * time.Millisecond
 )
 
 // A Server is the state of one editor's session: the documents it has
@@ -56,6 +65,7 @@ type Server struct {
 	markup          string
 	hierarchical    bool
 	related         bool // the client shows the other places a diagnostic names
+	fixes           bool // the client takes a quick fix as an edit
 	prepares        bool
 	documentChanges bool
 	refreshes       bool     // the client asks for every document's semantic tokens again when told
@@ -78,11 +88,16 @@ type Server struct {
 
 	runnableFiles map[string]*runnableFile // what snello/runnables found in each file, as the outlines are kept
 
+	unproved []*view // the checks whose errors offer corrections no check has proved yet
+	offers   []offer // the errors with something to do about them, proved
+
 	lenses   []lensRequest         // the lenses waiting for the packages that use them to be checked
 	facts    map[string]*fileFacts // what the count of references reads of each file
 	usages   map[string]*usage     // what each package uses, by its directory
 	imported *imports              // who imports whom, until a file is opened, saved or closed
 	stamps   map[string]string     // the stamp of each package, for the messages handled together
+
+	libraries map[string][]library // the packages the files of each module may import, by its directory, kept as imported is
 }
 
 // An incoming is a message the reading goroutine read, or the error
@@ -119,7 +134,8 @@ func New(in io.Reader, out io.Writer, logs io.Writer) *Server {
 // handled together after it, and every package with an open document is
 // checked once after them, so that a burst of typing costs one check at
 // its end; a request about a document is answered after that check, on
-// the latest text, never on a check of text that came before it. A code
+// the latest text, never on a check of text that came before it, but a
+// completion, which is answered first with a check of its own. A code
 // lens is resolved a step at a time while no message comes. The reading
 // goroutine stops once the session is over, at its next message.
 func (s *Server) Run() int {
@@ -147,15 +163,8 @@ func (s *Server) Run() int {
 			return s.exitCode()
 		}
 
-		for drained := false; !drained; {
-			select {
-			case next := <-messages:
-				if done := s.receive(next); done {
-					return s.exitCode()
-				}
-			default:
-				drained = true
-			}
+		if done := s.settle(messages); done {
+			return s.exitCode()
 		}
 
 		if s.changed {
@@ -169,11 +178,61 @@ func (s *Server) Run() int {
 	}
 }
 
-// next returns the next message. While lenses wait to be resolved and
-// none comes, it resolves them, a step at a time, once the editor has
-// been quiet for lensQuiet; a message that came is always taken first.
+// settle handles the messages that have come and answers the completions
+// among them, until there is nothing left to do but the check of what
+// changed, and reports whether the session is over. An editor asks for a
+// completion a moment after it sends the key typed, so the check, which a
+// completion would have to wait for, starts once nothing came for
+// typingQuiet, or at once when a request waits for it.
+//
+// Errors are not put off for longer than typingLimit, however fast the keys
+// come.
+func (s *Server) settle(messages <-chan incoming) bool {
+	for began := time.Now(); ; {
+		if done := s.drain(messages); done {
+			return true
+		}
+
+		completed := s.complete()
+		switch {
+		case !s.changed || len(s.queries) > 0 || time.Since(began) > typingLimit:
+			return false
+		case completed:
+			continue
+		}
+
+		select {
+		case in := <-messages:
+			if done := s.receive(in); done {
+				return true
+			}
+		case <-time.After(typingQuiet):
+			return false
+		}
+	}
+}
+
+// drain handles every message that has come, and reports whether the session
+// is over.
+func (s *Server) drain(messages <-chan incoming) bool {
+	for {
+		select {
+		case in := <-messages:
+			if done := s.receive(in); done {
+				return true
+			}
+		default:
+			return false
+		}
+	}
+}
+
+// next returns the next message. While errors wait for their corrections
+// to be proved, or lenses to be resolved, and no message comes, it does
+// that, a step at a time, once the editor has been quiet for lensQuiet;
+// a message that came is always taken first.
 func (s *Server) next(messages <-chan incoming) incoming {
-	for quiet := lensQuiet; len(s.lenses) > 0; quiet = 0 {
+	for quiet := lensQuiet; len(s.unproved)+len(s.lenses) > 0; quiet = 0 {
 		select {
 		case in := <-messages:
 			clear(s.stamps) // a file may have changed on the disk since
@@ -186,13 +245,28 @@ func (s *Server) next(messages <-chan incoming) incoming {
 			clear(s.stamps)
 			return in
 		default:
-			s.stepLens()
+			s.step()
 		}
 	}
 
 	in := <-messages
 	clear(s.stamps)
 	return in
+}
+
+// step does one piece of the work that waits until the editor is idle. It
+// proves the fixes of one check, and publishes the diagnostics again after
+// the last one. When there is nothing to prove, it works on a code lens.
+func (s *Server) step() {
+	if len(s.unproved) == 0 {
+		s.stepLens()
+		return
+	}
+
+	s.proveAt(0)
+	if len(s.unproved) == 0 {
+		s.publishAll()
+	}
 }
 
 // receive handles one message the reading goroutine read, and reports
@@ -298,7 +372,7 @@ func (s *Server) notification(m *jsonrpc.Message) bool {
 
 		s.changed = true // a file saved may join its package, and a package another imports is read from the disk
 	case protocol.MethodCancelRequest:
-		s.cancelLens(m)
+		s.cancel(m)
 	case protocol.MethodDidClose:
 		var p protocol.DidCloseTextDocumentParams
 		if err = json.Unmarshal(m.Params, &p); err == nil {
@@ -361,6 +435,12 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 		s.folders = append(s.folders, pathOf(p.RootURI))
 	}
 
+	var actions *protocol.CodeActionOptions // none for an editor that only takes commands, since the server has none
+	if d := p.Capabilities.TextDocument; d != nil && d.CodeAction != nil && d.CodeAction.CodeActionLiteralSupport != nil {
+		s.fixes = true
+		actions = &protocol.CodeActionOptions{CodeActionKinds: []string{protocol.QuickFix}}
+	}
+
 	var rename any = true
 	if s.prepares {
 		rename = protocol.RenameOptions{PrepareProvider: true}
@@ -382,6 +462,7 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 			SemanticTokensProvider:     semanticLegend(),
 			ImplementationProvider:     true,
 			CodeLensProvider:           &protocol.CodeLensOptions{ResolveProvider: true},
+			CodeActionProvider:         actions,
 			Experimental:               &protocol.ExperimentalCapabilities{Runnables: true},
 		},
 		ServerInfo: &protocol.ServerInfo{Name: name, Version: version.Current},
@@ -390,8 +471,8 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 
 // open keeps a document the editor opened, as its text and version.
 func (s *Server) open(item protocol.TextDocumentItem) {
-	s.close(item.URI) // an open of a document open already starts it again
-	s.imported = nil  // it may bring a module of its own
+	s.close(item.URI)                  // an open of a document open already starts it again
+	s.imported, s.libraries = nil, nil // it may bring a module of its own
 	s.opens++
 	d := &document{uri: item.URI, path: pathOf(item.URI), open: s.opens, version: item.Version, saved: item.Version, text: []byte(item.Text)}
 	s.docs[d.uri] = d
@@ -457,6 +538,12 @@ func (s *Server) publishAll() {
 	}
 
 	paths := slices.Collect(maps.Keys(now))
+	for path, diags := range now {
+		for i, d := range diags {
+			diags[i] = s.corrected(path, d)
+		}
+	}
+
 	for path := range s.published {
 		if _, ok := now[path]; !ok {
 			paths = append(paths, path)

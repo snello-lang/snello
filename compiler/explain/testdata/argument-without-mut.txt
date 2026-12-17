@@ -1,0 +1,24 @@
+package main
+
+import "fmt"
+
+func add(xs mut []int) { xs.Push(1) }
+
+func main() {
+	xs := []int{1}
+	add(xs)
+	fmt.Println(len(xs))
+}
+---
+main.snello:9:6: add changes xs, and the call does not say so
+
+  5 | func add(xs mut []int) { xs.Push(1) }
+    |          ------------ xs is a mut []int
+    ...
+  9 |     add(xs)
+    |         ^^ given without mut
+
+  fix: write mut
+    9 | add(mut xs)
+      |     ++++
+

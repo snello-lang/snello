@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+struct User { name string }
+
+func (u ref User) Name() string { return u.name }
+
+func main() {
+	u := User{name: fmt.Sprint(1)}
+	fmt.Println(u.Name())
+}
+---
+main.snello:7:42: u.name cannot leave u, which is borrowed
+
+  7 | func (u ref User) Name() string { return u.name }
+    |                                          ^^^^^^ would take the string out of what u borrows
+    |       ---------- u is the caller's
+
+  fix: lend it to the caller
+    7 | func (u ref User) Name() ref string { return ref u.name }
+      |                          ++++                ++++
+
+  or:  give the caller a copy
+    7 | func (u ref User) Name() string { return u.name.Clone() }
+      |                                                ++++++++
+

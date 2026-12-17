@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 )
 
 // The directives of a layout of package time, the letters after a
@@ -230,7 +231,7 @@ func (c *Checker) checkTimeLayout(e *ast.CallExpr, name string, parsed bool, of 
 	if k, isConst := obj.(*Const); !ok && isConst && k.typ != nil && !isString(k.typ) {
 		return // not a string at all, which the argument's own check reported
 	} else if !ok {
-		c.errorf(arg.Pos(), name+" takes its layout as a string literal or a constant")
+		c.errorDetail(arg.Pos(), name+" takes its layout as a string literal or a constant", &scanner.Detail{Why: formatRule, Advice: "write the layout in the call, or name a constant that holds it"})
 		return
 	}
 

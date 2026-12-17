@@ -1,0 +1,29 @@
+package main
+
+import "fmt"
+
+struct Log { lines []string }
+
+func (l mut Log) Add(line string) { l.lines.Push(line) }
+
+func main() {
+	log := Log{lines: []string{}}
+	line := fmt.Sprintf("%d", 1)
+	log.Add(line)
+	fmt.Println(line)
+}
+---
+main.snello:13:14: line is used after it was moved into Add
+
+   7 | func (l mut Log) Add(line string) { l.lines.Push(line) }
+     |                      ----------- Add asks for the string itself, not a borrow
+     ...
+  12 |     log.Add(line)
+     |             ---- moved here, since a string is not copied
+  13 |     fmt.Println(line)
+     |                 ^^^^ used here
+
+  fix: give Add a copy
+    12 | log.Add(line.Clone())
+       |             ++++++++
+

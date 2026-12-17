@@ -93,6 +93,7 @@ One command does the whole job, with nothing else to install:
 `snello lsp` is part of the `snello` command, so wherever Snello is installed the server is too, at the same version, with nothing to set. It checks through the compiler's own loader and checker, so the editor and the build never disagree on a program.
 
 - **Errors as you type.** Every syntax error and every error of the checker, the borrow checker's included, on the word it names, word for word what `snello check` prints, from the editor's text, saved or not, test files included.
+- **Quick fixes that work.** An error says why, shows each place that explains it, and offers the corrected code, which the compiler has checked with the rest of the program first.
 - **Every platform's files.** A file for another system, `poll_windows.snello` open on a Mac, is checked for its own system.
 - **Hover and go to definition.** A name's declaration as the checker types it, with its doc comment, and a jump to where it is declared: in the module, a module it requires or the standard library.
 - **Outline and workspace symbols.** A file's declarations as a tree, and every declaration of the module found by a few of its letters.

@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+func main() {
+	var a int = "042"
+	fmt.Println(a)
+}
+---
+main.snello:6:14: a is an int, and "042" is a string
+
+  6 | var a int = "042"
+    |             ^^^^^ a string
+    |       --- a is declared an int
+
+  give it an int
+

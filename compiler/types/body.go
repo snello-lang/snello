@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -82,10 +83,12 @@ func (c *Checker) checkBody(sig *Signature, recv *ast.Param, params []*ast.Param
 			c.rewriteIndexes(body)
 		}
 
+		c.stage = scanner.Flow
 		form := c.lowerBody(sig, body) // the closures' forms, lowered inside their body's, are kept with it
 		c.formMoves(form)              // each pass runs the closures' after their body's
 		c.checkBorrows(form, sig)
 		c.spareClosures(form)
+		c.stage = scanner.Types
 	}
 
 	c.sig, c.recv = nil, nil
@@ -133,7 +136,7 @@ func (c *Checker) funcBody(sig *Signature, recv *ast.Param, params []*ast.Param,
 	}
 
 	if !c.stmts(body.List) && sig.results != Unit {
-		c.errorf(body.Rbrace, "missing return at the end of the function")
+		c.errorDetail(body.Rbrace, "missing return at the end of the function", c.unreturnedDetail(body))
 	}
 
 	c.closeScope()
@@ -171,10 +174,12 @@ func (c *Checker) initializersOf(d *ast.VarDecl, scope *Scope) {
 			c.rewriteIndexes(d)
 		}
 
+		c.stage = scanner.Flow
 		form := c.lowerInit(d, declared)
 		c.formMoves(form)
 		c.checkBorrows(form, nil)
 		c.spareClosures(form)
+		c.stage = scanner.Types
 	}
 
 	if scope == c.pkg.scope {

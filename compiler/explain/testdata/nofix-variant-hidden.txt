@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+enum Level {
+	Low
+	High
+}
+
+func main() {
+	Low := 5
+	if Low > 3 { fmt.Println(Level.Low) }
+}
+---
+main.snello:12:33: a variant is written without its enum, Low
+
+  12 | if Low > 3 { fmt.Println(Level.Low) }
+     |                                ^^^ a variant of Level
+
+  write Low, where nothing else has the same name
+

@@ -1,0 +1,18 @@
+package main
+
+import "fmt"
+
+func main() {
+	n := 1
+	if n { fmt.Println(n) }
+}
+---
+main.snello:7:5: if needs a bool, and n is an int
+
+  7 | if n { fmt.Println(n) }
+    |    ^ an int
+
+  fix: test it
+    7 | if n != 0 { fmt.Println(n) }
+      |      ++++
+

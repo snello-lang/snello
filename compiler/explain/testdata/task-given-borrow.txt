@@ -1,0 +1,30 @@
+package main
+
+import "fmt"
+
+func main() {
+	xs := []int{1}
+	r := ref xs
+	spawn func() { fmt.Println(len(r)) }()
+}
+---
+main.snello:8:8: a task cannot use r, which is a borrow
+
+  7 | r := ref xs
+    |      ------ r borrows here
+  8 | spawn func() { fmt.Println(len(r)) }()
+    |                                - used in the task
+    |       ^^^^
+
+  why: a task may outlive this function, so it borrows nothing from it
+
+  fix: give r a copy, which borrows nothing
+    7 | r := xs.Clone()
+      |      ++++++++++
+
+  or:  give the task a copy
+    8 | copied := r.Clone()
+      | +++++++++++++++++++
+    9 | spawn func() { fmt.Println(len(copied)) }()
+      |                                ++++++
+

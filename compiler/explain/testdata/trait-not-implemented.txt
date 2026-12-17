@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+trait Shape { func (s ref Self) Area() f64 }
+
+struct Square { side f64 }
+
+func show(s ref Shape) { fmt.Println(s.Area()) }
+
+func main() { show(Square{side: 1}) }
+---
+main.snello:11:20: show takes a ref Shape, and Square{side: 1} is a Square
+
+   7 | struct Square { side f64 }
+     |        ------ declared here
+     ...
+   9 | func show(s ref Shape) { fmt.Println(s.Area()) }
+     |           ----------- s is a ref Shape
+     ...
+  11 | func main() { show(Square{side: 1}) }
+     |                    ^^^^^^^^^^^^^^^ a Square
+
+  why: Square does not have Area
+
+  write: func (s ref Square) Area() f64 { ... }
+

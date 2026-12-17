@@ -1,0 +1,34 @@
+package main
+
+import "fmt"
+
+struct File impl Drop { name string }
+
+func (f mut File) Drop() { fmt.Println(f.name) }
+
+func main() {
+	f := File{name: fmt.Sprint(1)}
+	name := f.name
+	fmt.Println(name)
+}
+---
+main.snello:11:10: f.name cannot leave f, whose Drop reads it
+
+   5 | struct File impl Drop { name string }
+     |        ---- declared here
+     ...
+  11 |     name := f.name
+     |             ^^^^^^ would be gone when f is dropped
+
+  why: File implements Drop, which runs on the whole value when it goes
+
+  fix: borrow it
+    11 | name := ref f.name
+       |         ++++
+
+  or:  copy it
+    11 | name := f.name.Clone()
+       |               ++++++++
+
+  write: replace(mut f.name, ...)  to take it and leave another value in its place
+

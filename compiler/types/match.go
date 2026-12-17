@@ -65,7 +65,7 @@ func (c *Checker) matchExpr(e *ast.MatchExpr, expected Type) operand {
 		c.lastArm(e)
 	} else if x.mode != invalid {
 		if w := missing([]Type{scrutinee}, rows); w != nil {
-			c.errorf(e.Match, "match is not exhaustive: missing "+w[0])
+			c.errorDetail(e.Match, "match is not exhaustive: missing "+w[0], c.uncoveredDetail(e, scrutinee, rows, w[0]))
 		}
 	}
 
@@ -165,6 +165,7 @@ func (c *Checker) pattern(p ast.Pattern, t Type, b *Ref) pat {
 // scrutinee's enum when that has one of the name, as it would be in the
 // enum's own package, and a new binding otherwise.
 func (c *Checker) identPat(p *ast.IdentPat, t Type, b *Ref) pat {
+	c.recordCases(p.Name, t)
 	_, obj := c.scope.LookupParent(p.Name.Name)
 	if obj == nil {
 		if v := variantNamed(t, p.Name.Name); v != nil {
@@ -221,10 +222,47 @@ func (c *Checker) identPat(p *ast.IdentPat, t Type, b *Ref) pat {
 	return wild
 }
 
+// recordCases records what a pattern that matches a value of type t may
+// name, when the pattern begins with the name a completion asks about: the
+// variants of an enum, of an option or of a Result, in the order of their
+// declaration, or true and false, and nothing for any other type. A variant
+// is left out when its name means something else here, or when it belongs to
+// another package that does not export it.
+func (c *Checker) recordCases(name *ast.Ident, t Type) {
+	if !c.conf.At.IsValid() || name.NamePos != c.conf.At || t == nil {
+		return
+	}
+
+	var cases []*Variant
+	c.info.Cases = []Object{}
+	switch u := pointee(t).Underlying().(type) {
+	case *Option:
+		cases = []*Variant{SomeVariant, NoneVariant}
+	case *Result:
+		cases = []*Variant{OkVariant, ErrVariant}
+	case *Enum:
+		cases = u.variants
+	case *Basic:
+		if u.kind == Bool {
+			c.info.Cases = []Object{Universe.Lookup("true"), Universe.Lookup("false")}
+		}
+	}
+
+	for _, v := range cases {
+		_, found := c.scope.LookupParent(v.name)
+		seen, isVariant := found.(*Variant)
+		same := isVariant && (seen == v || seen.parent != nil && v.parent != nil && seen.parent.Origin() == v.parent.Origin()) // Tree<int>'s Leaf is Tree<T>'s
+		if same || found == nil && ast.IsExported(v.name) {
+			c.info.Cases = append(c.info.Cases, v)
+		}
+	}
+}
+
 func (c *Checker) variantPat(p *ast.VariantPat, t Type, b *Ref) pat {
 	var v *Variant
 	switch path := p.Path.(type) {
 	case *ast.Ident:
+		c.recordCases(path, t)
 		if _, obj := c.scope.LookupParent(path.Name); obj != nil {
 			c.recordUse(path, obj)
 			v, _ = obj.(*Variant)

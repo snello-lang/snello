@@ -99,7 +99,16 @@ type printer struct {
 	minBreaks int  // the line breaks asked for before the next token: at least
 	maxBreaks int  // and at most, as the source has them between
 	halfShift bool // the first > of a >> the source has as one token is printed
+	blank     bool // a space asked for before the next token, if it goes on the line
+	continued bool // the part being printed went on to another line, a step deeper
 	lineDepth int  // the indentation of the line being written
+}
+
+// A part is what a printer keeps of the code around a part it begins: its
+// indentation, and whether it had gone on to another line.
+type part struct {
+	indent    int
+	continued bool
 }
 
 // printFile writes tree, read from source, formatted, and, when that
@@ -248,10 +257,56 @@ func (p *printer) lines(atLeast, atMost int) {
 	p.minBreaks, p.maxBreaks = atLeast, atMost
 }
 
+// begin begins a part of the code that goes on to another line on its own:
+// a statement, the head of one that has a block, a member of a list. The
+// lines it goes on to are one step deeper than where it begins, however
+// many they are. The caller gives the result to end.
+func (p *printer) begin() part {
+	outer := part{indent: p.indent, continued: p.continued}
+	p.continued = false
+	return outer
+}
+
+// end ends the part begun when begin returned outer.
+func (p *printer) end(outer part) {
+	p.indent, p.continued = outer.indent, outer.continued
+}
+
+// keepBreak asks for a line break before the next token, at pos on line,
+// when its author wrote one and the layout has none of its own there: the
+// part being printed goes on to another line, a step deeper.
+func (p *printer) keepBreak(pos token.Pos, line int) {
+	if p.maxBreaks > 0 || p.lastLine == 0 || !p.breaksBefore(pos, line) {
+		return
+	}
+
+	if !p.continued {
+		p.continued = true
+		p.indent++
+	}
+
+	p.lines(1, 1)
+}
+
+// breaksBefore reports whether there is a line break between the last token
+// printed and pos, on line. The lines inside a comment are no break.
+func (p *printer) breaksBefore(pos token.Pos, line int) bool {
+	last := p.lastLine
+	for _, c := range p.comments[p.nextComment:] {
+		if c.Slash > pos || p.line(c.Slash) != last {
+			break
+		}
+
+		last += strings.Count(c.Text, "\n")
+	}
+
+	return line > last
+}
+
 // token prints the token kind as text, at the position of the source
 // token it is: the comments before it are printed first, then the line
-// breaks asked for. A token the source does not have, which the
-// printer adds, is printed where the printer is.
+// breaks asked for, or the one its author wrote. A token the source does
+// not have, which the printer adds, is printed where the printer is.
 func (p *printer) token(kind token.Kind, text string) {
 	pos := token.NoPos
 	line := 0
@@ -267,6 +322,7 @@ func (p *printer) token(kind token.Kind, text string) {
 	}
 
 	if pos.IsValid() {
+		p.keepBreak(pos, line)
 		p.flushComments(pos)
 	}
 
@@ -293,13 +349,10 @@ func (p *printer) synthetic(text string) {
 	p.text(text, false)
 }
 
-// space prints one space between two tokens on one line, and none
-// after a cell's end, which the tab writer pads.
-func (p *printer) space() {
-	if !p.lineStart && !p.cellEnded() {
-		p.output.WriteByte(' ')
-	}
-}
+// space asks for one space between two tokens on one line. None is printed
+// when the second begins a line, nor after a cell's end, which the tab
+// writer pads.
+func (p *printer) space() { p.blank = true }
 
 // cellEnded reports whether the last byte written ends a cell, after
 // which the tab writer pads the column and a space would add to it.
@@ -311,16 +364,21 @@ func (p *printer) cellEnded() bool {
 // sep ends a cell: what follows aligns in a column with the lines
 // around it that end a cell in the same place.
 func (p *printer) sep() {
+	p.blank = false
 	p.output.WriteByte(cell)
 }
 
 // text writes s at the printer's place; a literal's or a comment's
 // text is escaped, so that its tabs and spaces are its own.
 func (p *printer) text(text string, literal bool) {
-	if p.lineStart {
+	switch {
+	case p.lineStart:
 		p.writeIndent()
+	case p.blank && !p.cellEnded():
+		p.output.WriteByte(' ')
 	}
 
+	p.blank = false
 	if literal || strings.ContainsAny(text, "\t\n") {
 		p.output.WriteByte(escape)
 		p.output.WriteString(text)
@@ -401,12 +459,12 @@ func (p *printer) flushComments(pos token.Pos) {
 		p.lastKind = token.COMMENT
 		if lineComment {
 			if p.maxBreaks == 0 {
-				p.maxBreaks = 2 // a token that would have gone on the line begins one, a blank line before it kept
+				p.maxBreaks = 2 // after the comments at the head of the file, a blank line is kept
 			}
 
 			p.minBreaks = max(p.minBreaks, 1)
-		} else if !p.lineStart {
-			p.output.WriteByte(' ')
+		} else {
+			p.space()
 		}
 	}
 }

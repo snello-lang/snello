@@ -58,7 +58,7 @@ func TestRunProgram(t *testing.T) {
 	}
 
 	errs.Reset()
-	if code, _ := runProgram(filepath.Join(root, "broken"), false, nil, nil, &out, &errs, testproc.Command); code != exitFailure || !strings.Contains(errs.String(), "undefined: x") {
+	if code, _ := runProgram(filepath.Join(root, "broken"), false, nil, nil, &out, &errs, testproc.Command); code != exitFailure || !strings.Contains(errs.String(), "x is not defined here") {
 		t.Errorf("a program that does not compile gave %d and said %q", code, errs.String())
 	}
 

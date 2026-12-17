@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -97,7 +98,8 @@ type regionFault struct {
 	from      region // for a relation that leaves the body, the two regions
 	to        region
 	why       string
-	rule      bool // of a rule no region decides, why being the whole message
+	rule      bool            // of a rule no region decides, why being the whole message
+	detail    *scanner.Detail // with rule set, the detail of the error, or nil
 }
 
 // solve decides the body whose steps and relations the pass recorded.

@@ -312,7 +312,7 @@ func (c *Checker) resolveKeeps() {
 		if k.param.kept {
 			detail := &scanner.Detail{
 				Head: k.what + ", and " + k.callee + " keeps it after the call", Label: "passed here",
-				Fix: k.fix,
+				Advice: k.fix,
 			}
 			if k.param.keptBy != nil {
 				detail.Marks = []scanner.Mark{{Pos: k.param.keptBy.at, Text: "kept here: " + k.param.keptBy.how}}

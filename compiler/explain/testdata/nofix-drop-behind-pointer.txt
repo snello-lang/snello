@@ -1,0 +1,30 @@
+package main
+
+import "fmt"
+
+struct File impl Drop { name string }
+
+func (f mut File) Drop() { fmt.Println(f.name) }
+
+struct Conn { file *File }
+
+func end(c Conn) {}
+
+func main() {
+	c := Conn{file: &File{name: fmt.Sprint(1)}}
+	end(c)
+	fmt.Println(c.file.name)
+}
+---
+main.snello:16:14: c is used after it was moved into end
+
+  11 | func end(c Conn) {}
+     |          ------ end asks for the Conn itself, not a borrow
+     ...
+  15 |     end(c)
+     |         - moved here, since a Conn is not copied
+  16 |     fmt.Println(c.file.name)
+     |                 ^^^^^^^^^^^ used here
+
+  use c before it is moved, or make another
+

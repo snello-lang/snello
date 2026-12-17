@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 )
 
 // A length parameter, N: int, is a type parameter that stands for a
@@ -74,7 +75,7 @@ func (c *Checker) typeBounds(p *ast.TypeParam) []ast.Type {
 		}
 
 		if basic, ok := tn.typ.(*Basic); ok && basic.info&IsInteger != 0 {
-			c.errorf(b.Pos(), "a length parameter is bounded by int alone")
+			c.errorDetail(b.Pos(), "a length parameter is bounded by int alone", &scanner.Detail{Write: "<N: int>"})
 		} else {
 			c.errorf(b.Pos(), n.Name.Name+" is not a trait: a type parameter is bounded by traits, or by int for a length")
 		}
@@ -150,7 +151,7 @@ func (c *Checker) lengthArg(a ast.Type, p *TypeParam, of string) Type {
 func (c *Checker) lengthArrayLit(e *ast.CompositeLit, t Type, a *Array) operand {
 	switch {
 	case len(e.Elts) > 0:
-		c.errorf(e.Lbrace, "an array of a length parameter's length is written empty, "+t.String()+"{}, or made with make("+t.String()+", v)")
+		c.errorDetail(e.Lbrace, "an array of a length parameter's length is written empty, "+t.String()+"{}, or made with make("+t.String()+", v)", &scanner.Detail{Head: "an array whose length is a parameter cannot list its elements", Write: t.String() + "{}"})
 		c.looseElements(e.Elts)
 		return invalidOperand
 	case !hasZero(a.elem):

@@ -1,0 +1,33 @@
+package main
+
+import "fmt"
+
+struct User {
+	name string
+	age  int
+}
+
+func keep2(s string) []string { return []string{s} }
+
+func show(u ref User) { fmt.Println(u.age) }
+
+func main() {
+	u := User{name: fmt.Sprint(1), age: 2}
+	fmt.Println(len(keep2(u.name)))
+	show(u)
+}
+---
+main.snello:17:7: u is used whole after u.name was moved out of it into keep2
+
+  10 | func keep2(s string) []string { return []string{s} }
+     |            -------- keep2 asks for the string itself, not a borrow
+     ...
+  16 |     fmt.Println(len(keep2(u.name)))
+     |                           ------ moved here, since a string is not copied
+  17 |     show(u)
+     |          ^ used whole here
+
+  fix: give keep2 a copy
+    16 | fmt.Println(len(keep2(u.name.Clone())))
+       |                             ++++++++
+

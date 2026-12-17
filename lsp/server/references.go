@@ -860,9 +860,7 @@ func (found *search) captured(again []checked, name string) string {
 }
 
 // workspaceEdit returns the edits of a rename to name: every use a
-// search found, each file's in one list, in order; as documents' edits
-// naming the version of each open document, for an editor that takes
-// them, so that it applies none to a document that changed since.
+// search found, each file's in one list, in order.
 func (s *Server) workspaceEdit(found *search, name string) protocol.WorkspaceEdit {
 	byPath := make(map[string][]protocol.TextEdit)
 	var paths []string
@@ -874,6 +872,14 @@ func (s *Server) workspaceEdit(found *search, name string) protocol.WorkspaceEdi
 		byPath[u.path] = append(byPath[u.path], protocol.TextEdit{Range: s.locationOf(found, u).Range, NewText: name})
 	}
 
+	return s.editsOf(paths, byPath)
+}
+
+// editsOf returns the workspace edit that applies byPath, the edits of
+// each file of paths. For an editor that accepts versions, the edit names
+// the version of each open document, so that it is not applied to a
+// document that has changed.
+func (s *Server) editsOf(paths []string, byPath map[string][]protocol.TextEdit) protocol.WorkspaceEdit {
 	if !s.documentChanges {
 		edit := protocol.WorkspaceEdit{Changes: make(map[protocol.DocumentURI][]protocol.TextEdit)}
 		for path, edits := range byPath {

@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func find() int? { return None }
+
+func main() {
+	match find() {
+		Some(n) => fmt.Println(n)
+	}
+}
+---
+main.snello:8:2: this match does not cover None
+
+  8 | match find() {
+    | ^^^^^
+
+  write: None => ...
+

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -33,9 +34,13 @@ type closureUse struct {
 	outside *Var // the variable from outside a closure its body stores the value in
 }
 
-// broke records that a rule of its own is broken at pos, as message says.
-func (p *regionPass) broke(pos token.Pos, message string) {
-	p.faults = append(p.faults, regionFault{pos: pos, loan: -1, why: message, rule: true})
+// broke records that the code at pos breaks a rule, with the message that
+// says so.
+func (p *regionPass) broke(pos token.Pos, message string) { p.brokeAs(pos, message, nil) }
+
+// brokeAs is broke with a detail, which may be nil.
+func (p *regionPass) brokeAs(pos token.Pos, message string, detail *scanner.Detail) {
+	p.faults = append(p.faults, regionFault{pos: pos, loan: -1, why: message, rule: true, detail: detail})
 }
 
 // throughRef reports whether the place is reached through a ref borrow.
@@ -85,7 +90,12 @@ func (p *regionPass) changesThroughRef(i int, in *Instr) bool {
 		return true // replace(mut r.f, v): the mut borrow was refused, and the store it makes of the same place with it
 	}
 
-	p.broke(in.Pos, message)
+	var detail *scanner.Detail
+	if in.Expr != nil {
+		detail = p.checker.unchangedDetail(in.Expr, "this changes it", "changed here")
+	}
+
+	p.brokeAs(in.Pos, message, detail)
 	return true
 }
 
@@ -129,7 +139,11 @@ func (p *regionPass) changesShared(place regionPlace, kind accessKind, pos token
 		return false
 	}
 
-	p.broke(pos, p.form.Vars[place.node].name+" is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds")
+	v := p.form.Vars[place.node]
+	p.brokeAs(pos, v.name+" is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds", &scanner.Detail{
+		Head: v.name + " cannot change: every task reaches a package variable", Label: accessLabels[kind], Marks: []scanner.Mark{p.checker.markOf(v.pos, "declared for the whole package")},
+		Write: sharedForm(v),
+	})
 	return true
 }
 
@@ -217,7 +231,7 @@ func (p *regionPass) decideClosures() {
 
 			p.broke(use.pos, "a closure that borrows cannot be "+use.how+": it is used where it is made, bound with :=, called, or passed to a call")
 		default:
-			p.broke(use.pos, what+" and cannot be "+use.how)
+			p.brokeAs(use.pos, what+" and cannot be "+use.how, borrowingClosureDetail(what, use.how))
 		}
 	}
 

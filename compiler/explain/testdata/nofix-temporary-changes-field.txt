@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+struct Count { n int }
+
+func (c mut Count) Next() string {
+	c.n += 1
+	return fmt.Sprint(c.n)
+}
+
+func pick(n int, s ref string) ref string { return s }
+
+func main() {
+	c := Count{n: 1}
+	s := pick(c.n, ref c.Next())
+	fmt.Println(s)
+}
+---
+main.snello:16:2: s keeps a borrow of c.Next(), which is dropped when the statement ends
+
+  16 | s := pick(c.n, ref c.Next())
+     |                    -------- a value that no variable holds
+     | ^ borrowed here
+
+  keep it in a variable that lives as long as what borrows it
+

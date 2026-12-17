@@ -1,0 +1,35 @@
+package main
+
+import "fmt"
+
+struct User { name string }
+
+func main() {
+	u := User{nmae: "a"}
+	fmt.Println(u.nam)
+}
+---
+main.snello:8:12: User has no field nmae
+
+  5 | struct User { name string }
+    |        ---- User is declared here
+    ...
+  8 |     u := User{nmae: "a"}
+    |               ^^^^
+
+  fix: write name
+    8 | u := User{name: "a"}
+      |           ++++
+
+main.snello:9:16: a User has no nam
+
+  5 | struct User { name string }
+    |        ---- User is declared here
+    ...
+  9 |     fmt.Println(u.nam)
+    |                   ^^^
+
+  fix: write name
+    9 | fmt.Println(u.name)
+      |                  +
+

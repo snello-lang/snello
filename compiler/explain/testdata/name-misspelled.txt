@@ -1,0 +1,18 @@
+package main
+
+import "fmt"
+
+func main() {
+	count := 1
+	fmt.Println(coutn)
+}
+---
+main.snello:7:14: coutn is not defined here
+
+  7 | fmt.Println(coutn)
+    |             ^^^^^
+
+  fix: write count
+    7 | fmt.Println(count)
+      |             +++++
+

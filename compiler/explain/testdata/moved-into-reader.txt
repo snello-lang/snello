@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct Box { v []int }
+
+func take(b Box) { fmt.Println(len(b.v)) }
+
+func main() {
+	b := Box{v: []int{1}}
+	take(b)
+	fmt.Println(b.v[0])
+}
+---
+main.snello:12:14: b is used after it was moved into take
+
+   7 | func take(b Box) { fmt.Println(len(b.v)) }
+     |           ----- take asks for the Box itself, not a borrow
+     ...
+  11 |     take(b)
+     |          - moved here, since a Box is not copied
+  12 |     fmt.Println(b.v[0])
+     |                 ^^^ used here
+
+  fix: let take borrow b, which it only reads
+    7 | func take(b ref Box) { fmt.Println(len(b.v)) }
+      |             ++++
+

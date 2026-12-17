@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+struct User {
+	name string
+	age  int
+}
+
+func main() {
+	u := User{name: "a", age: "3"}
+	fmt.Println(u.name, u.age)
+}
+---
+main.snello:11:28: field age is an int, and "3" is a string
+
+   7 | age  int
+     | --- age is an int
+     ...
+  11 | u := User{name: "a", age: "3"}
+     |                           ^^^ a string
+
+  fix: write it as a number
+    11 | u := User{name: "a", age: 3}
+       |                           +
+

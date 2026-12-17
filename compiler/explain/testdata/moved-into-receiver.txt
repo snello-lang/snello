@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct Note { text string }
+
+func (n Note) Show() { fmt.Println(n.text) }
+
+func main() {
+	n := Note{text: fmt.Sprint(1)}
+	n.Show()
+	n.Show()
+}
+---
+main.snello:12:2: n is used after it was moved into Show
+
+   7 | func (n Note) Show() { fmt.Println(n.text) }
+     |       ------ Show asks for the Note itself, not a borrow
+     ...
+  11 |     n.Show()
+     |     - moved here, since a Note is not copied
+  12 |     n.Show()
+     |     ^^^^^^ used here
+
+  fix: let Show borrow n, which it only reads
+    7 | func (n ref Note) Show() { fmt.Println(n.text) }
+      |         ++++
+

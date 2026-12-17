@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -67,7 +68,7 @@ func (c *Checker) formatArgs(e *ast.CallExpr, sig *Signature, at int) {
 		}
 
 		if isString(op.typ) {
-			c.errorf(f.Pos(), exprText(e.Fun)+" takes its format as a string literal or a constant")
+			c.errorDetail(f.Pos(), exprText(e.Fun)+" takes its format as a string literal or a constant", &scanner.Detail{Why: formatRule, Advice: "write the format in the call, or \"%v\" with the value after it"})
 			return
 		}
 
@@ -118,7 +119,7 @@ func (c *Checker) printFormat(e *ast.CallExpr, name string, at int, args []opera
 	if k, isConst := obj.(*Const); !ok && isConst && k.typ != nil && !isString(k.typ) {
 		return // not a string at all, which the argument's own check reported
 	} else if !ok {
-		c.errorf(f.Pos(), name+" takes its format as a string literal or a constant")
+		c.errorDetail(f.Pos(), name+" takes its format as a string literal or a constant", &scanner.Detail{Why: formatRule, Advice: "write the format in the call, or \"%v\" with the value after it"})
 		return
 	}
 
@@ -140,7 +141,7 @@ func (c *Checker) printFormat(e *ast.CallExpr, name string, at int, args []opera
 		}
 
 		if msg := verbFits(p, args[n].typ); msg != "" {
-			c.errorf(e.Args[at+1+n].Pos(), name+" format "+msg)
+			c.errorDetail(e.Args[at+1+n].Pos(), name+" format "+msg, formatDetail(msg))
 		}
 
 		n++

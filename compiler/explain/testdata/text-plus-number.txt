@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+func main() {
+	n := 1
+	fmt.Println("n is " + n)
+}
+---
+main.snello:7:22: the two sides of + differ: "n is " is a string, and n is an int
+
+  7 | fmt.Println("n is " + n)
+    |                       - an int
+    |                     ^
+    |             ------- a string
+
+  fix: write it as text
+    7 | fmt.Println("n is " + fmt.Sprint(n))
+      |                       +++++++++++++
+

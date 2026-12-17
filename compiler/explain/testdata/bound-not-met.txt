@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+struct Point { x int }
+
+func largest<T: Ord>(a T, b T) T { return if a.Cmp(ref b) == Greater { a } else { b } }
+
+func main() { fmt.Println(largest(Point{x: 1}, Point{x: 2}).x) }
+---
+main.snello:9:27: largest asks for a type that implements Ord, and Point does not
+
+  5 | struct Point { x int }
+    |        ----- declared here
+    ...
+  9 | func main() { fmt.Println(largest(Point{x: 1}, Point{x: 2}).x) }
+    |                           ^^^^^^^
+
+  fix: list Ord, which orders by the fields, the first one first
+    5 | struct Point impl Ord { x int }
+      |              ++++++++
+

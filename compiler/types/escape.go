@@ -28,9 +28,10 @@ import (
 // A capture is a variable of the body around a closure that the closure
 // refers to, and how: read from the form of the closure's body.
 type capture struct {
-	v     *Var
-	mode  captureMode
-	reads bool // the body reads the variable, or borrows or moves it, beside assigning it: a value moved before the closure is gone for it
+	v       *Var
+	mode    captureMode
+	changes bool // the body assigns the variable or lends it mut, whether or not it moves it too
+	reads   bool // the body reads the variable, or borrows or moves it, beside assigning it: a value moved before the closure is gone for it
 }
 
 // A pendingStore is a storable question asked while the declarations
@@ -50,6 +51,15 @@ const (
 	byRef                     // read only: the closure borrows it
 	byMut                     // assigned, or lent mut: the closure borrows it mut
 	byMove                    // moved: the variable is dead outside, and the closure owns the value
+)
+
+// A captureUse is a set of the uses that a closure's body makes of a
+// variable.
+type captureUse uint8
+
+const (
+	useReads   captureUse = 1 << iota // it reads the variable, borrows it or moves it
+	useChanges                        // it assigns the variable or lends it mut
 )
 
 // A returnSource says whether a function may return a borrow of its
@@ -245,9 +255,9 @@ func (c *Checker) storable(elem Type, kind string, pos token.Pos) bool {
 			name = n.String() // an instance is told by its arguments: iter.Take<deque.Iter<int>, ref int>
 		}
 
-		c.errorf(pos, kind+verb+name+": it holds a borrow")
+		c.errorDetail(pos, kind+verb+name+": it holds a borrow", unborrowedDetail(kind+verb+name+", which holds a borrow", "what it borrows may end before it"))
 	} else {
-		c.errorf(pos, kind+verb+"a borrow")
+		c.errorDetail(pos, kind+verb+"a borrow", unborrowedDetail(kind+verb+"a borrow", "what it borrows may end before it"))
 	}
 
 	return false
@@ -394,7 +404,7 @@ func (c *Checker) checkSources(name string, sig *Signature, pos token.Pos) {
 
 	which := strings.Join(borrowed, " or ")
 	c.errorDetail(pos, name+" returns a borrow but has "+count+" borrowed parameters: write keep before each it may return, "+which, &scanner.Detail{
-		Head: name + " returns a borrow, and does not say whether of " + which, Marks: marks, Fix: "mark each it may return with keep, as in " + marked(first),
+		Head: name + " returns a borrow, and does not say whether of " + which, Marks: marks, Advice: "mark each it may return with keep, as in " + marked(first),
 	})
 }
 

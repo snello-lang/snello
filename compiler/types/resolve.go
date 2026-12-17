@@ -38,7 +38,7 @@ func (c *Checker) collectImports(f *ast.File, scope *Scope) {
 			}
 
 			if err != nil {
-				c.errorf(imp.Path.Pos(), err.Error())
+				c.errorDetail(imp.Path.Pos(), err.Error(), importDetail(err))
 				pkg.missing = true
 			} else {
 				pkg.pkg = loaded

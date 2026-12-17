@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+func greet(name string) { fmt.Println(name) }
+
+func main() { greet(3) }
+---
+main.snello:7:21: greet takes a string, and 3 is an int
+
+  5 | func greet(name string) { fmt.Println(name) }
+    |            ----------- name is a string
+    ...
+  7 | func main() { greet(3) }
+    |                     ^ an int
+
+  fix: write it as text
+    7 | func main() { greet(fmt.Sprint(3)) }
+      |                     +++++++++++++
+

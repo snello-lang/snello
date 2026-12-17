@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+func largest<T>(a T, b T) T { return if a > b { a } else { b } }
+
+func main() { fmt.Println(largest(1, 2)) }
+---
+main.snello:5:43: > compares numbers and text, and a is a T
+
+  5 | func largest<T>(a T, b T) T { return if a > b { a } else { b } }
+    |                                             - a T
+    |                                           ^
+    |                                         - a T
+    |              - T may be any type
+
+  fix: ask that T has an order, and compare with Cmp
+    5 | func largest<T: Ord>(a T, b T) T { return if a.Cmp(ref b) == Greater { a } else { b } }
+      |               +++++                          +++++++++++++++++++++++
+

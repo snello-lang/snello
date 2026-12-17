@@ -1,0 +1,30 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func size(path ref string) int {
+	text := os.ReadFile(path)?
+	return len(text)
+}
+
+func main() { fmt.Println(size("a")) }
+---
+main.snello:9:27: ? returns an io.Error to the caller, and size returns an int
+
+  8 | func size(path ref string) int {
+    |                            --- no place for an io.Error
+  9 |     text := os.ReadFile(path)?
+    |                              ^ returns from size when ReadFile fails
+
+  fix: let size fail with an Error too, so that its callers get a Result
+     8 | func size(path ref string) Result<int, Error> {
+       |                            ++++++++++++++++++
+     9 |     text := os.ReadFile(path)?
+    10 |     return Ok(len(text))
+       |            +++++++++++++
+
+  write: match os.ReadFile(path) { Ok(value) => ...  Err(e) => ... }
+

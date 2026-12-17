@@ -1,0 +1,24 @@
+package main
+
+import "fmt"
+
+struct Money impl Copy, Ord, Add { n int }
+
+func (a Money) Add(b Money) Money { return Money{n: a.n + b.n} }
+
+func main() {
+	a := Money{n: 1}
+	fmt.Println(a + a < a)
+}
+---
+main.snello:11:20: < compares numbers and text, and a + a is a Money
+
+  11 | fmt.Println(a + a < a)
+     |                     - a Money
+     |                   ^
+     |             ----- a Money
+
+  fix: compare with Cmp
+    11 | fmt.Println((a + a).Cmp(ref a) == Less)
+       |             ++++++++++++++++++++++++++
+

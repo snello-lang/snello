@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+struct User { name string }
+
+func greet(name string) { fmt.Println(name) }
+
+func main() { greet(User{name: "a"}) }
+---
+main.snello:9:21: greet takes a string, and User{name: "a"} is a User
+
+  7 | func greet(name string) { fmt.Println(name) }
+    |            ----------- name is a string
+    ...
+  9 | func main() { greet(User{name: "a"}) }
+    |                     ^^^^^^^^^^^^^^^ a User
+
+  give it a string
+

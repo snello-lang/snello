@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+enum Failure impl Error { Bad }
+
+func get() Result<int, Failure> { return Ok(3) }
+
+func twice() Result<int, Failure> {
+	var n int = get()
+	return Ok(n * 2)
+}
+
+func main() { fmt.Println(twice()) }
+---
+main.snello:10:14: n is an int, and get() is a Result<int, Failure>
+
+  10 | var n int = get()
+     |             ^^^^^ a Result, which is Ok(int) or Err(Failure)
+     |       --- n is declared an int
+
+  fix: pass the error on to the caller
+    10 | var n int = get()?
+       |                  +
+
+  write: match get() { Ok(value) => ...  Err(e) => ... }
+

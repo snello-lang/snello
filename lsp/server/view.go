@@ -43,6 +43,11 @@ type view struct {
 	byPath  map[string]*token.File
 	owners  map[*types.Func]*types.TypeName
 	imports map[*ast.ImportSpec]*types.PkgName
+
+	// refused is the error that the check returned, or nil. again runs the
+	// same check again, reading files through read.
+	refused error
+	again   func(read func(name string) ([]byte, error)) error
 }
 
 // A target is what a place in a document holds: the name there, with
@@ -73,6 +78,21 @@ type packageFile struct {
 // srcs.
 func newView(srcs map[string][]byte) *view {
 	return &view{info: &types.Info{}, syntax: make(map[*token.File]*ast.File), srcs: srcs, byPath: make(map[string]*token.File)}
+}
+
+// refuses reports whether the check found an error in the file at path.
+func (v *view) refuses(path string) bool {
+	list, _ := scanner.Every(v.refused)
+	return slices.ContainsFunc(list, func(e *scanner.Error) bool { return filepath.Clean(e.Pos.Filename) == path })
+}
+
+// reports reports whether the check found every error that other did.
+func (v *view) reports(other *view) bool {
+	own, _ := scanner.Every(v.refused)
+	list, ok := scanner.Every(other.refused)
+	return ok && !slices.ContainsFunc(list, func(e *scanner.Error) bool {
+		return !slices.ContainsFunc(own, func(o *scanner.Error) bool { return o.Pos == e.Pos && o.Msg == e.Msg })
+	})
 }
 
 // parsed keeps a file the check parsed, with its syntax.

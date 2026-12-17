@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func main() {
+	count := 1
+	double := func(coutn int) int { return coutn * 2 }
+	fmt.Println(coutn, double(10), count)
+}
+---
+main.snello:8:14: coutn is not defined here
+
+  8 | fmt.Println(coutn, double(10), count)
+    |             ^^^^^
+
+  fix: write count
+    8 | fmt.Println(count, double(10), count)
+      |             +++++
+

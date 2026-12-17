@@ -1,0 +1,16 @@
+package main
+
+import "fmt"
+
+func longer(a ref string, b ref string) ref string { return if len(a) > len(b) { a } else { b } }
+
+func main() { fmt.Println(longer("a", "bc")) }
+---
+main.snello:5:6: longer returns a borrow, and does not say whether of a or b
+
+  5 | func longer(a ref string, b ref string) ref string { return if len(a) > len(b) { a } else { b } }
+    |             -             - lent here
+    |      ^^^^^^
+
+  mark each it may return with keep, as in keep a ref string
+

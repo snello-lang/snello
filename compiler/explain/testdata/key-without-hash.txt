@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+struct Point { x int }
+
+func main() {
+	seen := map[Point]int{}
+	fmt.Println(len(seen))
+}
+---
+main.snello:8:14: a Point cannot be a map's key: it has no Hash, which finds a key
+
+  5 | struct Point { x int }
+    |        ----- declared here
+    ...
+  8 |     seen := map[Point]int{}
+    |                 ^^^^^
+
+  fix: list Hash, which takes every field into account
+    5 | struct Point impl Hash { x int }
+      |              +++++++++
+

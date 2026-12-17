@@ -1,0 +1,15 @@
+package main
+
+import "fmt"
+
+func main() { fmt.Prinln(2) }
+---
+main.snello:5:19: fmt has no Prinln
+
+  5 | func main() { fmt.Prinln(2) }
+    |                   ^^^^^^
+
+  fix: write Println
+    5 | func main() { fmt.Println(2) }
+      |                       +
+

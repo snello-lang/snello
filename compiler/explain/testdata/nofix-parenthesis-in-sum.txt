@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+func main() {
+	price, tax, n := 1, 2, 3
+	total := (price + tax * n
+	fmt.Println(total)
+}
+---
+main.snello:7:11: this ( is not closed
+
+  7 | total := (price + tax * n
+    |          ^ opened here
+
+  close it with )
+

@@ -1,0 +1,18 @@
+package main
+
+var counter = 0
+
+func main() {
+	counter = 1
+}
+---
+main.snello:6:2: counter cannot change: every task reaches a package variable
+
+  3 | var counter = 0
+    |     ------- declared for the whole package
+    ...
+  6 |     counter = 1
+    |     ^^^^^^^ changed here
+
+  write: var counter = sync.NewCounter(...)
+

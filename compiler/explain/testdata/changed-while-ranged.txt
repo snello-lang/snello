@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+func main() {
+	xs := []int{1, 2}
+	for x := range ref xs {
+		xs.Push(x)
+	}
+
+	fmt.Println(len(xs))
+}
+---
+main.snello:8:3: xs cannot change while the range loop borrows it
+
+  7 | for x := range ref xs {
+    |                    -- the range loop borrows xs here
+  8 |     xs.Push(x)
+    |     ^^^^^^^ may move every element to a larger place
+
+  change xs after the loop, from what the loop collects
+

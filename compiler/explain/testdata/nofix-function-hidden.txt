@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func add(xs ref []int) { xs.Push(1) }
+
+func other(ys ref []int) int {
+	add := func(zs ref []int) int { return len(zs) }
+	return add(ref ys)
+}
+
+func main() {
+	xs := []int{}
+	add(ref xs)
+	fmt.Println(other(ref xs))
+}
+---
+main.snello:5:26: xs is lent for reading, and Push changes it
+
+  5 | func add(xs ref []int) { xs.Push(1) }
+    |                          ^^ changed here
+    |             --------- lent for reading
+
+  take xs as mut []int, in every declaration of add
+

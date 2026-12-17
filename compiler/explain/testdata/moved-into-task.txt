@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+func main() {
+	xs := []int{1}
+	t := spawn func() int { return len(xs) }()
+	fmt.Println(t.Join().IsOk())
+	fmt.Println(len(xs))
+}
+---
+main.snello:9:18: xs is used after it was moved into a task
+
+  7 | t := spawn func() int { return len(xs) }()
+    |                                    -- moved here, since the task uses it
+  8 | fmt.Println(t.Join().IsOk())
+  9 | fmt.Println(len(xs))
+    |                 ^^ used here
+
+  why: a task may outlive this function, so it borrows nothing from it
+
+  fix: give the task a copy
+    7 | copied := xs.Clone()
+      | ++++++++++++++++++++
+    8 | t := spawn func() int { return len(copied) }()
+      |                                    ++++++
+

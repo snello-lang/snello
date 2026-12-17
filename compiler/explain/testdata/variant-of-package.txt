@@ -1,0 +1,22 @@
+package main
+
+import (
+	"fmt"
+	"io"
+)
+
+enum Mine {
+	NotExist
+	Found
+}
+
+func main() { fmt.Println(io.Kind.NotExist) }
+---
+main.snello:13:35: a variant is written without its enum, io.NotExist
+
+  13 | func main() { fmt.Println(io.Kind.NotExist) }
+     |                                   ^^^^^^^^ a variant of io.Kind
+
+  fix: write io.NotExist
+    13 | func main() { fmt.Println(io.NotExist) }
+

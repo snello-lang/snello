@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+func main() {
+	total := []int{1}
+	t := spawn func() { total.Push(2) }()
+	fmt.Println(t.Join().IsOk(), len(total))
+}
+---
+main.snello:8:35: total is used after it was moved into a task
+
+  7 | t := spawn func() { total.Push(2) }()
+    |                     ----- moved here, since the task uses it
+  8 | fmt.Println(t.Join().IsOk(), len(total))
+    |                                  ^^^^^ used here
+
+  why: a task may outlive this function, so it borrows nothing from it
+
+  use what the task makes of total: have it return the value, send it on a channel, or keep it in a sync.Mutex
+

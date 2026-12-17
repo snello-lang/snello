@@ -1,0 +1,24 @@
+package main
+
+import "fmt"
+
+struct Cell { n int }
+
+func (c mut Cell) Set(n int) { c.n = n }
+
+func main() {
+	c := Cell{n: 1}
+	c.Get(0)
+	fmt.Println(c.n)
+}
+---
+main.snello:11:4: a Cell has no Get
+
+   5 | struct Cell { n int }
+     |        ---- Cell is declared here
+     ...
+  11 |     c.Get(0)
+     |       ^^^
+
+  did you mean Set?
+
