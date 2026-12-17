@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+func find() int? { return None }
+
+func main() {
+	n := find()
+	fmt.Println(n + 1)
+}
+---
+main.snello:9:16: n may be None, so + cannot use it yet
+
+  9 | fmt.Println(n + 1)
+    |                 - an int
+    |               ^
+    |             - an int?, which is an int or None
+
+  fix: use it only when there is a value
+     8 | if n := find() {
+       | +++            +
+     9 |     fmt.Println(n + 1)
+       |     ++++++++++++++++++
+    10 | }
+       | +
+
+  write: n ?? ...  to give a value in place of None
+

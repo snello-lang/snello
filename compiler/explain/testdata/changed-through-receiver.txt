@@ -1,0 +1,24 @@
+package main
+
+import "fmt"
+
+struct Count { n []int }
+
+func (c ref Count) Add() { c.n.Push(1) }
+
+func main() {
+	c := Count{n: []int{}}
+	c.Add()
+	fmt.Println(len(c.n))
+}
+---
+main.snello:7:28: c.n is lent for reading, and this changes it
+
+  7 | func (c ref Count) Add() { c.n.Push(1) }
+    |                            ^^^ changed here
+    |         --------- lent for reading
+
+  fix: lend c to be changed
+    7 | func (c mut Count) Add() { c.n.Push(1) }
+      |         +++++++++
+

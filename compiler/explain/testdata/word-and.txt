@@ -1,0 +1,18 @@
+package main
+
+import "fmt"
+
+func main() {
+	x := 3
+	if x > 1 and x < 5 { fmt.Println(x) }
+}
+---
+main.snello:7:11: two conditions are joined with &&
+
+  7 | if x > 1 and x < 5 { fmt.Println(x) }
+    |          ^^^
+
+  fix: write &&
+    7 | if x > 1 && x < 5 { fmt.Println(x) }
+      |          ++
+

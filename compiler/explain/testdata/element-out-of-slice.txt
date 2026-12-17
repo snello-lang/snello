@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+func main() {
+	names := []string{fmt.Sprint(1)}
+	first := names[0]
+	fmt.Println(first)
+}
+---
+main.snello:7:11: names[0] cannot leave the slice it is in
+
+  7 | first := names[0]
+    |          ^^^^^^^^ would leave a hole in the slice
+
+  fix: borrow it
+    7 | first := ref names[0]
+      |          ++++
+
+  or:  copy it
+    7 | first := names[0].Clone()
+      |                  ++++++++
+

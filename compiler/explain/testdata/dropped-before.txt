@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+func main() {
+	all := []ref string{}
+	{
+		s := fmt.Sprint(1)
+		all.Push(ref s)
+	}
+
+	fmt.Println(len(all))
+}
+---
+main.snello:9:3: s is dropped before all, which borrows it
+
+   9 |     all.Push(ref s)
+     |     ^^^^^^^^ borrowed here
+  10 | }
+     | - s is dropped here
+     ...
+  12 | fmt.Println(len(all))
+     |                 --- still used here
+
+  declare s where it lives as long as what borrows it
+

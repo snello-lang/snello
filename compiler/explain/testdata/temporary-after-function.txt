@@ -1,0 +1,32 @@
+package main
+
+import "fmt"
+
+func next(n mut int) string {
+	*n += 1
+	return fmt.Sprint(*n)
+}
+
+func pick(n int, s ref string) ref string {
+	fmt.Println(n)
+	return s
+}
+
+func main() {
+	n := 1
+	s := pick(1, ref next(mut n))
+	fmt.Println(s)
+}
+---
+main.snello:17:2: s keeps a borrow of next(mut n), which is dropped when the statement ends
+
+  17 | s := pick(1, ref next(mut n))
+     |                  ----------- a value that no variable holds
+     | ^ borrowed here
+
+  fix: keep it in a variable
+    17 | owner := next(mut n)
+       | ++++++++++++++++++++
+    18 | s := pick(1, ref owner)
+       |                  +++++
+

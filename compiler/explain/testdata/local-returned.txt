@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func name() ref string {
+	s := fmt.Sprint(1)
+	return ref s
+}
+
+func main() { fmt.Println(name()) }
+---
+main.snello:7:9: s ends with name, so a borrow of it cannot be returned
+
+  5 | func name() ref string {
+    |             ---------- the result is a borrow
+  6 |     s := fmt.Sprint(1)
+    |     - s lives until name returns
+  7 |     return ref s
+    |            ^^^^^ borrows s
+
+  fix: return the string itself
+    5 | func name() string {
+      ...
+    7 |     return s
+

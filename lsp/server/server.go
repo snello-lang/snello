@@ -56,6 +56,7 @@ type Server struct {
 	markup          string
 	hierarchical    bool
 	related         bool // the client shows the other places a diagnostic names
+	fixes           bool // the client takes a quick fix as an edit
 	prepares        bool
 	documentChanges bool
 	refreshes       bool     // the client asks for every document's semantic tokens again when told
@@ -77,6 +78,9 @@ type Server struct {
 	outlines  map[string]*outlined
 
 	runnableFiles map[string]*runnableFile // what snello/runnables found in each file, as the outlines are kept
+
+	unproved []*view // the checks whose errors offer corrections no check has proved yet
+	offers   []offer // the errors with something to do about them, proved
 
 	lenses   []lensRequest         // the lenses waiting for the packages that use them to be checked
 	facts    map[string]*fileFacts // what the count of references reads of each file
@@ -169,11 +173,12 @@ func (s *Server) Run() int {
 	}
 }
 
-// next returns the next message. While lenses wait to be resolved and
-// none comes, it resolves them, a step at a time, once the editor has
-// been quiet for lensQuiet; a message that came is always taken first.
+// next returns the next message. While errors wait for their corrections
+// to be proved, or lenses to be resolved, and no message comes, it does
+// that, a step at a time, once the editor has been quiet for lensQuiet;
+// a message that came is always taken first.
 func (s *Server) next(messages <-chan incoming) incoming {
-	for quiet := lensQuiet; len(s.lenses) > 0; quiet = 0 {
+	for quiet := lensQuiet; len(s.unproved)+len(s.lenses) > 0; quiet = 0 {
 		select {
 		case in := <-messages:
 			clear(s.stamps) // a file may have changed on the disk since
@@ -186,13 +191,28 @@ func (s *Server) next(messages <-chan incoming) incoming {
 			clear(s.stamps)
 			return in
 		default:
-			s.stepLens()
+			s.step()
 		}
 	}
 
 	in := <-messages
 	clear(s.stamps)
 	return in
+}
+
+// step does one piece of the work that waits until the editor is idle. It
+// proves the fixes of one check, and publishes the diagnostics again after
+// the last one. When there is nothing to prove, it works on a code lens.
+func (s *Server) step() {
+	if len(s.unproved) == 0 {
+		s.stepLens()
+		return
+	}
+
+	s.proveAt(0)
+	if len(s.unproved) == 0 {
+		s.publishAll()
+	}
 }
 
 // receive handles one message the reading goroutine read, and reports
@@ -361,6 +381,12 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 		s.folders = append(s.folders, pathOf(p.RootURI))
 	}
 
+	var actions *protocol.CodeActionOptions // none for an editor that only takes commands, since the server has none
+	if d := p.Capabilities.TextDocument; d != nil && d.CodeAction != nil && d.CodeAction.CodeActionLiteralSupport != nil {
+		s.fixes = true
+		actions = &protocol.CodeActionOptions{CodeActionKinds: []string{protocol.QuickFix}}
+	}
+
 	var rename any = true
 	if s.prepares {
 		rename = protocol.RenameOptions{PrepareProvider: true}
@@ -382,6 +408,7 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 			SemanticTokensProvider:     semanticLegend(),
 			ImplementationProvider:     true,
 			CodeLensProvider:           &protocol.CodeLensOptions{ResolveProvider: true},
+			CodeActionProvider:         actions,
 			Experimental:               &protocol.ExperimentalCapabilities{Runnables: true},
 		},
 		ServerInfo: &protocol.ServerInfo{Name: name, Version: version.Current},
@@ -457,6 +484,12 @@ func (s *Server) publishAll() {
 	}
 
 	paths := slices.Collect(maps.Keys(now))
+	for path, diags := range now {
+		for i, d := range diags {
+			diags[i] = s.corrected(path, d)
+		}
+	}
+
 	for path := range s.published {
 		if _, ok := now[path]; !ok {
 			paths = append(paths, path)

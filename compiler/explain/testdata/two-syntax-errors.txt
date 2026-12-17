@@ -1,0 +1,30 @@
+package main
+
+import "fmt"
+
+func add(a:int, b:int) int { return a + b }
+
+func main() {
+	x := 3
+	while x > 0 { x -= add(1, 0) }
+	fmt.Println(x)
+}
+---
+main.snello:5:11: a parameter is its name and its type, and a result follows the parameters, with nothing between
+
+  5 | func add(a:int, b:int) int { return a + b }
+    |           ^
+
+  fix: write them side by side
+    5 | func add(a int, b int) int { return a + b }
+      |            +++    +++
+
+main.snello:9:2: there is no while: every loop is a for
+
+  9 | while x > 0 { x -= add(1, 0) }
+    | ^^^^^
+
+  fix: write for
+    9 | for x > 0 { x -= add(1, 0) }
+      | +++
+

@@ -65,7 +65,7 @@ func (c *Checker) matchExpr(e *ast.MatchExpr, expected Type) operand {
 		c.lastArm(e)
 	} else if x.mode != invalid {
 		if w := missing([]Type{scrutinee}, rows); w != nil {
-			c.errorf(e.Match, "match is not exhaustive: missing "+w[0])
+			c.errorDetail(e.Match, "match is not exhaustive: missing "+w[0], c.uncoveredDetail(e, scrutinee, rows, w[0]))
 		}
 	}
 

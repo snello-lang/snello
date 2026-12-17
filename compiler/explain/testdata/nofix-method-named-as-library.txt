@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+struct Out { n int }
+
+func (o ref Out) Println(xs ref []int) { xs.Push(o.n) }
+
+func main() {
+	o := Out{n: 1}
+	xs := []int{}
+	o.Println(ref xs)
+	fmt.Println(ref xs)
+}
+---
+main.snello:7:42: xs is lent for reading, and Push changes it
+
+  7 | func (o ref Out) Println(xs ref []int) { xs.Push(o.n) }
+    |                                          ^^ changed here
+    |                             --------- lent for reading
+
+  take xs as mut []int, in every declaration of Println
+

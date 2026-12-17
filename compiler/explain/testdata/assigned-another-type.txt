@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+func main() {
+	n := 1
+	n = 2.5
+	fmt.Println(n)
+}
+---
+main.snello:7:2: n is an int, and 2.5 is an f64
+
+  6 | n := 1
+    | - n is an int since here
+  7 | n = 2.5
+    |     --- an f64
+    | ^
+
+  fix: convert it, which drops its fraction
+    7 | n = int(2.5)
+      |     ++++++++
+

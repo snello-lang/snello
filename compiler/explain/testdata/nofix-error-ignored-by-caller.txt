@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func parse() Result<int, Error> { return Ok(1) }
+
+func save() int {
+	n := parse()?
+	return n
+}
+
+func main() {
+	save()
+	fmt.Println(1)
+}
+---
+main.snello:8:14: ? returns an Error to the caller, and save returns an int
+
+  7 | func save() int {
+    |             --- no place for an Error
+  8 |     n := parse()?
+    |                 ^ returns from save when parse fails
+
+  write: match parse() { Ok(value) => ...  Err(e) => ... }
+

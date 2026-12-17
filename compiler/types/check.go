@@ -63,6 +63,7 @@ type Config struct {
 	Importer Importer
 	Standard bool
 	At       token.Pos
+	Plain    bool     // errors need only their place and message: the check is made to prove a fix, and no one is shown them
 	Into     *Package // when set, the package the check fills in place of a new one: one importers hold already (LazyPackage)
 }
 
@@ -119,12 +120,14 @@ type Checker struct {
 	conf   *Config
 	files  []*token.File
 	file   *token.File
+	syntax []*ast.File // the syntax of files, searched again for the detail of an error
 	pkg    *Package
 	info   *Info
 	errors scanner.ErrorList
-	scope  *Scope     // the innermost scope open at the current point
-	objs   []Object   // the object of each top-level declaration, by index; nil for var and const
-	sig    *Signature // the function whose body is being checked, a closure's inside one; nil at the top level
+	stage  scanner.Stage // the stage an error reported now belongs to
+	scope  *Scope        // the innermost scope open at the current point
+	objs   []Object      // the object of each top-level declaration, by index; nil for var and const
+	sig    *Signature    // the function whose body is being checked, a closure's inside one; nil at the top level
 
 	// refined holds what an arm of a match on a type knows of a type
 	// parameter: the type or shape the arm matched, int or []E, which
@@ -292,7 +295,7 @@ func (conf *Config) CheckFiles(path string, files []*token.File, fs []*ast.File,
 		panic("types: CheckFiles needs one token.File per ast.File")
 	}
 
-	c := &Checker{conf: conf, files: files, file: files[0], info: info, typeScopes: make(map[*ast.FuncDecl]*Scope), badMethods: make(map[*ast.FuncDecl]bool)}
+	c := &Checker{conf: conf, files: files, file: files[0], syntax: fs, info: info, stage: scanner.Types, typeScopes: make(map[*ast.FuncDecl]*Scope), badMethods: make(map[*ast.FuncDecl]bool)}
 	c.pkg = &Package{scope: NewScope(Universe)}
 	if conf.Into != nil { // its scope too, which the lookup that started the check reads once it ends, emptied of what a read that failed left
 		c.pkg = conf.Into
@@ -492,6 +495,7 @@ func (c *Checker) checkFiles(fs []*ast.File) {
 	}
 
 	c.checkDefaultBodies()
+	c.stage = scanner.Flow
 	c.resolveKeeps() // what each function keeps is known once every body is checked
 	c.resolveHides() // and which type parameters a body hides
 	c.checkCallCycles()
@@ -555,7 +559,7 @@ func (c *Checker) errorDetail(pos token.Pos, msg string, detail *scanner.Detail)
 		detail.Marks = slices.DeleteFunc(detail.Marks, func(m scanner.Mark) bool { return !m.Pos.IsValid() })
 	}
 
-	c.errors.AddDetail(at, msg, detail)
+	c.errors.AddDetail(at, msg, detail, c.stage)
 }
 
 // position resolves pos through the file of the package it is in,
@@ -603,7 +607,7 @@ func (c *Checker) declare(scope *Scope, ident *ast.Ident, obj Object) {
 			msg += "; first declared at " + c.lineCol(old.Pos())
 		}
 
-		c.errorf(ident.Pos(), msg)
+		c.errorDetail(ident.Pos(), msg, c.redeclaredDetail(ident, old))
 	}
 
 	if scope == c.pkg.scope {
@@ -625,7 +629,10 @@ func (c *Checker) lookup(ident *ast.Ident) Object {
 	_, obj := c.scope.LookupParent(ident.Name)
 	if obj == nil {
 		if ident.Name == "nil" {
-			c.errorf(ident.Pos(), "nil is not defined; an absent value is None")
+			c.errorDetail(ident.Pos(), "nil is not defined; an absent value is None", &scanner.Detail{
+				Head:  "there is no nil: a value that may be absent is an option, and None when it is",
+				Fixes: []scanner.Fix{{Say: "write None", Edits: []scanner.Edit{c.rewrite(ident, "None")}}},
+			})
 		} else {
 			c.undefined(ident, "undefined: "+ident.Name, c.namesNear())
 		}

@@ -1,0 +1,13 @@
+package main // the program
+
+func main() { fmt.Println(1) }
+---
+main.snello:3:15: fmt is not imported
+
+  3 | func main() { fmt.Println(1) }
+    |               ^^^ a package of the standard library
+
+  fix: import it
+    3 | import "fmt"
+      | ++++++++++++
+

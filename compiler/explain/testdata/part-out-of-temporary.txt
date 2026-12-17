@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+struct User {
+	name string
+	city string
+}
+
+func make2() User { return User{name: fmt.Sprint(1), city: fmt.Sprint(2)} }
+
+func main() {
+	name := make2().name
+	fmt.Println(name)
+}
+---
+main.snello:13:10: make2().name cannot leave a value that has no name
+
+  13 | name := make2().name
+     |         ^^^^^^^^^^^^ the rest of it is dropped here
+
+  write: whole := make2()  and take the part from whole
+

@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+func eat(xs []int) []int { return xs }
+
+func main() {
+	xs := []int{1}
+	for i := 0; i < 2; i += 1 {
+		fmt.Println(len(eat(xs)))
+	}
+}
+---
+main.snello:10:23: xs is gone after the first pass of the loop
+
+   5 | func eat(xs []int) []int { return xs }
+     |          -------- eat asks for the []int itself, not a borrow
+     ...
+   8 |     xs := []int{1}
+     |     -- made once, before the loop
+     ...
+  10 |         fmt.Println(len(eat(xs)))
+     |                             ^^ moved into eat here, in every pass
+
+  fix: give eat a copy
+    10 | fmt.Println(len(eat(xs.Clone())))
+       |                       ++++++++
+

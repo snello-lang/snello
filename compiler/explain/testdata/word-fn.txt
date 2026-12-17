@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+fn add(a int) int { return a }
+
+func main() { fmt.Println(add(1)) }
+---
+main.snello:5:1: a function begins with func
+
+  5 | fn add(a int) int { return a }
+    | ^^
+
+  fix: write func
+    5 | func add(a int) int { return a }
+      | ++++
+

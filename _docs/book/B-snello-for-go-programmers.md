@@ -33,7 +33,7 @@ Unchanged: `package`, `import`, `:=`, `var` inside a function, zero values for t
 | In Go | In Snello |
 |---|---|
 | `int32`, `float64`, `uint8` | `i32`, `f64`, `u8`; `int`, `uint`, `byte`, `rune` as before |
-| A package `var` is assigned from anywhere | A package `var` is read by every task and assigned by none: `counter is a package variable, shared by every task; change it through a sync.Mutex, a sync.Atomic or a sync.Counter it holds` |
+| A package `var` is assigned from anywhere | A package `var` is read by every task and assigned by none: `counter cannot change: every task reaches a package variable` |
 | `for i := range 10`, and `range` over a function | Refused, `cannot range over a value of type int`; a range runs over an array, a slice, a map, a string, a channel or an iterator, a value with a `Next` method (chapter 31) |
 | Untyped constants: `x := 10 * 2.5` | Refused, `mismatched types int and f64 in *`: a literal takes its type from its context and a constant from its declaration (chapter 21); mix types with a conversion |
 | `uint8(f)` for a float past the type's range is implementation-dependent: `uint8(300.7)` is 44 on arm64 | `u8(f)` is the nearest end of the range, and 0 for a NaN, on every processor |
@@ -48,7 +48,7 @@ Unchanged: `package`, `import`, `:=`, `var` inside a function, zero values for t
 | `func BenchmarkX(b *testing.B)`, `for b.Loop()`, `b.ReportAllocs()`, `go test -bench .` | `func BenchmarkX()`, `for testing.Loop()`, `testing.ReportAllocs()`, `snello test -bench . DIR`; the line has Go's columns, the count, `ns/op`, `B/op` and `allocs/op`, without Go's `-N` processor suffix and the `goos`, `goarch`, `pkg` and `cpu` lines before it |
 | `break` inside `switch` or `select` ends that statement; a labeled `break outer` for the loop | `break` always ends the innermost loop; there are no labels |
 | `if x := f(); x > 0 {` | Same. `if x := opt {` with no `;` is a binding on an optional |
-| `append`, `delete`, `slices.Clone`, `new` | `xs.Push(v)`, `m.Remove(k)`, `xs.Clone()`, `&expr`; there is no `copy` into an existing slice, `undefined: copy` |
+| `append`, `delete`, `slices.Clone`, `new` | `xs.Push(v)`, `m.Remove(k)`, `xs.Clone()`, `&expr`; there is no `copy` into an existing slice, `copy is not defined here` |
 | `nil` | None. An absent value is `T?` |
 | `panic(v)` with a value of any type, and `recover` | Neither: a failure a program means is an `Err` or a `None` for its caller, and a bug, an index past the end or an `Expect` on a `None`, is a panic the runtime reports with its message; a task's panic reaches whoever joins its handle (chapters 17 and 28) |
 | `a, b := f()` for two results | Same; several results are one tuple, returned as one, `return (n, right)`; the statement `return n, right` is refused with that form |
@@ -85,7 +85,7 @@ Nothing here has a Go counterpart; the garbage collector made the questions disa
 | Passing a slice or a struct copies its header or its bytes | Passing by value moves; pass `ref` or `mut` to keep it |
 | `defer f.Close()` | A file closes itself when dropped; `f.Close()` consumes it and returns the error |
 | Finalizers run eventually, or never | `Drop` runs at scope exit, early return and panic, in order; deferred calls run on a return and on a panic, as in Go, in one order with the drops |
-| `x := xs[0]` copies the element | `x := xs[0]` copies a `Copy` element and is refused for any other, `cannot move xs[0] out of the slice`, since indexing lends; `xs.Remove(0)` or `take(mut xs[0])` moves it out, and `xs.Pop()` the last |
+| `x := xs[0]` copies the element | `x := xs[0]` copies a `Copy` element and is refused for any other, `xs[0] cannot leave the slice it is in`, since indexing lends; `xs.Remove(0)` or `take(mut xs[0])` moves it out, and `xs.Pop()` the last |
 | `tmp := head; head = head.next` | `old := take(mut s.head)` |
 | Copy a struct and hope it had no shared state | A struct of `Copy` fields alone copies on assignment, as an `int` does; any other is copied only by `s.Clone()`, for a type that lists `impl Clone`, and it is explicit |
 
@@ -113,12 +113,12 @@ The restriction on borrows is real, and it is what makes the absence of annotati
 | `p.field` through a pointer; `*p = v` to replace | The same: `n.value` through a borrow; `*cur = v` to replace |
 | Append under a live pointer may reallocate, and the pointer silently keeps the old array | `xs.Push(v)` while an element borrow is live is a compile error |
 | Modify a map during `range`: allowed, and an entry added may or may not be produced | A compile error: a write during a read |
-| `if v, ok := m[k]; ok { v.n++ }` changes a copy, silently | `if v := m.Get(ref k) { v.n += 1 }` is refused, `cannot assign to v.n through a ref borrow`; `if v := m.GetMut(ref k) { v.n += 1 }` changes the entry where it lies. A `Copy` payload bound through a place is copied, as `:=` copies it: write `match mut xs[0] { Full(n) => *n += 1 }` to change it in place |
+| `if v, ok := m[k]; ok { v.n++ }` changes a copy, silently | `if v := m.Get(ref k) { v.n += 1 }` is refused, `v.n is lent for reading, and this changes it`; `if v := m.GetMut(ref k) { v.n += 1 }` changes the entry where it lies. A `Copy` payload bound through a place is copied, as `:=` copies it: write `match mut xs[0] { Full(n) => *n += 1 }` to change it in place |
 | A `(v, ok)` result leaves the value it came from usable | `o.Expect(msg)` takes `o` unless its type is `Copy`: a value handed out is not kept |
-| Return a pointer to a local; the GC keeps it alive | `cannot return a borrow of local s`; return the value |
+| Return a pointer to a local; the GC keeps it alive | `s ends with ..., so a borrow of it cannot be returned`; return the value |
 | A closure capturing a local by reference, returned from `counter()` | Rejected; put the state in a struct with a method |
 | A struct holding a `*string` into a buffer | A struct holding `ref string` is itself a borrow: returned only like a borrow, never stored |
-| Pass the same slice to five goroutines | `a spawned task cannot hold a borrow`; move it, clone it, or share it through `sync.Arc` |
+| Pass the same slice to five goroutines | `a task cannot be given a borrow`; move it, clone it, or share it through `sync.Arc` |
 
 ## Chapter 7: Owned pointers
 

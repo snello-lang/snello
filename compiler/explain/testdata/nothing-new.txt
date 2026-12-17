@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+func main() {
+	x := 1
+	x := 2
+	fmt.Println(x)
+}
+---
+main.snello:7:4: := makes a variable, and every name on its left exists already
+
+  6 | x := 1
+    | - made here
+  7 | x := 2
+    |   ^^
+
+  fix: give it a new value
+    7 | x = 2
+

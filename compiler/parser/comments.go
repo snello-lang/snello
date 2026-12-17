@@ -25,6 +25,7 @@ func ParseComments(file *token.File, src []byte) (*ast.File, error) {
 	f := p.parseFile()
 	f.Docs = attach(file, f, p.scanner.Comments())
 	p.errors.Sort()
+	p.tell(src)
 
 	return f, p.errors.Err()
 }

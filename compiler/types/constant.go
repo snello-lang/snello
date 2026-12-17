@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -111,7 +112,7 @@ func (c *Checker) constValue(x ast.Expr, t Type, what string) (operand, Constant
 		if c.isLength(bad) {
 			c.errorf(bad.Pos(), exprText(bad)+" is a length each instance gives, not a constant: use it as a value")
 		} else {
-			c.errorf(bad.Pos(), exprText(bad)+" is not constant")
+			c.errorDetail(bad.Pos(), exprText(bad)+" is not constant", inconstantDetail(named(bad)+" is not constant"))
 		}
 
 		return invalidOperand, Constant{}
@@ -131,7 +132,7 @@ func (c *Checker) constValue(x ast.Expr, t Type, what string) (operand, Constant
 
 	if _, ok := unparen(x).(*ast.CompositeLit); ok {
 		if !constType(op.typ) {
-			c.errorf(x.Pos(), "a constant is a number, a bool, a string or a struct of them, not a "+op.typ.String())
+			c.errorDetail(x.Pos(), "a constant is a number, a bool, a string or a struct of them, not a "+op.typ.String(), &scanner.Detail{Head: aType(op.typ) + " cannot be a constant", Why: constantRule, Advice: "make it a variable"})
 			return invalidOperand, Constant{}
 		}
 
@@ -177,7 +178,7 @@ func (c *Checker) foldInto(outer map[ast.Expr]Type) func() {
 // failed and nothing has been reported since before.
 func (c *Checker) unreported(x ast.Expr, before int) {
 	if len(c.errors) == before {
-		c.errorf(x.Pos(), exprText(x)+" is not constant")
+		c.errorDetail(x.Pos(), exprText(x)+" is not constant", inconstantDetail(named(x)+" is not constant"))
 	}
 }
 
@@ -205,9 +206,9 @@ func constType(t Type) bool {
 func (c *Checker) arrayLen(e ast.Expr) int64 {
 	if bad := c.notConstant(e); bad != nil {
 		if c.isLength(bad) { // [N * 2]T: two such arrays are one type when their lengths are, which no arithmetic on N leaves to compare
-			c.errorf(bad.Pos(), "an array's length in a generic declaration is a length parameter or a constant")
+			c.errorDetail(bad.Pos(), "an array's length in a generic declaration is a length parameter or a constant", &scanner.Detail{Why: "the length is known for each type the declaration is used with, and no arithmetic is done on it", Advice: "take this length as a parameter of its own, <M: int>"})
 		} else {
-			c.errorf(bad.Pos(), "array length must be a non-negative integer constant: "+exprText(bad)+" is not constant")
+			c.errorDetail(bad.Pos(), "array length must be a non-negative integer constant: "+exprText(bad)+" is not constant", inconstantDetail(named(bad)+" is not constant"))
 		}
 
 		return 0
@@ -499,7 +500,7 @@ func (c *Checker) foldBinary(x *ast.BinaryExpr, t Type) (Constant, bool) {
 // rounds each result, so no two operations are fused into one.
 func (c *Checker) foldFloat(x *ast.BinaryExpr, t Type, a, b float64) (Constant, bool) {
 	if (x.Op == token.QUO) && b == 0 {
-		c.errorf(x.OpPos, "division by zero")
+		c.errorDetail(x.OpPos, "division by zero", &scanner.Detail{Head: "this divides by zero", Why: constantRule, Advice: "divide by another value"})
 		return failed()
 	}
 
@@ -550,7 +551,7 @@ func (c *Checker) foldInt(x *ast.BinaryExpr, t Type, a, b *big.Int) (Constant, b
 		r.Mul(a, b)
 	case token.QUO, token.REM:
 		if b.Sign() == 0 {
-			c.errorf(x.OpPos, "division by zero")
+			c.errorDetail(x.OpPos, "division by zero", &scanner.Detail{Head: "this divides by zero", Why: constantRule, Advice: "divide by another value"})
 			return failed()
 		}
 
@@ -569,7 +570,7 @@ func (c *Checker) foldInt(x *ast.BinaryExpr, t Type, a, b *big.Int) (Constant, b
 		r.AndNot(a, b)
 	case token.SHL, token.SHR:
 		if b.Sign() < 0 {
-			c.errorf(x.Y.Pos(), "negative shift count "+b.String())
+			c.errorDetail(x.Y.Pos(), "negative shift count "+b.String(), &scanner.Detail{Head: "a shift moves bits by 0 or more places, not by " + b.String(), Advice: "shift the other way: >> in place of <<, or the reverse"})
 			return failed()
 		}
 
@@ -614,7 +615,7 @@ func (c *Checker) foldConversion(x *ast.CallExpr, t Type) (Constant, bool) {
 		return failed() // a conversion of a string or a bool to a number type, which the check refused
 	case hasInfo(t, IsInteger) && v.kind == ConstFloat:
 		if v.f != math.Trunc(v.f) {
-			c.errorf(x.Pos(), "constant "+v.text()+" truncated to "+t.String())
+			c.errorDetail(x.Pos(), "constant "+v.text()+" truncated to "+t.String(), fractionDetail(v.text(), t))
 			return failed()
 		}
 
@@ -643,7 +644,7 @@ func (c *Checker) represent(v Constant, t Type, x ast.Expr) (Constant, bool) {
 	case hasInfo(t, IsInteger) && v.kind == ConstInt:
 		least, most := intRange(t)
 		if v.i.Cmp(least) < 0 || v.i.Cmp(most) > 0 {
-			c.errorf(x.Pos(), "constant "+v.text()+" overflows "+t.String())
+			c.errorDetail(x.Pos(), "constant "+v.text()+" overflows "+t.String(), unfitDetail(v.text(), t))
 			return failed()
 		}
 
@@ -659,7 +660,7 @@ func (c *Checker) represent(v Constant, t Type, x ast.Expr) (Constant, bool) {
 		}
 
 		if math.IsInf(v.f, 0) {
-			c.errorf(x.Pos(), "constant "+exprText(x)+" overflows "+t.String())
+			c.errorDetail(x.Pos(), "constant "+exprText(x)+" overflows "+t.String(), unfitDetail(named(x), t))
 			return failed()
 		}
 
@@ -867,7 +868,7 @@ func (c *Checker) checkConst(k *Const) {
 
 	switch {
 	case len(d.Values) == 0:
-		c.errorf(k.pos, "const "+k.name+" needs a value")
+		c.errorDetail(k.pos, "const "+k.name+" needs a value", &scanner.Detail{Head: k.name + " has no value, and a constant is one", Write: "const " + k.name + " = ..."})
 		k.typ = Typ[Invalid]
 	case len(d.Values) != len(d.Names):
 		if p.index == 0 {
@@ -949,7 +950,7 @@ func (c *Checker) constInit(k *Const, x ast.Expr, declared Type) {
 func (c *Checker) localConsts(d *ast.VarDecl, declared Type) {
 	if len(d.Values) == 0 {
 		c.declareVars(c.scope, d, Typ[Invalid])
-		c.errorf(d.Names[0].Pos(), "const "+d.Names[0].Name+" needs a value")
+		c.errorDetail(d.Names[0].Pos(), "const "+d.Names[0].Name+" needs a value", &scanner.Detail{Head: d.Names[0].Name + " has no value, and a constant is one", Write: "const " + d.Names[0].Name + " = ..."})
 		return
 	}
 

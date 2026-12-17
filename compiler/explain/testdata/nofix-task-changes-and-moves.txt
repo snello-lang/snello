@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+func eat(xs []int) int { return len(xs) }
+
+func main() {
+	a := []int{}
+	t := spawn func() int {
+		a.Push(1)
+		return eat(a)
+	}()
+	fmt.Println(t.Join().IsOk(), len(a))
+}
+---
+main.snello:13:35: a is used after it was moved into a task
+
+  10 |     a.Push(1)
+     |     - moved here, since the task uses it
+     ...
+  13 | fmt.Println(t.Join().IsOk(), len(a))
+     |                                  ^ used here
+
+  why: a task may outlive this function, so it borrows nothing from it
+
+  use what the task makes of a: have it return the value, send it on a channel, or keep it in a sync.Mutex
+

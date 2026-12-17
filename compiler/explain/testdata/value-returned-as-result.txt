@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+enum Failure impl Error { Bad }
+
+func get() Result<int, Failure> { return 3 }
+
+func main() { fmt.Println(get()) }
+---
+main.snello:7:42: get returns a Result<int, Failure>, and 3 is an int
+
+  7 | func get() Result<int, Failure> { return 3 }
+    |                                          ^ an int
+    |            -------------------- get returns a Result<int, Failure>
+
+  fix: say that it succeeded
+    7 | func get() Result<int, Failure> { return Ok(3) }
+      |                                          +++++
+

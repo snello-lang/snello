@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+trait Shape { func (s ref Self) Area() int }
+
+struct Éclair impl Shape { n int }
+
+func main() { fmt.Println(Éclair{n: 1}.n) }
+---
+main.snello:7:21: Éclair says it is a Shape, and lacks Area
+
+  5 | trait Shape { func (s ref Self) Area() int }
+    |                                 ---- missing
+    ...
+  7 | struct Éclair impl Shape { n int }
+    |                    ^^^^^
+
+  write: func (é ref Éclair) Area() int { ... }
+

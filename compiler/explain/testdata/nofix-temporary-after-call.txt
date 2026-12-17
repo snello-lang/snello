@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+func next(n mut int) int {
+	*n += 1
+	return *n
+}
+
+struct Pair {
+	n int
+	s ref string
+}
+
+func main() {
+	n := 1
+	p := Pair{n: next(mut n), s: ref fmt.Sprint(2)}
+	fmt.Println(p.n, p.s)
+}
+---
+main.snello:17:2: p keeps a borrow of fmt.Sprint(2), which is dropped when the statement ends
+
+  17 | p := Pair{n: next(mut n), s: ref fmt.Sprint(2)}
+     |                                  ------------- a value that no variable holds
+     | ^ borrowed here
+
+  keep it in a variable that lives as long as what borrows it
+

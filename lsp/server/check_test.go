@@ -222,7 +222,7 @@ func TestReportOf(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "a.snello") // absolute on every system
 	src := []byte("xs := f()\nxs.Push(1)\n")
 	refused := scanner.ErrorList{{Pos: token.Position{Filename: file, Offset: 10, Line: 2, Column: 1}, Msg: "cannot borrow xs at 1:1", Detail: &scanner.Detail{
-		Head: "cannot borrow xs", Label: "lent mut here", Fix: "write it twice", Marks: []scanner.Mark{{Pos: token.Position{Filename: file, Line: 1, Column: 1}, Text: "borrowed here"}},
+		Head: "cannot borrow xs", Label: "lent mut here", Advice: "write it twice", Marks: []scanner.Mark{{Pos: token.Position{Filename: file, Line: 1, Column: 1}, Text: "borrowed here"}},
 	}}}
 	r = s.reportOf(refused, map[string][]byte{file: src}, nil)
 	if d := r[file]; len(d) != 1 || d[0].Message != "cannot borrow xs at 1:1" || len(d[0].Related) != 0 {

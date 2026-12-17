@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func main() {
+	var a i32 = 1
+	var b i64 = 2
+	fmt.Println(a + b)
+}
+---
+main.snello:8:16: the two sides of + differ: a is an i32, and b is an i64
+
+  8 | fmt.Println(a + b)
+    |                 - an i64
+    |               ^
+    |             - an i32
+
+  fix: convert it
+    8 | fmt.Println(i64(a) + b)
+      |             ++++++
+
+  or:  convert it, if it is sure to fit
+    8 | fmt.Println(a + i32(b))
+      |                 ++++++
+

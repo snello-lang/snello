@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func parse() Result<int, Error> { return Ok(1) }
+
+func main() {
+	var s string = parse()
+	fmt.Println(s)
+}
+---
+main.snello:8:17: s is a string, and parse() is a Result<int, Error>
+
+  8 | var s string = parse()
+    |                ^^^^^^^ a Result, which is Ok(int) or Err(Error)
+    |       ------ s is declared a string
+
+  take the value out first, with ? or match
+

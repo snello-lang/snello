@@ -1,0 +1,16 @@
+package main
+
+import "fmt"
+
+func third(a int, b int, c int) f64 { return a / b / c }
+
+func main() { fmt.Println(third(7, 2, 1)) }
+---
+main.snello:5:46: third returns an f64, and a / b / c is an int
+
+  5 | func third(a int, b int, c int) f64 { return a / b / c }
+    |                                              ^^^^^^^^^ an int
+    |                                 --- third returns an f64
+
+  convert the numbers before they are divided, which keeps the fraction
+

@@ -124,6 +124,7 @@ func Parse(file *token.File, src []byte) (*ast.File, error) {
 	p.init(file, src, false)
 	f := p.parseFile()
 	p.errors.Sort()
+	p.tell(src)
 
 	return f, p.errors.Err()
 }

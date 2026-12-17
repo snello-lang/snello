@@ -1,0 +1,32 @@
+package main
+
+import "fmt"
+
+enum Way {
+	Up
+	Down
+	Left
+	Right
+}
+
+func step(w Way) int {
+	return match w {
+		Up => 1
+		Down => 2
+	}
+}
+
+func main() { fmt.Println(step(Up)) }
+---
+main.snello:13:9: this match does not cover Left and Right
+
+   8 | Left
+     | ---- not covered
+   9 | Right
+     | ----- not covered
+     ...
+  13 | return match w {
+     |        ^^^^^
+
+  write: Left | Right => ...
+

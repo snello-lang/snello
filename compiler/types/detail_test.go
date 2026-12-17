@@ -19,21 +19,21 @@ import (
 func TestDetails(t *testing.T) {
 	for _, tt := range []struct{ src, head, marks, fix string }{
 		{"func f() { xs := []ref string{}; s := \"a\".Clone(); xs.Push(ref s); s = \"b\".Clone(); print(len(xs)) }",
-			"cannot assign to s: s is borrowed by xs", "changed here, borrowed here, still used here", ""},
-		{"func f() { xs := []int{1}; r := ref xs[0]; xs.Push(2); print(*r) }", "cannot borrow xs as mut: xs is borrowed as ref by r", "lent mut here, borrowed here, still used here", ""},
+			"s cannot change while xs borrows it", "changed here, xs borrows s here, still used here", "use xs for the last time before s is changed"},
+		{"func f() { xs := []int{1}; r := ref xs[0]; xs.Push(2); print(*r) }", "xs cannot change while r borrows it", "may move every element to a larger place, r borrows xs here, still used here", "use r for the last time before xs is changed"},
 		{"func f() { xs := []ref string{}; { s := \"a\".Clone(); xs.Push(ref s) }; print(len(xs)) }",
-			"cannot keep a borrow of s in xs: s is dropped first", "borrowed here, s is dropped here, still used here", "declare s where it lives as long as what borrows it"},
-		{"func eat(s string) {}\nfunc f() { s := \"a\".Clone(); eat(s); print(s) }", "use of moved value s", "used here, moved here", "clone it where it moves, s.Clone(), or lend it there with ref"},
-		{"struct N { v string }\nfunc eat(n N) {}\nfunc f() { n := N{v: \"a\".Clone()}; eat(n); eat(n) }", "use of moved value n", "used here, moved here", "lend it where it moves, with ref"},
-		{"func add(xs mut []ref string, s ref string) { xs.Push(s) }", "s is kept after the call, and the signature does not say so", "kept here, lent here", "write keep s ref string"},
-		{"struct S { s string }\nfunc (x ref S) f(a ref string) ref string { return a }", "the result borrows a, and the signature does not say so", "returned here, lent here", "write keep a ref string"},
+			"s is dropped before xs, which borrows it", "borrowed here, s is dropped here, still used here", "declare s where it lives as long as what borrows it"},
+		{"func eat(s string) {}\nfunc f() { s := \"a\".Clone(); eat(s); print(s) }", "s is used after it was moved into eat", "used here, moved here, since a string is not copied, eat asks for the string itself, not a borrow", "use s before it is moved, or make another"},
+		{"struct N { v string }\nfunc eat(n N) {}\nfunc f() { n := N{v: \"a\".Clone()}; eat(n); eat(n) }", "n is used after it was moved into eat", "used here, moved here, since an N is not copied, eat asks for the N itself, not a borrow", "use n before it is moved, or make another"},
+		{"func add(xs mut []ref string, s ref string) { xs.Push(s) }", "add keeps s after it returns, and its signature does not say so", "kept here, lent for the call alone", "write keep s ref string"},
+		{"struct S { s string }\nfunc (x ref S) f(a ref string) ref string { return a }", "the result borrows a, and the signature does not say so", "returned here, lent for the call alone", "write keep a ref string"},
 		{"func f(a ref string, b ref string) ref string { return a }", "f returns a borrow, and does not say whether of a or b", ", lent here, lent here", "mark each it may return with keep, as in keep a ref string"},
-		{"func f() { count := 1; print(coutn); print(count) }", "undefined: coutn", "", "did you mean count?"},
+		{"func f() { count := 1; print(coutn); print(count) }", "coutn is not defined here", "", "did you mean count?"},
 		{"struct W impl Add { s []ref string }\nfunc (v W) Add(keep o W) W { return o }", "W.Add keeps o, and Add.Add does not say so", "kept here", "store a clone, or write keep in the trait as well where it is yours"}, // the language's own trait has no place to show
-		{"func f() { xs := []int{1}; t := spawn func() int { ys := xs; return len(ys) }(); print(len(xs)); print(t.Join().IsOk()) }", "use of moved value xs", "used here, moved here", "clone it into a variable before the closure, and use that inside"},
+		{"func f() { xs := []int{1}; t := spawn func() int { ys := xs; return len(ys) }(); print(len(xs)); print(t.Join().IsOk()) }", "xs is used after it was moved into a task", "used here, moved here, since the task uses it", "use xs before the task takes it, or give the task a value of its own"},
 		{"func longer(keep a, b ref string) ref string { return a }\nfunc same<T>(f func(T, T) T) func(T, T) T { return f }\nfunc f() { g := same<ref string>(longer); print(len(g(\"a\", \"b\"))) }",
 			"longer keeps b after the call, and same keeps it after the call", "passed here, kept here: returned", "write keep in the function type same takes"},
-		{"func f() { print(zzz) }", "undefined: zzz", "", ""},
+		{"func f() { print(zzz) }", "zzz is not defined here", "", ""},
 	} {
 		list := detailsOf(t, "package p\n"+tt.src)
 		if len(list) != 1 {
@@ -41,7 +41,8 @@ func TestDetails(t *testing.T) {
 			continue
 		}
 
-		head, fix := explain.Say(list[0])
+		told := explain.Tell(list[0])
+		head, fix := told.Head, told.Advice
 		var marks []string
 		if d := list[0].Detail; d != nil && (d.Label != "" || len(d.Marks) > 0) {
 			marks = append(marks, d.Label)

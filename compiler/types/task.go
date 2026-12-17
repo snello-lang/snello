@@ -47,7 +47,7 @@ func (c *Checker) spawned(e *ast.CallExpr, f operand, sig *Signature) {
 
 	if sig.recv != nil {
 		if isBorrow(sig.recv.typ) {
-			c.errorf(e.Pos(), "a spawned task cannot hold a borrow")
+			c.errorDetail(e.Pos(), "a spawned task cannot hold a borrow", unborrowedDetail("a task cannot be given a borrow", taskRule))
 			return
 		}
 
@@ -58,7 +58,7 @@ func (c *Checker) spawned(e *ast.CallExpr, f operand, sig *Signature) {
 
 	for _, p := range sig.params {
 		if holdsBorrow(p.typ) {
-			c.errorf(e.Pos(), "a spawned task cannot hold a borrow")
+			c.errorDetail(e.Pos(), "a spawned task cannot hold a borrow", unborrowedDetail("a task cannot be given a borrow", taskRule))
 			return
 		}
 	}
@@ -149,6 +149,18 @@ func (c *Checker) taken(what string, t Type, pos token.Pos) bool {
 	}
 
 	return why == ""
+}
+
+// takenBy reports whether v, which a spawned closure uses, may be moved
+// into its task. When it may not, takenBy reports an error.
+func (c *Checker) takenBy(v *Var, spawned *ast.CallExpr) bool {
+	closure, ok := unparen(spawned.Fun).(*ast.FuncLit)
+	if !ok || !isBorrow(v.typ) {
+		return c.taken(v.name, v.typ, spawned.Pos())
+	}
+
+	c.errorDetail(spawned.Pos(), "cannot spawn with "+v.name+": "+NotSend(v.typ), c.taskBorrowDetail(v, closure))
+	return false
 }
 
 // sendable reports whether elem may be carried by a channel: a value

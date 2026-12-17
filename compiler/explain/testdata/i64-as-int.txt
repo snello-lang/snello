@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+func width() i64 { return 3 }
+
+func main() {
+	var n int = width()
+	fmt.Println(n)
+}
+---
+main.snello:8:14: n is an int, and width() is an i64
+
+  8 | var n int = width()
+    |             ^^^^^^^ an i64
+    |       --- n is declared an int
+
+  fix: convert it
+    8 | var n int = int(width())
+      |             ++++++++++++
+

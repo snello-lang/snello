@@ -1,0 +1,29 @@
+package main
+
+import "fmt"
+
+func load() string { return fmt.Sprint(12) }
+
+func pick(n int, s ref string) ref string {
+	fmt.Println(n)
+	return s
+}
+
+func main() {
+	n := 1
+	s := pick(n, ref load())
+	fmt.Println(s)
+}
+---
+main.snello:14:2: s keeps a borrow of load(), which is dropped when the statement ends
+
+  14 | s := pick(n, ref load())
+     |                  ------ a value that no variable holds
+     | ^ borrowed here
+
+  fix: keep it in a variable
+    14 | owner := load()
+       | +++++++++++++++
+    15 | s := pick(n, ref owner)
+       |                  +++++
+

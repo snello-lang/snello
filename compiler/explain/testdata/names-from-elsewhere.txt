@@ -1,0 +1,31 @@
+package main
+
+import "fmt"
+
+struct Rect {
+	w float64
+	h float64
+}
+
+func (r ref Rect) Area() f64 { return self.w * self.h }
+
+func main() { fmt.Println(Rect{w: 1, h: 2}.Area()) }
+---
+main.snello:6:4: there is no float64: it is f64 here
+
+  6 | w float64
+    |   ^^^^^^^
+
+  fix: write f64
+    6 | w f64
+    7 | h f64
+
+main.snello:10:39: a method's receiver has the name the method gives it, r
+
+  10 | func (r ref Rect) Area() f64 { return self.w * self.h }
+     |                                       ^^^^
+
+  fix: write r
+    10 | func (r ref Rect) Area() f64 { return r.w * r.h }
+       |                                       +     +
+

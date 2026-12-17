@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func push(xs ref []int) { xs.Push(1) }
+
+func main() {
+	xs := []int{}
+	push(ref xs)
+	fmt.Println(len(xs))
+}
+---
+main.snello:5:27: xs is lent for reading, and Push changes it
+
+  5 | func push(xs ref []int) { xs.Push(1) }
+    |                           ^^ changed here
+    |              --------- lent for reading
+
+  fix: lend xs to be changed, here and where push is called
+    5 | func push(xs mut []int) { xs.Push(1) }
+      |              +++++++++
+      ...
+    9 |     push(mut xs)
+      |          ++++++
+

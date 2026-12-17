@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+func run(f func()) { f() }
+
+func eat(xs []int) { fmt.Println(len(xs)) }
+
+func main() {
+	xs := []int{1}
+	run(func() { eat(xs) })
+}
+---
+main.snello:11:19: xs cannot leave the closure, which may run more than once
+
+  11 | run(func() { eat(xs) })
+     |                  ^^ the first run would take it, and leave none for the next
+
+  fix: give away a copy
+    11 | run(func() { eat(xs.Clone()) })
+       |                    ++++++++
+

@@ -1,0 +1,29 @@
+package main
+
+import "fmt"
+
+func parse() Result<int, Error> { return Ok(1) }
+
+func twice() int {
+	n := parse()?
+	return n * 2
+}
+
+func main() { fmt.Println(twice()) }
+---
+main.snello:8:14: ? returns an Error to the caller, and twice returns an int
+
+  7 | func twice() int {
+    |              --- no place for an Error
+  8 |     n := parse()?
+    |                 ^ returns from twice when parse fails
+
+  fix: let twice fail with an Error too, so that its callers get a Result
+    7 | func twice() Result<int, Error> {
+      |              ++++++++++++++++++
+      ...
+    9 |     return Ok(n * 2)
+      |            +++++++++
+
+  write: match parse() { Ok(value) => ...  Err(e) => ... }
+

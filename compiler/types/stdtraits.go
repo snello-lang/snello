@@ -580,6 +580,6 @@ func (c *Checker) keyable(key Type, pos token.Pos) bool {
 		return true
 	}
 
-	c.errorf(pos, key.String()+" cannot be a map key: it does not implement Hash")
+	c.errorDetail(pos, key.String()+" cannot be a map key: it does not implement Hash", c.unlistedDetail(key, HashTrait, aType(key)+" cannot be a map's key: it has no Hash, which finds a key"))
 	return false
 }

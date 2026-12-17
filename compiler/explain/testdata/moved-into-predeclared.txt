@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+func main() {
+	all := []string{}
+	line := fmt.Sprint(1)
+	all.Push(line)
+	fmt.Println(line, len(all))
+}
+---
+main.snello:9:14: line is used after it was moved into Push
+
+  8 | all.Push(line)
+    |          ---- moved here, since a string is not copied
+  9 | fmt.Println(line, len(all))
+    |             ^^^^ used here
+
+  fix: give Push a copy
+    8 | all.Push(line.Clone())
+      |              ++++++++
+

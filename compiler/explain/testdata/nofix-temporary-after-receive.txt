@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+func pick(n int, s ref string) ref string { return s }
+
+func main() {
+	ch := make(chan int, 1)
+	ch <- 1
+	s := pick(<-ch ?? 0, ref fmt.Sprint(1))
+	fmt.Println(s)
+}
+---
+main.snello:10:2: s keeps a borrow of fmt.Sprint(1), which is dropped when the statement ends
+
+  10 | s := pick(<-ch ?? 0, ref fmt.Sprint(1))
+     |                          ------------- a value that no variable holds
+     | ^ borrowed here
+
+  keep it in a variable that lives as long as what borrows it
+

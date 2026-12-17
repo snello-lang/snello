@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func initial(full string) ref string { return full[:1] }
+
+func main() { fmt.Println(initial(fmt.Sprint(12))) }
+---
+main.snello:5:47: full ends with initial, so a borrow of it cannot be returned
+
+  5 | func initial(full string) ref string { return full[:1] }
+    |                                               ^^^^^^^^ borrows full
+    |                           ---------- the result is a borrow
+    |              ---- full lives until initial returns
+
+  fix: return a copy
+    5 | func initial(full string) string { return full[:1].Clone() }
+      |                                                   ++++++++
+

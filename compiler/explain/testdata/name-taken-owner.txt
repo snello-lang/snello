@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+func show(owner string) {
+	r := ref fmt.Sprint(1)
+	fmt.Println(r, owner)
+}
+
+func main() { show("a".Clone()) }
+---
+main.snello:6:2: r keeps a borrow of fmt.Sprint(1), which is dropped when the statement ends
+
+  6 | r := ref fmt.Sprint(1)
+    |          ------------- a value that no variable holds
+    | ^ borrowed here
+
+  fix: keep it in a variable
+    6 | owner2 := fmt.Sprint(1)
+      | +++++++++++++++++++++++
+    7 | r := ref owner2
+      |          ++++++
+

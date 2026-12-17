@@ -18,7 +18,7 @@ var buffer [4 * KB]byte
 
 A value that never changes belongs in one place, under a name, worked out once. Without constants it is a number copied by hand wherever it is needed, or a package variable that costs a load at every use and could be any value as far as the compiler knows. A constant gives the value a name, computes it while the program is compiled, and checks it there:
 
-- **A value out of its type's range is a compile error.** `const Limit u8 = 300` is refused, `constant 300 overflows u8`. In C, `#define LIMIT 300` assigned to a `uint8_t` compiles with a warning and holds 44. Go refuses it too; Snello holds every constant to the same rule, a struct's field and an array's length included.
+- **A value out of its type's range is a compile error.** `const Limit u8 = 300` is refused, `300 does not fit in a u8, which holds 0 to 255`. In C, `#define LIMIT 300` assigned to a `uint8_t` compiles with a warning and holds 44. Go refuses it too; Snello holds every constant to the same rule, a struct's field and an array's length included.
 - **Division by zero, a lost fraction and a constant defined through itself are caught before the program runs**, each named in its message, not met as a crash or a wrong number in production.
 - **One name, one value.** A limit, a size or a mask is changed in one place, and every use follows, the arrays it sizes among them: `var buffer [4 * KB]byte` grows when `KB` does.
 - **No cost when the program runs.** The value is written into the program as a literal would be: nothing to compute at start-up, nothing to load, and the C compiler or LLVM sees a number it can fold further.
@@ -49,7 +49,7 @@ A constant is a number, a boolean or a string, or a type declared over one of th
 
 ## Its type
 
-A constant's literals take their type from the constant, as every literal takes its type from its context: `Limit` above is a `u8`, and `KB` is an `int`, since nothing says otherwise. A float literal is an `f64`, a character a `rune`, unless the constant gives another type: `const Comma byte = ','` is a `byte`, which `WriteByte` takes and a byte of a string compares with, as `encoding/json` names JSON's punctuation. Arithmetic is between values of one type, as everywhere, so `const MB i64 = KB * KB` is refused while `KB` is an `int`, `cannot use a value of type int as i64 in declaration`, and is written `i64(KB) * i64(KB)`.
+A constant's literals take their type from the constant, as every literal takes its type from its context: `Limit` above is a `u8`, and `KB` is an `int`, since nothing says otherwise. A float literal is an `f64`, a character a `rune`, unless the constant gives another type: `const Comma byte = ','` is a `byte`, which `WriteByte` takes and a byte of a string compares with, as `encoding/json` names JSON's punctuation. Arithmetic is between values of one type, as everywhere, so `const MB i64 = KB * KB` is refused while `KB` is an `int`, `MB is an i64, and KB * KB is an int`, and is written `i64(KB) * i64(KB)`.
 
 ## How it is computed
 
@@ -57,13 +57,13 @@ The compiler works the value out in the arithmetic of the constant's type, one o
 
 | Refused | The message |
 |---|---|
-| `const Narrow i32 = 1 << 40` | `constant 1099511627776 overflows i32` |
-| `const Below u8 = 1 - 2` | `constant -1 overflows u8` |
+| `const Narrow i32 = 1 << 40` | `1099511627776 does not fit in an i32, which holds -2147483648 to 2147483647` |
+| `const Below u8 = 1 - 2` | `-1 does not fit in a u8, which holds 0 to 255` |
 | `const Halved = KB / 0`, `KB % 0` | `division by zero` |
 | `const Back = 1 << -1` | `negative shift count -1` |
 | `const Cut = int(2.5)` | `constant 2.5 truncated to int`: a conversion keeps the value |
-| `const Byte = u8(KB)` | `constant 1024 overflows u8` |
-| `const Far = 1e308 * 10.0` | `constant 1e308 * 10.0 overflows f64`: no constant is infinite |
+| `const Byte = u8(KB)` | `1024 does not fit in a u8, which holds 0 to 255` |
+| `const Far = 1e308 * 10.0` | `1e308 * 10.0 does not fit in an f64`: no constant is infinite |
 
 An integer is computed exactly: a division truncates toward zero, a remainder has the sign of the number divided, `>>` keeps the sign, and `^` flips the bits of the type's width, so `^u8(0x0f)` is `240`. A float is computed as the processor computes it, rounded to `f64` or to `f32` after each operation, so `const Third f32 = 1.0 / 3.0` is the same `f32` as `f32(one) / f32(three)` on variables, to the bit, and `-0.0` stays a negative zero. An integer converted to a float is rounded to the nearest float. A comparison gives a `bool`.
 

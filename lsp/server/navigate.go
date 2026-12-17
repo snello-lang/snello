@@ -82,6 +82,8 @@ func (s *Server) query(m *jsonrpc.Message) {
 		s.implementation(m)
 	case protocol.MethodCodeLens:
 		s.codeLens(m)
+	case protocol.MethodCodeAction:
+		s.codeAction(m)
 	case protocol.MethodPrepareRename:
 		s.prepareRename(m)
 	case protocol.MethodRename:
@@ -103,7 +105,7 @@ func isQuery(method string) bool {
 	switch method {
 	case protocol.MethodHover, protocol.MethodDefinition, protocol.MethodDocumentSymbol, protocol.MethodWorkspaceSymbol,
 		protocol.MethodReferences, protocol.MethodPrepareRename, protocol.MethodRename, protocol.MethodCompletion, protocol.MethodRunnables,
-		protocol.MethodSemanticTokens, protocol.MethodImplementation:
+		protocol.MethodSemanticTokens, protocol.MethodImplementation, protocol.MethodCodeAction:
 		return true
 	}
 

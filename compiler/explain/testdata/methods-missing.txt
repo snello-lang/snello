@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+trait Shape {
+	func (s ref Self) Area() f64
+	func (s ref Self) Name() string
+}
+
+struct Square impl Shape { side f64 }
+
+func main() { fmt.Println(Square{side: 1}.side) }
+---
+main.snello:10:20: Square says it is a Shape, and lacks Area and Name
+
+   6 |     func (s ref Self) Area() f64
+     |                       ---- missing
+   7 |     func (s ref Self) Name() string
+     |                       ---- missing
+     ...
+  10 | struct Square impl Shape { side f64 }
+     |                    ^^^^^
+
+  write: func (s ref Square) Area() f64 { ... }
+         func (s ref Square) Name() string { ... }
+

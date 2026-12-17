@@ -12,55 +12,43 @@ import (
 	"github.com/snello-lang/snello/compiler/token"
 )
 
-// What a refusal says to a person who is shown the program: its message
-// tells the whole in one line, and the detail beside it what is wrong, what
-// each place is, and what to write.
+// An error of the checker has two forms. Its message says everything in
+// one line, for tools. Its detail, a scanner.Detail, is what a person sees
+// beside the lines of the program: a headline, marks, the reason, and
+// fixes. This file holds what the functions that build the details share.
+// Those functions are in the files named detail followed by a subject:
+// detailmoves.go, detailborrows.go, detailtypes.go, and so on.
+//
+// A detail is built only for a program that is refused, so its functions
+// may search the syntax again for what they need.
 
-// ownedClosure is what to do for a closure that borrows, given where it is
-// kept.
+// ownedClosure is the advice for a closure that borrows and is given to a
+// function that keeps it.
 const ownedClosure = "pass a closure that borrows nothing, or give it what it needs by value"
 
-// nameDistance is how many letters of a name may be wrong for another to
-// be taken for what was meant, one for each three it has.
+// nameDistance sets how different two names may be for one to be suggested
+// in place of the other: one letter for every nameDistance letters of the
+// name, and one more.
 const nameDistance = 3
 
-// cloneFix is what to write for the value text names, used once the
-// instruction moved took it away.
-func (c *Checker) cloneFix(text string, moved *Instr) string {
-	t := c.info.Types[moved.Expr]
-	switch {
-	case moved.Capture: // the closure takes the variable itself, whatever its body does with it
-		return "clone it into a variable before the closure, and use that inside"
-	case t == nil || !cloneable(t):
-		return "lend it where it moves, with ref"
-	}
-
-	return "clone it where it moves, " + text + ".Clone(), or lend it there with ref"
-}
-
-// marked is how the parameter v is written marked keep.
-func marked(v *Var) string { return token.KEEP.String() + " " + v.name + " " + v.typ.String() }
-
-// keepFix is what to write for the parameter v, kept and not marked.
-func keepFix(v *Var) string { return "write " + marked(v) }
-
-// markOf is a mark at pos.
+// markOf returns a mark that covers the word at pos and says text.
 func (c *Checker) markOf(pos token.Pos, text string) scanner.Mark {
 	return scanner.Mark{Pos: c.position(pos), Text: text}
 }
 
-// undefined reports a name that is not defined, with the one of names it
-// is most like, when one is near enough to be what was meant.
-func (c *Checker) undefined(name *ast.Ident, msg string, names []string) {
-	var detail *scanner.Detail
-	if near := nearest(name.Name, names); near != "" {
-		detail = &scanner.Detail{Head: msg, Fix: "did you mean " + near + "?"}
-	}
-
-	c.errorDetail(name.Pos(), msg, detail)
+// markOn returns a mark that covers the whole of n, an expression or a
+// type, and says text.
+func (c *Checker) markOn(n ast.Node, text string) scanner.Mark {
+	return scanner.Mark{Pos: c.position(n.Pos()), Of: writtenAs(n), Text: text}
 }
 
-// namesNear are the names visible where the checker is.
+// rewrite returns an edit that replaces n, an expression or a type, with
+// text.
+func (c *Checker) rewrite(n ast.Node, text string) scanner.Edit {
+	return scanner.Edit{Pos: c.position(n.Pos()), Old: writtenAs(n), New: text}
+}
+
+// namesNear returns every name visible in the scope being checked.
 func (c *Checker) namesNear() []string {
 	var names []string
 	for _, obj := range c.scope.Visible() {
@@ -70,7 +58,7 @@ func (c *Checker) namesNear() []string {
 	return names
 }
 
-// exported are the names the package p gives another.
+// exported returns the names that the imported package exports.
 func (p *PkgName) exported() []string {
 	if p.pkg == nil {
 		return nil
@@ -86,9 +74,30 @@ func (p *PkgName) exported() []string {
 	return names
 }
 
-// nearest returns the one of names that takes the fewest letters changed,
-// added, left out or exchanged with the next to make of name, or "" when
-// none is near: the first of two as near.
+// marked returns the declaration of the parameter v as it would be written
+// with keep before it: keep name ref string.
+func marked(v *Var) string { return token.KEEP.String() + " " + v.name + " " + v.typ.String() }
+
+// keepFix returns the advice to declare the parameter v with keep.
+func keepFix(v *Var) string { return "write " + marked(v) }
+
+// writtenAs returns the source text of n, an expression or a type, or ""
+// for any other node.
+func writtenAs(n ast.Node) string {
+	switch n := n.(type) {
+	case ast.Type:
+		return ast.SourceType(n)
+	case ast.Expr:
+		return ast.Source(n)
+	}
+
+	return ""
+}
+
+// nearest returns the name in names that is closest to name, counting
+// letters changed, added, removed, or swapped with their neighbour. It
+// returns "" when none is close enough, and the first of two that are
+// equally close.
 func nearest(name string, names []string) string {
 	best, least := "", utf8.RuneCountInString(name)/nameDistance+1
 	for _, other := range names {
@@ -104,8 +113,9 @@ func nearest(name string, names []string) string {
 	return best
 }
 
-// distance is the number of letters changed, added, left out or exchanged
-// with the next between a and b, or limit when it is no less.
+// distance returns how many letters must be changed, added, removed, or
+// swapped with their neighbour to turn a into b. It returns limit as soon
+// as the count reaches it.
 func distance(a, b []rune, limit int) int {
 	if len(a)-len(b) >= limit || len(b)-len(a) >= limit {
 		return limit

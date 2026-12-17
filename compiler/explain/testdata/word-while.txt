@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func main() {
+	x := 3
+	while x > 0 { x -= 1 }
+	fmt.Println(x)
+}
+---
+main.snello:7:2: there is no while: every loop is a for
+
+  7 | while x > 0 { x -= 1 }
+    | ^^^^^
+
+  fix: write for
+    7 | for x > 0 { x -= 1 }
+      | +++
+

@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+struct File impl Drop { name string }
+
+func (f mut File) Drop() { fmt.Println(f.name) }
+
+func (f File) Close() {}
+
+func main() {
+	f := File{name: fmt.Sprint(1)}
+	f.Close()
+	f.Close()
+}
+---
+main.snello:14:2: f is used after it was moved into Close
+
+   9 | func (f File) Close() {}
+     |       ------ Close asks for the File itself, not a borrow
+     ...
+  13 |     f.Close()
+     |     - moved here, since a File is not copied
+  14 |     f.Close()
+     |     ^^^^^^^ used here
+
+  use f before it is moved, or make another
+

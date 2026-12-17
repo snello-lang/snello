@@ -392,7 +392,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 		msg += ": no bound of " + param.obj.name + " declares it"
 	}
 
-	c.errorf(e.Sel.Pos(), msg)
+	c.errorDetail(e.Sel.Pos(), msg, c.memberDetail(e.X, e.Sel, x.typ))
 	return invalidOperand
 }
 
@@ -411,7 +411,7 @@ func (c *Checker) receiver(e *ast.SelectorExpr, x operand, sig *Signature) {
 	if r.mut && c.unchangeable(e.X, x) {
 		c.errorf(e.X.Pos(), e.Sel.Name+" lends its receiver mut, which "+needsPlace(e.X))
 	} else if r.mut && isBorrow(x.typ) && !isMut(x.typ) { // the receiver is itself a ref borrow
-		c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X))
+		c.errorDetail(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X), c.unchangedDetail(e.X, e.Sel.Name+" changes it", "changed here"))
 	} else if r.mut {
 		c.indexWrite(e.X, "cannot borrow %s as mut", e.X)
 	}
@@ -467,7 +467,7 @@ func (c *Checker) typeFunc(e *ast.SelectorExpr, t Type) operand {
 
 	switch {
 	case fn == nil:
-		c.errorf(e.Sel.Pos(), noFunction(t, e.Sel.Name))
+		c.errorDetail(e.Sel.Pos(), noFunction(t, e.Sel.Name), c.variantOfDetail(e, t))
 		return invalidOperand
 	case !fn.static:
 		c.errorf(e.Sel.Pos(), e.Sel.Name+" is a method of "+t.String()+": call it on a value of it")
@@ -765,7 +765,7 @@ func (c *Checker) elementIndex(e ast.Expr, base Type, most int64) bool {
 	if lit, ok := unparen(e).(*ast.BasicLit); ok && lit.Kind == token.INT { // xs[0]: read as written, never below zero
 		c.intIndex(e)
 		if n, err := strconv.ParseUint(lit.Value, 0, 64); err == nil && n > uint64(most) {
-			c.errorf(e.Pos(), "index "+lit.Value+" out of bounds for "+base.String())
+			c.errorDetail(e.Pos(), "index "+lit.Value+" out of bounds for "+base.String(), outsideDetail(lit.Value, base, most))
 			return false
 		}
 
@@ -789,7 +789,7 @@ func (c *Checker) constIndex(e ast.Expr, base Type, most int64) bool {
 	case !hasInfo(valueType(op), IsInteger):
 		c.errorf(e.Pos(), "index must be an integer, not "+op.typ.String())
 	case v.Kind() == ConstInt && v.Int().IsInt64() && (v.Int().Int64() < 0 || v.Int().Int64() > most):
-		c.errorf(e.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String())
+		c.errorDetail(e.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String(), outsideDetail(v.Int().String(), base, most))
 		return false
 	}
 
@@ -848,7 +848,7 @@ func (c *Checker) sliceExpr(e *ast.SliceExpr) operand {
 	switch t := base.Underlying().(type) {
 	case *Array:
 		if m != borrowed && m != mutBorrowed && !isPlaceChain(e.X) { // its elements end with the statement: a view of them would outlive them; a borrow points at a place
-			c.errorf(e.X.Pos(), "cannot slice an array that no variable holds")
+			c.errorDetail(e.X.Pos(), "cannot slice an array that no variable holds", temporaryArrayDetail(e.X))
 			return invalidOperand
 		}
 
@@ -971,9 +971,9 @@ func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
 
 		if e.Op == token.MUT && isBorrow(x.typ) && !isMut(x.typ) && !c.mutableView(e.X) { // a borrow of a borrow is a borrow of the value, which a ref may not change
 			if s, ok := unparen(e.X).(*ast.SliceExpr); ok {
-				c.errorf(e.X.Pos(), "cannot borrow "+exprText(s)+" as mut: it is a slice of "+exprText(s.X)+", reached through a ref "+c.throughWhat(s.X))
+				c.errorDetail(e.X.Pos(), "cannot borrow "+exprText(s)+" as mut: it is a slice of "+exprText(s.X)+", reached through a ref "+c.throughWhat(s.X), c.unchangedDetail(s.X, "a part of it is lent to be changed", "lent mut here"))
 			} else {
-				c.errorf(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X))
+				c.errorDetail(e.X.Pos(), "cannot borrow "+exprText(e.X)+" as mut: "+exprText(e.X)+" is a ref "+c.throughWhat(e.X), c.unchangedDetail(e.X, "this lends it to be changed", "lent mut here"))
 			}
 
 			return invalidOperand
@@ -1124,7 +1124,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 
 	xt, yt := readType(x), readType(y)
 	if !Identical(xt, yt) {
-		c.errorf(e.OpPos, "mismatched types "+xt.String()+" and "+yt.String()+" in "+e.Op.String())
+		c.errorDetail(e.OpPos, "mismatched types "+xt.String()+" and "+yt.String()+" in "+e.Op.String(), c.unlikeDetail(e, xt, yt))
 		return invalidOperand
 	}
 
@@ -1136,7 +1136,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 	case token.EQL, token.NEQ:
 		result = Typ[Bool]
 		if !comparable(xt) {
-			c.errorf(e.OpPos, "values of type "+xt.String()+" cannot be compared with "+e.Op.String())
+			c.errorDetail(e.OpPos, "values of type "+xt.String()+" cannot be compared with "+e.Op.String(), c.unequalDetail(e, xt))
 			return invalidOperand
 		}
 
@@ -1153,7 +1153,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 	}
 
 	if !hasInfo(xt, need) {
-		c.errorf(e.OpPos, "operator "+e.Op.String()+" is not defined on "+xt.String())
+		c.errorDetail(e.OpPos, "operator "+e.Op.String()+" is not defined on "+xt.String(), c.unorderedDetail(e, xt))
 		return invalidOperand
 	}
 
@@ -1197,7 +1197,7 @@ func (c *Checker) takeValue(xe ast.Expr, x operand, want Type) {
 	}
 
 	if !IsCopy(taken) {
-		c.errorf(xe.Pos(), "cannot move "+exprText(xe)+" out of a borrow")
+		c.errorDetail(xe.Pos(), outOfBorrowMessage(exprText(xe)), c.outOfBorrowDetail(xe))
 	}
 }
 
@@ -1289,7 +1289,7 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 		}
 
 		if _, ok := xt.Underlying().(*Result); ok {
-			c.errorf(e.Question, "cannot use ? on a Result in a function returning an option")
+			c.errorDetail(e.Question, "cannot use ? on a Result in a function returning an option", c.passOnDetail(e, xt))
 			return invalidOperand
 		}
 	case *Result:
@@ -1307,11 +1307,11 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 		}
 
 		if _, ok := xt.Underlying().(*Option); ok {
-			c.errorf(e.Question, "cannot use ? on an option in a function returning a Result")
+			c.errorDetail(e.Question, "cannot use ? on an option in a function returning a Result", c.passOnDetail(e, xt))
 			return invalidOperand
 		}
 	default:
-		c.errorf(e.Question, "? is only allowed in a function returning an option or a Result")
+		c.errorDetail(e.Question, "? is only allowed in a function returning an option or a Result", c.passOnDetail(e, xt))
 		return invalidOperand
 	}
 

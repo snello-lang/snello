@@ -115,7 +115,7 @@ func (c *Checker) holds(lit *ast.BasicLit, n uint64, huge, signed bool, t Type) 
 		text = "-" + text
 	}
 
-	c.errorf(lit.Pos(), text+" overflows "+t.String())
+	c.errorDetail(lit.Pos(), text+" overflows "+t.String(), unfitDetail(text, t))
 }
 
 // basicExpected returns expected when its underlying type is a basic
@@ -336,7 +336,7 @@ func (c *Checker) structLit(e *ast.CompositeLit, t Type, st *Struct, done map[as
 
 		f := fieldNamed(st.fields, key.Name)
 		if f == nil {
-			c.errorf(key.Pos(), "unknown field "+key.Name)
+			c.errorDetail(key.Pos(), "unknown field "+key.Name, c.unknownFieldDetail(key, t))
 			c.expr(kv.Value, nil)
 			continue
 		}

@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func find() int? { return None }
+
+func main() {
+	var s string = find()
+	fmt.Println(s)
+}
+---
+main.snello:8:17: s is a string, and find() is an int?
+
+  8 | var s string = find()
+    |                ^^^^^^ an int?, which is an int or None
+    |       ------ s is declared a string
+
+  take the value out first, with if value := ... { }, match or ??
+

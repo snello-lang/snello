@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -460,7 +461,7 @@ func (c *Checker) traitList(ts []ast.Type, where string) []*Trait {
 				continue
 			}
 		} else if isIndexTrait(tr) {
-			c.errorf(t.Pos(), tr.obj.name+indexArgs)
+			c.errorDetail(t.Pos(), tr.obj.name+indexArgs, &scanner.Detail{Write: tr.obj.name + "<K, V>"})
 			continue
 		} else if tr.tparams != nil {
 			c.errorf(t.Pos(), tr.obj.name+" takes "+plural(len(tr.tparams), "type argument")+": "+tr.obj.name+"<...>")
@@ -510,7 +511,7 @@ func (c *Checker) traitArgs(tr *Trait, n *ast.NamedType) *Trait {
 	if tr.tparams != nil {
 		if len(n.Args) != len(tr.tparams) {
 			if isIndexTrait(tr) {
-				c.errorf(n.Pos(), tr.obj.name+indexArgs)
+				c.errorDetail(n.Pos(), tr.obj.name+indexArgs, &scanner.Detail{Write: tr.obj.name + "<K, V>"})
 			} else {
 				c.errorf(n.Pos(), tr.obj.name+" takes "+plural(len(tr.tparams), "type argument"))
 			}
@@ -1687,7 +1688,7 @@ func (c *Checker) checkRequired(n *Named, listed, owner *Trait, want *Func, pos 
 			msg += ", required by " + owner.String()
 		}
 
-		c.errorf(pos, msg)
+		c.errorDetail(pos, msg, c.lackingDetail(n, listed, want))
 		return
 	}
 
@@ -1784,7 +1785,8 @@ func (c *Checker) satisfiesIn(tparams []*TypeParam, targs []Type, outer []bindin
 			b = c.boundFor(b, tparams, targs, outer) // Mul<T> asks for Mul<int> of an int
 			if !implements(targs[i], b) {
 				arg := targs[i].String()
-				c.errorf(pos, "cannot use "+arg+" as the type parameter "+p.obj.name+" of "+name+": "+arg+" does not implement "+b.String())
+				c.errorDetail(pos, "cannot use "+arg+" as the type parameter "+p.obj.name+" of "+name+": "+arg+" does not implement "+b.String(),
+					c.unlistedDetail(targs[i], b, name+" asks for a type that implements "+b.String()+", and "+arg+" does not"))
 				return false
 			}
 

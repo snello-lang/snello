@@ -6,26 +6,131 @@ package explain
 
 import (
 	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/snello-lang/snello/compiler/fix"
+	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
+	"github.com/snello-lang/snello/compiler/types"
 )
+
+const (
+	// told separates the program from the expected text in a file of
+	// testdata. program is the file name that the program is checked as.
+	told    = "---\n"
+	program = "main.snello"
+
+	// unfixable begins the name of a program for which no fix may be shown.
+	// The ones that suggest themselves compile, and change what the program
+	// does.
+	unfixable = "nofix-"
+)
+
+// update rewrites the expected texts in testdata with what is printed now.
+// Read the differences before keeping them: go test ./compiler/explain
+// -run TestTold -update.
+var update = flag.Bool("update", false, "write what is told of each program into testdata")
+
+// way matches a line that says what to do about an error.
+var way = regexp.MustCompile(`(?m)^  (fix:|write:|[a-z])`)
 
 // source is the program the errors of the tests are of.
 const source = "package p\n\nfunc add(words mut []ref string, name ref string) {\n\tif true {\n\t\twords.Push(name)\n\t}\n}\n\nvar é, b = 1, coutn\nvar 日本, e\u0301, wide = 1, 2, 3\n"
 
-// at is the place in source where the n-th text begins, the first being 0.
-func at(name, text string, n int) token.Position {
-	offset := -1
-	for range n + 1 {
-		offset += 1 + strings.Index(source[offset+1:], text)
+// TestTold checks each program of testdata and compares what a person is
+// shown with the text stored after the program. Every error must say what
+// to do.
+func TestTold(t *testing.T) {
+	names, err := filepath.Glob("testdata/*.txt")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no programs: %v", err)
 	}
 
-	line := strings.Count(source[:offset], "\n")
-	return token.Position{Filename: name, Offset: offset, Line: line + 1, Column: offset - strings.LastIndex(source[:offset], "\n")}
+	for _, name := range names {
+		t.Run(strings.TrimSuffix(filepath.Base(name), ".txt"), func(t *testing.T) {
+			text, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			src, want, _ := strings.Cut(string(text), told)
+			got := tell(t, src)
+			if *update {
+				if err := os.WriteFile(name, []byte(src+told+got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+
+				return
+			}
+
+			if got != want {
+				t.Errorf("got\n%s\nwant\n%s", got, want)
+			}
+
+			if strings.HasPrefix(filepath.Base(name), unfixable) && strings.Contains(got, firstFix) {
+				t.Errorf("a fix is shown that would change what the program does:\n%s", got)
+			}
+
+			for _, one := range strings.Split(strings.TrimSpace(got), "\n\n"+program+":") {
+				if !way.MatchString(one) {
+					t.Errorf("nothing to do is said of\n%s", one)
+				}
+			}
+		})
+	}
+}
+
+// TestEveryRefusal checks the programs that the checker's own tests
+// refuse. Every error must give a person a reason, a mark, or something to
+// do.
+func TestEveryRefusal(t *testing.T) {
+	names, err := filepath.Glob("../types/testdata/errors/*.snello")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no programs: %v", err)
+	}
+
+	for _, name := range names {
+		_, _, err := importer.LoadProgramFrom(importer.Options{}.Load([]string{name}), &types.Info{})
+		var list scanner.ErrorList
+		if !errors.As(err, &list) {
+			t.Errorf("%s: %v, want a list of errors", name, err)
+			continue
+		}
+
+		for _, e := range list {
+			d := Tell(e)
+			form := strings.Contains(d.Head, ": ") // a message that is whole as it is, "fmt.Printf: ..."
+			if !d.Told && !form && d.Why == "" && d.Write == "" && d.Advice == "" && len(d.Marks) == 0 {
+				t.Errorf("%v: neither why nor what to do is said", e)
+			}
+		}
+	}
+}
+
+// TestTell splits messages without a detail into a headline, a reason and
+// an instruction. A message stays whole when its colon is part of the
+// program's text, or comes after a single name.
+func TestTell(t *testing.T) {
+	for msg, want := range map[string]scanner.Detail{
+		"cannot spawn f: it is a conversion; spawn a closure that calls it": {Head: "cannot spawn f", Why: "it is a conversion", Advice: "spawn a closure that calls it"},
+		"v is dropped at once: give it a name":                              {Head: "v is dropped at once", Advice: "give it a name"},
+		"v needs a name: keep is a word of the language":                    {Head: "v needs a name", Why: "keep is a word of the language"},
+		"cannot read m[\"a: b\"] here":                                      {Head: "cannot read m[\"a: b\"] here"},
+		"fmt.Printf: no such flag":                                          {Head: "fmt.Printf: no such flag"},
+		"nothing more":                                                      {Head: "nothing more"},
+	} {
+		got := Tell(&scanner.Error{Msg: msg})
+		if got.Head != want.Head || got.Why != want.Why || got.Advice != want.Advice {
+			t.Errorf("%q: %q, %q, %q, want %q, %q, %q", msg, got.Head, got.Why, got.Advice, want.Head, want.Why, want.Advice)
+		}
+	}
 }
 
 // TestWrite writes errors beside the lines they are about: with the places
@@ -39,7 +144,7 @@ func TestWrite(t *testing.T) {
 		want string
 	}{
 		{"marks and a fix", scanner.Error{Pos: at("p.snello", "words.Push", 0), Msg: "long", Detail: &scanner.Detail{
-			Head: "name is kept", Label: "kept here", Marks: []scanner.Mark{{Pos: at("p.snello", "name ref", 0), Text: "lent here"}}, Fix: "write keep name ref string",
+			Head: "name is kept", Label: "kept here", Marks: []scanner.Mark{{Pos: at("p.snello", "name ref", 0), Text: "lent here"}}, Why: "a caller reads it", Advice: "write keep name ref string",
 		}}, `p.snello:5:3: name is kept
 
   3 | func add(words mut []ref string, name ref string) {
@@ -48,13 +153,17 @@ func TestWrite(t *testing.T) {
   5 |         words.Push(name)
     |         ^^^^^^^^^^ kept here
 
-  fix: write keep name ref string
+  why: a caller reads it
+
+  write keep name ref string
 
 `},
-		{"a message alone", scanner.Error{Pos: at("p.snello", "words.Push", 0), Msg: "cannot use it: it is gone"}, `p.snello:5:3: cannot use it: it is gone
+		{"a message alone", scanner.Error{Pos: at("p.snello", "words.Push", 0), Msg: "cannot use it: it is gone"}, `p.snello:5:3: cannot use it
 
   5 | words.Push(name)
     | ^^^^^^^^^^
+
+  why: it is gone
 
 `},
 		{"a message that ends in advice", scanner.Error{Pos: at("p.snello", "name)", 0), Msg: "name is a ref; write it out"}, `p.snello:5:14: name is a ref
@@ -62,7 +171,7 @@ func TestWrite(t *testing.T) {
   5 | words.Push(name)
     |            ^^^^
 
-  fix: write it out
+  write it out
 
 `},
 		{"a message whose last clause is no advice", scanner.Error{Pos: at("p.snello", "name)", 0), Msg: "name is gone; moved above"}, `p.snello:5:14: name is gone; moved above
@@ -80,7 +189,7 @@ func TestWrite(t *testing.T) {
     |      ^^^
 
 `},
-		{"a guess, past a letter of two bytes", scanner.Error{Pos: at("p.snello", "coutn", 0), Msg: "undefined: coutn", Detail: &scanner.Detail{Fix: "did you mean count?"}}, `p.snello:9:16: undefined: coutn
+		{"a guess, past a letter of two bytes", scanner.Error{Pos: at("p.snello", "coutn", 0), Msg: "undefined: coutn", Detail: &scanner.Detail{Advice: "did you mean count?"}}, `p.snello:9:16: undefined: coutn
 
   9 | var é, b = 1, coutn
     |               ^^^^^
@@ -92,6 +201,38 @@ func TestWrite(t *testing.T) {
 
   3 | func add(words mut []ref string, name ref string) {
     |                                       ^^^^^^^^^^
+
+`},
+		{"a place before the error's, of several words", scanner.Error{Pos: at("p.snello", "name)", 0), Msg: "m", Detail: &scanner.Detail{At: place("words.Push"), Of: "words.Push(name)", Label: "all of it"}}, `p.snello:5:3: m
+
+  5 | words.Push(name)
+    | ^^^^^^^^^^^^^^^^ all of it
+
+`},
+		{"a correction proved, one that is not, and a form", scanner.Error{Pos: at("p.snello", "words.Push", 0), Msg: "m", Detail: &scanner.Detail{
+			Fixes: []scanner.Fix{
+				{Say: "guess", Edits: []scanner.Edit{{Pos: at("p.snello", "true", 0), Old: "true", New: "false"}}},
+				{Say: "keep it", Proved: true, Edits: []scanner.Edit{{Pos: at("p.snello", "name ref", 0), New: "keep "}, {Pos: at("p.snello", "words.Push", 0), New: "kept := name\n"}}},
+				{Say: "take it out", Proved: true, Edits: []scanner.Edit{{Pos: at("p.snello", "words.Push", 0), Old: "words.Push(name)", New: "words.Push"}}},
+			},
+			Write: "one\ntwo", Advice: "what a correction says better",
+		}}, `p.snello:5:3: m
+
+  5 | words.Push(name)
+    | ^^^^^^^^^^
+
+  fix: keep it
+    3 | func add(words mut []ref string, keep name ref string) {
+      |                                  +++++
+      ...
+    5 |         kept := name
+      |         ++++++++++++
+
+  or:  take it out
+    5 | words.Push
+
+  write: one
+         two
 
 `},
 		{"a place in another file", scanner.Error{Pos: at("p.snello", "add", 0), Msg: "m", Detail: &scanner.Detail{Marks: []scanner.Mark{{Pos: at("dir/q.snello", "words.Push", 0), Text: "there"}}}}, `p.snello:3:6: m
@@ -139,4 +280,51 @@ func TestWriteOther(t *testing.T) {
 	if err := Write(&b, errors.New("no such file"), nil); err != nil || b.String() != "no such file\n" {
 		t.Errorf("got %q, %v", b.String(), err)
 	}
+}
+
+// at is the place in source where the n-th text begins, the first being 0.
+func at(name, text string, n int) token.Position {
+	offset := -1
+	for range n + 1 {
+		offset += 1 + strings.Index(source[offset+1:], text)
+	}
+
+	line := strings.Count(source[:offset], "\n")
+	return token.Position{Filename: name, Offset: offset, Line: line + 1, Column: offset - strings.LastIndex(source[:offset], "\n")}
+}
+
+// place returns a pointer to the position of text in source.
+func place(text string) *token.Position {
+	pos := at("p.snello", text, 0)
+	return &pos
+}
+
+// tell returns what a person is shown when src is checked.
+func tell(t *testing.T, src string) string {
+	t.Helper()
+	read := func(name string) ([]byte, error) {
+		if name == program {
+			return []byte(src), nil
+		}
+
+		return os.ReadFile(name)
+	}
+
+	check := func(read func(name string) ([]byte, error)) error {
+		_, _, err := importer.LoadProgramFrom(importer.Options{Read: read}.Load([]string{program}), &types.Info{})
+		return err
+	}
+
+	err := check(read)
+	if err == nil {
+		t.Fatal("the program is not refused")
+	}
+
+	fix.Prove(err, read, check)
+	var b strings.Builder
+	if err := Write(&b, err, read); err != nil {
+		t.Fatal(err)
+	}
+
+	return b.String()
 }

@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+func main() {
+	xs := []int{1, 2}
+	first := ref xs[0]
+	xs.Push(3)
+	fmt.Println(*first)
+}
+---
+main.snello:8:2: xs cannot change while first borrows it
+
+  7 | first := ref xs[0]
+    | ----- first borrows xs here
+  8 | xs.Push(3)
+    | ^^^^^^^ may move every element to a larger place
+  9 | fmt.Println(*first)
+    |             - still used here
+
+  fix: copy the int as it is here, which borrows nothing
+    7 | first := xs[0]
+      ...
+    9 | fmt.Println(first)
+

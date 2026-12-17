@@ -43,7 +43,7 @@ func consume(parts ...string) {}
 
 s := "a".Clone()
 consume(s, "b".Clone())
-print(s)                  // use of moved value s
+print(s)                  // s is used after it was moved
 ```
 
 Pass a clone, `consume(s.Clone())`, or take the arguments as `...ref T`.

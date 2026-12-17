@@ -85,7 +85,7 @@ func (c *Checker) fits(op operand, t Type, pos token.Pos, what string) bool {
 	}
 
 	if !assignable(op, t) {
-		c.errorf(pos, "cannot use "+describe(op)+" as "+t.String()+" in "+what+traitReason(op.typ, t))
+		c.errorDetail(pos, "cannot use "+describe(op)+" as "+t.String()+" in "+what+traitReason(op.typ, t), c.misfitDetail(op, t, pos, what))
 		return false
 	}
 

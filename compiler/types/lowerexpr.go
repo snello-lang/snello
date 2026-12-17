@@ -590,7 +590,7 @@ func (l *lowering) captures(x *ast.FuncLit, form *Form, spawned bool) []capture 
 	caps := formCaptures(form, x.Pos())
 	for i := range caps {
 		cap := &caps[i]
-		if spawned && cap.mode != byCopy && c.taken(cap.v.name, cap.v.typ, l.spawning.Pos()) {
+		if spawned && cap.mode != byCopy && c.takenBy(cap.v, l.spawning) {
 			cap.mode = byMove
 		}
 
@@ -623,7 +623,7 @@ func (l *lowering) captures(x *ast.FuncLit, form *Form, spawned bool) []capture 
 // read, where a Copy value read is copied in. A variable a closure inside
 // the body captures counts as the body's own use of it.
 func formCaptures(f *Form, closure token.Pos) []capture {
-	modes, reads := make([]captureMode, len(f.Vars)), make([]bool, len(f.Vars))
+	modes, uses := make([]captureMode, len(f.Vars)), make([]captureUse, len(f.Vars))
 	for i := range modes {
 		modes[i] = byRef
 	}
@@ -641,7 +641,7 @@ func formCaptures(f *Form, closure token.Pos) []capture {
 		}
 
 		if in.Op != OpStore {
-			reads[in.Place.Var] = true
+			uses[in.Place.Var] |= useReads
 		}
 
 		switch {
@@ -649,13 +649,14 @@ func formCaptures(f *Form, closure token.Pos) []capture {
 			modes[in.Place.Var] = byMove
 		case in.Op == OpStore || in.Op == OpBorrow && in.Mut || in.Op == OpRead && in.Mut:
 			modes[in.Place.Var] = max(modes[in.Place.Var], byMut)
+			uses[in.Place.Var] |= useChanges
 		}
 	}
 
 	var caps []capture
 	for i, v := range f.Vars {
 		if capturedBy(v, closure) {
-			caps = append(caps, capture{v, captureModeOf(v, modes[i]), reads[i]})
+			caps = append(caps, capture{v: v, mode: captureModeOf(v, modes[i]), reads: uses[i]&useReads != 0, changes: uses[i]&useChanges != 0})
 		}
 	}
 

@@ -40,7 +40,7 @@ Called on a `List<int>`, `Push` takes an `int` and `Get` returns a `ref int?`: t
 Inside the declaration, a value of type `T` is an owned value the compiler knows nothing else about. It moves when it is passed or assigned, as a `string` does, so a method cannot use it twice:
 
 ```go
-func (l mut List<T>) Twice(v T) { l.Push(v); l.Push(v) }   // ERROR "use of moved value v"
+func (l mut List<T>) Twice(v T) { l.Push(v); l.Push(v) }   // ERROR "v is used after it was moved"
 ```
 
 A bound after the parameter's name says more. `T: Copy` promises that every argument is a `Copy` type, so a value of `T` copies instead of moving:

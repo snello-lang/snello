@@ -52,7 +52,7 @@ ann := people.Insert(Person{name: "Ann".Clone(), friends: []arena.Index<Person>{
 bob := people.Insert(Person{name: "Bob".Clone(), friends: []arena.Index<Person>{ann}})
 ```
 
-A Go program also returns `&local` and keeps using it, which works there because the collector keeps the variable alive. Snello has no such pattern: `&` takes no address, it moves a value to the heap, and a borrow of a local cannot leave its function, `cannot return a borrow of local s`. Return the value, and the caller owns it.
+A Go program also returns `&local` and keeps using it, which works there because the collector keeps the variable alive. Snello has no such pattern: `&` takes no address, it moves a value to the heap, and a borrow of a local cannot leave its function, `s ends with ..., so a borrow of it cannot be returned`. Return the value, and the caller owns it.
 
 One more reason to use `*T` is a cost, measured rather than assumed: a large struct that moves often, kept in a slice that is sorted or handed from owner to owner, moves as one word through a pointer instead of all its bytes, for one allocation each and a load to reach it.
 

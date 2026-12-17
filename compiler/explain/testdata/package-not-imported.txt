@@ -1,0 +1,36 @@
+package main
+
+import "fmt"
+
+func main() { fmt.Println(strings.ToUpper("a"), os.Args) }
+---
+main.snello:5:27: strings is not imported
+
+  5 | func main() { fmt.Println(strings.ToUpper("a"), os.Args) }
+    |                           ^^^^^^^ a package of the standard library
+
+  fix: import it
+    3 | import (
+      |        +
+    4 |     "fmt"
+      |     +++++
+    5 |     "strings"
+      |     +++++++++
+    6 | )
+      | +
+
+main.snello:5:49: os is not imported
+
+  5 | func main() { fmt.Println(strings.ToUpper("a"), os.Args) }
+    |                                                 ^^ a package of the standard library
+
+  fix: import it
+    3 | import (
+      |        +
+    4 |     "fmt"
+      |     +++++
+    5 |     "os"
+      |     ++++
+    6 | )
+      | +
+

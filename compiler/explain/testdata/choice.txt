@@ -1,0 +1,19 @@
+package main
+
+import "fmt"
+
+func main() {
+	x := 3
+	y := x > 1 ? 1 : 2
+	fmt.Println(y)
+}
+---
+main.snello:7:13: ? does not choose between two values: if does
+
+  7 | y := x > 1 ? 1 : 2
+    |            ^
+
+  fix: write if, which gives a value
+    7 | y := if x > 1 { 1 } else { 2 }
+      |      +++      +   ++++++++   +
+

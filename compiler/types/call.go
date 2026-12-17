@@ -277,7 +277,7 @@ func (c *Checker) argCount(e *ast.CallExpr, sig *Signature) bool {
 	}
 
 	if len(e.Args) < fixed || (!sig.variadic && len(e.Args) > fixed) {
-		c.errorf(e.Lparen, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+", want "+strconv.Itoa(fixed))
+		c.errorDetail(e.Lparen, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+", want "+strconv.Itoa(fixed), c.countDetail(e, sig))
 		return false
 	}
 

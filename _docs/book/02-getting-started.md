@@ -96,6 +96,54 @@ snello build hello.snello
 
 The first build compiles Snello's runtime, the C every program links, and keeps it in the cache directory of your system, which chapter 32 names for each system; every later build with the same compiler and mode compiles only the program, and its link takes the runtime's optimized code from the same cache, which makes a build take a fraction of a second. `SNELLO_CACHE=DIR` keeps it in `DIR` instead, and `SNELLO_CACHE=off` compiles the runtime with every build. Removing the directory clears it.
 
+## Reading an error
+
+A program the compiler refuses is shown with what to do about it. This one gives a list away and then reads it:
+
+```go
+package main
+
+import "fmt"
+
+func count(words []string) int { return len(words) }
+
+func main() {
+	words := []string{"a", "b"}
+	fmt.Println(count(words))
+	fmt.Println(words[0])
+}
+```
+
+```
+main.snello:10:14: words is used after it was moved into count
+
+   5 | func count(words []string) int { return len(words) }
+     |            -------------- count asks for the []string itself, not a borrow
+     ...
+   9 |     fmt.Println(count(words))
+     |                       ----- moved here, since a []string is not copied
+  10 |     fmt.Println(words[0])
+     |                 ^^^^^ used here
+
+  fix: let count borrow words, which it only reads
+    5 | func count(words ref []string) int { return len(words) }
+      |                  ++++
+
+  or:  give count a copy
+    9 | fmt.Println(count(words.Clone()))
+      |                        ++++++++
+```
+
+- **The first line** says where the error is and what is wrong, in the names of your program.
+- **`^^^` is under the error, and `---` under the places that explain it.** Here they are the call that took the list and the parameter that asked for it.
+- **`why:`** gives the rule of the language, when no place in the program shows it.
+- **`fix:`** shows the lines corrected, with what is new marked `+++`. The compiler checked the program with the fix before it showed it, so it works. `or:` is another one, for another intention.
+- **`write:`** shows what to write where a part is yours to choose, marked `...`: the value of a missing `match` arm, or the arguments a call lacks.
+
+The compiler checks a fix by checking the program again, so a program with errors takes longer to check than one with none, most often a fraction of a second. Only the first eight errors are given their fixes.
+
+Words of other languages are recognized: `while x > 0 {` is answered with `there is no while: every loop is a for`, and a name from a package that is not imported, `strings.ToUpper("a")`, with the import. In an editor, a fix is applied with a click (chapter 40).
+
 ## Building for another platform
 
 `snello build -target linux/arm64 FILE` builds the program for Linux on an arm64 processor, whatever machine runs the compiler. The targets are `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`, `windows/amd64` and `windows/arm64`, a system and a processor as Go names them, and without the flag the target is the machine you are on. The binary is the target's: copy it there and run it. A program for `amd64` needs a processor of the level called x86-64-v2, which every Intel processor since 2008 and every AMD one since 2011 has, and which Windows 11 requires; one for `arm64` runs on any arm64 processor. Chapter 49 says why. `snello check -target linux/amd64 DIR` checks the files a build for that target would compile, so a mistake in a file for another system, a `poll_linux.snello` of the section on packages below checked on a Mac, is found where you are.

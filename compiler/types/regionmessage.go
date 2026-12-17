@@ -54,7 +54,7 @@ func (p *regionPass) report() {
 			continue
 		}
 
-		p.detail = nil
+		p.detail = f.detail
 		pos, message := p.worded(f)
 		if message == "" { // told of by another refusal, as a signature with two borrowed parameters is
 			unsaid = pos
@@ -80,7 +80,7 @@ func (p *regionPass) report() {
 		if f.undecided {
 			message += "; " + tooLong
 			if p.detail != nil {
-				p.detail.Fix = tooLong
+				p.detail.Advice = tooLong
 			}
 		}
 
@@ -178,7 +178,7 @@ func (p *regionPass) worded(f *regionFault) (token.Pos, string) {
 	}
 
 	what, taken := p.collisionText(f, loan)+by, p.takenAt(f, holder)
-	p.detail = &scanner.Detail{Head: what, Label: accessLabels[f.access.kind], Marks: []scanner.Mark{p.checker.markOf(taken, "borrowed here")}}
+	p.detail = p.collisionDetail(f, loan, holder, p.holderText(holder), taken)
 	return f.pos, what + " at " + p.checker.lineCol(taken) + p.useText(holder)
 }
 
@@ -328,6 +328,7 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 		}
 
 		if !p.form.Temps[n].Bound {
+			p.detail = p.checker.temporaryDetail(p.form.Temps[n].Expr, p.takenAt(f, h), p.holderOrThis(h)+" keeps", p.droppedWhere(n))
 			return p.takenAt(f, h), "cannot keep a borrow of a temporary: " + p.placeText(loan.place) + " is dropped " + p.droppedWhere(n)
 		}
 	}
@@ -338,11 +339,32 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 	}
 
 	p.detail = &scanner.Detail{
-		Head: "cannot keep a borrow of " + name + in + ": " + name + " is dropped first", Label: "borrowed here",
-		Marks: []scanner.Mark{p.checker.markOf(f.pos, name+" is dropped here")},
-		Fix:   "declare " + name + " where it lives as long as what borrows it",
+		Head: name + " is dropped before " + p.keeperText(h), Label: "borrowed here",
+		Marks:  []scanner.Mark{p.checker.markOf(f.pos, name+" is dropped here")},
+		Advice: "declare " + name + " where it lives as long as what borrows it",
 	}
 	return p.takenAt(f, h), "cannot keep a borrow of " + name + in + ": " + name + " is dropped" + dropWhere(f.access.why) + p.checker.lineCol(f.pos) + p.useText(h)
+}
+
+// keeperText returns the end of the sentence "s is dropped before ...":
+// the variable that holds the loan of h, or "its borrow is last used" when
+// no name does.
+func (p *regionPass) keeperText(h regionHolder) string {
+	if name := p.holderText(h); name != "" {
+		return name + ", which borrows it"
+	}
+
+	return "its borrow is last used"
+}
+
+// holderOrThis returns the name of what holds the loan of h, or "this"
+// when it has none, to begin a sentence.
+func (p *regionPass) holderOrThis(h regionHolder) string {
+	if name := p.holderText(h); name != "" {
+		return name
+	}
+
+	return "this"
 }
 
 // heldAt is the region of the loan's own variable that holds it, or the
@@ -430,8 +452,10 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	temporary := loan.place.node >= len(p.form.Vars)
 	switch {
 	case (i < 0 || p.steps[step].returns) && temporary:
+		p.detail = p.checker.temporaryDetail(p.form.Temps[loan.place.node-len(p.form.Vars)].Expr, pos, "this returns", p.droppedWhere(loan.place.node-len(p.form.Vars)))
 		return pos, "cannot return a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	case i < 0 || p.steps[step].returns:
+		p.detail = p.checker.localReturnDetail(p.form.Vars[loan.place.node], pos)
 		if v := p.form.Vars[loan.place.node]; p.isParam(v) && !pathReaches(loan.place.path) && mayReturn(p.sig, v) == sourceUnmarked {
 			return pos, "cannot return a borrow of local " + v.name // of the value itself, which dies at return, whatever is marked
 		}
@@ -513,10 +537,7 @@ func (p *regionPass) storedInCallers(what, in *Var) string {
 	refused := "cannot store a borrow of " + what.name + " in " + in.name + ": " + in.name + " is the caller's, "
 	unmarked := p.isParam(what) && holdsBorrow(what.typ) && !what.lent() && !what.keep()
 	if unmarked && (isSignature(in.typ) || takesBorrow(in.typ, p.sig.relays())) {
-		p.detail = &scanner.Detail{
-			Head: what.name + " is kept after the call, and the signature does not say so", Label: "kept here",
-			Marks: []scanner.Mark{p.checker.markOf(what.pos, "lent here")}, Fix: keepFix(what),
-		}
+		p.detail = p.checker.unkeptDetail(what, p.checker.functionNamed(what)+" keeps "+what.name+" after it returns, and its signature does not say so", "kept here")
 	}
 
 	if unmarked && isSignature(in.typ) { // what a function the body is given stores it in, of a type parameter's type, which the function's names first
@@ -560,10 +581,7 @@ func (p *regionPass) returnsText(v *Var, place regionPlace) string {
 	case sourceLent:
 		return lentReturn(v)
 	case sourceUnmarked:
-		p.detail = &scanner.Detail{
-			Head: "the result borrows " + v.name + ", and the signature does not say so", Label: "returned here",
-			Marks: []scanner.Mark{p.checker.markOf(v.pos, "lent here")}, Fix: keepFix(v),
-		}
+		p.detail = p.checker.unkeptDetail(v, "the result borrows "+v.name+", and the signature does not say so", "returned here")
 		if p.sig.recv != nil && isBorrow(p.sig.recv.typ) {
 			return "cannot return a borrow of " + v.name + ": a method's returned borrow is tied to its receiver, or to what is marked keep: write keep " + v.name
 		}

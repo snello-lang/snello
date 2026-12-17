@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+func load() Result<int, Error> { return Ok(1) }
+
+func main() {
+	if load() { fmt.Println(1) }
+}
+---
+main.snello:8:5: if needs a bool, and load() is a Result<int, Error>
+
+  8 | if load() { fmt.Println(1) }
+    |    ^^^^^^ a Result, which is Ok(int) or Err(Error)
+
+  write: match load() { Ok(value) => ...  Err(e) => ... }
+

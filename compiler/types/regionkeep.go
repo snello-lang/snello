@@ -237,7 +237,7 @@ func (c *Checker) keptByTypes(op operand, want Type, at int, arg ast.Expr) bool 
 func (c *Checker) keepsBeyond(kept, unmarked *Var, have, want string) {
 	c.errorDetail(kept.pos, have+" keeps "+kept.name+", and "+want+" does not say so: write keep there as well, or store a clone", &scanner.Detail{
 		Head: have + " keeps " + kept.name + ", and " + want + " does not say so", Label: "kept here",
-		Marks: []scanner.Mark{c.markOf(unmarked.pos, "not marked here")}, Fix: "store a clone, or write keep in the trait as well where it is yours",
+		Marks: []scanner.Mark{c.markOf(unmarked.pos, "not marked here")}, Advice: "store a clone, or write keep in the trait as well where it is yours",
 	})
 }
 

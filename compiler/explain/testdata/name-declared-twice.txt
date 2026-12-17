@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+func size() int { return 1 }
+
+func size() int { return 2 }
+
+func main() { fmt.Println(size()) }
+---
+main.snello:7:6: size is declared twice
+
+  5 | func size() int { return 1 }
+    |      ---- first declared here
+    ...
+  7 | func size() int { return 2 }
+    |      ^^^^ declared again here
+
+  give one of them another name
+

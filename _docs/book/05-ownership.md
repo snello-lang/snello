@@ -1,6 +1,6 @@
 # 5. Ownership: moves, `Copy`, `take` and `Drop`
 
-`compiler/internal/backendtest/testdata/drops.snello` prints the order in which values are dropped, `snello build -debug` checks the drops as the program runs, and `bench/memory.snello` measures what freeing without a collector buys, over the runtime's own allocator. The programs under `../../compiler/types/testdata/errors/` show each rule being broken, and every message below is the one the compiler prints, followed by where the value moved: `use of moved value s; moved at 10:9`.
+`compiler/internal/backendtest/testdata/drops.snello` prints the order in which values are dropped, `snello build -debug` checks the drops as the program runs, and `bench/memory.snello` measures what freeing without a collector buys, over the runtime's own allocator. The programs under `../../compiler/types/testdata/errors/` show each rule being broken, and every message below is the one the compiler prints, shortened where it goes on to name what took the value: `s is used after it was moved into eat`.
 
 Snello has no garbage collector. Memory is freed at a point the compiler knows, and the rule that makes that possible is ownership: **every value has exactly one owner, and the value is freed when its owner goes out of scope.** The owner is a variable, a field, an element, or a temporary; the compiler knows which, so every free is decided at compile time and costs nothing at run time. This chapter is what that rule asks of you.
 
@@ -21,10 +21,10 @@ Assigning a value gives it a new owner. The old name no longer owns anything and
 ```go
 s := "hello"
 t := s
-fmt.Println(s)                        // ERROR "use of moved value s"
+fmt.Println(s)                        // ERROR "s is used after it was moved"
 ```
 
-The same happens whenever a value goes somewhere that keeps it: passed to a parameter declared by value, returned, stored in a field or a slice, sent on a channel, captured by a task, or converted between a declared type and its underlying type, `string(name)` for `type Name string`, which gives the value itself under the other name. Each of these is a **move**. Nothing is copied; the value now lives under its new owner and the old name is dead. The compiler reports the use and the move together, and the message is the same whatever moved it, including a closure that consumes the variable and a method that consumes its receiver, such as `f.Close()`. Such a method cannot be called on a borrow of a value that moves, since the borrower has no value to give: `cannot move f out of a borrow`. A conversion of a borrow takes nothing: it is a view, a borrow of the same kind under the other name, `string(n[1:])` a `ref string` for `n` a `Name`. Anyone may read a declared type as its underlying one, `string(ref n)`; seeing a borrowed value as a declared type, `Name(ref s)`, or a `mut` view of one as another, `[]int(mut ids)`, is for the package that declares the type, so that code outside it changes, through another type, no value of the type it was only lent. A value you own converts as it always did, `lib.Name(s.Clone())`. `[]byte(s)` and `string(b)` are the exception: they copy, so they read a borrow as well.
+The same happens whenever a value goes somewhere that keeps it: passed to a parameter declared by value, returned, stored in a field or a slice, sent on a channel, captured by a task, or converted between a declared type and its underlying type, `string(name)` for `type Name string`, which gives the value itself under the other name. Each of these is a **move**. Nothing is copied; the value now lives under its new owner and the old name is dead. The compiler reports the use and the move together, and the message is the same whatever moved it, including a closure that consumes the variable and a method that consumes its receiver, such as `f.Close()`. Such a method cannot be called on a borrow of a value that moves, since the borrower has no value to give: `f is borrowed, so it cannot be given away`. A conversion of a borrow takes nothing: it is a view, a borrow of the same kind under the other name, `string(n[1:])` a `ref string` for `n` a `Name`. Anyone may read a declared type as its underlying one, `string(ref n)`; seeing a borrowed value as a declared type, `Name(ref s)`, or a `mut` view of one as another, `[]int(mut ids)`, is for the package that declares the type, so that code outside it changes, through another type, no value of the type it was only lent. A value you own converts as it always did, `lib.Name(s.Clone())`. `[]byte(s)` and `string(b)` are the exception: they copy, so they read a borrow as well.
 
 Most code never notices. A value usually flows forward: built here, handed to the function that needs it, kept there. The state machine is the clearest case. `step` takes the old state and the event by value and builds the new state from their parts. The session inside moves from `Open` to `Draining` with nothing copied:
 
@@ -69,10 +69,10 @@ s := "hello"
 if len(s) > 3 {
     consume(s)
 }
-fmt.Println(s)                        // ERROR "use of moved value s"
+fmt.Println(s)                        // ERROR "s is used after it was moved"
 
 for i := 0; i < 3; i += 1 {
-    consume(s)                           // ERROR "s moved in a previous iteration of the loop"
+    consume(s)                           // ERROR "s is gone after the first pass of the loop"
 }
 ```
 
@@ -90,16 +90,16 @@ n := atoi(text) ?? return Err(BadValue(key, text.Clone()))
 Indexing an owned slice or map does not move the element out; it lends it (chapter 6). To take an element, use a method that gives it up, `xs.Remove(i)`, `xs.Pop()`, `m.Remove(k)`, or `take`:
 
 ```go
-first := xs[0]                        // ERROR "cannot move xs[0] out of the slice"
+first := xs[0]                        // ERROR "xs[0] cannot leave the slice it is in"
 v := take(mut q.buf[q.head])          // moves the element out and leaves None behind
 ```
 
 A part of a value no name holds stays where it is too: the field of a value a call lent, `pick(mut xs).name` where `pick` returns `mut Node`, is the borrowed value's, and the field of a value a call returned, `row().name`, or of the cell a returned pointer points at, `(*mk()).name`, belongs to a temporary that is dropped when the statement ends, which would drop the part twice. Every operation that takes a value is refused on such a part: an assignment, an argument passed by value, `if v := row().note`, a `match` arm binding by value, `row().note ?? ""`, `row().note?`, and `range` over `row().tags`. Bind the temporary to a name first, `r := row(); s := r.name`, and the move is from `r`. Reading the part where it is, or lending it, is fine, and the whole temporary is dropped once when the statement ends: `len(row().tags)`, `match row().name { ... }`, `if v := ref row().note`, `for _, t := range ref row().tags`, `grow(mut row().tags)`.
 
 ```go
-s := pick(mut xs).name                // ERROR "cannot move pick(...).name out of a borrow"
-n := (*mk()).name                     // ERROR "cannot move (*mk()).name out of a temporary: bind the temporary to a name first"
-t := row().name                       // ERROR "cannot move row().name out of a temporary: bind the temporary to a name first"
+s := pick(mut xs).name                // ERROR "pick(...).name is borrowed, so it cannot be given away"
+n := (*mk()).name                     // ERROR "(*mk()).name cannot leave a value that has no name"
+t := row().name                       // ERROR "row().name cannot leave a value that has no name"
 fmt.Println(row().name, len(row().tags))   // fine: both are read where they are
 ```
 
@@ -128,9 +128,9 @@ func (s mut Stack) Pop() string? {
 }
 ```
 
-Using `n` as a whole after `n.next` moved out would be an error: `use of partially moved value n`.
+Using `n` as a whole after `n.next` moved out would be an error: `n is used whole after a part of it was moved out of it`.
 
-A value whose type implements `Drop` is the exception: its `Drop` reads its fields when it goes, so none may leave it first. `t := s.name` on such an `s` is refused, `cannot move s.name out of s: S implements Drop, which reads its fields when s goes`, and so is a pattern that binds a variant's part by value out of an enum with a `Drop`. Clone the field, take it with `replace(mut s.name, v)`, which leaves `v` for the `Drop` to read, or `take(mut s.name)`, which leaves the zero value; match on `ref e` to lend the parts.
+A value whose type implements `Drop` is the exception: its `Drop` reads its fields when it goes, so none may leave it first. `t := s.name` on such an `s` is refused, `s.name cannot leave s, whose Drop reads it`, and so is a pattern that binds a variant's part by value out of an enum with a `Drop`. Clone the field, take it with `replace(mut s.name, v)`, which leaves `v` for the `Drop` to read, or `take(mut s.name)`, which leaves the zero value; match on `ref e` to lend the parts.
 
 ## Dropping
 
@@ -187,7 +187,7 @@ A method with a plain value receiver takes its receiver and may drop it. That is
 
 ```go
 f.Close()?
-f.WriteString("late")?                // ERROR "use of moved value f"
+f.WriteString("late")?                // ERROR "f is used after it was moved"
 ```
 
 ## Checking the drops: `snello build -debug`
@@ -242,10 +242,10 @@ Two tests hold this in place. `go test ./bench -run TestNoCollector -v` builds t
 
 | Message | Program |
 |---|---|
-| `use of moved value s` | `use-after-move`, `move-in-branch`, `closure-moves`, `use-after-close` |
-| `s moved in a previous iteration of the loop` | `move-in-loop` |
-| `cannot move s out of a closure, which may run more than once` | `closure-moves-twice` |
-| `cannot move xs[0] out of the slice` | `move-out-of-slice` |
-| `cannot move n.value out of a borrow` | `move-out-of-borrow` |
-| `cannot move pick(...).name out of a borrow`, `cannot move (*mk()).name out of a temporary: bind the temporary to a name first`, `cannot move row().name out of a temporary: ...` | `TestMoves` in `compiler/types/move_test.go` |
-| `use of partially moved value n` | `partial-move` |
+| `s is used after it was moved` | `use-after-move`, `move-in-branch`, `closure-moves`, `use-after-close` |
+| `s is gone after the first pass of the loop` | `move-in-loop` |
+| `s cannot leave the closure, which may run more than once` | `closure-moves-twice` |
+| `xs[0] cannot leave the slice it is in` | `move-out-of-slice` |
+| `n.value cannot leave n, which is borrowed` | `move-out-of-borrow` |
+| `pick(...).name is borrowed, so it cannot be given away`, `(*mk()).name cannot leave a value that has no name`, `row().name cannot leave a value that has no name` | `TestMoves` in `compiler/types/move_test.go` |
+| `n is used whole after a part of it was moved out of it` | `partial-move` |

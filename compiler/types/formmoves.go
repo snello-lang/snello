@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/snello-lang/snello/compiler/ast"
-	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -266,17 +265,11 @@ func (m *formMoves) checkUse(in *Instr, store bool, b int) {
 			switch {
 			case store && moved.Place == p:
 			case within(p, moved.Place) && k > 0 && m.inLoop(b, k):
-				m.c.errorDetail(basePos(e), loopMovedMessage(m.text(moved.Place)), &scanner.Detail{
-					Head: "use of moved value " + m.text(moved.Place), Label: "moved here in the last pass of the loop, and not given a value since", Fix: m.c.cloneFix(m.text(moved.Place), moved),
-				}) // moved on a previous pass of the loop this use is in, and not given a value since
+				m.c.errorDetail(basePos(e), loopMovedMessage(m.text(moved.Place)), m.c.loopMovedDetail(m.text(moved.Place), m.f.Vars[moved.Place.Var], moved)) // moved on a previous pass of the loop this use is in, and not given a value since
 			case within(p, moved.Place):
-				m.c.errorDetail(basePos(e), movedMessage(m.text(moved.Place), m.c.lineCol(moved.Pos)), &scanner.Detail{
-					Head: "use of moved value " + m.text(moved.Place), Label: "used here", Marks: []scanner.Mark{{Pos: m.c.position(moved.Pos), Text: "moved here"}}, Fix: m.c.cloneFix(m.text(moved.Place), moved),
-				})
+				m.c.errorDetail(basePos(e), movedMessage(m.text(moved.Place), m.c.lineCol(moved.Pos)), m.c.movedDetail(m.text(moved.Place), m.f.Vars[moved.Place.Var], moved))
 			case !store && within(moved.Place, p):
-				m.c.errorDetail(basePos(e), partiallyMovedMessage(m.text(p), m.text(moved.Place), m.c.lineCol(moved.Pos)), &scanner.Detail{
-					Head: "use of " + m.text(p) + ", whose part " + m.text(moved.Place) + " has moved", Label: "used whole here", Marks: []scanner.Mark{{Pos: m.c.position(moved.Pos), Text: "moved here"}}, Fix: m.c.cloneFix(m.text(moved.Place), moved),
-				})
+				m.c.errorDetail(basePos(e), partiallyMovedMessage(m.text(p), m.text(moved.Place), m.c.lineCol(moved.Pos)), m.c.partlyMovedDetail(m.text(p), m.text(moved.Place), m.f.Vars[moved.Place.Var], moved))
 			default:
 				return true
 			}
@@ -299,7 +292,7 @@ func (m *formMoves) checkUse(in *Instr, store bool, b int) {
 func (m *formMoves) movable(in *Instr) bool {
 	e := in.Expr
 	if part, ok := unparen(e).(*ast.PartExpr); ok {
-		m.c.errorf(e.Pos(), partMovedMessage(e, part))
+		m.c.errorDetail(e.Pos(), partMovedMessage(e, part), m.c.outOfPartsDetail(e, part))
 		return false
 	}
 
@@ -309,9 +302,9 @@ func (m *formMoves) movable(in *Instr) bool {
 		}
 
 		if isBorrow(m.c.info.Types[baseExpr(e)]) {
-			m.c.errorf(e.Pos(), outOfBorrowMessage(exprText(e)))
+			m.c.errorDetail(e.Pos(), outOfBorrowMessage(exprText(e)), m.c.outOfBorrowDetail(e))
 		} else {
-			m.c.errorf(e.Pos(), outOfTemporaryMessage(e))
+			m.c.errorDetail(e.Pos(), outOfTemporaryMessage(e), outOfTemporaryDetail(e))
 		}
 
 		return false
@@ -321,20 +314,21 @@ func (m *formMoves) movable(in *Instr) bool {
 	kind, fields := placeKindOf(v.typ, in.Place.Path)
 	switch kind { // a move no closure could make either, out of a borrow or an element, is refused for what it is first
 	case placeBorrowed:
-		m.c.errorf(e.Pos(), outOfBorrowMessage(exprText(e)))
+		m.c.errorDetail(e.Pos(), outOfBorrowMessage(exprText(e)), m.c.outOfBorrowDetail(e))
 		return false
 	case placeIndexed:
-		m.c.errorf(e.Pos(), outOfContainerMessage(e, m.c.containerName(e)))
+		container := m.c.containerName(e)
+		m.c.errorDetail(e.Pos(), outOfContainerMessage(e, container), m.c.outOfContainerDetail(e, container))
 		return false
 	}
 
 	if m.f.closure != token.NoPos && !m.f.once && capturedBy(v, m.f.closure) {
-		m.c.errorf(e.Pos(), outOfClosureMessage(m.text(in.Place))) // a second run would find it gone
+		m.c.errorDetail(e.Pos(), outOfClosureMessage(m.text(in.Place)), m.c.outOfClosureDetail(e, m.text(in.Place))) // a second run would find it gone
 		return false
 	}
 
 	if holder, t := dropHolder(place{v, fields}); holder != "" {
-		m.c.errorf(e.Pos(), dropHolderMessage(e, holder, t))
+		m.c.errorDetail(e.Pos(), dropHolderMessage(e, holder, t), m.c.outOfDropDetail(e, holder, t))
 		return false
 	}
 

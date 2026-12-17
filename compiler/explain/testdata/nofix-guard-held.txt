@@ -1,0 +1,21 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	m := sync.NewMutex(1)
+	g := m.TryLock()
+	fmt.Println(g.Get())
+	fmt.Println("still locked")
+}
+---
+main.snello:11:16: this may be None, and an option has no Get
+
+  11 | fmt.Println(g.Get())
+     |               ^^^
+
+  take the value out first, with if value := ... { }, match or ??
+

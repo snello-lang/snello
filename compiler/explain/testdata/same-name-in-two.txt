@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+func b() {
+	var q Bar = 1
+	fmt.Println(q)
+}
+
+struct S { x Bar }
+
+func main() { b() }
+---
+main.snello:6:8: Bar is not defined here
+
+  6 | var q Bar = 1
+    |       ^^^
+
+  write: struct Bar { ... }
+
+main.snello:10:14: Bar is not defined here
+
+  10 | struct S { x Bar }
+     |              ^^^
+
+  write: struct Bar { ... }
+

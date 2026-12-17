@@ -1,0 +1,17 @@
+package main
+
+import "fmt"
+
+func main() {
+	var day int = "2026-12-17"
+	fmt.Println(day)
+}
+---
+main.snello:6:16: day is an int, and "2026-12-17" is a string
+
+  6 | var day int = "2026-12-17"
+    |               ^^^^^^^^^^^^ a string
+    |         --- day is declared an int
+
+  give it an int
+

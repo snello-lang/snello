@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+func main() {
+	view := fmt.Sprint(12)[:1]
+	fmt.Println(view)
+}
+---
+main.snello:6:2: view keeps a borrow of fmt.Sprint(12), which is dropped when the statement ends
+
+  6 | view := fmt.Sprint(12)[:1]
+    |         -------------- a value that no variable holds
+    | ^^^^ borrowed here
+
+  fix: keep it in a variable
+    6 | owner := fmt.Sprint(12)
+      | +++++++++++++++++++++++
+    7 | view := owner[:1]
+      |         +++++
+

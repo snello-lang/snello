@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+struct Box { v []int }
+
+func main() {
+	b := Box{v: []int{1}}
+	c := b
+	fmt.Println(len(b.v), len(c.v))
+}
+---
+main.snello:10:18: b is used after it was moved into c
+
+   9 | c := b
+     |      - moved here, since a Box is not copied
+  10 | fmt.Println(len(b.v), len(c.v))
+     |                 ^^^ used here
+
+  fix: borrow it
+    9 | c := ref b
+      |      ++++
+

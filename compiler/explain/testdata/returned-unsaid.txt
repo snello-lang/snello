@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+struct Names { all []string }
+
+func (n ref Names) Or(other ref string) ref string { return if len(n.all) > 0 { ref n.all[0] } else { other } }
+
+func main() { fmt.Println(Names{all: []string{}}.Or("a")) }
+---
+main.snello:7:61: the result borrows other, and the signature does not say so
+
+  7 | func (n ref Names) Or(other ref string) ref string { return if len(n.all) > 0 { ref n.all[0] } else { other } }
+    |                                                             ^^ returned here
+    |                       ---------------- lent for the call alone
+
+  why: a caller reads the signature to know how long what it lends must live
+
+  fix: say that it is kept
+    7 | func (n ref Names) Or(keep other ref string) ref string { return if len(n.all) > 0 { ref n.all[0] } else { other } }
+      |                       +++++
+

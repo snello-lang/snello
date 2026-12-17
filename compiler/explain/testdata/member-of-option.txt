@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+struct User { name string }
+
+func find() User? { return None }
+
+func main() {
+	u := find()
+	fmt.Println(u.name)
+}
+---
+main.snello:11:16: this may be None, and an option has no name
+
+  11 | fmt.Println(u.name)
+     |               ^^^^
+
+  fix: use it only when there is a value
+    10 | if u := find() {
+       | +++            +
+    11 |     fmt.Println(u.name)
+       |     +++++++++++++++++++
+    12 | }
+       | +
+

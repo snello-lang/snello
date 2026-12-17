@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+struct Box { v []int }
+
+func (b Box) Open() []int { return b.v }
+
+func show(b ref Box) { fmt.Println(len(b.Open())) }
+
+func main() { show(Box{v: []int{1}}) }
+---
+main.snello:9:40: b is borrowed, so it cannot be given away
+
+  7 | func (b Box) Open() []int { return b.v }
+    |       ----- Open takes it by value
+    ...
+  9 | func show(b ref Box) { fmt.Println(len(b.Open())) }
+    |                                        ^ would take it from its owner
+    |           --------- b is the caller's
+
+  call Open on a value that is yours to give
+
