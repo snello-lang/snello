@@ -1,6 +1,6 @@
 # The language server
 
-Status: built. Diagnostics, hover, definition, the outline, the workspace's symbols, references, rename and completion, and every decision of the next section but the standard library's, which section 10 says why; and the VS Code extension that starts it. Formatting is a task of its own.
+Status: built. Diagnostics, hover, definition, implementations, the outline, the workspace's symbols, references, rename, completion and code lenses, and every decision of the next section but the standard library's, which section 10 says why; and the VS Code extension that starts it. Formatting is a task of its own.
 
 An editor learns what a program means from a language server: a process it starts beside itself and talks to over the Language Server Protocol, JSON-RPC 2.0 messages on the server's standard input and output, the one protocol every editor of note speaks. Snello's server is part of Snello's command, `snello lsp`, built from the compiler's own packages, so that what the editor shows is what `snello check` says, word for word.
 
@@ -46,6 +46,7 @@ A request is answered once, in the order its work finishes, which for this serve
 - `experimental.runnables`, the server's own request `snello/runnables` (section 9a);
 - `documentFormattingProvider` (section 9b);
 - `semanticTokensProvider`, the whole document's tokens with their legend, and `workspace/semanticTokens/refresh` sent after each check to an editor that takes it (section 9c);
+- `implementationProvider`, and `codeLensProvider` with its resolve, and `workspace/codeLens/refresh` sent after a save to an editor that takes it (section 9d);
 - `serverInfo`: `snello` and the compiler's version.
 
 The server reads no settings: `initializationOptions` and `workspace/didChangeConfiguration` are passed over, since nothing a developer could set is not already known from the files.
@@ -184,6 +185,34 @@ The modifiers are `declaration`, on the name a declaration introduces, `types.In
 **Other files' colours.** An editor asks again for a document's tokens when that document changes, and not when another does, though a change to one file can change what a name of another resolves to, a function made a variable, and a file answered `ContentModified` while a file beside it did not parse stays uncoloured once it does. So after each check the server sends `workspace/semanticTokens/refresh` to an editor that says at the handshake that it takes it, `workspace.semanticTokens.refreshSupport`, and the editor asks again for the tokens of each document it shows, as `rust-analyzer` asks it; the editor's empty answer is passed over. It is the one request the server sends.
 
 **Only the whole document.** The tokens of a range, and the edits from the last answer, `/range` and `/full/delta`, are not offered. `BenchmarkSemanticTokens` answers the largest file of the standard library, `encoding/json`'s 3,757 lines and 8,339 tokens, in 4.6 ms and 1.7 MB, against 114 ms for the check of its package that the change costs first, on an Apple M1, macOS 27.2, three processors: under four percent of a keystroke, so the measurement asks for neither. The time is split between the walk of the tree, the scan and the encoding of the answer.
+
+## 9d. Code lenses and implementations
+
+A code lens is a line over a declaration. `textDocument/codeLens` gives one to each function, type and trait of a document, to each method, and to each constant and variable of its package: how many names refer to it, `4 references`. A trait and each of its methods has a second, how many implement it, `2 implementations`. A program's `main` has none, and neither have the functions `snello test` calls, since nothing names them; nor have fields and variants, which are read together with their type, nor locals, whose uses are in sight. The places come from the document's syntax alone, as the outline's do, so they are answered at once.
+
+**The count is what the references are.** `codeLens/resolve` gives a lens its title, the number of names `textDocument/references` lists, the declaration left out, and the number `textDocument/implementation` lists. A test holds the two to each other over every declaration of `examples/packaged`.
+
+**Each package is checked once for every lens.** A search for references checks every package that can name what it looks for, each time it is asked. That is right for one question and wrong for a screen of forty: over a file of `x`'s, whose packages take four seconds to check, it would take minutes. So the server keeps, for each package, how many times it names each declaration, which traits its types implement and which its traits refine, from one check of it. A lens adds up the packages that spell its name, and checks one only when nothing is kept of it or a file of it changed since. A package with a document open is not checked again at all: the check made for its errors is the one counted.
+
+**A declaration is kept by its file and its name,** `Rect.Area`, and not by its place, which every line typed above it moves. So an edit of a file costs a count of its own package, and the counts of the packages that import it stay. What they name may have changed with it, a function renamed or removed: they are checked again once the file is saved, or closed with what was typed thrown away, and the editor is asked to ask again. Between the edit and the save, the count of another package's uses is the one of the last save. While a file does not parse, its package keeps the counts it had.
+
+**It waits for a quiet moment.** The server handles one message at a time. A lens is resolved only once the editor has sent nothing for a tenth of a second, a step at a time, a step being the check of one package, and a message that comes is taken before the next step; a lens the editor cancels, as it does when its document changes, is dropped.
+
+**The command is the editor's.** The protocol has none that shows a list of places, so a lens names one of the extension's, `snello.showReferences` or `snello.showImplementations`, with the document and the place of the name, for an editor that says it has them, in `experimental.commands` of its capabilities. The command asks for the list when it is chosen, so the list is of the text as it then is. Any other editor is given the title alone.
+
+**Implementations.** `textDocument/implementation`, on a trait, lists the types that list it after `impl`, or a trait refining it, in every package that can name any of these traits; on a trait's method, the methods that answer it, a default no type overrides being none. It reads the same counts.
+
+**What it costs.** On an Apple M1, in Docker's Linux, with Go 1.27.2: the lenses of every function, type, trait and method of the file, 19 to 41 of them, the first time, after a line typed, and scrolled back to; and the longest step, which is the longest a key waits.
+
+| File | First | After an edit | Scrolled to | Longest step |
+|---|---|---|---|---|
+| `parse.snello` of Larder, used by 4 packages | 1.1 s | 10 ms | 1 ms | 0.3 s |
+| `log/log.snello` of `x`, 7 packages | 1.6 s | 5 ms | 2 ms | 0.5 s |
+| `url/url.snello` of `x`, 13 packages | 3.9 s | 11 ms | 7 ms | 1.0 s |
+| `http/server.snello` of `x`, with a file for Windows alone | 1.6 s | 0.5 s | 2 ms | 0.6 s |
+| `std/io/io.snello`, 50 packages | 5.8 s | 17 ms | 16 ms | 0.6 s |
+
+A save costs about the first time again, since the packages that import the file are checked again. A package with a file for another platform is checked for that platform after each edit, which is the half second of `http`.
 
 ## 10. Why the standard library is checked with every check
 

@@ -171,11 +171,12 @@ func (s *Server) outlineOf(path string) *outlined {
 
 // stampOf names the text of the file at path, so that what was read
 // from it is read again only when it changed: the open document's
-// version, or the file's time and size on the disk; "" for a file that
-// is neither.
+// version, with which open it is of, since an editor numbers a document
+// opened again from the start; or the file's time and size on the disk;
+// "" for a file that is neither.
 func (s *Server) stampOf(path string) string {
 	if d := s.byPath[path]; d != nil {
-		return "open " + strconv.Itoa(int(d.version))
+		return "open " + strconv.Itoa(d.open) + " " + strconv.Itoa(int(d.version))
 	}
 
 	if info, err := os.Stat(path); err == nil {

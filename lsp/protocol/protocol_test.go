@@ -145,3 +145,27 @@ func TestDecode(t *testing.T) {
 		t.Errorf("the change: %+v", change)
 	}
 }
+
+// TestDecodeExperimental takes the client's own commands, and passes over
+// what another client means by the same field, which the protocol leaves
+// to each: it may hold any value.
+func TestDecodeExperimental(t *testing.T) {
+	for text, want := range map[string]int{
+		`{"experimental":{"commands":["a","b"]}}`:          2,
+		`{"experimental":{"commands":{"commands":["a"]}}}`: 0,
+		`{"experimental":{"commands":[1]}}`:                0,
+		`{"experimental":true}`:                            0,
+		`{"experimental":["a"]}`:                           0,
+		`{"experimental":{"snippetTextEdit":true}}`:        0,
+	} {
+		var c ClientCapabilities
+		if err := json.Unmarshal([]byte(text), &c); err != nil {
+			t.Errorf("%s: %v", text, err)
+			continue
+		}
+
+		if c.Experimental == nil || len(c.Experimental.Commands) != want {
+			t.Errorf("%s: %+v, want %d commands", text, c.Experimental, want)
+		}
+	}
+}

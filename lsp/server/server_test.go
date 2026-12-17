@@ -190,7 +190,7 @@ func TestSessionErrors(t *testing.T) {
 
 	c.notify("$/cancelRequest", map[string]int{"id": 1})
 	c.notify("workspace/didChangeConfiguration", map[string]any{})
-	if m := c.call("textDocument/codeLens", map[string]any{}); m.Error == nil || m.Error.Code != jsonrpc.MethodNotFound {
+	if m := c.call("textDocument/inlineValue", map[string]any{}); m.Error == nil || m.Error.Code != jsonrpc.MethodNotFound {
 		t.Errorf("a method the server does not have: %+v", m.Error)
 	}
 
