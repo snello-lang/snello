@@ -23,11 +23,11 @@ import (
 )
 
 const (
-	// The error codes of JSON-RPC 2.0, and the three of the Language
+	// The error codes of JSON-RPC 2.0, and the four of the Language
 	// Server Protocol a server answers with: before the handshake, a
-	// request it understood and cannot do, a rename it refuses, and one
+	// request it understood and cannot do, a rename it refuses, one
 	// whose answer the document has changed under, which the editor asks
-	// again for.
+	// again for, and one the editor cancelled.
 	ParseError           = -32700
 	InvalidRequest       = -32600
 	MethodNotFound       = -32601
@@ -36,6 +36,7 @@ const (
 	ServerNotInitialized = -32002
 	RequestFailed        = -32803
 	ContentModified      = -32801
+	RequestCancelled     = -32800
 
 	// The header a message is framed by and the room its line takes
 	// beside the body's length; the version every message names; the id

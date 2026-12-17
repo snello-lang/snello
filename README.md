@@ -96,6 +96,7 @@ One command does the whole job, with nothing else to install:
 - **Every platform's files.** A file for another system, `poll_windows.snello` open on a Mac, is checked for its own system.
 - **Hover and go to definition.** A name's declaration as the checker types it, with its doc comment, and a jump to where it is declared: in the module, a module it requires or the standard library.
 - **Outline and workspace symbols.** A file's declarations as a tree, and every declaration of the module found by a few of its letters.
+- **References, counted over each declaration.** How many names refer to each function, type, method, constant and variable, and how many types implement each trait, as code lenses that open the list.
 - **References and rename.** Every use of a name across the module, and a rename of all of them at once, refused when the program would no longer compile or would mean something else.
 - **Completion.** After a dot, the members of what is before it; on a name, every name visible there; in an import, the packages.
 - **Formatting.** Format Document, and format on save, lay a file out as `snello fmt` does.

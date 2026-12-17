@@ -27,12 +27,15 @@ const (
 )
 
 // A document is a file the editor has open, as the editor holds it: its
-// URI, its path on disk, or "" for a document that is no file, its
-// version and its text.
+// URI, its path on disk, or "" for a document that is no file, which of
+// the server's opens it came of, its version, the version the disk has,
+// the one it was opened at or last saved at, and its text.
 type document struct {
 	uri     protocol.DocumentURI
 	path    string
+	open    int
 	version int32
+	saved   int32
 	text    []byte
 }
 

@@ -14,6 +14,8 @@
 // not know them passes over.
 package protocol
 
+import "encoding/json"
+
 // The methods of the protocol the server answers or sends.
 const (
 	MethodInitialize         = "initialize"
@@ -37,6 +39,11 @@ const (
 	MethodRunnables          = "snello/runnables"
 	MethodSemanticTokens     = "textDocument/semanticTokens/full"
 	MethodSemanticRefresh    = "workspace/semanticTokens/refresh"
+	MethodImplementation     = "textDocument/implementation"
+	MethodCodeLens           = "textDocument/codeLens"
+	MethodCodeLensResolve    = "codeLens/resolve"
+	MethodCodeLensRefresh    = "workspace/codeLens/refresh"
+	MethodCancelRequest      = "$/cancelRequest"
 
 	// The units a position's character counts in, which the client
 	// offers and the server picks: UTF-16 code units, the protocol's
@@ -136,14 +143,46 @@ type ClientCapabilities struct {
 	General      *GeneralClientCapabilities      `json:"general,omitempty"`
 	TextDocument *TextDocumentClientCapabilities `json:"textDocument,omitempty"`
 	Workspace    *WorkspaceClientCapabilities    `json:"workspace,omitempty"`
+
+	// Experimental is what the client can do beyond the protocol.
+	Experimental *ExperimentalClientCapabilities `json:"experimental,omitempty"`
+}
+
+// ExperimentalClientCapabilities names the commands the client has of
+// its own, which a code lens may run.
+type ExperimentalClientCapabilities struct {
+	Commands []string `json:"commands,omitempty"`
+}
+
+// UnmarshalJSON takes the commands, and nothing from a value of another
+// form: the protocol leaves the field to each client, which may write
+// any value there and means nothing to this server by it.
+func (e *ExperimentalClientCapabilities) UnmarshalJSON(data []byte) error {
+	var known struct {
+		Commands []string `json:"commands"`
+	}
+
+	if err := json.Unmarshal(data, &known); err == nil {
+		e.Commands = known.Commands
+	}
+
+	return nil
 }
 
 // WorkspaceClientCapabilities is what the client can do with the
 // workspace; the server reads the form of the edits it applies, and
-// whether it asks for every document's semantic tokens again when told.
+// whether it asks for every document's semantic tokens and code lenses
+// again when told.
 type WorkspaceClientCapabilities struct {
 	WorkspaceEdit  *WorkspaceEditClientCapabilities           `json:"workspaceEdit,omitempty"`
 	SemanticTokens *SemanticTokensWorkspaceClientCapabilities `json:"semanticTokens,omitempty"`
+	CodeLens       *CodeLensWorkspaceClientCapabilities       `json:"codeLens,omitempty"`
+}
+
+// CodeLensWorkspaceClientCapabilities says whether the client takes
+// workspace/codeLens/refresh.
+type CodeLensWorkspaceClientCapabilities struct {
+	RefreshSupport bool `json:"refreshSupport,omitempty"`
 }
 
 // SemanticTokensWorkspaceClientCapabilities says whether the client
@@ -227,6 +266,9 @@ type ServerCapabilities struct {
 
 	SemanticTokensProvider *SemanticTokensOptions `json:"semanticTokensProvider,omitempty"`
 
+	ImplementationProvider bool             `json:"implementationProvider,omitempty"`
+	CodeLensProvider       *CodeLensOptions `json:"codeLensProvider,omitempty"`
+
 	// Experimental announces the server's own requests.
 	Experimental *ExperimentalCapabilities `json:"experimental,omitempty"`
 }
@@ -265,6 +307,48 @@ type RunnableKind string
 // they are typed, besides the letters of a name.
 type CompletionOptions struct {
 	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+
+// CodeLensOptions says the server answers codeLens/resolve, for the
+// lenses an editor shows, whose titles take a search.
+type CodeLensOptions struct {
+	ResolveProvider bool `json:"resolveProvider"`
+}
+
+// CodeLensParams names the document whose lenses are asked for.
+type CodeLensParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+// A CodeLens is a line the editor shows over a declaration: its place,
+// the command it shows and runs once it is resolved, and what the server
+// resolves it by, which the editor gives back as it was.
+type CodeLens struct {
+	Range   Range         `json:"range"`
+	Command *Command      `json:"command,omitempty"`
+	Data    *CodeLensData `json:"data,omitempty"`
+}
+
+// CodeLensData names what a lens counts: its kind, and the declaration,
+// by its document and its name there, Rect.Area for a method.
+type CodeLensData struct {
+	Kind string      `json:"kind"`
+	URI  DocumentURI `json:"uri"`
+	Name string      `json:"name"`
+}
+
+// A Command is a title an editor shows and a command of its own it runs
+// when the title is chosen, with its arguments; one with no command is
+// shown and does nothing.
+type Command struct {
+	Title     string `json:"title"`
+	Command   string `json:"command"`
+	Arguments []any  `json:"arguments,omitempty"`
+}
+
+// CancelParams names the request a client no longer wants.
+type CancelParams struct {
+	ID json.RawMessage `json:"id"`
 }
 
 // SemanticTokensOptions gives the legend of the tokens and says the

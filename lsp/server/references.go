@@ -362,6 +362,17 @@ func (found *search) collect() {
 // the workspace's modules. The package of the document asked from is
 // among them, unless the document is a copy of the standard library's.
 func (s *Server) searched(key objectKey, name, from string) []string {
+	if filepath.IsAbs(key.file) && !ast.IsExported(name) {
+		return []string{filepath.Dir(key.file)}
+	}
+
+	packages, importedBy := s.importGraph()
+	return searchedIn(packages, importedBy, key, name, from)
+}
+
+// searchedIn is searched over the packages of the workspace's modules
+// and who imports each; from is "" for no document.
+func searchedIn(packages []string, importedBy map[string][]string, key objectKey, name, from string) []string {
 	own := ""
 	if filepath.IsAbs(key.file) {
 		own = filepath.Dir(key.file)
@@ -371,7 +382,6 @@ func (s *Server) searched(key objectKey, name, from string) []string {
 		return []string{own}
 	}
 
-	packages, importedBy := s.importGraph()
 	var dirs []string
 	if stdDir := checkoutStd(key.file); stdDir != "" {
 		for _, path := range importer.Paths() {
@@ -393,7 +403,7 @@ func (s *Server) searched(key objectKey, name, from string) []string {
 		}
 	}
 
-	if dir := filepath.Dir(from); !slices.Contains(dirs, dir) {
+	if dir := filepath.Dir(from); from != "" && !slices.Contains(dirs, dir) {
 		if _, copied := stdCopyOf(dir); !copied {
 			dirs = append(dirs, dir)
 		}
@@ -410,6 +420,18 @@ func (s *Server) searched(key objectKey, name, from string) []string {
 // a sibling module included; the module's requirements are taken from
 // the module cache alone.
 func (s *Server) importGraph() ([]string, map[string][]string) {
+	return s.graphFrom(func(path string) []string {
+		src, err := s.read(path)
+		if err != nil {
+			return nil
+		}
+
+		return importsOf(path, src)
+	})
+}
+
+// graphFrom is importGraph over the imports of each file imported gives.
+func (s *Server) graphFrom(imported func(path string) []string) ([]string, map[string][]string) {
 	var packages []string
 	importedBy := make(map[string][]string)
 	for _, root := range s.moduleRoots() {
@@ -422,12 +444,7 @@ func (s *Server) importGraph() ([]string, map[string][]string) {
 		for _, pkg := range importer.Packages(root) {
 			packages = append(packages, pkg)
 			for _, path := range importer.PackageFiles(pkg) {
-				src, err := s.read(path)
-				if err != nil {
-					continue
-				}
-
-				for _, imp := range importsOf(path, src) {
+				for _, imp := range imported(path) {
 					dir, _, err := m.Lookup(imp)
 					if dir = filepath.Clean(dir); err == nil && dir != "." && !slices.Contains(importedBy[dir], pkg) {
 						importedBy[dir] = append(importedBy[dir], pkg)

@@ -483,6 +483,10 @@ struct Plain { n int }
 	if !labelled.RefinesDecl(box) || box.RefinesDecl(labelled) || !box.RefinesDecl(box) {
 		t.Error("RefinesDecl does not follow a generic trait's refinements")
 	}
+
+	if refined := labelled.Refined(); len(refined) != 1 || refined[0].Obj() != box.Obj() || len(box.Refined()) != 0 {
+		t.Errorf("Labelled refines %v, and Box %v", refined, box.Refined())
+	}
 }
 
 // TestDefaultImports checks a trait's default method in the file the

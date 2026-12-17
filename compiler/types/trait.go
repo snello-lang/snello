@@ -949,6 +949,10 @@ func (t *Trait) ValueFields() []*Var {
 	return fields
 }
 
+// Refined returns every trait t refines, directly or through the traits
+// in between, each once, in their order.
+func (t *Trait) Refined() []*Trait { return slices.Clone(t.order) }
+
 // lineage yields t followed by the traits it refines, in their order,
 // with no list made for it.
 func (t *Trait) lineage() iter.Seq[*Trait] {

@@ -24,6 +24,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/snello-lang/snello/compiler/version"
 	"github.com/snello-lang/snello/lsp/jsonrpc"
@@ -57,13 +58,16 @@ type Server struct {
 	related         bool // the client shows the other places a diagnostic names
 	prepares        bool
 	documentChanges bool
-	refreshes       bool // the client asks for every document's semantic tokens again when told
-	requests        int  // the requests the server sent, which number the next one's id
+	refreshes       bool     // the client asks for every document's semantic tokens again when told
+	refreshesLenses bool     // and for every document's code lenses
+	commands        []string // the client's own commands, which a lens may run
+	requests        int      // the requests the server sent, which number the next one's id
 	folders         []string
 	initialized     bool
 	shutdown        bool
 	changed         bool
 
+	opens     int // the documents opened so far
 	docs      map[protocol.DocumentURI]*document
 	byPath    map[string]*document
 	reports   map[string][]report
@@ -73,6 +77,12 @@ type Server struct {
 	outlines  map[string]*outlined
 
 	runnableFiles map[string]*runnableFile // what snello/runnables found in each file, as the outlines are kept
+
+	lenses   []lensRequest         // the lenses waiting for the packages that use them to be checked
+	facts    map[string]*fileFacts // what the count of references reads of each file
+	usages   map[string]*usage     // what each package uses, by its directory
+	imported *imports              // who imports whom, until a file is opened, saved or closed
+	stamps   map[string]string     // the stamp of each package, for the messages handled together
 }
 
 // An incoming is a message the reading goroutine read, or the error
@@ -97,6 +107,9 @@ func New(in io.Reader, out io.Writer, logs io.Writer) *Server {
 		reports:   make(map[string][]report),
 		views:     make(map[string]*view),
 		published: make(map[string][]protocol.Diagnostic),
+		facts:     make(map[string]*fileFacts),
+		usages:    make(map[string]*usage),
+		stamps:    make(map[string]string),
 	}
 }
 
@@ -106,8 +119,9 @@ func New(in io.Reader, out io.Writer, logs io.Writer) *Server {
 // handled together after it, and every package with an open document is
 // checked once after them, so that a burst of typing costs one check at
 // its end; a request about a document is answered after that check, on
-// the latest text, never on a check of text that came before it. The
-// reading goroutine stops once the session is over, at its next message.
+// the latest text, never on a check of text that came before it. A code
+// lens is resolved a step at a time while no message comes. The reading
+// goroutine stops once the session is over, at its next message.
 func (s *Server) Run() int {
 	messages := make(chan incoming, incomingPending)
 	over := make(chan struct{})
@@ -129,7 +143,7 @@ func (s *Server) Run() int {
 	}()
 
 	for {
-		if done := s.receive(<-messages); done {
+		if done := s.receive(s.next(messages)); done {
 			return s.exitCode()
 		}
 
@@ -153,6 +167,32 @@ func (s *Server) Run() int {
 
 		s.answer()
 	}
+}
+
+// next returns the next message. While lenses wait to be resolved and
+// none comes, it resolves them, a step at a time, once the editor has
+// been quiet for lensQuiet; a message that came is always taken first.
+func (s *Server) next(messages <-chan incoming) incoming {
+	for quiet := lensQuiet; len(s.lenses) > 0; quiet = 0 {
+		select {
+		case in := <-messages:
+			clear(s.stamps) // a file may have changed on the disk since
+			return in
+		case <-time.After(quiet):
+		}
+
+		select {
+		case in := <-messages:
+			clear(s.stamps)
+			return in
+		default:
+			s.stepLens()
+		}
+	}
+
+	in := <-messages
+	clear(s.stamps)
+	return in
 }
 
 // receive handles one message the reading goroutine read, and reports
@@ -190,10 +230,12 @@ func (s *Server) handle(m *jsonrpc.Message) bool {
 }
 
 // request answers a request: the handshake, the shutdown, a
-// formatting, which reads the text alone and is answered at once, a
-// request about a document, which waits for the check of what changed
-// before it, or the protocol's error for a request before the handshake, after
-// the shutdown, or of a method the server does not have.
+// formatting or a document's code lenses, which read the text alone and
+// are answered at once, the resolve of a lens, which waits for a quiet
+// moment, a request about a document, which waits for the check of what
+// changed before it, or the protocol's error for a request before the
+// handshake, after the shutdown, or of a method the server does not
+// have.
 func (s *Server) request(m *jsonrpc.Message) {
 	switch {
 	case m.Method == protocol.MethodInitialize && s.initialized:
@@ -207,8 +249,10 @@ func (s *Server) request(m *jsonrpc.Message) {
 	case m.Method == protocol.MethodShutdown:
 		s.shutdown = true
 		s.reply(m.ID, nil)
-	case m.Method == protocol.MethodFormatting:
+	case m.Method == protocol.MethodFormatting || m.Method == protocol.MethodCodeLens:
 		s.query(m)
+	case m.Method == protocol.MethodCodeLensResolve:
+		s.resolveLens(m)
 	case isQuery(m.Method):
 		s.queries = append(s.queries, m)
 	default:
@@ -242,7 +286,19 @@ func (s *Server) notification(m *jsonrpc.Message) bool {
 			err = s.change(p)
 		}
 	case protocol.MethodDidSave:
+		var p protocol.DidSaveTextDocumentParams
+		if err = json.Unmarshal(m.Params, &p); err == nil {
+			if d := s.docs[p.TextDocument.URI]; d != nil {
+				d.saved = d.version
+			}
+
+			s.outdate(pathOf(p.TextDocument.URI))
+			s.refreshLenses()
+		}
+
 		s.changed = true // a file saved may join its package, and a package another imports is read from the disk
+	case protocol.MethodCancelRequest:
+		s.cancelLens(m)
 	case protocol.MethodDidClose:
 		var p protocol.DidCloseTextDocumentParams
 		if err = json.Unmarshal(m.Params, &p); err == nil {
@@ -290,6 +346,11 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 	if w := p.Capabilities.Workspace; w != nil {
 		s.documentChanges = w.WorkspaceEdit != nil && w.WorkspaceEdit.DocumentChanges
 		s.refreshes = w.SemanticTokens != nil && w.SemanticTokens.RefreshSupport
+		s.refreshesLenses = w.CodeLens != nil && w.CodeLens.RefreshSupport
+	}
+
+	if e := p.Capabilities.Experimental; e != nil {
+		s.commands = e.Commands
 	}
 
 	for _, f := range p.WorkspaceFolders {
@@ -319,6 +380,8 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 			CompletionProvider:         &protocol.CompletionOptions{TriggerCharacters: []string{dotTrigger, quoteTrigger}},
 			DocumentFormattingProvider: true,
 			SemanticTokensProvider:     semanticLegend(),
+			ImplementationProvider:     true,
+			CodeLensProvider:           &protocol.CodeLensOptions{ResolveProvider: true},
 			Experimental:               &protocol.ExperimentalCapabilities{Runnables: true},
 		},
 		ServerInfo: &protocol.ServerInfo{Name: name, Version: version.Current},
@@ -328,7 +391,9 @@ func (s *Server) initialize(m *jsonrpc.Message) {
 // open keeps a document the editor opened, as its text and version.
 func (s *Server) open(item protocol.TextDocumentItem) {
 	s.close(item.URI) // an open of a document open already starts it again
-	d := &document{uri: item.URI, path: pathOf(item.URI), version: item.Version, text: []byte(item.Text)}
+	s.imported = nil  // it may bring a module of its own
+	s.opens++
+	d := &document{uri: item.URI, path: pathOf(item.URI), open: s.opens, version: item.Version, saved: item.Version, text: []byte(item.Text)}
 	s.docs[d.uri] = d
 	if d.path != "" {
 		s.byPath[d.path] = d
@@ -364,6 +429,11 @@ func (s *Server) close(uri protocol.DocumentURI) {
 	delete(s.docs, uri)
 	if s.byPath[d.path] == d {
 		delete(s.byPath, d.path)
+	}
+
+	if d.path != "" && d.version != d.saved { // what was typed and not saved is gone
+		s.outdate(d.path)
+		s.refreshLenses()
 	}
 
 	s.changed = true
