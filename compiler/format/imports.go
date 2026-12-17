@@ -60,7 +60,7 @@ func (p *printer) imports(file *ast.File) {
 	}
 
 	p.space()
-	p.output.WriteByte('(')
+	p.text("(", false)
 	p.indent++
 	first := true
 	for _, g := range grouped {

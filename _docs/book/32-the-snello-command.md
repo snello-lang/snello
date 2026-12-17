@@ -70,7 +70,7 @@ While the program runs, an interrupt or a quit from the terminal, `Ctrl-C` or `C
 
 ## Formatting
 
-`snello fmt FILE|DIR ...` lays each `.snello` file named, or every one in a directory and those below it, out in the language's one form, and writes it back in place: tabs for indentation, one statement a line, operators spaced by their precedence, the fields of a struct and the comments at the ends of lines in columns, the imports in one block grouped as standard, the program's own and required. It changes spaces, line breaks and the order of the imports, and nothing else; it has no options, so a formatted file is the same whoever formatted it.
+`snello fmt FILE|DIR ...` lays each `.snello` file named, or every one in a directory and those below it, out in the language's one form, and writes it back in place: tabs for indentation, one statement a line, operators spaced by their precedence, the fields of a struct and the comments at the ends of lines in columns, the imports in one block grouped as standard, the program's own and required. A statement you break over several lines, a struct's literal, a chain of methods, a long condition, stays broken where you broke it, and one you write on one line stays on it: there is no line width. It changes spaces, line breaks and the order of the imports, and nothing else; it has no options, so a formatted file is the same whoever formatted it.
 
 ```
 $ snello fmt .

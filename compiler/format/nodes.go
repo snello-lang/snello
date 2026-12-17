@@ -6,6 +6,7 @@ package format
 
 import (
 	"bytes"
+	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/token"
@@ -22,9 +23,11 @@ const (
 // fileNode prints the file: its clause, its imports and its
 // declarations, a blank line between each.
 func (p *printer) fileNode(file *ast.File) {
+	head := p.begin()
 	p.token(token.PACKAGE, "package")
 	p.space()
 	p.ident(file.Name)
+	p.end(head)
 	if len(file.Imports) > 0 {
 		p.lines(2, 2)
 		p.imports(file)
@@ -73,6 +76,8 @@ func (p *printer) spansLines(decl ast.Decl) bool {
 
 // decl prints a top-level declaration.
 func (p *printer) decl(decl ast.Decl) {
+	outer := p.begin()
+	defer p.end(outer)
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
 		p.funcDecl(d)
@@ -85,10 +90,11 @@ func (p *printer) decl(decl ast.Decl) {
 	}
 }
 
-// funcDecl prints a function or a method: its whole signature on one
-// line, and its body, or nothing for one the runtime provides.
+// funcDecl prints a function or a method: its signature, and its body, or
+// nothing for one the runtime provides.
 func (p *printer) funcDecl(decl *ast.FuncDecl) {
 	p.token(token.FUNC, "func")
+	head := p.begin()
 	p.space()
 	if decl.Recv != nil {
 		p.token(token.LPAREN, "(")
@@ -107,6 +113,7 @@ func (p *printer) funcDecl(decl *ast.FuncDecl) {
 	p.typeParams(decl.TypeParams)
 	p.params(decl.Params)
 	p.results(decl.Results)
+	p.end(head)
 	if decl.Body != nil {
 		p.space()
 		p.funcBody(decl.Body)
@@ -214,17 +221,7 @@ func (p *printer) results(resultTypes []ast.Type) {
 		p.typ(resultTypes[0])
 	default:
 		p.space()
-		p.token(token.LPAREN, "(")
-		for i, r := range resultTypes {
-			if i > 0 {
-				p.token(token.COMMA, ",")
-				p.space()
-			}
-
-			p.typ(r)
-		}
-
-		p.token(token.RPAREN, ")")
+		p.types(resultTypes)
 	}
 }
 
@@ -335,6 +332,7 @@ func (p *printer) typeDecl(decl *ast.TypeDecl) {
 // typeHead prints what follows struct or enum: the name, the type
 // parameters, the traits it implements and its attributes.
 func (p *printer) typeHead(decl *ast.TypeDecl) {
+	head := p.begin()
 	p.space()
 	p.ident(decl.Name)
 	p.typeParams(decl.TypeParams)
@@ -346,7 +344,14 @@ func (p *printer) typeHead(decl *ast.TypeDecl) {
 	}
 
 	p.attrsOf(decl)
+	p.end(head)
 	p.space()
+}
+
+// types prints types in parentheses, several results or a tuple, keeping
+// the line breaks their author wrote between them.
+func (p *printer) types(types []ast.Type) {
+	p.list(token.LPAREN, "(", token.RPAREN, ")", len(types), func(i int) token.Pos { return types[i].Pos() }, func(i int) { p.typ(types[i]) }, false)
 }
 
 // typeList prints types separated by a comma and a space.
@@ -402,6 +407,8 @@ func (p *printer) fields(fields []*ast.Field) {
 // takes the column after its last part, aligned with the comments and
 // the parts of the fields around it.
 func (p *printer) field(field *ast.Field, columns bool) {
+	outer := p.begin()
+	defer p.end(outer)
 	gap := p.space
 	if columns {
 		gap = p.sep
@@ -480,6 +487,8 @@ func (p *printer) variants(variants []*ast.Variant) {
 // attributes of a run of variants align and a comment takes the column
 // after the variant's last part.
 func (p *printer) variant(variant *ast.Variant, columns bool) {
+	outer := p.begin()
+	defer p.end(outer)
 	p.ident(variant.Name)
 	if variant.Fields != nil {
 		p.params(variant.Fields)
@@ -548,6 +557,7 @@ func (p *printer) oneLine(open, close token.Kind) bool {
 // methods, on one line as written or a member a line.
 func (p *printer) traitDecl(decl *ast.TraitDecl) {
 	p.token(token.TRAIT, "trait")
+	head := p.begin()
 	p.space()
 	p.ident(decl.Name)
 	p.typeParams(decl.TypeParams)
@@ -557,6 +567,7 @@ func (p *printer) traitDecl(decl *ast.TraitDecl) {
 		p.typeList(decl.Refines)
 	}
 
+	p.end(head)
 	p.space()
 	members := len(decl.Fields) + len(decl.Methods)
 	member := func(i int) {
@@ -683,6 +694,14 @@ func endsBlock(printed []byte) bool {
 
 // stmt prints a statement.
 func (p *printer) stmt(stmt ast.Stmt) {
+	outer := p.begin()
+	p.clause(stmt)
+	p.end(outer)
+}
+
+// clause prints a statement that is a piece of another, the init of an if
+// or a for: the lines it goes on to are at the depth of the other's.
+func (p *printer) clause(stmt ast.Stmt) {
 	switch s := stmt.(type) {
 	case *ast.BlockStmt:
 		p.block(s)
@@ -742,14 +761,16 @@ func (p *printer) stmt(stmt ast.Stmt) {
 // ifStmt prints if, its init, its condition, its block and its else.
 func (p *printer) ifStmt(stmt *ast.IfStmt) {
 	p.token(token.IF, "if")
+	head := p.begin()
 	p.space()
 	if stmt.Init != nil {
-		p.stmt(stmt.Init)
+		p.clause(stmt.Init)
 		p.token(token.SEMICOLON, ";")
 		p.space()
 	}
 
 	p.expr(stmt.Cond)
+	p.end(head)
 	p.space()
 	p.block(stmt.Body)
 	p.elseOf(stmt.Else)
@@ -758,12 +779,14 @@ func (p *printer) ifStmt(stmt *ast.IfStmt) {
 // ifBindStmt prints if pattern := value, its block and its else.
 func (p *printer) ifBindStmt(stmt *ast.IfBindStmt) {
 	p.token(token.IF, "if")
+	head := p.begin()
 	p.space()
 	p.pattern(stmt.Pat)
 	p.space()
 	p.token(token.DEFINE, ":=")
 	p.space()
 	p.expr(stmt.Value)
+	p.end(head)
 	p.space()
 	p.block(stmt.Body)
 	p.elseOf(stmt.Else)
@@ -789,6 +812,7 @@ func (p *printer) elseOf(elseStmt ast.Stmt) {
 // forStmt prints for, with no clause, a condition, or all three.
 func (p *printer) forStmt(stmt *ast.ForStmt) {
 	p.token(token.FOR, "for")
+	head := p.begin()
 	switch {
 	case stmt.Init == nil && stmt.Post == nil && stmt.Cond == nil:
 	case stmt.Init == nil && stmt.Post == nil:
@@ -797,7 +821,7 @@ func (p *printer) forStmt(stmt *ast.ForStmt) {
 	default:
 		p.space()
 		if stmt.Init != nil {
-			p.stmt(stmt.Init)
+			p.clause(stmt.Init)
 		}
 
 		p.token(token.SEMICOLON, ";")
@@ -809,10 +833,11 @@ func (p *printer) forStmt(stmt *ast.ForStmt) {
 		p.token(token.SEMICOLON, ";")
 		if stmt.Post != nil {
 			p.space()
-			p.stmt(stmt.Post)
+			p.clause(stmt.Post)
 		}
 	}
 
+	p.end(head)
 	p.space()
 	p.block(stmt.Body)
 }
@@ -820,6 +845,7 @@ func (p *printer) forStmt(stmt *ast.ForStmt) {
 // rangeStmt prints for k, v := range x.
 func (p *printer) rangeStmt(stmt *ast.RangeStmt) {
 	p.token(token.FOR, "for")
+	head := p.begin()
 	p.space()
 	if stmt.Key != nil {
 		p.expr(stmt.Key)
@@ -837,6 +863,7 @@ func (p *printer) rangeStmt(stmt *ast.RangeStmt) {
 	p.token(token.RANGE, "range")
 	p.space()
 	p.expr(stmt.X)
+	p.end(head)
 	p.space()
 	p.block(stmt.Body)
 }
@@ -847,17 +874,23 @@ func (p *printer) selectStmt(stmt *ast.SelectStmt) {
 	p.token(token.SELECT, "select")
 	p.space()
 	p.token(token.LBRACE, "{")
-	for _, c := range stmt.Body {
+	for i, c := range stmt.Body {
 		p.lines(1, 2)
+		if i == 0 {
+			p.lines(1, 1)
+		}
+
+		head := p.begin()
 		if c.Comm == nil {
 			p.token(token.DEFAULT, "default")
 		} else {
 			p.token(token.CASE, "case")
 			p.space()
-			p.stmt(c.Comm)
+			p.clause(c.Comm)
 		}
 
 		p.token(token.COLON, ":")
+		p.end(head)
 		p.indent++
 		p.stmtList(c.Body)
 		p.commentsBeforeNext()
@@ -877,7 +910,7 @@ func (p *printer) selectStmt(stmt *ast.SelectStmt) {
 func (p *printer) list(open token.Kind, openText string, close token.Kind, closeText string, count int, pos func(int) token.Pos, member func(int), spaced bool) {
 	p.token(open, openText)
 	if count == 0 {
-		p.token(close, closeText)
+		p.emptyList(close, closeText)
 		return
 	}
 
@@ -887,7 +920,7 @@ func (p *printer) list(open token.Kind, openText string, close token.Kind, close
 			p.token(token.COMMA, ",")
 		}
 
-		if p.line(pos(i)) > p.lastLine {
+		if p.breaksBefore(pos(i), p.line(pos(i))) {
 			if !broken {
 				broken = true
 				p.indent++
@@ -898,7 +931,9 @@ func (p *printer) list(open token.Kind, openText string, close token.Kind, close
 			p.space()
 		}
 
+		outer := p.begin()
 		member(i)
+		p.end(outer)
 	}
 
 	closeLine := p.peekLine(close)
@@ -933,16 +968,29 @@ func (p *printer) list(open token.Kind, openText string, close token.Kind, close
 	p.token(close, closeText)
 }
 
+// emptyList prints the end of a list with no members, after its opening
+// bracket: the comments inside it a step deeper, or else the close against
+// the open, wherever their author wrote it.
+func (p *printer) emptyList(close token.Kind, closeText string) {
+	p.indent++
+	p.commentsBefore(close)
+	p.indent--
+	closeLine := p.peekLine(close)
+	if p.lastKind != token.COMMENT {
+		p.lastLine = max(p.lastLine, closeLine)
+	} else if closeLine > p.lastLine {
+		p.lines(1, 1)
+	}
+
+	p.token(close, closeText)
+}
+
 // exprList prints expressions separated by a comma and a space.
 func (p *printer) exprList(exprs []ast.Expr, depth int) {
 	for i, x := range exprs {
 		if i > 0 {
 			p.token(token.COMMA, ",")
-			if p.line(x.Pos()) > p.lastLine {
-				p.lines(1, 1)
-			} else {
-				p.space()
-			}
+			p.space()
 		}
 
 		p.expr0(x, depth)
@@ -966,6 +1014,14 @@ func (p *printer) expr(expr ast.Expr) { p.expr1(expr, token.LowestPrec, 1) }
 // expr0 prints an expression at depth.
 func (p *printer) expr0(expr ast.Expr, depth int) { p.expr1(expr, token.LowestPrec, depth) }
 
+// inside prints the expression between two brackets at depth: the lines it
+// goes on to are a step deeper than the opening bracket's.
+func (p *printer) inside(expr ast.Expr, depth int) {
+	outer := p.begin()
+	p.expr0(expr, depth)
+	p.end(outer)
+}
+
 // expr1 prints x, an operand of an operator of precedence prec1, at
 // depth: how deep in calls, indexes and binary expressions it is, which
 // the spacing of binary operators reads.
@@ -977,7 +1033,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 		p.token(x.Kind, x.Value)
 	case *ast.ParenExpr:
 		p.token(token.LPAREN, "(")
-		p.expr0(x.X, max(depth-1, 1))
+		p.inside(x.X, max(depth-1, 1))
 		p.token(token.RPAREN, ")")
 	case *ast.TupleExpr:
 		if len(x.Elts) > 1 {
@@ -992,7 +1048,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 	case *ast.IndexExpr:
 		p.expr1(x.X, token.HighestPrec, 1)
 		p.token(token.LBRACK, "[")
-		p.expr0(x.Index, depth+1)
+		p.inside(x.Index, depth+1)
 		p.token(token.RBRACK, "]")
 	case *ast.SliceExpr:
 		p.sliceExpr(x, depth)
@@ -1045,6 +1101,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 func (p *printer) sliceExpr(expr *ast.SliceExpr, depth int) {
 	p.expr1(expr.X, token.HighestPrec, 1)
 	p.token(token.LBRACK, "[")
+	outer := p.begin()
 	blanks := false
 	if depth <= 1 && expr.Low != nil && expr.High != nil {
 		_, lowBinary := expr.Low.(*ast.BinaryExpr)
@@ -1066,6 +1123,11 @@ func (p *printer) sliceExpr(expr *ast.SliceExpr, depth int) {
 		}
 
 		p.expr0(expr.High, depth+1)
+	}
+
+	p.end(outer)
+	if p.peekLine(token.RBRACK) > p.lastLine {
+		p.lines(1, 1)
 	}
 
 	p.token(token.RBRACK, "]")
@@ -1110,8 +1172,7 @@ func (p *printer) unaryExpr(expr *ast.UnaryExpr, depth int) {
 
 // binaryExpr prints expr with a space on each side of an
 // operator whose precedence is below cutoff, and none on the sides of
-// one at or above it, so that a*b + c shows how it groups; a line break
-// its author wrote after an operator is kept, one step deeper.
+// one at or above it, so that a*b + c shows how it groups.
 func (p *printer) binaryExpr(expr *ast.BinaryExpr, precedence, cutoff, depth int) {
 	prec := expr.Op.Precedence()
 	blank := prec < cutoff
@@ -1121,18 +1182,11 @@ func (p *printer) binaryExpr(expr *ast.BinaryExpr, precedence, cutoff, depth int
 	}
 
 	p.token(expr.Op, expr.Op.String())
-	broken := p.line(expr.Y.Pos()) > p.lastLine
-	if broken {
-		p.indent++
-		p.lines(1, 1)
-	} else if blank {
+	if blank {
 		p.space()
 	}
 
 	p.expr1(expr.Y, prec+1, depth+1)
-	if broken {
-		p.indent--
-	}
 }
 
 // cutoff returns the precedence from which binary operators of expr go
@@ -1217,7 +1271,7 @@ func (p *printer) coalesce(expr *ast.CoalesceExpr, depth int) {
 	case *ast.BlockStmt:
 		p.funcBody(e)
 	case ast.Stmt:
-		p.stmt(e)
+		p.clause(e)
 	}
 }
 
@@ -1263,6 +1317,7 @@ func (p *printer) partsElt(expr *ast.PartsElt) {
 		p.space()
 	}
 
+	outer := p.begin()
 	if expr.Key != nil {
 		p.token(token.LBRACK, "[")
 		p.ident(expr.Key)
@@ -1272,6 +1327,7 @@ func (p *printer) partsElt(expr *ast.PartsElt) {
 	}
 
 	p.expr(expr.Value)
+	p.end(outer)
 	if broken {
 		p.commentsBeforeNext()
 		p.indent--
@@ -1287,8 +1343,10 @@ func (p *printer) partsElt(expr *ast.PartsElt) {
 // blocks over lines.
 func (p *printer) ifExpr(expr *ast.IfExpr) {
 	p.token(token.IF, "if")
+	head := p.begin()
 	p.space()
 	p.expr(expr.Cond)
+	p.end(head)
 	p.space()
 	p.funcBody(expr.Then)
 	if expr.Else == nil {
@@ -1311,12 +1369,14 @@ func (p *printer) ifExpr(expr *ast.IfExpr) {
 // written.
 func (p *printer) matchExpr(expr *ast.MatchExpr) {
 	p.token(token.MATCH, "match")
+	head := p.begin()
 	p.space()
 	if !expr.Conds {
 		p.expr(expr.X)
 		p.space()
 	}
 
+	p.end(head)
 	if p.oneLine(token.LBRACE, token.RBRACE) {
 		p.token(token.LBRACE, "{")
 		p.space()
@@ -1363,6 +1423,7 @@ func (p *printer) matchExpr(expr *ast.MatchExpr) {
 // arm prints one arm: its pattern, or its condition in a match with no
 // value, its guard, => and its body.
 func (p *printer) arm(arm *ast.MatchArm, conditions bool) {
+	head := p.begin()
 	if conditions && arm.Guard != nil {
 		p.expr(arm.Guard)
 	} else {
@@ -1377,14 +1438,17 @@ func (p *printer) arm(arm *ast.MatchArm, conditions bool) {
 
 	p.space()
 	p.token(token.FATARROW, "=>")
+	p.end(head)
 	p.space()
+	body := p.begin()
+	defer p.end(body)
 	switch b := arm.Body.(type) {
 	case *ast.BlockStmt:
 		p.funcBody(b)
 	case ast.Expr:
 		p.expr(b)
 	case ast.Stmt:
-		p.stmt(b)
+		p.clause(b)
 	}
 }
 
@@ -1422,7 +1486,7 @@ func (p *printer) typ(typeNode ast.Type) {
 		p.typeIn(t.Elem, ast.IsOption(t.Elem))
 	case *ast.SliceType:
 		p.token(token.LBRACK, "[")
-		p.token(token.RBRACK, "]")
+		p.emptyList(token.RBRACK, "]")
 		p.typ(t.Elem)
 	case *ast.ArrayType:
 		p.token(token.LBRACK, "[")
@@ -1442,9 +1506,7 @@ func (p *printer) typ(typeNode ast.Type) {
 	case *ast.FuncType:
 		p.funcType(t)
 	case *ast.TupleType:
-		p.token(token.LPAREN, "(")
-		p.typeList(t.Elems)
-		p.token(token.RPAREN, ")")
+		p.types(t.Elems)
 	}
 }
 
@@ -1481,8 +1543,10 @@ func (p *printer) chanType(typeNode *ast.ChanType) {
 // funcType prints func(params) results.
 func (p *printer) funcType(typeNode *ast.FuncType) {
 	p.token(token.FUNC, "func")
+	head := p.begin()
 	p.params(typeNode.Params)
 	p.results(typeNode.Results)
+	p.end(head)
 }
 
 // pattern prints a pattern.
@@ -1493,22 +1557,18 @@ func (p *printer) pattern(pattern ast.Pattern) {
 	case *ast.IdentPat:
 		p.ident(x.Name)
 	case *ast.LitPat:
-		p.token(x.Lit.Kind, x.Lit.Value)
+		p.patternLit(x.Lit)
 	case *ast.RangePat:
-		p.token(x.Lo.Kind, x.Lo.Value)
+		p.patternLit(x.Lo)
 		p.token(token.RANGEINC, "..=")
-		p.token(x.Hi.Kind, x.Hi.Value)
+		p.patternLit(x.Hi)
 	case *ast.TuplePat:
-		p.token(token.LPAREN, "(")
-		p.patterns(x.Elts, ",")
-		p.token(token.RPAREN, ")")
+		p.patternList(x.Elts)
 	case *ast.VariantPat:
 		p.expr(x.Path)
-		p.token(token.LPAREN, "(")
-		p.patterns(x.Args, ",")
-		p.token(token.RPAREN, ")")
+		p.patternList(x.Args)
 	case *ast.OrPat:
-		p.patterns(x.Alts, "|")
+		p.alternatives(x.Alts)
 	case *ast.TypePat:
 		p.typePat(x)
 	case *ast.PartsPat:
@@ -1524,18 +1584,30 @@ func (p *printer) pattern(pattern ast.Pattern) {
 	}
 }
 
-// patterns prints patterns separated by a comma and a space, or by a
-// bar with a space on each side.
-func (p *printer) patterns(patterns []ast.Pattern, separator string) {
+// patternLit prints a literal of a pattern, whose value holds the sign that
+// is a token of its own in the source.
+func (p *printer) patternLit(lit *ast.BasicLit) {
+	value, negative := strings.CutPrefix(lit.Value, "-")
+	if negative {
+		p.token(token.SUB, "-")
+	}
+
+	p.token(lit.Kind, value)
+}
+
+// patternList prints patterns in parentheses, keeping the line breaks
+// their author wrote between them.
+func (p *printer) patternList(patterns []ast.Pattern) {
+	p.list(token.LPAREN, "(", token.RPAREN, ")", len(patterns), func(i int) token.Pos { return patterns[i].Pos() }, func(i int) { p.pattern(patterns[i]) }, false)
+}
+
+// alternatives prints patterns separated by a bar with a space on each
+// side.
+func (p *printer) alternatives(patterns []ast.Pattern) {
 	for i, x := range patterns {
 		if i > 0 {
-			if separator == "|" {
-				p.space()
-				p.token(token.OR, "|")
-			} else {
-				p.token(token.COMMA, ",")
-			}
-
+			p.space()
+			p.token(token.OR, "|")
 			p.space()
 		}
 

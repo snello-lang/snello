@@ -25,7 +25,8 @@ The formatter is a printer over the syntax tree, in `compiler/format`. It parses
 Where Snello's syntax is Go's, the layout is gofmt's, the precedent every Go developer reads without noticing; where it is Snello's own, the rule follows the same principles and is written here.
 
 - **Indentation** is one tab per level; a line has no trailing space; the file ends with one newline.
-- **One statement per line.** The block of an `if`, `for`, `range` or `select` is always laid out over lines, as gofmt lays out every statement's block. What an author wrote on one line stays on one line where gofmt keeps it so, and where Snello's own forms are expressions: a function's body, declared or literal, a struct's, enum's or trait's body, a composite literal, an `if` used as an expression and a `match`. A line break the author wrote inside a list, an argument list, a composite literal or a match, stays, and none is added: there is no line width and no wrapping, as gofmt has none.
+- **One statement per line.** The block of an `if`, `for`, `range` or `select` is always laid out over lines, as gofmt lays out every statement's block. What an author wrote on one line stays on one line where gofmt keeps it so, and where Snello's own forms are expressions: a function's body, declared or literal, a struct's, enum's or trait's body, a composite literal, an `if` used as an expression and a `match`. There is no line width and no wrapping, as gofmt has none.
+- **An author's line break stays.** Where a line ends and the next begins is a choice made to be read, so the formatter never joins two lines of a statement or a declaration, wherever the break is: between the members of a list, after `=`, after an operator or `??`, after the `.` of a chain of methods, between the clauses of a `for`, after `=>`, in an `impl` list. It adds no break of its own there either. The lines a statement goes on to are one tab deeper than its first, however many they are, and so are those of a member of a list. The exception is empty brackets, `f()` or `[]T`, with nothing to set apart. The printer holds to this in one place, where it prints a token: a token that began a line in the source begins one in the output. A test breaks every line of the repository's files after each token the syntax allows and finds every break in the result, and no line indented too far.
 - **Binary operators** are spaced by gofmt's rule: spaces around every operator, except that in an expression mixing precedences the tighter operators lose theirs, `a*b + c`, `x[i+1]`, `(n+1) / 2`. The repository writes both forms, almost exactly as often each, and one rule settles it.
 - **Alignment.** A run of struct fields, or of enum variants with fields, aligns its types in columns; a run of lines with trailing comments aligns the comments. A field's comment takes the column after the field's last part, as gofmt puts the comment of a field with no tag in the tags' column, and a part a field leaves out is an empty cell only when another part follows it. A blank line or a line longer than its neighbours breaks the run, as in gofmt. Declarations of their own, a `const` or `var` a line, are not aligned with each other, as gofmt aligns only inside a `const (...)` block, which Snello does not have.
 - **Blank lines** follow `CODING_STANDARDS.md`. At most one in a row; none after an opening brace or before a closing one; one between top-level declarations. A blank line after a block that spans several lines is added when the block is followed by a statement. The blank line before such a block is kept as the author wrote it, since the standard lets a statement that sets up the block go without one, and only its author knows which do.
@@ -33,7 +34,7 @@ Where Snello's syntax is Go's, the layout is gofmt's, the precedent every Go dev
 
 ## 4. The form of each construct
 
-Each form below is what the formatter writes, whatever spacing it was given; the line breaks an author chose inside a list are kept, as section 3 says, and nothing else of the layout is the author's.
+Each form below is what the formatter writes, whatever spacing it was given; the line breaks an author chose inside a statement or a declaration are kept, as section 3 says, and nothing else of the layout is the author's.
 
 **The file's head.** The license header, a blank line, the package comment directly above the clause, a blank line, the imports (section 5), a blank line before the first declaration.
 
@@ -57,7 +58,7 @@ const separator string = "/"
 var registry = sync.NewMutex(Registry{states: map[int]State{}})
 ```
 
-**Functions.** The whole signature on one line, the brace on it: the receiver in its parentheses with its mode, `(t mut Tree<K>)`, the name, the type parameters with no space inside `<` and `>` and one after each comma and bound colon, `<K: Hash + Eq, V>`, the parameters, then the results, one bare or several in parentheses. A function of a type is `func Point.Parse(...)`. A function without a body, one the runtime provides, ends at its signature. An empty body is `{}` on the signature's line.
+**Functions.** The whole signature on one line when its author wrote it so, the brace on its last line: the receiver in its parentheses with its mode, `(t mut Tree<K>)`, the name, the type parameters with no space inside `<` and `>` and one after each comma and bound colon, `<K: Hash + Eq, V>`, the parameters, then the results, one bare or several in parentheses. A function of a type is `func Point.Parse(...)`. A function without a body, one the runtime provides, ends at its signature. An empty body is `{}` on the signature's line.
 
 ```go
 func (t mut Tree<K, V>) Insert(key K, value V) Result<(), Error> {
@@ -113,7 +114,7 @@ trait DoubleEnded<T>: Iterator<T> {
 - `if`, `for` and `range` are Go's forms with no parentheses around the condition, the brace on the same line, `} else {` and `} else if c {` on the closing brace's line.
 - `if v := opt {` binds a pattern, `if Some((k, v)) := next {`.
 - `select` and `case` are Go's: each `case` at the `select`'s indentation, its body one deeper.
-- `spawn f(x)`, `defer f()`, `return`, `break`, `continue`, `x++`, `ch <- v`: one line each, a space after the keyword.
+- `spawn f(x)`, `defer f()`, `return`, `break`, `continue`, `x++`, `ch <- v`: a space after the keyword.
 
 ```go
 for i := 0; i < len(xs); i++ {
@@ -210,7 +211,7 @@ On formatted files it is a quarter faster than Go's formatter, with a fifth less
 
 ## What it does not do
 
-- **No line width.** Lines are not wrapped or joined; gofmt has no width either, and a width would rewrite lines a diff never touched.
+- **No line width.** Lines are neither wrapped nor joined; gofmt has no width either, and a width would rewrite lines a diff never touched.
 - **No rewriting of code.** It does not simplify expressions, remove parentheses that change nothing, or rename; Go's `gofmt -s` is a separate decision.
 - **No moving of declarations.** The order of a file is its author's; the library's rule of an order, constants first and exported before unexported, stays a rule reviewers check. No mainstream formatter moves declarations, gofmt, rustfmt, Black, Prettier or `zig fmt`; the tools that check an order are linters, which report and move nothing.
 - **No sorting** but the import paths.
