@@ -56,7 +56,7 @@ func TestPi() {
 }
 
 // near reports whether got is within a few units in the last place of
-// want, the precision the system's math library gives.
+// want.
 func near(got f64, want f64) bool {
 	return math.Abs(got-want) <= 4e-15*math.Max(1.0, math.Abs(want))
 }

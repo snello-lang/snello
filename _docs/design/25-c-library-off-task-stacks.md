@@ -81,7 +81,7 @@ Measured on an Apple M1, 8 cores, 16 GB, macOS 27.2.1, Apple clang 21.0.0 and Go
 | `time.Now()` | 34.4 to 36.7 | 28.2 to 28.5 | 29.6 to 31.1 | 27.9 to 29.1 |
 | `math.Sin` | 4.44 to 4.55 | 5.44 | 11.3 to 11.4 | 8.7 |
 
-A read of the clock, the cheapest call that goes through the layer, costs nothing measurable by the stack's words, and stays ahead of Go. A sine cannot go through any switch, and in place it was already behind Go's, which is written in Go: the reason the math functions are Snello's own.
+A read of the clock, the cheapest call that goes through the layer, costs nothing measurable by the stack's words, and stays ahead of Go. A sine cannot go through any switch, and in place it was already behind Go's, which is written in Go: the reason the math functions are Snello's own. Written in Snello, the sine takes 5.1 ns on that machine against Go's 4.7, within one unit in the last place at every size, and most of the package is ahead of Go; 05-standard-library.md has every function.
 
 The memory functions against the system's on the same machine: ahead on every random spread of sizes, by up to four times for copies of 1 to 64 bytes, and ahead or level at most fixed sizes; a few fixed sizes, compares of 16 to 65 bytes and copies of 65 bytes and of 1 to 4 KB, are behind by under a nanosecond or about five percent.
 

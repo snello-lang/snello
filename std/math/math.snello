@@ -50,18 +50,19 @@
 // call, f64(x), and a literal written as an argument takes the type on
 // its own, so math.Min(2, 7) needs no 2.0.
 //
-// Every function but Sqrt, the system's square root, is written in
-// this package, from the published algorithms: argument reduction, by
-// a multiple of pi/2 for the circular functions, exact for any f64,
-// and of ln 2 for the exponentials and logarithms, then a minimax
-// polynomial or rational function on the reduced range. So a function
-// gives the same result, to the last bit, on every system, and runs on
-// the stack of the task that calls it. Sqrt, Floor, Ceil, Trunc,
-// Round, Mod, Remainder, Abs, Copysign, Nextafter, Frexp, Ldexp, Modf
-// and FMA are exact; Exp, Exp2, Expm1, Log, Log2, Log10, Log1p, Pow,
-// Cbrt, Hypot, the circular and hyperbolic functions and their
-// inverses are within one unit in the last place of the true result;
-// Erf, Erfc, Gamma and Lgamma within a few. The special cases, an
+// Every function but Sqrt, Floor, Ceil and Trunc, each one instruction
+// of the processor, is written in this package, from the published
+// algorithms: argument reduction, by a multiple of pi/2 for the
+// circular functions, exact for any f64, and of ln 2 for the
+// exponentials and logarithms, then a minimax polynomial or rational
+// function on the reduced range. So a function gives the same result,
+// to the last bit, on every system, and runs on the stack of the task
+// that calls it. Sqrt, Floor, Ceil, Trunc, Round, Mod, Remainder, Abs,
+// Copysign, Nextafter, Frexp, Ldexp, Modf and FMA are exact; Exp, Exp2,
+// Expm1, Log, Log2, Log10, Log1p, Pow, Cbrt, Hypot, the circular
+// functions and their inverses, Sinh, Cosh, Tanh and Acosh are within
+// one unit in the last place of the true result; Asinh, Atanh, Erf,
+// Erfc, Gamma and Lgamma within a few. The special cases, an
 // infinity, a NaN or a zero as an argument, are those IEEE 754 sets
 // and the C standard lists for each function. No function panics: a
 // result that has no number is NaN, and one too large for an f64 is
@@ -344,11 +345,6 @@ func Modf(x f64) (f64, f64) {
 // log(2x + 1/(sqrt(x^2+1) + x)) above 2, log1p of x + x^2/(1 +
 // sqrt(1 + x^2)) between, and x itself below 2^-28; an infinity and NaN
 // come back as they are.
-//
-// Between 2^-28 and 2 the argument of log1p is carried in two parts, its
-// square, square root and quotient exact by Dekker's products, and the
-// low part joins as its derivative times it, so that the result is
-// within one unit in the last place.
 func Asinh(x f64) f64 {
 	if x != x || x > MaxFloat64 || x < -MaxFloat64 {
 		return x
@@ -360,22 +356,7 @@ func Asinh(x f64) f64 {
 		a > twoTo28 => r = Log(a) + Ln2,
 		a > 2 => r = Log(2*a + 1/(Sqrt(a*a+1)+a)),
 		a < twoToMinus28 => r = a,
-		_ => {
-			square, squareLow := multiplyExactly(a, a)
-			sum, sumError := addExactly(1, square)
-			sumLow := sumError + squareLow
-			root := Sqrt(sum)
-			rootSquare, rootSquareLow := multiplyExactly(root, root)
-			rootLow := (((sum - rootSquare) - rootSquareLow) + sumLow) / (2 * root)
-			denominator := 1 + root
-			denominatorLow := (1 - (denominator - root)) + rootLow
-			quotient := square / denominator
-			productHigh, productLow := multiplyExactly(quotient, denominator)
-			quotientLow := (((square - productHigh) - productLow) + (squareLow - quotient*denominatorLow)) / denominator
-			argument := a + quotient
-			argumentLow := (quotient - (argument - a)) + quotientLow
-			r = Log1p(argument) + argumentLow/(1+argument)
-		},
+		_ => r = Log1p(a + a*a/(1+Sqrt(1+a*a))),
 	}
 
 	return Copysign(r, x)
@@ -383,9 +364,8 @@ func Asinh(x f64) f64 {
 
 // Atanh returns the inverse hyperbolic tangent of x, defined for x
 // between -1 and 1; at them an infinity of the sign, beyond them NaN.
-// It is x itself below 2^-28, and half of log1p(2x/(1 - x)) above, the
-// quotient carried in two parts, its remainder exact by Dekker's
-// product, so that the result is within one unit in the last place.
+// It is x itself below 2^-28, half of log1p(2x + 2x^2/(1 - x)) below a
+// half, and half of log1p(2x/(1 - x)) above.
 func Atanh(x f64) f64 {
 	if x != x || x < -1 || x > 1 {
 		return NaN()
@@ -396,17 +376,17 @@ func Atanh(x f64) f64 {
 	}
 
 	a := Abs(x)
-	if a < twoToMinus28 {
-		return x
+	r := 0.0
+	match {
+		a < twoToMinus28 => r = a,
+		a < 0.5 => {
+			doubled := a + a
+			r = 0.5 * Log1p(doubled+doubled*a/(1-a))
+		},
+		_ => r = 0.5 * Log1p((a+a)/(1-a)),
 	}
 
-	difference := 1 - a
-	differenceLow := (1 - difference) - a
-	numerator := 2 * a
-	quotient := numerator / difference
-	productHigh, productLow := multiplyExactly(quotient, difference)
-	quotientLow := (((numerator - productHigh) - productLow) - quotient*differenceLow) / difference
-	return Copysign(0.5*(Log1p(quotient)+quotientLow/(1+quotient)), x)
+	return Copysign(r, x)
 }
 
 // Gamma returns the gamma function of x, (x-1)! for a positive whole x:

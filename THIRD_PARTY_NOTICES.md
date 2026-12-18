@@ -115,6 +115,30 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 ```
 
+### Cephes, Stephen L. Moshier
+
+`Gamma`: `std/math/math.snello`.
+
+```
+Cephes Math Library Release 2.8: June, 2000
+Copyright 1984, 1987, 1989, 1992, 2000 by Stephen L. Moshier
+
+The readme file at http://netlib.sandia.gov/cephes/ says:
+   Some software in this archive may be from the book _Methods and
+Programs for Mathematical Functions_ (Prentice-Hall or Simon & Schuster
+International, 1989) or from the Cephes Mathematical Library, a
+commercial product. In either event, it is copyrighted by the author.
+What you see here may be used freely but it comes with no support or
+guarantee.
+
+   The two known misprints in the book are repaired here in the
+source listings for the gamma function and the incomplete beta
+integral.
+
+   Stephen L. Moshier
+   moshier@na-net.ornl.gov
+```
+
 ### The Unicode Character Database and CLDR
 
 The tables of Unicode's properties, case, categories, scripts, normalization and segmentation, `runtime/c/unicode.c` and `std/unicode/tables.snello`, written from the Unicode Character Database 18.0.0 by `runtime/mkunicode.go`; and the names of Windows' time zones in `std/time/tzdata_windows.snello`, written from CLDR release 49's `windowsZones.xml` by `runtime/mktzdata.go`. The data files carry these lines, and both are under the Unicode License, whose terms are at https://www.unicode.org/terms_of_use.html; its text follows them:

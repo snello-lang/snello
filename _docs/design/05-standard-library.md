@@ -1357,20 +1357,50 @@ today := time.Now().In(ref paris).StartOfDay()       // the day's first instant 
 **API.** `Pi`, `E`, `Ln2`; over `f64`, `Sqrt`, `Cbrt`, `Floor`, `Ceil`, `Trunc`, `Round`, `Mod`, `Pow`, `Exp`, `Log`, `Log2`, `Log10`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Hypot`, `Abs`, `Min`, `Max`, `Inf`, `NaN`, `IsNaN`, `IsInf`, `Signbit`, `Copysign`, `Dim`, `Frexp`, `Ldexp`, `Modf`, `Remainder`, `FMA`, `Expm1`, `Log1p`, `Exp2`, `Asinh`, `Acosh`, `Atanh`, `Gamma`, `Lgamma`, `Erf`, `Erfc`, `Nextafter`, `Pow10`, `Float64bits`, `Float64frombits`, `Float32bits`, `Float32frombits`; the limits `MaxInt`, `MinInt`, `MaxInt8` to `MinInt64`, `MaxUint`, `MaxUint8` to `MaxUint64`, `MaxFloat64`, `SmallestNonzeroFloat64`, `MaxFloat32`, `SmallestNonzeroFloat32`.
 
 **Design.**
-- **One call of the system's library.** Each function without a body is the system's math library's, bound through one call in the runtime, as Rust's and Swift's are, and `runtime/c/math.c` keeps one call of the system's library per native. The exact ones, the square root, the roundings and the remainder, give the same result everywhere and the others are within a few units in the last place, their last digits the system's; the special cases are IEEE 754's as the C standard lists them, which are Go's.
+- **Written in Snello, on the task's stack.** No function calls the system's math library. Code of the C library does not run on a task's small stack, and a move to the scheduler's stack costs more than a sine does (25-c-library-off-task-stacks.md), so each function is written in the package from its published algorithm. None uses a fused multiply-add, which the language does not write for a program and x86-64-v2 has no instruction for, so a function gives the same bits on every system.
+- **The sources.** `Exp`, `Exp2`, `Log`, `Log2` and `Pow` are Arm's optimized routines, a table and a short polynomial each, in the form that needs no fused multiply-add. The circular functions and their inverses, the hyperbolic functions and their inverses, `Expm1`, `Log1p`, `Log10`, `Cbrt`, `Hypot`, `Remainder`, `Erf`, `Erfc` and `Lgamma` are FreeBSD's msun; `Gamma` is Cephes'; `Mod` and the scaling under `Ldexp` are musl's; `FMA` is FreeBSD's, David Schultz's, the product formed exactly in two parts. Each file keeps its source's notice, and `THIRD_PARTY_NOTICES.md` gathers them.
+- **Four are one instruction.** `Sqrt`, `Floor`, `Ceil` and `Trunc` are written in place by the backend, the processor's instruction for each, and `runtime/c/math.c` holds the same four for a value of the function.
+- **The reduction of an angle is exact for any `f64`.** Below about 2^20 pi/2 it is Cody and Waite's, pi/2 taken off in parts; to 2^29 pi/2 the same with pi/2 in four parts and every rounding kept; past it Payne and Hanek's, in whole numbers, K. C. Ng's form, over 192 bits of 2/pi. The reduced angle is kept in two parts, which holds the circular functions within one unit in the last place at every size, and is what they cost against Go's, which keeps one.
+- **How exact.** `Sqrt`, `Floor`, `Ceil`, `Trunc`, `Round`, `Mod`, `Remainder`, `Abs`, `Copysign`, `Nextafter`, `Frexp`, `Ldexp`, `Modf` and `FMA` are exact. `Exp`, `Exp2`, `Expm1`, `Log`, `Log2`, `Log10`, `Log1p`, `Pow`, `Cbrt`, `Hypot`, the circular functions and their inverses, `Sinh`, `Cosh`, `Tanh` and `Acosh` are within one unit in the last place. `Asinh`, `Atanh`, `Erf`, `Erfc`, `Gamma` and `Lgamma` are within a few. The special cases are IEEE 754's as the C standard lists them, which are Go's.
 - **A limit is a typed literal**, `MaxInt8` an `i8`, since a constant is a literal and one with no type would be an `int`.
 - **Pairs.** `Frexp`, `Modf` and `Lgamma` return a pair, the exponent, the fraction and the sign beside the value, where C stores the second through a pointer; `Lgamma`'s special cases are the C standard's, +Inf at either infinity, where Go's gives -Inf at -Inf.
 - **`Pow10`** is within one unit in the last place over the whole range of a double and exact for n from 0 to 22, the product or quotient of two powers from two small tables, Go's answers bit for bit.
 - **The four `Float...bits` functions are a copy of the bits**, which the backend writes in place as a move or as nothing, a `bitcast`; a value of one is the runtime's.
-- **Six functions are the package's own, in Snello.** The system's library computes them slower than the reference algorithms, so they are written from the algorithms Go's package uses: `Erf` and `Erfc`, `Asinh`, `Atanh` and `Lgamma` from FreeBSD's msun, `Gamma` from Cephes, each within a few units in the last place and holding the library's special cases, checked against Go's answers; their results are bit for bit those of the C they replaced, over a sweep of 80,000 arguments across every range. `Pow10`, `Modf` and the special cases of `Frexp` and `Ldexp` are Snello too.
-- **`Erf` and `Erfc` take their commonest range first.** They take their range below 0.84375 first, with no call of the library, so that the function keeps no saved registers there: near zero `Erf` took 4.8 ns against Go's 3.8 before, the frame's cost, and takes 3.4.
+- **`Erf` and `Erfc` take their commonest range first.** They take their range below 0.84375 first, with no call, so that the function keeps no saved registers there.
+- **`Pow10`, `Modf`, `Frexp` and `Ldexp`** are Snello too, on the bits of the float.
 
-**References.** Go's `math`, with FreeBSD's msun and Cephes behind it; Rust's `f64` methods; IEEE 754 and the C standard's special cases.
+**References.** Arm's optimized routines; FreeBSD's msun; Cephes; musl; K. C. Ng, "Argument Reduction for Huge Arguments: Good to the Last Bit" (1992); Cody and Waite, "Software Manual for the Elementary Functions" (1980); Go's `math` and Rust's `f64` methods, for the API; IEEE 754 and the C standard's special cases.
 
-**Measured.**
-- Against Go, nanoseconds a call: `Erf` near zero 3.4 against 3.8, on [1, 2) 16.8 against 17.9, `Erfc` 15.1 against 17.9, `Gamma` 5.1 against 5.5, `Lgamma` 5.1 against 5.6, `Asinh` 6.1 against 9.1, `Atanh` 5.3 against 8.0, `Pow10` 0.9 against 0.9, `Frexp` 1.5 against 3.5, `Modf` 0.9 against 0.9, `Ldexp` 1.8 against 3.5.
-- The system's library on that machine, macOS 27.2.1 with Apple's libm, nanoseconds a call: `Gamma` 16.7, `Lgamma` 16.3, `Asinh` 17.4, `Atanh` 15.7, `Erf` 11.7 near zero and 18.0 on [1, 2), `Erfc` 16.4, which is why the six are the package's own.
-- The functions that stay one call of the library, against Go, nanoseconds a call: `Expm1` 2.2 against 3.6, `Log1p` 4.9 against 6.9, `Exp2` 2.6 against 6.7, `Remainder` 10.3 against 17.2, `Nextafter` 2.5 against 3.5.
+**Measured.** On an Apple M1, 8 cores, 16 GB, macOS 27.2.1, Apple clang 21.0.0 and Go 1.27.5, nanoseconds a call over arguments spread across a range, and the largest error found against quad-precision reference values, in units in the last place.
+
+| Function | Snello | Go | Largest error |
+|---|---|---|---|
+| `Exp`, `Exp2` | 3.3, 3.1 | 7.7, 7.5 | 0.51 |
+| `Expm1` | 4.4 | 6.8 | 0.74 |
+| `Log`, `Log2`, `Log10` | 4.0, 4.6, 5.5 | 5.7, 7.7, 6.1 | 0.54 |
+| `Log1p` | 5.1 | 4.9 | 0.51 |
+| `Pow` | 12.0 | 28.0 | 0.51 |
+| `Cbrt`, `Hypot` | 4.1, 3.2 | 5.8, 3.5 | 0.84 |
+| `Sqrt`, `Floor`, `Ceil`, `Trunc`, `Round` | 0.9 | 3.5 | exact |
+| `Mod`, `Remainder` | 4.6, 6.2 | 6.9, 7.4 | exact |
+| `Nextafter`, `Frexp`, `Ldexp` | 0.9 | 3.4 | exact |
+| `Modf`, `Pow10` | 0.9 | 0.9, 1.0 | exact, 1 |
+| `Sin`, `Cos` | 5.1, 5.2 | 4.7, 4.7 | 0.74 |
+| `Sin`, `Cos` past 2^20 pi/2 | 8.3, 8.4 | 6.3, 5.0 | 0.74 |
+| `Sin` past 2^29 pi/2 | 10.7 | 8.9 | 0.75 |
+| `Tan` | 8.9 | 5.3 | 0.78 |
+| `Tan` past 2^20 pi/2 | 13.7 | 6.4 | 0.74 |
+| `Asin`, `Acos` | 3.9, 3.7 | 5.6, 5.9 | 0.83 |
+| `Atan`, `Atan2` | 5.8, 8.4 | 4.7, 6.8 | 0.83 |
+| `Sinh`, `Cosh`, `Tanh` | 4.2, 4.5, 5.9 | 8.8, 9.1, 8.8 | 0.82 |
+| `Asinh`, `Atanh` | 6.0, 6.5 | 8.7, 8.0 | about 1.3 |
+| `Acosh` | 6.5 | 8.3 | 1.00 |
+| `Erf` below 0.5 | 3.7 | 4.0 | a few |
+| `Erf`, `Erfc` on [1, 2) | 21.4, 21.4 | 17.7, 17.7 | a few |
+| `Gamma`, `Lgamma` on [1, 11) | 16.0, 17.5 | 6.2, 9.8 | a few |
+
+- **Behind Go:** `Sin`, `Cos`, `Tan`, `Atan`, `Atan2` and `Log1p`, and `Erf` and `Erfc` on [1, 2), `Gamma` and `Lgamma`. The circular functions pay for the reduced angle's second part, which Go's do not keep.
+- **What a call takes besides time:** no allocation, and a frame of 32 bytes at most, so a task that calls any of them keeps the smallest stack, 2 KB. The tables are 11.7 KB of read-only data.
 
 #### `math/bits`
 
@@ -1396,7 +1426,7 @@ today := time.Now().In(ref paris).StartOfDay()       // the day's first instant 
 - **The package functions draw from the runtime's source**, Go's ChaCha8, one generator a thread, so tasks draw with no lock and what they draw cannot be told from what came before; the keys are Go's runtime's, one generator for the program keyed from the system, which hands each thread its key under a lock and keys itself again, with Go's key of the clock for a system that gives no random bytes.
 - **No panics.** `IntN` returns `int?`, `None` for a bound of zero or less, and `Perm` of a negative count is empty: nothing panics on a caller's mistake, and `Perm` of a count more than memory holds fails as any allocation does.
 - **`Shuffle`** takes the slice by `mut` and exchanges its elements with `Swap`, so it moves elements of any type and copies none.
-- **The wider draws are Go's.** `Uint64` is the generator's 64 bits, `Uint32` their high 32, `Float32` 24 bits over 2^24. `NormFloat64` and `ExpFloat64` are Marsaglia and Tsang's ziggurat ("The Ziggurat Method for Generating Random Variables", 2000), Go's draw for draw: 128 layers for the normal and 256 for the exponential, picked by bits of one draw and taken at once below the layer's bound more than 99 times in 100. Their tables, each layer's bound, width and edge density, are `std/math/rand/ziggurat.snello`, which `runtime/mkziggurat.go` computes by the paper's setup, every entry equal to Go's. A number in a distribution's tail, past the base layer's edge, about one draw in two thousand, is computed with the system's `Log`, whose last bit may round otherwise than Go's: the tests hold every other number to Go's bits and the count of tail draws to Go's, so the two draw the same bits throughout. Go's own tail differs the same way between its processors, its `Log` assembly on amd64 and Go on arm64, and Rust's `rand_distr` takes the system's `ln` with no promise across platforms.
+- **The wider draws are Go's.** `Uint64` is the generator's 64 bits, `Uint32` their high 32, `Float32` 24 bits over 2^24. `NormFloat64` and `ExpFloat64` are Marsaglia and Tsang's ziggurat ("The Ziggurat Method for Generating Random Variables", 2000), Go's draw for draw: 128 layers for the normal and 256 for the exponential, picked by bits of one draw and taken at once below the layer's bound more than 99 times in 100. Their tables, each layer's bound, width and edge density, are `std/math/rand/ziggurat.snello`, which `runtime/mkziggurat.go` computes by the paper's setup, every entry equal to Go's. A number in a distribution's tail, past the base layer's edge, about one draw in two thousand, is computed with `math.Log`, whose last bit may round otherwise than Go's: the tests hold every other number to Go's bits and the count of tail draws to Go's, so the two draw the same bits throughout. Go's own tail differs the same way between its processors, its `Log` assembly on amd64 and Go on arm64, and Rust's `rand_distr` takes the system's `ln` with no promise across platforms.
 
 **Measured.** Over 200 million draws (best of three, an M-series laptop): a seeded `Int` 0.63 s against Go's 0.90 s, a seeded `IntN` 0.70 s against 0.92 s, a package `Int` 1.06 s against 0.97 s, the thread's generator reached through a call since a task may change threads, and a package `IntN` 1.07 s against 1.11 s. A seeded `NormFloat64` 5.63 ns against Go's 6.2, `ExpFloat64` 5.14 ns against 5.68, on an Apple M1, macOS 27.2.1, Go 1.27.4.
 

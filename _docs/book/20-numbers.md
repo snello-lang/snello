@@ -57,7 +57,9 @@ fmt.Println(math.Log(0), math.IsInf(math.Log(0), -1))          // -Inf true
 
 A `NaN` equals nothing, itself included, so `x == math.NaN()` is always false and `IsNaN` is the test. `IsInf(x, sign)` asks for the positive infinity with a sign above zero, the negative one with a sign below, and either with zero.
 
-**How exact the results are.** `Sqrt`, `Floor`, `Ceil`, `Trunc`, `Round`, `Mod`, `Abs` and `Copysign` are exact, the same on every system. The others, the powers, logarithms and trigonometry, are the system's math library's, as Rust's and Swift's are: each is within a few units in the last place of the true result, most within one and the cube root on Linux within four, so the last digits may differ between systems, Windows' C runtime among them. The cube root of 27 is exactly 3 on one system and 3.0000000000000004 on another. A program whose output must be the same everywhere prints them to the places it means, `%.6f`, and compares them within a tolerance, never with `==`.
+**How exact the results are.** Every function is written in Snello, in the package, and none calls the system's math library: a function gives the same result, to the last bit, on Linux, macOS and Windows, on either processor. `Sqrt`, `Floor`, `Ceil`, `Trunc`, `Round`, `Mod`, `Remainder`, `Abs`, `Copysign`, `Nextafter`, `Frexp`, `Ldexp`, `Modf` and `FMA` are exact. The powers, the logarithms, the trigonometry and its inverses, `Sinh`, `Cosh`, `Tanh` and `Acosh` are within one unit in the last place of the true result; `Asinh`, `Atanh`, `Erf`, `Erfc`, `Gamma` and `Lgamma` within a few. A result within a unit is still not the exact one, and another language's library may round the last digit the other way: a program that compares its numbers with another program's prints them to the places it means, `%.6f`, and compares them within a tolerance, never with `==`.
+
+**Other projects' code.** The functions follow published algorithms, and some are written from other projects' code, whose notices [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) gathers. One asks something of you: a program you distribute as a binary that calls `math.FMA` includes its notice, David Schultz's, in its documentation.
 
 ## `math`: the constants and the limits
 
@@ -150,7 +152,7 @@ fmt.Println(r.Int() == saved.Int())    // true: the same number from both
 
 That is how a program replays a sequence or tries two branches of a simulation from one point. To draw one sequence from several functions, lend the generator: a function that draws takes `r mut rand.Rand`, and the caller passes `mut r`. A `Rand` crosses into a task as any plain value does, and the task draws from its own copy.
 
-The generator is PCG, the permuted congruential generator in its DXSM form with 128 bits of state, and the numbers are the ones Go's `math/rand/v2` gives for `rand.New(rand.NewPCG(seed1, seed2))`: a sequence a Go program recorded is the sequence a Snello program gets. One exception: a normal or exponential number from the far tail of its distribution, about one draw in two thousand, is computed with the system's logarithm, and may differ from Go's, or from another system's, in its last bit, as Go's own does between processors. What it gives can be worked out from what it gave. It is no source of secrets.
+The generator is PCG, the permuted congruential generator in its DXSM form with 128 bits of state, and the numbers are the ones Go's `math/rand/v2` gives for `rand.New(rand.NewPCG(seed1, seed2))`: a sequence a Go program recorded is the sequence a Snello program gets. One exception: a normal or exponential number from the far tail of its distribution, about one draw in two thousand, is computed with `math.Log`, and may differ from Go's in its last bit, as Go's own does between processors; it is the same on every system Snello runs on. What it gives can be worked out from what it gave. It is no source of secrets.
 
 ## `math/rand`: the package functions
 
