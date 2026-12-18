@@ -1,0 +1,20 @@
+package main
+
+import "fmt"
+
+struct Box {
+	n int = "four"
+}
+
+func main() {
+	fmt.Println(Box{}.n)
+}
+---
+main.snello:6:10: the default of n is an int, and "four" is a string
+
+  6 | n int = "four"
+    |         ^^^^^^ a string
+    |   --- n is declared an int
+
+  give it an int
+

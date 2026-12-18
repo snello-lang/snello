@@ -33,6 +33,10 @@ var growing = map[string]bool{"Push": true, "Insert": true, "Append": true, "Res
 // r for the last time before xs is ...".
 var accessDone = [...]string{accessRead: "used", accessLent: "changed", accessWrite: "changed", accessMove: "moved", accessDrop: "dropped"}
 
+// accessDo gives each kind of access the word that begins the advice "use
+// it after the loop".
+var accessDo = [...]string{accessRead: "use", accessLent: "change", accessWrite: "change", accessMove: "move", accessDrop: "drop"}
+
 // initOf returns the expression that v is initialized with where it is
 // declared, or nil when there is none.
 func (c *Checker) initOf(v *Var) ast.Expr {
@@ -126,8 +130,9 @@ func (c *Checker) unborrow(v *Var) []scanner.Fix {
 // variable holds, that is still used after e is dropped. pos is the
 // error's position, kept says what keeps the borrow ("r keeps"), and when
 // says when e is dropped. The fix gives e a name in a statement of its
-// own.
-func (c *Checker) temporaryDetail(e ast.Expr, pos token.Pos, kept, when string) *scanner.Detail {
+// own, unless the borrow is returned: no variable of the function lives
+// as long as the caller needs.
+func (c *Checker) temporaryDetail(e ast.Expr, pos token.Pos, kept, when string, returned bool) *scanner.Detail {
 	what := named(e)
 	if strings.Contains(ast.Source(e), "...") { // a choice, whose text is long: the if's value
 		what = temporaryText(e)
@@ -140,6 +145,11 @@ func (c *Checker) temporaryDetail(e ast.Expr, pos token.Pos, kept, when string) 
 
 	if e.Pos() == pos {
 		d.Of, d.Label, d.Marks = writtenAs(e), "a value that no variable holds", nil
+	}
+
+	if returned {
+		d.Advice = "return the value itself, or a borrow of what the function is given"
+		return d
 	}
 
 	if s := c.movableStatement(e); s != nil {
@@ -249,8 +259,8 @@ func (c *Checker) unchangedDetail(e ast.Expr, verb, label string) *scanner.Detai
 	text := exprText(e)
 	d := &scanner.Detail{Head: text + " is lent for reading, and " + verb, Of: writtenAs(e), Label: label}
 	v := c.rootOf(e)
-	if v == nil {
-		d.Advice = "lend it with mut where it is borrowed"
+	if v == nil { // a call lends it, and no variable of the function
+		d.Advice = "get it from a call that lends it with mut, as the guard of a sync.Mutex does"
 		return d
 	}
 
@@ -388,12 +398,14 @@ func (p *regionPass) collisionDetail(f *regionFault, loan *regionLoan, h regionH
 
 	switch n := h.node - len(p.form.Vars); {
 	case n >= 0 && n < len(p.form.Temps) && p.form.Temps[n].Loop:
-		d.Advice = "change " + accessed + " after the loop, from what the loop collects"
+		d.Advice = accessDo[f.access.kind] + " " + accessed + " after the loop"
+		if f.access.kind == accessWrite || f.access.kind == accessLent {
+			d.Advice += ", from what the loop collects"
+		}
 	case n >= len(p.form.Temps): // the call runs when the function returns
 		d.Advice = "do it before the defer, or defer a call that takes a copy"
 	case h.node == loan.place.node:
-		d.Head = accessed + " cannot be " + accessDone[f.access.kind] + ": it holds a borrow of itself"
-		d.Advice = "lend " + accessed + " where it is needed, and leave it in place"
+		d.Head, d.Advice = selfBorrowText(accessed, lent, holder, f.access.kind)
 	case holder == "":
 		d.Advice = "do it in a statement of its own, before or after this one"
 	case !h.again:
@@ -401,6 +413,31 @@ func (p *regionPass) collisionDetail(f *regionFault, loan *regionLoan, h regionH
 	}
 
 	return d
+}
+
+// selfBorrowText returns the headline and the advice for an access of kind
+// to accessed, a variable that borrows its own data or a part of one.
+// holder is the variable and lent is the part it borrows. The headline
+// names the variable as what holds the borrow. A move is answered by
+// lending the value where it stands. Any other access is answered by
+// taking the borrow out of the value, since a borrow kept in the value
+// lasts as long as the value is used.
+func selfBorrowText(accessed, lent, holder string, kind accessKind) (head, advice string) {
+	who, of := "it", "itself"
+	switch {
+	case accessed == holder:
+	case accessed == lent:
+		who, of = holder, "it"
+	default:
+		who, of = holder, lent
+	}
+
+	head = accessed + " cannot be " + accessDone[kind] + ": " + who + " holds a borrow of " + of
+	if kind == accessMove {
+		return head, "lend " + accessed + " where it is needed, and leave it in place"
+	}
+
+	return head, "keep an index instead, or keep the borrow in a value of its own beside " + holder
 }
 
 // unparenOrNil returns e without the parentheses around it, or nil when e

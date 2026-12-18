@@ -34,6 +34,12 @@ func TestDetails(t *testing.T) {
 		{"func longer(keep a, b ref string) ref string { return a }\nfunc same<T>(f func(T, T) T) func(T, T) T { return f }\nfunc f() { g := same<ref string>(longer); print(len(g(\"a\", \"b\"))) }",
 			"longer keeps b after the call, and same keeps it after the call", "passed here, kept here: returned", "write keep in the function type same takes"},
 		{"func f() { print(zzz) }", "zzz is not defined here", "", ""},
+		{"struct V {\n r ref []int\n own []int\n}\nfunc f() { a := []int{7}; v := V{r: ref a, own: []int{1}}; v.r = ref v.own; v.own = []int{2}; print(len(v.r)) }",
+			"v.own cannot be changed: v holds a borrow of it", "changed here, v borrows v.own here, still used here", "keep an index instead, or keep the borrow in a value of its own beside v"},
+		{"struct I {\n xs []int\n n int\n}\nstruct V {\n r ref I\n own I\n}\nfunc f() { a := I{xs: []int{7}, n: 1}; v := V{r: ref a, own: I{xs: []int{1}, n: 1}}; v.r = ref v.own; v.own.n = 2; print(v.r.n) }",
+			"v.own.n cannot be changed: v holds a borrow of v.own", "changed here, v borrows v.own here, still used here", "keep an index instead, or keep the borrow in a value of its own beside v"},
+		{"struct V {\n r ref []int\n own []int\n}\nfunc f() { a := []int{7}; v := V{r: ref a, own: []int{1}}; v.r = ref v.own; w := v; print(len(w.r)) }",
+			"v cannot be moved: it holds a borrow of itself", "moved here, v borrows v.own here", "lend v where it is needed, and leave it in place"}, // the move is the use: it is marked once
 	} {
 		list := detailsOf(t, "package p\n"+tt.src)
 		if len(list) != 1 {

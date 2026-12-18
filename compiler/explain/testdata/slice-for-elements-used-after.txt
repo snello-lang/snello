@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+func sum(xs ...int) int {
+	total := 0
+	for x := range xs {
+		total += x
+	}
+
+	return total
+}
+
+func main() {
+	xs := []int{1, 2}
+	fmt.Println(sum(xs))
+	fmt.Println(len(xs))
+}
+---
+main.snello:16:18: sum takes an int, and xs is a []int
+
+  16 | fmt.Println(sum(xs))
+     |                 ^^ a []int
+
+  fix: pass a copy of its elements
+    16 | fmt.Println(sum(xs.Clone()...))
+       |                   +++++++++++
+

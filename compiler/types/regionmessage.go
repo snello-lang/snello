@@ -179,7 +179,7 @@ func (p *regionPass) worded(f *regionFault) (token.Pos, string) {
 
 	what, taken := p.collisionText(f, loan)+by, p.takenAt(f, holder)
 	p.detail = p.collisionDetail(f, loan, holder, p.holderText(holder), taken)
-	return f.pos, what + " at " + p.checker.lineCol(taken) + p.useText(holder)
+	return f.pos, what + " at " + p.checker.lineCol(taken) + p.useText(holder, f.pos)
 }
 
 // collisionText says what the access does and what its place is.
@@ -263,8 +263,11 @@ func (p *regionPass) holderText(h regionHolder) string {
 	return p.form.Temps[n].Named
 }
 
-// useText says which use keeps the loan in scope.
-func (p *regionPass) useText(h regionHolder) string {
+// useText says which use keeps the loan in scope, and marks it in the
+// detail. at is the place of the refusal: a use there is the refused
+// access itself, which the detail has labelled already, so it gets no
+// mark.
+func (p *regionPass) useText(h regionHolder, at token.Pos) string {
 	n := h.node - len(p.form.Vars)
 	switch {
 	case h.owner >= 0 && p.namedBy(h.owner) < 0:
@@ -280,12 +283,13 @@ func (p *regionPass) useText(h regionHolder) string {
 	}
 
 	s := &p.steps[h.step]
-	at := p.checker.lineCol(s.pos)
 	used := func(text string) {
-		if p.detail != nil {
+		if p.detail != nil && s.pos != at {
 			p.detail.Marks = append(p.detail.Marks, p.checker.markOf(s.pos, text))
 		}
 	}
+
+	where := p.checker.lineCol(s.pos)
 	for _, a := range p.accesses[s.accesses.from:s.accesses.to] {
 		if a.place.node != h.node {
 			continue
@@ -294,24 +298,24 @@ func (p *regionPass) useText(h regionHolder) string {
 		switch a.kind {
 		case accessDrop:
 			used("used by the Drop of " + p.form.Vars[h.node].name + " here")
-			return ", used when " + p.form.Vars[h.node].name + " is dropped at " + at + ", by its Drop"
+			return ", used when " + p.form.Vars[h.node].name + " is dropped at " + where + ", by its Drop"
 		case accessWrite:
 			if pathReaches(a.place.path) {
 				continue // written through the borrow the variable is or holds
 			}
 
 			used("used by the Drop of the value " + p.form.Vars[h.node].name + " had")
-			return ", used when " + p.form.Vars[h.node].name + " is given another value at " + at + ", by the Drop of the one it had"
+			return ", used when " + p.form.Vars[h.node].name + " is given another value at " + where + ", by the Drop of the one it had"
 		}
 	}
 
 	if h.again {
 		used("used here in the next pass of the loop")
-		return ", used in the next pass of the loop at " + at
+		return ", used in the next pass of the loop at " + where
 	}
 
 	used("still used here")
-	return ", used at " + at
+	return ", used at " + where
 }
 
 // keptPast words a borrow kept past the drop of what it is of.
@@ -328,7 +332,7 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 		}
 
 		if !p.form.Temps[n].Bound {
-			p.detail = p.checker.temporaryDetail(p.form.Temps[n].Expr, p.takenAt(f, h), p.holderOrThis(h)+" keeps", p.droppedWhere(n))
+			p.detail = p.checker.temporaryDetail(p.form.Temps[n].Expr, p.takenAt(f, h), p.holderOrThis(h)+" keeps", p.droppedWhere(n), false)
 			return p.takenAt(f, h), "cannot keep a borrow of a temporary: " + p.placeText(loan.place) + " is dropped " + p.droppedWhere(n)
 		}
 	}
@@ -338,12 +342,18 @@ func (p *regionPass) keptPast(f *regionFault, loan *regionLoan, h regionHolder) 
 		in = " in " + in
 	}
 
+	advice := "declare " + name + " where it lives as long as what borrows it"
+	if loan.place.node >= len(p.form.Vars) { // a value that no variable holds
+		advice = "keep " + name + " in a variable that lives as long as what borrows it"
+	}
+
 	p.detail = &scanner.Detail{
 		Head: name + " is dropped before " + p.keeperText(h), Label: "borrowed here",
 		Marks:  []scanner.Mark{p.checker.markOf(f.pos, name+" is dropped here")},
-		Advice: "declare " + name + " where it lives as long as what borrows it",
+		Advice: advice,
 	}
-	return p.takenAt(f, h), "cannot keep a borrow of " + name + in + ": " + name + " is dropped" + dropWhere(f.access.why) + p.checker.lineCol(f.pos) + p.useText(h)
+	taken := p.takenAt(f, h)
+	return taken, "cannot keep a borrow of " + name + in + ": " + name + " is dropped" + dropWhere(f.access.why) + p.checker.lineCol(f.pos) + p.useText(h, taken)
 }
 
 // keeperText returns the end of the sentence "s is dropped before ...":
@@ -452,7 +462,7 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	temporary := loan.place.node >= len(p.form.Vars)
 	switch {
 	case (i < 0 || p.steps[step].returns) && temporary:
-		p.detail = p.checker.temporaryDetail(p.form.Temps[loan.place.node-len(p.form.Vars)].Expr, pos, "this returns", p.droppedWhere(loan.place.node-len(p.form.Vars)))
+		p.detail = p.checker.temporaryDetail(p.form.Temps[loan.place.node-len(p.form.Vars)].Expr, pos, "this returns", p.droppedWhere(loan.place.node-len(p.form.Vars)), true)
 		return pos, "cannot return a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	case i < 0 || p.steps[step].returns:
 		p.detail = p.checker.localReturnDetail(p.form.Vars[loan.place.node], pos)

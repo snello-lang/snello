@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+struct Door impl Drop {
+	id int
+}
+
+func (d mut Door) Drop() {
+	fmt.Println("closed", d.id)
+}
+
+func main() {
+	d := Door{id: 1}
+	d.Drop()
+}
+---
+main.snello:15:4: cannot call Drop by hand
+
+  15 | d.Drop()
+     |   ^^^^
+
+  why: it runs once, when d goes
+
+  write: _ = d  to drop it now
+

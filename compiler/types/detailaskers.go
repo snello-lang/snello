@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
@@ -74,6 +75,12 @@ func (c *Checker) askerOf(e ast.Expr, t Type, what string) asker {
 		if s, ok := outer.(*ast.AssignStmt); ok && len(s.Lhs) == len(s.Rhs) {
 			return c.assigned(s, e, t)
 		}
+	case what == roleDefault:
+		if name, declared := defaulted(path, e); name != nil {
+			return asker{words: "the default of " + name.Name + " is", marks: []scanner.Mark{c.markOn(declared, name.Name+" is declared "+aType(t))}}
+		}
+
+		return asker{words: "a field's default is"}
 	case strings.HasPrefix(what, roleField):
 		return asker{words: what + " is", marks: c.fieldMarks(path, what[len(roleField):], t)}
 	}
@@ -100,6 +107,38 @@ func (c *Checker) assigned(s *ast.AssignStmt, e ast.Expr, t Type) asker {
 	}
 
 	return asker{words: "the place is"}
+}
+
+// defaulted returns the name of the field that e is the default of, and
+// the type the field is declared with. path leads to e from the
+// declaration of the field's struct. It returns nil when e is no default
+// of a field of that struct.
+func defaulted(path []ast.Node, e ast.Expr) (*ast.Ident, ast.Type) {
+	if len(path) == 0 {
+		return nil, nil
+	}
+
+	d, ok := path[0].(*ast.TypeDecl)
+	if !ok {
+		return nil, nil
+	}
+
+	st, ok := d.Def.(*ast.StructType)
+	if !ok {
+		return nil, nil
+	}
+
+	for _, field := range st.Fields {
+		if field.Defaults == nil {
+			continue
+		}
+
+		if i := slices.Index(field.Defaults.Values, e); i >= 0 && i < len(field.Names) {
+			return field.Names[i], field.Type
+		}
+	}
+
+	return nil, nil
 }
 
 // fieldMarks returns a mark on the declaration of the field called name,

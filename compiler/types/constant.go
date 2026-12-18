@@ -820,7 +820,7 @@ func (c *Checker) collectConsts(fs []*ast.File) {
 func (c *Checker) checkDefaults() {
 	for _, d := range c.fieldDefaults {
 		c.enter(d.file)
-		c.constValue(d.x, d.typ, "field default")
+		c.constValue(d.x, d.typ, roleDefault)
 	}
 
 	c.fieldDefaults = nil

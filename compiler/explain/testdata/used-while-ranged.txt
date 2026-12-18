@@ -1,0 +1,34 @@
+package main
+
+import "fmt"
+
+struct Count {
+	n     int
+	limit int
+}
+
+func (c mut Count) Next() string? {
+	if c.n >= c.limit {
+		return None
+	}
+
+	c.n++
+	return Some(fmt.Sprint("item", c.n))
+}
+
+func main() {
+	c := Count{n: 0, limit: 3}
+	for s := range c {
+		fmt.Println(s, c.n)
+	}
+}
+---
+main.snello:22:18: c.n cannot be used while the range loop may change it
+
+  21 | for s := range c {
+     | --- the range loop borrows c here, to change it
+  22 |     fmt.Println(s, c.n)
+     |                    ^^^ used here
+
+  use c.n after the loop
+

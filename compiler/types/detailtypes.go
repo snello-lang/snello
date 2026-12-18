@@ -34,6 +34,7 @@ const (
 	roleCondition   = "condition"
 	roleAssignment  = "assignment"
 	roleField       = "field "
+	roleDefault     = "field default"
 
 	// convertIt is what a fix that converts a value does.
 	convertIt = "convert it"
@@ -172,6 +173,15 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 
 	if what == roleCondition {
 		c.tellCondition(d, e, from)
+		return
+	}
+
+	if s, ok := read.Underlying().(*Slice); ok && what == roleArgument && Identical(s.elem, to) { // works when the parameter is variadic, which takes the slice
+		d.Fixes = append(d.Fixes, scanner.Fix{Say: "pass its elements", Edits: []scanner.Edit{c.rewrite(e, text+"...")}, Moves: true})
+		if cloneable(read) {
+			become("pass a copy of its elements", text+".Clone()...")
+		}
+
 		return
 	}
 

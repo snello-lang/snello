@@ -1,0 +1,29 @@
+package main
+
+import "fmt"
+
+func made() string {
+	return "made here".Clone()
+}
+
+func main() {
+	var saved ref string = "z"
+	for _, x := range made().Split(",") {
+		saved = x
+	}
+
+	fmt.Println(saved)
+}
+---
+main.snello:12:3: made() is dropped before saved, which borrows it
+
+  11 | for _, x := range made().Split(",") {
+     | --- made() is dropped here
+  12 |     saved = x
+     |     ^^^^^ borrowed here
+     ...
+  15 | fmt.Println(saved)
+     |             ----- still used here
+
+  keep made() in a variable that lives as long as what borrows it
+

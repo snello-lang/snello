@@ -1,0 +1,21 @@
+package main
+
+import "fmt"
+
+func tail(s mut []int) mut []int {
+	return mut s[1:]
+}
+
+func main() {
+	xs := []int{1, 2}
+	fmt.Println(len(tail(mut xs)))
+}
+---
+main.snello:6:9: this returns a borrow of s[1:], which is dropped when the function returns
+
+  6 | return mut s[1:]
+    |            ----- a value that no variable holds
+    |        ^^^^^ borrowed here
+
+  return the value itself, or a borrow of what the function is given
+

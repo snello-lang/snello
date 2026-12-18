@@ -1107,7 +1107,7 @@ func (c *Checker) superCall(e *ast.SelectorExpr) operand {
 	}
 
 	if e.Sel.Name == "Drop" { // a Drop runs once, by the language, as the selector says
-		c.errorf(e.Sel.Pos(), dropByHand(e.X))
+		c.errorDetail(e.Sel.Pos(), dropByHand(e.X), dropByHandDetail(e.X))
 		return invalidOperand
 	}
 
