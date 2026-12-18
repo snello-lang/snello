@@ -111,6 +111,30 @@ func TestAmd64Calls(t *testing.T) {
 	}
 }
 
+// TestAmd64RelaxedCall counts a call the linker rewrote from one
+// through the table of imports into a direct one, which keeps its
+// length by a prefix: the function called is on the caller's path.
+func TestAmd64RelaxedCall(t *testing.T) {
+	img := decodeAmd64(t, `0000000000401000 <run>:
+  401000:	push   %rbx
+  401001:	addr32 call 402000 <deep>
+  401007:	pop    %rbx
+  401008:	ret
+
+0000000000402000 <deep>:
+  402000:	sub    $0x1000,%rsp
+  402007:	add    $0x1000,%rsp
+  40200e:	ret
+`)
+	if got := kinds(img.functions["run"]); got != "deep" {
+		t.Fatalf("got calls %q, want deep", got)
+	}
+
+	if b := img.Bound("run", "run", 0, Options{}); !b.Known() || b.Bytes < 8+0x1000 {
+		t.Fatalf("got %+v, want deep's frame under run's", b)
+	}
+}
+
 func TestAmd64Unknown(t *testing.T) {
 	for _, c := range []struct {
 		name, body, want string
@@ -133,6 +157,8 @@ func TestAmd64Plain(t *testing.T) {
 	for _, c := range []struct{ in, op, args string }{
 		{"notrack jmp *%rax", "jmp", "*%rax"},
 		{"bnd jmp 401000 <x>", "jmp", "401000 <x>"},
+		{"addr32 call 401000 <x>", "call", "401000 <x>"},
+		{"addr32 \tcallq\t0x401000 <x>", "call", "0x401000 <x>"},
 		{"callq 401000 <x>", "call", "401000 <x>"},
 		{"pushq %rbp", "push", "%rbp"},
 		{"subq $0x38, %rsp", "sub", "$0x38,%rsp"},

@@ -150,6 +150,7 @@ func (d *decoder) arm64() {
 		case arm64JumpReg(in.op): // a tail call through a pointer, which the compiler writes for a call that ends a function, since the build turns jump tables off, so the switches are tables of comparisons, or a PE binary's thunk of an import: a call, counted over this frame, then the end
 			d.f.calls = append(d.f.calls, arm64CallThrough(in, loaded))
 			d.stop(in)
+			d.leave()
 		case arm64Branch(in.op):
 			if in.op == arm64OpBranch {
 				d.stop(in)
@@ -158,6 +159,7 @@ func (d *decoder) arm64() {
 			d.branch(in, parseTarget(arm64Last(in.args), in.note))
 		case strings.HasPrefix(in.op, arm64OpReturn):
 			d.stop(in)
+			d.leave()
 		default:
 			d.arm64Track(in, state, loaded)
 		}

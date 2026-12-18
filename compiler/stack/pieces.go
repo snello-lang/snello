@@ -28,9 +28,10 @@ var (
 // A body is the instructions the disassembler printed under one label,
 // at the label's address where the disassembler prints one.
 type body struct {
-	name  string
-	addr  uint64
-	insts []inst
+	name   string
+	addr   uint64
+	insts  []inst
+	unread bool // the disassembler printed bytes under the label that it could not read as an instruction
 }
 
 // A piece is a function of a PE binary's code: a symbol's code, or a
@@ -91,7 +92,7 @@ func (img *Image) splitPieces(bodies []*body) []*body {
 // split returns the pieces of one body.
 func (img *Image) split(b *body) []*body {
 	edges := img.localEdges(b)
-	cur := &body{name: b.name, addr: b.addr}
+	cur := &body{name: b.name, addr: b.addr, unread: b.unread} // bytes not read may be any piece's
 	var out []*body
 	for i := 0; i < len(b.insts); i++ {
 		cur.insts = append(cur.insts, b.insts[i])
@@ -110,7 +111,7 @@ func (img *Image) split(b *body) []*body {
 
 		out = append(out, cur)
 		at := b.insts[j].addr
-		cur = &body{name: fmt.Sprintf("%s%s%x", b.name, pieceMark, at-b.addr), addr: at}
+		cur = &body{name: fmt.Sprintf("%s%s%x", b.name, pieceMark, at-b.addr), addr: at, unread: b.unread}
 		i = j - 1 // the padding belongs to neither
 	}
 

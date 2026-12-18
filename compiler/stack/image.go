@@ -107,6 +107,10 @@ var noteSeparators = []string{" ; ", "\t; ", " // ", "\t// ", " ## ", "\t## ", "
 // instructions: otool's section line, objdump's file and section lines.
 var headings = []string{"(", "file", "Disassembly"}
 
+// unreadOps are what the disassemblers print in an instruction's place
+// for bytes they could not read as one, GNU objdump's and LLVM's.
+var unreadOps = []string{"(bad)", "<unknown>"}
+
 var (
 	otoolLabel   = regexp.MustCompile(`^(_\S+):$`)
 	objdumpLabel = regexp.MustCompile(`^([0-9a-f]+) <(\S+)>:$`)
@@ -377,6 +381,8 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 
 		if in, ok := parseInst(line); ok {
 			cur.insts = append(cur.insts, in)
+		} else if unreadInst(line) {
+			cur.unread = true
 		}
 	}
 
@@ -391,22 +397,41 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 		}
 	}
 
+	decoded := make([]*function, 0, len(bodies))
+	var loops []decoder                           // the functions whose flow is still to be read for a decrement on a cycle
+	returns := make(map[string]bool, len(bodies)) // whether a function of each name returns: any of them, where two share the name
 	for _, b := range bodies {
-		f := &function{name: b.name}
-		d := decoder{img: img, f: f, insts: b.insts, starts: starts, tlv: tlv}
+		d := decoder{img: img, f: &function{name: b.name}, insts: b.insts, unread: b.unread, starts: starts, tlv: tlv}
 		d.decode()
-		if old := img.functions[f.name]; old != nil {
+		decoded = append(decoded, d.f)
+		returns[d.f.name] = returns[d.f.name] || d.f.returns
+		if d.loopsToCheck() {
+			loops = append(loops, d)
+		}
+	}
+
+	for _, f := range decoded {
+		f.returns = returns[f.name]
+		if img.functions[f.name] == nil {
+			img.functions[f.name] = f
+		}
+	}
+
+	for i := range loops {
+		loops[i].checkLoops() // once every function a call may name says whether it returns
+	}
+
+	for _, f := range decoded {
+		if old := img.functions[f.name]; old != f {
 			merge(old, f) // two local functions of one name: the worst of both, and noted, since the name may be one the analysis trusts
 			old.shared = true
-			continue
 		}
-
-		img.functions[f.name] = f
 	}
 }
 
 // merge keeps in a the worst of a and b: the larger frame, both calls,
-// and either's unknown.
+// and either's unknown. Whether they return is already one answer for
+// the name, the worse, before any caller asks.
 func merge(a, b *function) {
 	a.frame = max(a.frame, b.frame)
 	a.calls = append(a.calls, b.calls...)
@@ -415,6 +440,19 @@ func merge(a, b *function) {
 	}
 
 	a.setsSP = a.setsSP || b.setsSP
+}
+
+// unreadInst reports whether a line of a listing is of bytes the
+// disassembler could not read as an instruction.
+func unreadInst(line string) bool {
+	for _, op := range unreadOps {
+		if strings.Contains(line, op) { // looked for first, since nearly no line has one
+			m := instLine.FindStringSubmatch(line)
+			return m != nil && m[2] == op
+		}
+	}
+
+	return false
 }
 
 // parseInst reads one instruction line of otool's or objdump's: the

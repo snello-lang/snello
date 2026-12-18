@@ -32,10 +32,12 @@ const layerObject = "libc"
 
 // importsAllowed are the names an object of the runtime other than
 // layerObject may import, besides what another of its objects defines:
-// the system's thread-local and stack-probe helpers, the data the C
-// library and the compiler name, Windows' security cookie, and the
-// compiler's support routines, none of them the C library's functions.
-var importsAllowed = regexp.MustCompile(`^(_?tlv_bootstrap|__tls_get_addr|__chkstk|__chkstk_darwin|_fltused|_tls_index|__security_.*|__guard_.*|environ|__environ|__stdoutp|__stderrp|stdout|stderr|_mh_execute_header|__dso_handle|__aarch64_.*|__(ashl|ashr|lshr|u?div|u?mod|mul|neg|u?cmp|fix|fixuns|float|floatun|extend|trunc|popcount|clz|ctz|bswap|powi)[a-z0-9]*)$`)
+// the system's thread-local and stack-probe helpers, macOS's probe under
+// the name each processor's compiler gives it, the data the C
+// library, the compiler and the linker name, Windows' security cookie,
+// and the compiler's support routines, none of them the C library's
+// functions.
+var importsAllowed = regexp.MustCompile(`^(_?tlv_bootstrap|__tls_get_addr|__chkstk|___?chkstk_darwin|_fltused|_tls_index|__security_.*|__guard_.*|environ|__environ|__stdoutp|__stderrp|stdout|stderr|_mh_execute_header|__dso_handle|_GLOBAL_OFFSET_TABLE_|__aarch64_.*|__(ashl|ashr|lshr|u?div|u?mod|mul|neg|u?cmp|fix|fixuns|float|floatun|extend|trunc|popcount|clz|ctz|bswap|powi)[a-z0-9]*)$`)
 
 // TestCacheOff checks that SNELLO_CACHE=off compiles the runtime where
 // the program is built, every time.

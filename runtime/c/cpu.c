@@ -23,7 +23,12 @@
 static bool crc_instructions;   // arm64's CRC instructions, or SSE4.2's crc32
 static bool carryless_multiply; // x86-64's PCLMULQDQ, with SSE4.1
 bool sn_cpu_timing_bit;         // arm64's DIT, which a program may set
-bool sn_cpu_avx, sn_cpu_avx512; // x86-64's wider registers, which the system saves and a program may use
+// x86-64's wider registers, which the system saves and a program may
+// use. The secrets' sweep reads them in assembly, by name: marked used,
+// so that a compiler optimizing the whole program at the link, which
+// sees no C that reads them from another file, keeps them under these
+// names.
+__attribute__((used)) bool sn_cpu_avx, sn_cpu_avx512;
 
 void sn_cpu_init(void) {
 #if defined(__x86_64__)

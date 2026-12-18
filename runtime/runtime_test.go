@@ -3646,12 +3646,14 @@ int main(int argc, char **argv) {
 
 // TestSecretSweep fills the registers a call may change and the stack
 // below it, ends the work as crypto/secret's Do does, and reads both
-// back: every one is zero, the registers a call keeps are as they were,
-// and so is the stack above. It is done on the main thread's stack, on a
+// back: every one is zero, the stack up to the stack pointer of the
+// call that erases it, the registers a call keeps are as they were, and
+// so is the stack above. It is done on the main thread's stack, on a
 // small one and on a guarded one, shallow and deeper than the part that
 // is written over.
 func TestSecretSweep(t *testing.T) {
 	probe := `#include "internal.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -3670,15 +3672,23 @@ enum { general = 17, vectors = 32 };
 #else
 enum { general = 8, vectors = 16 };
 #endif
-typedef struct { uint64_t of[general]; _Alignas(16) uint64_t wide[vectors][2]; } registers;
+typedef struct { uint64_t of[general]; _Alignas(16) uint64_t wide[vectors][2]; uint64_t swept_to; } registers;
+#if defined(__aarch64__)
+_Static_assert(offsetof(registers, swept_to) == 656, "ended stores the stack pointer there");
+#else
+_Static_assert(offsetof(registers, swept_to) == 320, "ended stores the stack pointer there");
+#endif
 
 // ended loads every register a call may change with a pattern, and has
-// sweep erase from the address it is given.
+// sweep erase from the address it is given, up to the stack pointer of
+// the call, which it notes: what is above is this function's own frame,
+// as Do's is above its call of sweep, and no part of what sweep erases.
 __attribute__((noinline)) static void ended(uint64_t from, registers *after) {
 #if defined(__aarch64__)
     register uint64_t x0 __asm__("x0") = from;
     register registers *kept __asm__("x19") = after;
     __asm__ volatile(
+        "mov x9, sp\n str x9, [%1, #656]\n"
         "movi v0.16b, #0xa5\n movi v1.16b, #0xa5\n movi v2.16b, #0xa5\n movi v3.16b, #0xa5\n"
         "movi v7.16b, #0xa5\n movi v8.16b, #0xa5\n movi v15.16b, #0xa5\n movi v16.16b, #0xa5\n movi v31.16b, #0xa5\n"
         "mov x1, #0xa5a5\n mov x7, x1\n mov x8, x1\n mov x9, x1\n mov x15, x1\n mov x16, x1\n mov x17, x1\n"
@@ -3711,7 +3721,7 @@ __attribute__((noinline)) static void ended(uint64_t from, registers *after) {
         "movq $-1, %%rsi\n movq $-1, %%rcx\n"
 #endif
         "movq $-1, %%rax\n movq $-1, %%rdx\n movq $-1, %%r8\n movq $-1, %%r9\n movq $-1, %%r10\n movq $-1, %%r11\n"
-        "subq $32, %%rsp\n callq " SN_SYM(sn_crypto__secret_sweep) "\n addq $32, %%rsp\n"
+        "subq $32, %%rsp\n movq %%rsp, 320(%1)\n callq " SN_SYM(sn_crypto__secret_sweep) "\n addq $32, %%rsp\n"
         "movq %%rax, 0(%1)\n movq %%rcx, 8(%1)\n movq %%rdx, 16(%1)\n movq %%r8, 24(%1)\n"
         "movq %%r9, 32(%1)\n movq %%r10, 40(%1)\n movq %%r11, 48(%1)\n"
 #if defined(_WIN32)
@@ -3772,8 +3782,14 @@ static void work(void *arg) {
     ended(sn_crypto__secret_finish(), &after);
     sn_crypto__secret_leave();
     int64_t left = 0; // whole words of the pattern: one byte of it may be an address's, which a frame holds
+    uintptr_t swept_to = (uintptr_t)after.swept_to;
+#if defined(_WIN32)
+    swept_to += 32; // the four words above the return address are the called function's, and sweep erases them
+#endif
+    uintptr_t swept = (uintptr_t)filled.high < swept_to ? (uintptr_t)filled.high : swept_to;
+    expect(swept > (uintptr_t)filled.low && swept - (uintptr_t)filled.low >= 2048, "too little of the stack is looked at");
     for (volatile uint64_t *p = (volatile uint64_t *)(((uintptr_t)filled.low + 7) & ~(uintptr_t)7);
-         (uintptr_t)(p + 1) <= (uintptr_t)filled.high; p++) { // no frame of this loop's is below work's own
+         (uintptr_t)(p + 1) <= swept; p++) { // no frame of this loop's is below work's own
         left += *p == 0xa5a5a5a5a5a5a5a5;
     }
 

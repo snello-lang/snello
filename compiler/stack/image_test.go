@@ -152,8 +152,8 @@ func loadC(t *testing.T) *Image {
 func TestLoad(t *testing.T) {
 	img := loadC(t)
 	leaf := img.function("leaf")
-	if leaf == nil || leaf.frame < 512 {
-		t.Fatalf("leaf's frame holds its 512 bytes: %+v\n%s", leaf, img)
+	if leaf == nil || leaf.frame+redZone < 512 { // a function that calls nothing may keep the end of its array below the stack pointer, in the red zone
+		t.Fatalf("leaf's frame and the red zone hold its 512 bytes: %+v\n%s", leaf, img)
 	}
 
 	b := img.Bound("leaf", "quiet", 0, Options{})

@@ -150,6 +150,39 @@ func TestArm64WholeLoop(t *testing.T) {
 	}
 }
 
+// TestArm64NeverReturns ends a path at a call of a function with no
+// return, no jump out of its code and an end of its own, and goes on
+// past a call of one that returns, jumps through a register or to
+// another function, or ends in a call: the room made before the call
+// is on a cycle only where the call may come back.
+func TestArm64NeverReturns(t *testing.T) {
+	for end, want := range map[string]string{
+		"b	400704 <stop+0x4>": "",
+		"ret":                 "a stack decrement in a loop in run",
+		"br	x16":              "a stack decrement in a loop in run",
+		"b	400800 <other>":    "a stack decrement in a loop in run",
+		"bl	400700 <stop>":    "a stack decrement in a loop in run",
+	} {
+		img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
+		img.read([]byte(`0000000000400600 <run>:
+  400600:	stp	x29, x30, [sp, #-48]!
+  400604:	cbz	x0, 400618 <run+0x18>
+  400608:	sub	sp, sp, #32
+  40060c:	bl	400700 <stop>
+  400610:	nop
+  400614:	b	400604 <run+0x4>
+  400618:	ret
+
+0000000000400700 <stop>:
+  400700:	nop
+  400704:	`+end+`
+`), [2]uint64{})
+		if f := img.functions["run"]; f.unknown != want {
+			t.Errorf("stop ends in %q: got %q, want %q", end, f.unknown, want)
+		}
+	}
+}
+
 func TestArm64Linux(t *testing.T) {
 	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400600 <run>:

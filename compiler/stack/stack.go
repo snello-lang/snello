@@ -183,6 +183,7 @@ type function struct {
 	spCopies map[string]int64 // arm64: registers holding the stack pointer less an immediate, which a realignment masks back into it
 	setsSP   bool             // it sets the stack pointer to a value of a register, as a switch to another stack does
 	shared   bool             // two functions of the binary have its name, merged into one
+	returns  bool             // it has a way back to its caller: a return, a jump out of its code, or what the analysis does not understand
 }
 
 // An Image is the functions of one linked binary, by name.

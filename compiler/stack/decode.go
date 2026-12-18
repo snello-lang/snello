@@ -4,7 +4,11 @@
 
 package stack
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // A decoder reads one function's instructions into its frame and calls,
 // with the rules of the image's architecture.
@@ -12,6 +16,7 @@ type decoder struct {
 	img    *Image
 	f      *function
 	insts  []inst
+	unread bool              // the disassembler printed bytes of it that it could not read as an instruction
 	starts map[uint64]string // the first address of every function
 	tlv    [2]uint64         // macOS's thread-local descriptors
 
@@ -24,8 +29,16 @@ type decoder struct {
 	stops      map[uint64]bool     // the instructions that never go on to the next: a jump, a return
 }
 
+// decode reads the function's frame, its calls and whether it has a way
+// back to its caller, all but a decrement on a cycle of its flow, which
+// checkLoops reads once every function is decoded.
 func (d *decoder) decode() {
+	if d.unread {
+		d.unknown("an instruction the disassembler could not read in " + d.img.plain(d.f.name))
+	}
+
 	if len(d.insts) == 0 {
+		d.f.returns = true // nothing read of it, so nothing known
 		return
 	}
 
@@ -45,24 +58,82 @@ func (d *decoder) decode() {
 		}
 	}
 
-	if d.backward && len(d.decrements) > 0 {
-		if why := d.looped(); why != "" {
-			d.unknown(why)
+	if to, stray := d.strayBranch(); stray {
+		d.unknown(fmt.Sprintf("a branch to %#x, inside an instruction of %s", to, d.img.plain(d.f.name)))
+	}
+
+	if d.runsOn() {
+		d.leave()
+	}
+}
+
+// strayBranch returns the first target of a local branch that no
+// instruction of the function starts at, in the order of the branches:
+// the flow from there on is not what the listing shows.
+func (d *decoder) strayBranch() (uint64, bool) {
+	if len(d.edges) == 0 {
+		return 0, false
+	}
+
+	for _, in := range d.insts {
+		for _, to := range d.edges[in.addr] {
+			i := sort.Search(len(d.insts), func(i int) bool { return d.insts[i].addr >= to })
+			if i == len(d.insts) || d.insts[i].addr != to {
+				return to, true
+			}
 		}
+	}
+
+	return 0, false
+}
+
+// runsOn reports whether the function's last instruction, the padding
+// after it aside, goes on to what follows the function: it is no jump,
+// no return and no trap. Such code has no end of its own: a part of
+// hand-written assembly that runs on into the next has none, and
+// neither has code that ends in a call, which comes back to what
+// follows unless the function called never returns, and that only its
+// compiler knew. Its way back to its caller is that of what follows.
+func (d *decoder) runsOn() bool {
+	last := len(d.insts) - 1
+	for last > 0 && d.img.padding(d.insts[last]) {
+		last--
+	}
+
+	return !d.img.stops(d.insts[last])
+}
+
+// loopsToCheck reports whether the function's flow is still to be read
+// for a decrement on a cycle: it has a decrement and a branch that goes
+// back, and nothing else already makes it unknown.
+func (d *decoder) loopsToCheck() bool {
+	return d.backward && len(d.decrements) > 0 && d.f.unknown == ""
+}
+
+// checkLoops makes the function unknown when its frame is not the sum
+// of its decrements, as looped tells. It runs once every function of
+// the image is decoded, since looped asks of each function called
+// whether it returns, and it changes no function's own answer to that:
+// a decrement on a cycle is no way back to a caller.
+func (d *decoder) checkLoops() {
+	if why := d.looped(); why != "" && d.f.unknown == "" {
+		d.f.unknown = why
 	}
 }
 
 // looped returns why the function's frame is not a sum of its
-// decrements: a decrement on a cycle of its flow, which may move the
-// stack pointer down any number of times, or a branch to an address no
-// instruction starts at, whose flow the analysis cannot follow; or ""
-// when neither. The flow is the local branches and every instruction's
-// way on to the next, but a jump's and a return's, so a call goes on,
-// one that never returns too, which only adds a way: a decrement found
-// on no cycle is on none. A decrement a backward branch merely spans
-// is no loop: gcc puts the panics of a function after its end, each
-// making room for its call's arguments, and branches back from below
-// them to where two paths of its body meet.
+// decrements, a decrement on a cycle of its flow, which may move the
+// stack pointer down any number of times, or "" when there is none.
+// The flow is the local branches and every instruction's way on to the
+// next, but a jump's, a return's and that of a call of a function that
+// never returns: one with no return, no jump out of its code, an end of
+// its own and nothing the analysis does not understand has no way back
+// to its caller, so no instruction runs after a call of it. Any other
+// call goes on, which only adds a way: a decrement found on no cycle is
+// on none. A decrement a backward branch merely spans is no loop: gcc
+// makes room for the arguments of a panic's call before it, puts that
+// call after the function's end or between two of its paths, and
+// branches back from below it to where two paths of the body meet.
 func (d *decoder) looped() string {
 	index := make(map[uint64]int, len(d.insts))
 	for i, in := range d.insts {
@@ -71,17 +142,12 @@ func (d *decoder) looped() string {
 
 	next := make([][]int, len(d.insts))
 	for i, in := range d.insts {
-		if !d.stops[in.addr] && i+1 < len(d.insts) {
+		if !d.stops[in.addr] && !d.endsAt(in) && i+1 < len(d.insts) {
 			next[i] = append(next[i], i+1)
 		}
 
 		for _, to := range d.edges[in.addr] {
-			j, ok := index[to]
-			if !ok {
-				return fmt.Sprintf("a branch to %#x, inside an instruction of %s", to, d.img.plain(d.f.name))
-			}
-
-			next[i] = append(next[i], j)
+			next[i] = append(next[i], index[to]) // an instruction's address, since decode found no stray branch
 		}
 	}
 
@@ -106,9 +172,58 @@ func (d *decoder) looped() string {
 	return ""
 }
 
+// endsAt reports whether the instruction in is a call of a function
+// that never returns.
+func (d *decoder) endsAt(in inst) bool {
+	name, called := d.callee(in)
+	if !called {
+		return false
+	}
+
+	callee := d.img.functions[name]
+	return callee != nil && !callee.returns
+}
+
+// callee returns the function the instruction in calls at its first
+// instruction, by a name or by an address a function starts at, and
+// false for any other instruction: a call through a register or memory,
+// of a library's function, or into the middle of a function, whose way
+// on is not that function's.
+func (d *decoder) callee(in inst) (string, bool) {
+	if d.img.arch == amd64 {
+		if !strings.Contains(in.op, amd64OpCall) && !strings.Contains(in.args, amd64OpCall) {
+			return "", false // no call, with a prefix or without: nearly every instruction, told before its plain form is made
+		}
+
+		in = amd64Plain(in)
+		if in.op != amd64OpCall || strings.HasPrefix(in.args, amd64Indirect) {
+			return "", false
+		}
+	} else if in.op != arm64OpCall {
+		return "", false
+	}
+
+	t := d.img.resolveTarget(parseTarget(in.args, in.note))
+	switch {
+	case !t.known || t.library:
+		return "", false
+	case t.name != "":
+		return t.name, t.offset == 0
+	default:
+		name, ok := d.starts[t.addr]
+		return name, ok
+	}
+}
+
 // stop records an instruction that never goes on to the next one.
 func (d *decoder) stop(in inst) {
 	d.stops[in.addr] = true
+}
+
+// leave records a way back to the function's caller: a return, or a
+// jump out of the function's code, whose end is its own.
+func (d *decoder) leave() {
+	d.f.returns = true
 }
 
 // within reports whether addr is in the function being decoded.
@@ -129,6 +244,7 @@ func (d *decoder) branch(in inst, t target) {
 	case !t.known:
 		d.unknown("a branch to a place not named in " + d.img.plain(d.f.name))
 	case t.library:
+		d.leave()
 		d.f.calls = append(d.f.calls, call{kind: library, target: t.name})
 	case t.name != "":
 		if t.name == d.f.name {
@@ -136,6 +252,7 @@ func (d *decoder) branch(in inst, t target) {
 			return
 		}
 
+		d.leave()
 		d.f.calls = append(d.f.calls, call{kind: direct, target: t.name}) // into its middle too: see call
 	default:
 		if d.within(t.addr) {
@@ -143,6 +260,7 @@ func (d *decoder) branch(in inst, t target) {
 			return
 		}
 
+		d.leave()
 		if name, ok := d.starts[t.addr]; ok {
 			d.f.calls = append(d.f.calls, call{kind: direct, target: name})
 			return
@@ -164,7 +282,7 @@ func (d *decoder) local(in inst, to uint64) {
 	d.backward = d.backward || to <= in.addr
 }
 
-// call records a call at in to t, which is never local.
+// call records a call to t, which is never local.
 func (d *decoder) call(t target) {
 	t = d.img.resolveTarget(t)
 	switch {
@@ -225,8 +343,9 @@ func (d *decoder) grow(in inst, n int64) {
 }
 
 // unknown records the first thing about the function the analysis does
-// not understand.
+// not understand, which may be a way back to its caller.
 func (d *decoder) unknown(why string) {
+	d.f.returns = true
 	if d.f.unknown == "" {
 		d.f.unknown = why
 	}
