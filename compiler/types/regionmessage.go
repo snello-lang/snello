@@ -474,7 +474,7 @@ func (p *regionPass) leaves(loan *regionLoan, to region) (token.Pos, string) {
 	case p.captured(p.form.Vars[i]):
 		return pos, storedOutside(p.form.Vars[i])
 	case temporary && p.form.Temps[loan.place.node-len(p.form.Vars)].Slot:
-		return pos, "cannot store a borrow of " + name + " in " + p.form.Vars[i].name + ": " + name + " is a mut view, whose header lives in this function, and " + p.form.Vars[i].name + " is the caller's"
+		return pos, "cannot store a borrow of " + name + " in " + p.form.Vars[i].name + ": " + name + " is a mut view, whose header lives in this function, and " + p.form.Vars[i].name + " is the caller's; keep an index instead"
 	case temporary:
 		return pos, "cannot keep a borrow of a temporary: " + name + " is dropped " + p.droppedWhere(loan.place.node-len(p.form.Vars))
 	}
@@ -531,7 +531,7 @@ func (p *regionPass) givenAway(from, to region) (token.Pos, string) {
 	case source == target:
 		name := p.form.Vars[source].name
 		if at := p.placeText(p.lentThrough(from, to, source)); at != name {
-			return pos, "cannot store a borrow of " + at + " in " + name + ": " + name + " is the caller's, which may change or free " + at + " while the borrow is kept"
+			return pos, "cannot store a borrow of " + at + " in " + name + ": " + name + " is the caller's, which may change or free " + at + " while the borrow is kept; keep an index, or keep the borrow in a value of its own beside " + name
 		}
 
 		return pos, "cannot store what " + name + " borrows in another part of it: " + name + " is the caller's, and a signature cannot say that the one outlives the other"
@@ -562,7 +562,7 @@ func (p *regionPass) storedInCallers(what, in *Var) string {
 }
 
 func storedOutside(v *Var) string {
-	return "cannot store a borrow in " + v.name + " from inside a closure: " + v.name + " is declared outside it, and what the closure borrows ends with each call"
+	return "cannot store a borrow in " + v.name + " from inside a closure: " + v.name + " is declared outside it, and what the closure borrows ends with each call; store in the function that owns the variable, or return what is to be stored from the closure"
 }
 
 // returnsText says why a borrow of v, lent at place, is not returned.
@@ -608,13 +608,13 @@ func (p *regionPass) breaksWord(v *Var, place regionPlace) string {
 	w := p.checker.word
 	if v != p.sig.recv {
 		if i := slices.Index(p.sig.params, v); i >= 0 && i < len(w.param) && !w.param[i] {
-			return "cannot return a borrow of " + v.name + ": " + w.what + " declares " + v.name + " with neither Self nor a type parameter of the trait, and returns only what such parameters borrow"
+			return "cannot return a borrow of " + v.name + ": " + w.what + " declares " + v.name + " with neither Self nor a type parameter of the trait, and returns only what such parameters borrow; return a value that borrows nothing of " + v.name + ", as one that holds a clone"
 		}
 	}
 
 	at := p.placeText(place)
 	if through := p.mutOnTheWay(place); through != "" {
-		return "cannot return a borrow through " + through + ": it is a mut borrow, and " + w.what + " returns only what is reached through ref borrows, since the next call could change or free it"
+		return "cannot return a borrow through " + through + ": it is a mut borrow, and " + w.what + " returns only what is reached through ref borrows, since the next call could change or free it; hold a ref borrow where " + through + " holds a mut one"
 	}
 
 	if at == v.name {
@@ -625,7 +625,7 @@ func (p *regionPass) breaksWord(v *Var, place regionPlace) string {
 		}
 	}
 
-	return "cannot return a borrow of " + at + ": " + v.name + " owns it, and " + w.what + " returns only what " + v.name + " borrows"
+	return "cannot return a borrow of " + at + ": " + v.name + " owns it, and " + w.what + " returns only what " + v.name + " borrows; keep the value outside " + v.name + ", and hold a ref borrow of it in " + v.name
 }
 
 // mutOnTheWay names the mut borrow in a field the place is reached

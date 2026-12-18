@@ -278,7 +278,7 @@ func (c *Checker) keepMessage(k *keepCall) string {
 // cannot know.
 func (c *Checker) keepValueOf(f *Func, pos token.Pos) {
 	if p := relatesBorrows(f); p != nil {
-		c.errorf(pos, "cannot use "+f.name+" as a value: it may keep what "+p.name+" borrows in what it is given mut, and a call through a value keeps nothing")
+		c.errorf(pos, "cannot use "+f.name+" as a value: it may keep what "+p.name+" borrows in what it is given mut, and a call through a value keeps nothing; call it where it is needed")
 		return
 	}
 
@@ -335,7 +335,7 @@ func (c *Checker) resolveKeeps() {
 			if v.closure {
 				c.errorf(p.pos, "a closure cannot keep its parameter "+p.name+": "+p.keptBy.how+" at "+c.keptWhere(p)+"; a call through a value keeps nothing")
 			} else {
-				c.errorf(v.pos, "cannot use "+v.name+" as a value: it keeps its parameter "+p.name+", "+p.keptBy.how+" at "+c.keptWhere(p)+", and a call through a value keeps nothing")
+				c.errorf(v.pos, "cannot use "+v.name+" as a value: it keeps its parameter "+p.name+", "+p.keptBy.how+" at "+c.keptWhere(p)+", and a call through a value keeps nothing; call it where it is needed")
 			}
 
 			break

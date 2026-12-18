@@ -16,7 +16,7 @@ func main() {
 	s := "shown".Clone()
 	loud := len(s) > 3
 	show := if loud {
-		func() { fmt.Println(s, "!") } // ERROR "a closure that borrows cannot be chosen by if or match, or come out of a block"
+		func() { fmt.Println(s, "!") } // ERROR "a closure that borrows cannot be chosen by if or match, or come out of a block: it is used where it is made, bound with :=, called, or passed to a call; choose inside the closure instead, or bind each closure to its own name"
 	} else {
 		func() { fmt.Println("quiet") }
 	}

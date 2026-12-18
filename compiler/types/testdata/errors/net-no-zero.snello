@@ -14,9 +14,9 @@ package p
 import "net"
 
 func main() {
-	var u net.UDPConn      // ERROR "cannot declare u without a value: net.UDPConn has no zero value"
-	var l net.UnixListener // ERROR "cannot declare l without a value: net.UnixListener has no zero value"
-	c := net.UDPConn{}     // ERROR "cannot build a net.UDPConn with a literal: it has no zero value"
+	var u net.UDPConn      // ERROR "cannot declare u without a value: net.UDPConn has no zero value; give it one, or declare it net.UDPConn?"
+	var l net.UnixListener // ERROR "cannot declare l without a value: net.UnixListener has no zero value; give it one, or declare it net.UnixListener?"
+	c := net.UDPConn{}     // ERROR "cannot build a net.UDPConn with a literal: it has no zero value, and its field fd is not exported; use its package's functions"
 	print(u, l, c)
 }
 

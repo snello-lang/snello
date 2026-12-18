@@ -191,7 +191,7 @@ func TestImports(t *testing.T) {
 		{"import \"time\"\nfunc f(d time.PlainDate) string { return d.Format(\"%F %H\") }", []string{"d.Format: a PlainDate has no time of day: %H"}},
 		{"import \"time\"\nfunc f() bool { return time.PlainTime.Parse(\"%d %H\", \"1 2\").IsOk() }", []string{"time.PlainTime.Parse: a PlainTime has no day: %d"}},
 		{"import \"time\"\nfunc f(d time.PlainDateTime) string { return d.Format(time.RFC3339) }", []string{"d.Format: a PlainDateTime has no zone: %:z"}},
-		{"import \"time\"\nfunc f() bool { return time.Parse(\"%F %Q\", \"x\").IsOk() }", []string{"time.Parse: %Q names a zone, which a Time keeps none of: read it with ParseInLocation"}},
+		{"import \"time\"\nfunc f() bool { return time.Parse(\"%F %Q\", \"x\").IsOk() }", []string{"time.Parse: %Q names a zone, which a Time keeps none of; read it with ParseInLocation"}},
 		{"import \"time\"\nfunc f(d time.PlainDate, t time.Time) string { return d.Format(time.DateOnly) + t.Format(\"%F %Q\") + time.PlainDate.Parse(time.DateOnly, \"2026-01-31\").Unwrap().String() }", nil},
 		{"func Sqrt(x f64) f64\nfunc f() f64 { return Sqrt(2) }", []string{"2:6: missing function body"}},
 		// A borrow a function of another package returns is tied to the

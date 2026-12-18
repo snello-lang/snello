@@ -342,7 +342,7 @@ func (c *Checker) traitFields(n *Named, own []*Var, pos token.Pos) []*Var {
 		for _, f := range t.fields {
 			if dup := fieldNamed(own, f.name); dup != nil {
 				if !slices.Contains(clashed, dup) {
-					c.errorf(dup.pos, "field "+f.name+" is also a field of "+t.obj.name)
+					c.errorf(dup.pos, "field "+f.name+" is also a field of "+t.obj.name+"; leave it out of "+n.obj.name+", which has it from the trait")
 					clashed = append(clashed, dup)
 				}
 
@@ -1424,7 +1424,7 @@ func (c *Checker) checkImpls(f *ast.File) {
 			}
 
 			if ix := indexTraitIn(listed); ix != nil && !composite(n) { // a slice, a map or a string keeps its own index, and a slice its own Index method
-				c.errorf(t.Pos(), ix.obj.name+" is listed by a struct or an enum: "+n.obj.name+" is declared over "+n.Underlying().String())
+				c.errorf(t.Pos(), ix.obj.name+" is listed by a struct or an enum: "+n.obj.name+" is declared over "+n.Underlying().String()+"; hold the "+n.Underlying().String()+" in a field, struct "+n.obj.name+" { v "+n.Underlying().String()+" }, and list the trait on the struct")
 				continue
 			}
 

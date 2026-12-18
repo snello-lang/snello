@@ -15,5 +15,5 @@ struct V {
 }
 
 func (v mut V) pointAtOwn() {
-	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept"
+	v.r = ref v.own // ERROR "cannot store a borrow of v.own in v: v is the caller's, which may change or free v.own while the borrow is kept; keep an index, or keep the borrow in a value of its own beside v"
 }

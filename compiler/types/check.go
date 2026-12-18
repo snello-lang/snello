@@ -634,6 +634,8 @@ func (c *Checker) lookup(ident *ast.Ident) Object {
 			c.errorDetail(ident.Pos(), "nil is not defined; an absent value is None", &scanner.Detail{
 				Head:  "there is no nil: a value that may be absent is an option, and None when it is",
 				Fixes: []scanner.Fix{{Say: "write None", Edits: []scanner.Edit{c.rewrite(ident, "None")}}},
+				// The fix is not proved where the value is no option, and the words are then all there is.
+				Advice: "write None, and make the type an option where it is not one",
 			})
 		} else {
 			c.undefined(ident, "undefined: "+ident.Name, c.namesNear())

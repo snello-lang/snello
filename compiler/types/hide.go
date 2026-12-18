@@ -182,7 +182,7 @@ func (c *Checker) resolveHides() {
 
 	for _, h := range c.pendingHides {
 		if h.p.hidden != nil {
-			c.errorf(h.pos, h.what+"'s "+h.p.obj.name+" cannot hold "+h.arg.String()+": it holds a borrow, which "+h.what+" "+h.p.hidden.how+" at "+c.positionText(h.p.hidden.at))
+			c.errorf(h.pos, h.what+"'s "+h.p.obj.name+" cannot hold "+h.arg.String()+": it holds a borrow, which "+h.what+" "+h.p.hidden.how+" at "+c.positionText(h.p.hidden.at)+"; use a type that holds no borrow for "+h.p.obj.name)
 		}
 	}
 

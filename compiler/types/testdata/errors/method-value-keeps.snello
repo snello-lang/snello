@@ -20,7 +20,7 @@ func (b mut Bag<T>) Put(v T?) {
 
 func kept() {
 	bag := Bag<ref string>{items: []ref string{}}
-	put := bag.Put // ERROR "cannot use Put as a value: it may keep what v borrows"
+	put := bag.Put // ERROR "cannot use Put as a value: it may keep what v borrows in what it is given mut, and a call through a value keeps nothing; call it where it is needed"
 	put(None)
 }
 

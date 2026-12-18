@@ -12,8 +12,8 @@
 
 package p
 
-struct Grid impl Index<int, f64>, Lookup<int, f64> { v []f64 } // ERROR "Grid lists Index and Lookup: a type is indexed as a place or as an option, not both"
+struct Grid impl Index<int, f64>, Lookup<int, f64> { v []f64 } // ERROR "Grid lists Index and Lookup: a type is indexed as a place or as an option, not both; keep the place form when every key has an element, and the option form when a key may have none"
 
-func at<C: IndexMut<int, f64> + LookupMut<int, f64>>(c mut C) {} // ERROR "C is bounded by Index and Lookup: a type is indexed as a place or as an option, not both"
+func at<C: IndexMut<int, f64> + LookupMut<int, f64>>(c mut C) {} // ERROR "C is bounded by Index and Lookup: a type is indexed as a place or as an option, not both; keep the place form when every key has an element, and the option form when a key may have none"
 
-trait Both: Index<int, f64>, Lookup<int, f64> {} // ERROR "Both refines Index and Lookup: a type is indexed as a place or as an option, not both"
+trait Both: Index<int, f64>, Lookup<int, f64> {} // ERROR "Both refines Index and Lookup: a type is indexed as a place or as an option, not both; keep the place form when every key has an element, and the option form when a key may have none"

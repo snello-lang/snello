@@ -264,13 +264,13 @@ func (c *Checker) checkKeeps(name string, sig *Signature, opaque bool) {
 		switch {
 		case !v.keep() || v.typ == Typ[Invalid]:
 		case name != "" && v.name == "":
-			c.errorf(v.pos, "a parameter marked keep needs a name of its own: keep is a word of the language, as ref and mut are")
+			c.errorf(v.pos, "a parameter marked keep needs a name of its own: keep is a word of the language, as ref and mut are; give it one, keep name ref string")
 		case sig.variadic && v == sig.params[len(sig.params)-1] && isBorrow(v.typ):
-			c.errorf(v.pos, token.KEEP.String()+" is not written on a variadic ...ref parameter: what is given for "+v.name+" is lent for the call alone")
+			c.errorf(v.pos, token.KEEP.String()+" is not written on a variadic ...ref parameter: what is given for "+v.name+" is lent for the call alone; leave the word out")
 		case !holdsBorrow(v.typ) && !isSelf(v.typ):
-			c.errorf(v.pos, token.KEEP.String()+" is for a borrow: "+v.name+" is "+v.typ.String()+", and nothing is lent there")
+			c.errorf(v.pos, token.KEEP.String()+" is for a borrow: "+v.name+" is "+v.typ.String()+", and nothing is lent there; leave the word out")
 		case name != "" && !holdsBorrow(sig.results) && !sig.stores(i, receiver, opaque) && !hasInvalid(sig): // a type of the signature that failed was reported already, and may be the borrow
-			c.errorf(v.pos, name+" has nowhere to keep "+v.name+": it returns no borrow, and no mut argument holds one")
+			c.errorf(v.pos, name+" has nowhere to keep "+v.name+": it returns no borrow, and no mut argument holds one; leave the word out")
 		}
 	}
 }

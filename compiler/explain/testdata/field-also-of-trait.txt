@@ -1,0 +1,21 @@
+package main
+
+trait Labeled {
+	var label int
+}
+
+struct Tag impl Labeled {
+	label int
+}
+
+func main() {
+	print(Tag{label: 1}.label)
+}
+---
+main.snello:8:2: field label is also a field of Labeled
+
+  8 | label int
+    | ^^^^^
+
+  leave it out of Tag, which has it from the trait
+

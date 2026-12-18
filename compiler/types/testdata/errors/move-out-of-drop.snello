@@ -45,7 +45,7 @@ func bound(s S) string? {
 
 func variant(e E) string {
 	return match e {
-		A(n) => n, // ERROR "cannot bind n by value out of a value of E, which implements Drop"
+		A(n) => n, // ERROR "cannot bind n by value out of a value of E, which implements Drop and reads its parts when the value goes; match on a borrow of it"
 		B => "",
 	}
 }

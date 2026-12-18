@@ -57,13 +57,13 @@ func pointed(log mut Log, other mut Log) {
 
 func element() {
 	logs := []Log{{lines: []string{}, name: "a".Clone()}}
-	defer show(ref logs[0].name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref logs[0].name is not one"
+	defer show(ref logs[0].name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref logs[0].name is not one; take the value, or call it before the function returns"
 	logs.Push(Log{lines: []string{}, name: "b".Clone()})
 }
 
 func pointer() {
 	box := Box{log: &Log{lines: []string{}, name: "a".Clone()}}
-	defer show(ref box.log.name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref box.log.name is not one"
+	defer show(ref box.log.name) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref box.log.name is not one; take the value, or call it before the function returns"
 	box.log = &Log{lines: []string{}, name: "b".Clone()}
 }
 

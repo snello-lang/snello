@@ -98,7 +98,7 @@ func (c *Checker) spawnExpr(e *ast.SpawnExpr) operand {
 	}
 
 	if why := NotSend(r.typ); why != "" {
-		c.errorf(e.Pos(), "cannot spawn for a handle: "+why)
+		c.errorf(e.Pos(), "cannot spawn for a handle: "+why+"; return a value whose type is Send")
 		return invalidOperand
 	}
 
@@ -145,7 +145,7 @@ func (c *Checker) spawnArg(arg ast.Expr, op operand) {
 func (c *Checker) taken(what string, t Type, pos token.Pos) bool {
 	why := NotSend(t)
 	if why != "" {
-		c.errorf(pos, "cannot spawn with "+what+": "+why)
+		c.errorf(pos, "cannot spawn with "+what+": "+why+"; give the task a value whose type is Send")
 	}
 
 	return why == ""
@@ -172,7 +172,7 @@ func (c *Checker) sendable(elem Type, pos token.Pos) bool {
 		return true
 	}
 
-	c.errorf(pos, "a channel cannot carry "+elem.String()+": "+why)
+	c.errorf(pos, "a channel cannot carry "+elem.String()+": "+why+"; send a value whose type is Send")
 	return false
 }
 
@@ -180,7 +180,7 @@ func (c *Checker) sendable(elem Type, pos token.Pos) bool {
 // handle is dropped, and the name stays predeclared so that a program
 // written with the call is told what to write instead.
 func (c *Checker) closeCall(e *ast.CallExpr) operand {
-	c.errorf(e.Pos(), "close is gone: a channel ends when its last sending handle is dropped")
+	c.errorf(e.Pos(), "close is gone: a channel ends when its last sending handle is dropped; drop the handle when nothing more is sent")
 	c.exprs(e.Args)
 	return invalidOperand
 }

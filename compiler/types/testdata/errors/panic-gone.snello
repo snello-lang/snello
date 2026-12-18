@@ -11,5 +11,5 @@
 package main
 
 func main() {
-	panic("unreachable") // ERROR "panic is gone: a failure is a value, an Err or a None, for the caller to handle"
+	panic("unreachable") // ERROR "panic is gone: a failure is a value, an Err or a None, for the caller to handle; print the failure, and end the program with os.Exit(1)"
 }

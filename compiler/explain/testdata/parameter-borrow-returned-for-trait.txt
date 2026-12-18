@@ -1,0 +1,28 @@
+package main
+
+trait Of {
+	func Of(s ref string) Self
+}
+
+struct Viewed impl Of {
+	s ref string
+}
+
+func Viewed.Of(s ref string) Viewed {
+	return Viewed{s: s}
+}
+
+func main() {
+	a := "a"
+	print(len(Viewed.Of(a).s))
+}
+---
+main.snello:12:9: cannot return a borrow of s
+
+  12 | return Viewed{s: s}
+     |        ^^^^^^
+
+  why: Of.Of declares s with neither Self nor a type parameter of the trait, and returns only what such parameters borrow
+
+  return a value that borrows nothing of s, as one that holds a clone
+

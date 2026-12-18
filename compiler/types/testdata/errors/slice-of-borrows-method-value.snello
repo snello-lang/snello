@@ -14,7 +14,7 @@ import "fmt"
 
 func main() {
 	words := []ref string{}
-	push := words.Push // ERROR "cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing"
+	push := words.Push // ERROR "cannot use Push as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing; call the method on its receiver"
 	{
 		short := "short".Clone()
 		push(ref short)

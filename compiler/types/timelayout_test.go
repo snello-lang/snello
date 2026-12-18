@@ -29,7 +29,7 @@ func TestCheckTimeLayout(t *testing.T) {
 		{"%C %G %g %V %U %W %u %w %s", false, ""}, // written, though not read
 		{"100%% at %H", true, ""},
 		{"%Q %:Q", false, ""},
-		{"%Y-%m-%d %Q", true, "%Q names a zone, which a Time keeps none of: read it with ParseInLocation"},
+		{"%Y-%m-%d %Q", true, "%Q names a zone, which a Time keeps none of; read it with ParseInLocation"},
 		{"%K", false, "%K is not a directive"},
 		{"%", false, "a % at the end names no directive"},
 		{"%Y %", true, "a % at the end names no directive"},

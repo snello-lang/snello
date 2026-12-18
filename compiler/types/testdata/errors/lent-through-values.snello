@@ -208,7 +208,7 @@ func byValue(s string) ref string? {
 }
 
 func deferred() {
-	defer fmt.Println(*id(made())) // ERROR "a deferred call reads what it prints when it runs, after the defer statement drops made()"
+	defer fmt.Println(*id(made())) // ERROR "a deferred call reads what it prints when it runs, after the defer statement drops made(): keep made() in a variable first, and print from it"
 }
 
 func readThrough() string {
@@ -274,7 +274,7 @@ func mutTail(s mut []int) mut []int {
 }
 
 func (c mut Cursor) advance() {
-	c.rest = mut c.rest[1:] // ERROR "cannot store a borrow of c.rest[1:] in c: c.rest[1:] is a mut view, whose header lives in this function, and c is the caller's"
+	c.rest = mut c.rest[1:] // ERROR "cannot store a borrow of c.rest[1:] in c: c.rest[1:] is a mut view, whose header lives in this function, and c is the caller's; keep an index instead"
 }
 
 func viewInTuple(s mut []int) (mut []int, int) {

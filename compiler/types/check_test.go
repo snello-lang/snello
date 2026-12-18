@@ -738,7 +738,7 @@ func TestCheckFiles(t *testing.T) {
 		{[]string{"package p\nimport \"os\"\nstruct Conf { arr [N]int; perm os.FileMode = os.ModePerm }", "package p\nconst N = 3"}, nil},
 		{[]string{"package p\nimport \"os\"\ntype Alias Later\nstruct Conf { perm os.FileMode = os.ModePerm }", "package p\ntype Later int"}, nil},
 		{[]string{"package p\nimport \"os\"\nstruct Conf { arr [N]int; perm int = int(os.ModePerm) }", "package p\nimport os \"math\"\nconst N = 3\nconst Pi2 = os.Pi * 2.0"}, nil},
-		{[]string{"package p\nconst A = B + 1", "package p\nconst B = A * 2"}, []string{"a.snello:2:7: initialization cycle: A refers to B, B refers to A"}},
+		{[]string{"package p\nconst A = B + 1", "package p\nconst B = A * 2"}, []string{"a.snello:2:7: initialization cycle: A refers to B, B refers to A; give one of them a value that does not lead back"}},
 		{[]string{"package p\nconst Low u8 = High - 300", "package p\nconst High u8 = 255"}, []string{"a.snello:2:23: 300 overflows u8"}}, // the literal, typed u8 by its context, before any arithmetic
 	}
 	for _, tt := range tests {

@@ -368,11 +368,11 @@ func (c *Checker) defaultsFit(f *ast.Field, t Type, defaults bool) bool {
 	d := f.Defaults
 	switch {
 	case !defaults:
-		c.errorf(d.Assign, "a trait field takes no default: the type that implements the trait gives the field its value")
+		c.errorf(d.Assign, "a trait field takes no default: the type that implements the trait gives the field its value; give the field its value in a literal of the type that implements the trait")
 	case len(d.Values) != len(f.Names):
-		c.errorf(d.Assign, "a default for each field: "+plural(len(f.Names), "name")+" but "+plural(len(d.Values), "default"))
+		c.errorf(d.Assign, "a default for each field: "+plural(len(f.Names), "name")+" but "+plural(len(d.Values), "default")+"; write a default for each name")
 	case holdsTypeParam(t):
-		c.errorf(d.Assign, "a field of type "+t.String()+" takes no default: no constant has every type a type parameter stands for")
+		c.errorf(d.Assign, "a field of type "+t.String()+" takes no default: no constant has every type a type parameter stands for; give the value in a function that builds the struct")
 	default:
 		return true
 	}

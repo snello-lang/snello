@@ -39,7 +39,7 @@ An error with no detail is shown from its message, which is written as `headline
 8. One mistake gives one error. A name that is not defined is not refused again at each use, and a type that lacks two methods is refused once, with both. The checker still reports each, and marks the later ones `Told`.
 9. A package that does not compile is told by its own errors, in place of the import's.
 
-`TestEveryRefusal` checks that every error of the refused programs gives a reason, a mark or something to do. `TestTold` holds the whole text of one program for each kind of mistake, under `compiler/explain/testdata`.
+`TestEveryRefusal` checks that every error of the refused programs says what to do, in words or as the code to write: a fix is shown only once it is proved, so it cannot be all an error has. `TestTold` holds the whole text of one program for each kind of mistake, under `compiler/explain/testdata`.
 
 ## 3. How a fix is proved
 

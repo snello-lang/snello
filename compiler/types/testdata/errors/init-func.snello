@@ -10,5 +10,5 @@
 
 package p
 
-func init() { // ERROR "a package function cannot be named init: nothing runs before main"
+func init() { // ERROR "a package function cannot be named init: nothing runs before main, and the name says otherwise; give it another name and call it where it is needed, or let a package variable's initializer do the work, which runs once on the variable's first use"
 }

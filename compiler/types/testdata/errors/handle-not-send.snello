@@ -13,6 +13,6 @@ import "rc"
 func shared() rc.Rc<int> { return rc.New(1) }
 
 func main() {
-	h := spawn shared() // ERROR "cannot spawn for a handle: rc.Rc<int> stays in its task"
+	h := spawn shared() // ERROR "cannot spawn for a handle: rc.Rc<int> stays in its task; return a value whose type is Send"
 	print(h)
 }

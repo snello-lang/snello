@@ -16,11 +16,38 @@ const (
 	spreadBuiltin spreadless = iota
 	spreadVariant
 	spreadConversion
+
+	// passEach is what to write in place of ... where no slice is taken.
+	passEach = "pass each value by itself"
 )
 
 // spreadless says what kind of callee a call with ... names that takes
 // no slice.
 type spreadless int
+
+// failureAdvice says how the function being checked reports a failure
+// where a program wrote panic: by the Err or the None its result type
+// has; in main, which returns nothing, by ending the program; and in any
+// other function by a result that can say so. A package variable's value,
+// which is in no function, is itself the Result or the option.
+func (c *Checker) failureAdvice() string {
+	if c.sig == nil {
+		return "make the value a Result or an option, an Err or a None"
+	}
+
+	switch c.refine(c.sig.results).(type) {
+	case *Result:
+		return "return an Err"
+	case *Option:
+		return "return None"
+	}
+
+	if main, ok := c.pkg.scope.Lookup("main").(*Func); ok && main.typ == Type(c.sig) {
+		return "print the failure, and end the program with os.Exit(1)"
+	}
+
+	return "make the function return a Result or an option, and return an Err or a None"
+}
 
 // call checks a conversion, a built-in, a variant constructor, or a
 // call of a function or method value.
@@ -226,15 +253,15 @@ func (c *Checker) noSpread(e *ast.CallExpr, callee spreadless, name string) {
 		return
 	}
 
-	why := "a conversion takes one value"
+	why, how := "a conversion takes one value", "pass the one value it converts"
 	switch callee {
 	case spreadBuiltin:
-		why = "the built-in " + name + " takes its arguments one by one"
+		why, how = "the built-in "+name+" takes its arguments one by one", passEach
 	case spreadVariant:
-		why = name + " is a variant, whose fields take one value each"
+		why, how = name+" is a variant, whose fields take one value each", passEach
 	}
 
-	c.errorf(e.Ellipsis, "cannot use ... in a call of "+ast.Source(e.Fun)+": "+why)
+	c.errorf(e.Ellipsis, "cannot use ... in a call of "+ast.Source(e.Fun)+": "+why+"; "+how)
 }
 
 // argCount checks the number of a call's arguments against sig, and
@@ -247,7 +274,7 @@ func (c *Checker) argCount(e *ast.CallExpr, sig *Signature) bool {
 	if at, ok := FormatParam(sig); ok {
 		switch {
 		case e.Ellipsis.IsValid():
-			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it takes a format and its arguments, not a slice")
+			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it takes a format and its arguments, not a slice; "+passEach)
 			return false
 		case len(e.Args) <= at:
 			c.errorf(e.Lparen, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+", want "+strconv.Itoa(at+1)+" or more: a format and its arguments last")
@@ -260,13 +287,13 @@ func (c *Checker) argCount(e *ast.CallExpr, sig *Signature) bool {
 	if e.Ellipsis.IsValid() {
 		switch {
 		case kind == NotVariadic:
-			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it has no variadic parameter")
+			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it has no variadic parameter; "+passEach)
 			return false
 		case kind == VariadicAny:
-			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it takes each argument by its own type, not a slice")
+			c.errorf(e.Ellipsis, "cannot use ... in a call of "+exprText(e.Fun)+": it takes each argument by its own type, not a slice; "+passEach)
 			return false
 		case len(e.Args) != fixed+1 && fixed == 0:
-			c.errorf(e.Ellipsis, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+" with ..., want 1: the slice alone")
+			c.errorf(e.Ellipsis, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+" with ..., want 1: the slice alone; pass one slice that holds every value")
 			return false
 		case len(e.Args) != fixed+1:
 			c.errorf(e.Ellipsis, "wrong number of arguments: have "+strconv.Itoa(len(e.Args))+" with ..., want "+strconv.Itoa(fixed+1)+": "+plural(fixed, "fixed argument")+", then the slice")
@@ -626,7 +653,7 @@ func (c *Checker) convertedType(e *ast.CallExpr, t Type) Type {
 // type declared over string among them, so that a panic prints the
 // text the program wrote and never a method's.
 func (c *Checker) panicCall(e *ast.CallExpr) operand {
-	c.errorf(e.Pos(), "panic is gone: a failure is a value, an Err or a None, for the caller to handle")
+	c.errorf(e.Pos(), "panic is gone: a failure is a value, an Err or a None, for the caller to handle; "+c.failureAdvice())
 	c.exprs(e.Args)
 	return invalidOperand
 }
@@ -784,7 +811,7 @@ func (c *Checker) makeArray(e *ast.CallExpr, t Type, a *Array) operand {
 	}
 
 	if !IsCopy(a.elem) {
-		c.errorf(e.Args[1].Pos(), "make("+t.String()+", v) copies v into every slot, so the element is Copy: "+a.elem.String()+" is not")
+		c.errorf(e.Args[1].Pos(), "make("+t.String()+", v) copies v into every slot, so the element is Copy: "+a.elem.String()+" is not; "+arrayAdvice(a))
 		return invalidOperand
 	}
 
@@ -865,7 +892,7 @@ func (c *Checker) lentPlace(u *ast.UnaryExpr, builtin string) bool {
 		return true
 	}
 
-	c.errorf(u.X.Pos(), builtin+" needs a place, a variable or a field, element or *p of one: "+exprText(u.X)+" is not one")
+	c.errorf(u.X.Pos(), builtin+" needs a place, a variable or a field, element or *p of one: "+exprText(u.X)+" is not one; copy it into a variable, and use the variable")
 	return false
 }
 

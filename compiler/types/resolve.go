@@ -176,7 +176,7 @@ func (c *Checker) openTypeParams(names []*ast.Ident, tparams []*TypeParam) *Scop
 func (c *Checker) refuseBlankGlobal(d *ast.VarDecl) {
 	for _, name := range d.Names {
 		if !d.Const && isBlank(name) {
-			c.errorf(name.Pos(), "a package variable cannot be named _: nothing could ever use it")
+			c.errorf(name.Pos(), "a package variable cannot be named _: nothing could ever use it; compute the value where it is wanted, or name the variable and use it")
 		}
 	}
 }
@@ -213,7 +213,7 @@ func (c *Checker) globalType(name *ast.Ident, t Type) {
 	}
 
 	if why := NotSend(t); why != "" {
-		c.errorf(name.Pos(), name.Name+" cannot be a package variable: "+why)
+		c.errorf(name.Pos(), name.Name+" cannot be a package variable: "+why+"; give it a type that is Send")
 	}
 }
 

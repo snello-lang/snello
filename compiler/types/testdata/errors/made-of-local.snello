@@ -28,5 +28,5 @@ func itself(s ref string) ref string {
 func uses(s string) {
 	print(applied("a".Clone(), length))
 	print(lent(ref s, itself))
-	print(applied("a".Clone(), itself)) // ERROR "applied's U cannot hold ref string: it holds a borrow, which applied may make of something that ends first, at"
+	print(applied("a".Clone(), itself)) // ERROR "applied's U cannot hold ref string: it holds a borrow, which applied may make of something that ends first, at 13:9; use a type that holds no borrow for U"
 }

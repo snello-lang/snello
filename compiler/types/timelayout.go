@@ -26,6 +26,11 @@ const (
 	layoutDays    = "YCymdejuwUWVGgBbhAaFDxc"
 	layoutClocks  = "HIMSfpPTXRrc"
 	layoutZones   = "zZQs"
+
+	// leaveOut is what to do about a directive for a part the value has
+	// not, and directiveMeant about one the package has not.
+	leaveOut       = "leave it out of the layout"
+	directiveMeant = "write the directive meant, as %m for the month and %M for the minute"
 )
 
 // A LayoutFor says what a layout writes or reads: an instant, a time in
@@ -78,11 +83,11 @@ func CheckLayout(layout string, parsed bool, of LayoutFor) error {
 			}
 
 			if flag || i >= len(layout) || layout[i] != 'f' {
-				return errors.New("%" + rest(layout, start+1, i) + " is not a directive: the fraction of a second is %.f, %.3f, %.6f or %.9f")
+				return errors.New("%" + rest(layout, start+1, i) + " is not a directive: the fraction of a second is %.f, %.3f, %.6f or %.9f; write one of them")
 			}
 
 			if of == LayoutDate {
-				return errors.New(valueName[of] + " has no time of day: %" + layout[start+1:i+1])
+				return errors.New(valueName[of] + " has no time of day: %" + layout[start+1:i+1] + "; " + leaveOut)
 			}
 
 			continue
@@ -94,28 +99,28 @@ func CheckLayout(layout string, parsed bool, of LayoutFor) error {
 		}
 
 		if i >= len(layout) {
-			return errors.New("a % at the end names no directive: %% writes a percent sign")
+			return errors.New("a % at the end names no directive; write %% for a percent sign")
 		}
 
 		d := layout[i]
 		name := "%" + layout[start+1:i+1]
 		switch {
 		case colon && (d != 'z' && d != 'Q' || flag):
-			return errors.New(name + " is not a directive: a colon goes before z or Q alone, %:z")
+			return errors.New(name + " is not a directive: a colon goes before z or Q alone, %:z; " + withoutColon(d))
 		case strings.IndexByte(layoutNumbers, d) < 0 && strings.IndexByte(layoutOthers, d) < 0:
-			return errors.New(name + " is not a directive")
+			return errors.New(name + " is not a directive; " + directiveMeant)
 		case flag && strings.IndexByte(layoutNumbers, d) < 0:
-			return errors.New(name + " is not a directive: " + layout[start+1:start+2] + " goes before a number, and %" + string(d) + " writes none")
+			return errors.New(name + " is not a directive: " + layout[start+1:start+2] + " goes before a number, and %" + string(d) + " writes none; write %" + string(d))
 		case parsed && strings.IndexByte(layoutUnread, d) >= 0:
-			return errors.New(name + " does not say which day or time it is, and Parse does not read it")
+			return errors.New(name + " does not say which day or time it is, and Parse does not read it; leave it out of a layout that Parse takes")
 		case of == LayoutDate && strings.IndexByte(layoutClocks, d) >= 0:
-			return errors.New(valueName[of] + " has no time of day: " + name)
+			return errors.New(valueName[of] + " has no time of day: " + name + "; " + leaveOut)
 		case of == LayoutClock && strings.IndexByte(layoutDays, d) >= 0:
-			return errors.New(valueName[of] + " has no day: " + name)
+			return errors.New(valueName[of] + " has no day: " + name + "; " + leaveOut)
 		case of >= LayoutDate && strings.IndexByte(layoutZones, d) >= 0:
-			return errors.New(valueName[of] + " has no zone: " + name)
+			return errors.New(valueName[of] + " has no zone: " + name + "; " + leaveOut)
 		case of == LayoutInstant && parsed && d == 'Q':
-			return errors.New(name + " names a zone, which a Time keeps none of: read it with ParseInLocation")
+			return errors.New(name + " names a zone, which a Time keeps none of; read it with ParseInLocation")
 		}
 
 		twelve = twelve || d == 'I' || d == 'r'
@@ -123,14 +128,29 @@ func CheckLayout(layout string, parsed bool, of LayoutFor) error {
 	}
 
 	if parsed && twelve && !half {
-		return errors.New("%I is an hour of a half day, and the layout has no %p to say which half")
+		return errors.New("%I is an hour of a half day, and the layout has no %p to say which half; write %H in place of %I, or %p beside it")
 	}
 
 	if parsed && half && !twelve {
-		return errors.New("%p says which half of the day an hour is in, and the layout has no %I for it")
+		return errors.New("%p says which half of the day an hour is in, and the layout has no %I for it; write %I for the hour, or leave %p out")
 	}
 
 	return nil
+}
+
+// withoutColon says what to write in place of a directive whose colon is
+// refused: the letter d after it with the colon alone when d takes one,
+// d without the colon when it is a directive, and otherwise the directive
+// that was meant.
+func withoutColon(d byte) string {
+	switch {
+	case d == 'z' || d == 'Q':
+		return "write %:" + string(d)
+	case strings.IndexByte(layoutNumbers, d) >= 0 || strings.IndexByte(layoutOthers, d) >= 0:
+		return "write %" + string(d)
+	}
+
+	return directiveMeant
 }
 
 // rest returns the text of layout from lo up to and including hi, or

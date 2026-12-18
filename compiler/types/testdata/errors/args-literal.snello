@@ -11,6 +11,6 @@ package p
 import "fmt"
 
 func serve() {
-	a := fmt.Args{} // ERROR "cannot build a fmt.Args with a literal"
+	a := fmt.Args{} // ERROR "cannot build a fmt.Args with a literal: it has no zero value, and its field table is not exported; use its package's functions"
 	fmt.Printf(a)
 }

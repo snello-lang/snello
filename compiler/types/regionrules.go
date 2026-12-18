@@ -20,12 +20,14 @@ import (
 
 // A closureUse is a value of a function type put where a closure that
 // borrows may not go, decided once every relation of the body is known.
-// how completes the message; param and callee are set for an argument,
-// refused at the package's end when its callee keeps it.
+// how completes the message and way says what to do in its place; param
+// and callee are set for an argument, refused at the package's end when
+// its callee keeps it.
 type closureUse struct {
 	expr    ast.Expr
 	held    *Var // the variable whose value it is, when no expression names it
 	how     string
+	way     string
 	pos     token.Pos
 	made    bool // it must be used where it is made, how saying where it was put instead
 	into    int  // the variable it was put in, or -1
@@ -173,7 +175,7 @@ func (p *regionPass) storesClosure(in *Instr, to reachedPlace) {
 
 	switch {
 	case in.Place.IsTemp():
-		use.how = "chosen by if or match, or come out of a block"
+		use.how, use.way = "chosen by if or match, or come out of a block", "choose inside the closure instead, or bind each closure to its own name"
 	case p.form.closure != token.NoPos && p.captured(p.form.Vars[in.Place.Var]):
 		use.outside = p.form.Vars[in.Place.Var]
 	case in.Place.Path != "" || !isSignature(to.typ.typ):
@@ -181,9 +183,9 @@ func (p *regionPass) storesClosure(in *Instr, to reachedPlace) {
 	case in.Decl && in.To.IsTemp():
 		return
 	case in.Decl:
-		use.how = "copied to another variable"
+		use.how, use.way = "copied to another variable", "use the closure by the name it was bound to"
 	default:
-		use.how = "assigned with ="
+		use.how, use.way = "assigned with =", "give each closure a name of its own, with :="
 	}
 
 	p.closures = append(p.closures, use)
@@ -223,13 +225,13 @@ func (p *regionPass) decideClosures() {
 		case use.param != nil:
 			p.keeps = append(p.keeps, keepCall{use.param, use.callee, what, use.pos, ownedClosure})
 		case use.outside != nil:
-			p.broke(use.pos, "cannot store a borrow in "+use.outside.name+" from inside a closure: "+use.outside.name+" is declared outside it, and what the closure borrows ends with each call")
+			p.broke(use.pos, storedOutside(use.outside))
 		case use.made:
 			if use.into >= 0 {
 				p.refusedClosures = append(p.refusedClosures, use.into)
 			}
 
-			p.broke(use.pos, "a closure that borrows cannot be "+use.how+": it is used where it is made, bound with :=, called, or passed to a call")
+			p.broke(use.pos, "a closure that borrows cannot be "+use.how+": it is used where it is made, bound with :=, called, or passed to a call; "+use.way)
 		default:
 			p.brokeAs(use.pos, what+" and cannot be "+use.how, borrowingClosureDetail(what, use.how))
 		}
