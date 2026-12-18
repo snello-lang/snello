@@ -1,0 +1,307 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// Copyright (c) 2005-2020 Rich Felker, et al.
+//
+// Permission is hereby granted, free of charge, to any person obtaining
+// a copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to
+// permit persons to whom the Software is furnished to do so, subject to
+// the following conditions:
+//
+// The above copyright notice and this permission notice shall be
+// included in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+// IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+// TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+// SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+//
+// Mod is musl's fmod and ldexp musl's scalbn; Remainder and frexp are
+// FreeBSD's msun, under Sun's notices above.
+
+package math
+
+import "math/bits"
+
+// The powers of two the scaling and the splitting of a float use:
+// 2^1023, the largest; 2^-1022 times 2^53, which takes a number from
+// below the normal range to where it keeps every bit; and 2^54, which
+// takes a subnormal number into the normal range.
+const twoTo1023 f64 = 8.98846567431157953865e+307
+const twoToMinus969 f64 = 2.00416836000897277800e-292
+const twoTo54 f64 = 1.80143985094819840000e+16
+
+// The steps of ldexp's scaling: the largest exponent of a normal
+// number, the smallest, and the bits a step below the normal range
+// keeps clear of the subnormal rounding.
+const maxExponent int = 1023
+const subnormalStep int = 969
+
+// The magnitudes below which Remainder can no longer halve its divisor
+// exactly, 2^-1021, and above which it can no longer double it, 2^1023.
+const remainderSmallDivisor u64 = 0x0020000000000000
+const remainderLargeDivisor u64 = 0x7FE0000000000000
+
+// The bits above a significand's leading one in its 64-bit word: the
+// sign's and the exponent's.
+const exponentBitsAndSign int = 11
+
+// The exponent field of a fraction Frexp returns, that of 0.5.
+const halfExponent u64 = 0x3FE
+
+// Floor returns the greatest whole number not above x, exact:
+// Floor(1.5) is 1 and Floor(-1.5) is -2. An infinity, a NaN and a zero
+// are returned as they are. It is the processor's rounding instruction,
+// which the compiler writes in place of the call.
+func Floor(x f64) f64
+
+// Ceil returns the least whole number not below x, exact: Ceil(1.5) is
+// 2 and Ceil(-1.5) is -1. An infinity, a NaN and a zero are returned as
+// they are, and a negative x above -1 gives -0. It is the processor's
+// rounding instruction, which the compiler writes in place of the call.
+func Ceil(x f64) f64
+
+// Trunc returns x without its fraction, the whole number toward zero,
+// exact: Trunc(1.5) is 1 and Trunc(-1.5) is -1. An infinity, a NaN and
+// a zero are returned as they are. It is the processor's rounding
+// instruction, which the compiler writes in place of the call.
+func Trunc(x f64) f64
+
+// Round returns the whole number nearest x, a half going away from
+// zero, exact: Round(2.5) is 3 and Round(-2.5) is -3. An infinity, a
+// NaN and a zero are returned as they are, and a negative x above -0.5
+// gives -0.
+//
+// It is Trunc(x), one unit further from zero when the fraction it
+// dropped is a half or more: that fraction, which the subtraction gives
+// exactly, doubled and truncated is that unit or a zero of x's sign.
+func Round(x f64) f64 {
+	whole := Trunc(x)
+	if Abs(x) > MaxFloat64 {
+		return x
+	}
+
+	return whole - Trunc(2*(whole-x))
+}
+
+// Copysign returns a value with the magnitude of x and the sign of
+// sign, exact: Copysign(3, -1) is -3. It reads the sign bit of sign, so
+// a -0 or a NaN with its sign bit set counts as negative.
+func Copysign(x, sign f64) f64 {
+	return Float64frombits(Float64bits(x)&magnitudeMask | Float64bits(sign)&signBit)
+}
+
+// Mod returns the remainder of x divided by y, x - n*y for the whole n
+// that x/y truncates to, exact: it has the sign of x and is smaller
+// than y in magnitude. Mod(7, 3) is 1 and Mod(-7, 3) is -1. It is NaN
+// when x is an infinity, y is zero or either is NaN, and x when y is
+// an infinity.
+//
+// The remainder is worked out on the two significands as integers, by
+// shifting and subtracting one bit of the quotient at a time, a choice
+// with no branch, so no step rounds.
+func Mod(x, y f64) f64 {
+	xEncoding := Float64bits(x)
+	sign := xEncoding & signBit
+	xMagnitude := xEncoding & magnitudeMask
+	yMagnitude := Float64bits(y) & magnitudeMask
+	if yMagnitude == 0 || xMagnitude >= positiveInfinityBits || yMagnitude > positiveInfinityBits {
+		return NaN()
+	}
+
+	if xMagnitude <= yMagnitude {
+		if xMagnitude < yMagnitude {
+			return x
+		}
+
+		return Float64frombits(sign) // |x| == |y|: a zero of x's sign
+	}
+
+	xExponent := exponentOf(x)
+	yExponent := exponentOf(y)
+	xSignificand := significandOf(xMagnitude, xExponent)
+	ySignificand := significandOf(yMagnitude, yExponent)
+	for n := xExponent - yExponent; n > 0; n-- { // a zero remainder stays zero, so no step need stop early
+		if xSignificand >= ySignificand {
+			xSignificand -= ySignificand
+		}
+
+		xSignificand += xSignificand
+	}
+
+	if xSignificand >= ySignificand {
+		xSignificand -= ySignificand
+	}
+
+	if xSignificand == 0 {
+		return Float64frombits(sign)
+	}
+
+	shift := bits.LeadingZeros64(xSignificand) - (exponentBitsAndSign)
+	xSignificand <<= u64(shift)
+	yExponent -= shift
+
+	if yExponent >= minNormalExponent {
+		return Float64frombits(sign | u64(yExponent+exponentBias)<<u64(fractionBits) | xSignificand&fractionMask)
+	}
+
+	return Float64frombits(sign | xSignificand>>u64(minNormalExponent-yExponent)) // a subnormal result, exact
+}
+
+// Remainder returns the IEEE 754 remainder of x divided by y: x less
+// the multiple of y nearest to x, a tie going to the even multiple, so
+// its magnitude is at most half of y, where Mod's has the sign of x.
+// It is NaN when x is an infinity or y is zero, and x when y is an
+// infinity.
+//
+// Mod by 2y brings |x| below 2|y|, and at most two subtractions of |y|
+// then bring it within half of |y|, each exact.
+func Remainder(x, y f64) f64 {
+	xEncoding := Float64bits(x)
+	sign := xEncoding & signBit
+	xMagnitude := xEncoding & magnitudeMask
+	yMagnitude := Float64bits(y) & magnitudeMask
+	if yMagnitude == 0 || xMagnitude >= positiveInfinityBits || yMagnitude > positiveInfinityBits {
+		return NaN()
+	}
+
+	if yMagnitude < remainderLargeDivisor && (xMagnitude >= yMagnitude+implicitOne || yMagnitude < implicitOne) { // |x| at least 2|y|
+		x = Mod(x, y+y)
+	}
+
+	if xMagnitude == yMagnitude {
+		return 0 * x
+	}
+
+	x = Abs(x)
+	y = Abs(y)
+	if yMagnitude < remainderSmallDivisor {
+		if x+x > y {
+			x -= y
+			if x+x >= y {
+				x -= y
+			}
+		}
+	} else {
+		half := 0.5 * y
+		if x > half {
+			x -= y
+			if x >= half {
+				x -= y
+			}
+		}
+	}
+
+	return Float64frombits(Float64bits(x) ^ sign)
+}
+
+// Nextafter returns the f64 next to x in the direction of y: x itself
+// when the two are equal, NaN when either is NaN.
+//
+//	math.Nextafter(1, 2) // 1.0000000000000002
+//
+// The floats of one sign are in the order of their encodings, so the
+// next one is the encoding one up or one down.
+func Nextafter(x, y f64) f64 {
+	match {
+		x != x || y != y => return x + y,
+		x == y => return y,
+		x == 0 => return Copysign(SmallestNonzeroFloat64, y),
+		(y > x) == (x > 0) => return Float64frombits(Float64bits(x) + 1),
+		_ => return Float64frombits(Float64bits(x) - 1),
+	}
+}
+
+// significandOf returns the significand of a finite magnitude that is
+// not zero, its fraction with the leading one, as an integer of 53
+// bits: a subnormal number's is shifted up to its exponent.
+func significandOf(magnitude u64, exponent int) u64 {
+	if exponent >= minNormalExponent {
+		return implicitOne | magnitude&fractionMask
+	}
+
+	return magnitude << u64(minNormalExponent-exponent)
+}
+
+// frexp breaks x into a fraction in [0.5, 1) and a power of two, the
+// fraction having x's sign; a zero, an infinity and NaN come back as
+// they are, with an exponent of zero. A subnormal x is brought into the
+// normal range first, by 2^54.
+func frexp(x f64) (f64, int) {
+	encoding := Float64bits(x)
+	magnitude := encoding & magnitudeMask
+	if magnitude >= positiveInfinityBits || magnitude == 0 {
+		return (x, 0)
+	}
+
+	exponent := 0
+	if magnitude < implicitOne {
+		x *= twoTo54
+		encoding = Float64bits(x)
+		exponent = -subnormalScaleBits
+	}
+
+	exponent += int(encoding>>u64(fractionBits)&exponentField) - exponentBias + 1
+	encoding = encoding & ^(exponentField<<u64(fractionBits)) | halfExponent<<u64(fractionBits)
+	return (Float64frombits(encoding), exponent)
+}
+
+// ldexp returns x * 2^n, an infinity when the result is too large and a
+// zero when it is too small, the sign kept, rounded once. A power past
+// the normal range is taken in steps of at most 2^1023, two at most,
+// each exact; a step below it stops 53 bits short of the subnormal
+// range, so that the one multiplication that rounds is the last.
+func ldexp(x f64, n int) f64 {
+	match {
+		n > maxExponent => {
+			x *= twoTo1023
+			n -= maxExponent
+			if n > maxExponent {
+				x *= twoTo1023
+				n -= maxExponent
+				if n > maxExponent {
+					n = maxExponent
+				}
+			}
+		},
+		n < minNormalExponent => {
+			x *= twoToMinus969
+			n += subnormalStep
+			if n < minNormalExponent {
+				x *= twoToMinus969
+				n += subnormalStep
+				if n < minNormalExponent {
+					n = minNormalExponent
+				}
+			}
+		},
+		_ => {},
+	}
+
+	return x * Float64frombits(u64(exponentBias+n)<<u64(fractionBits))
+}

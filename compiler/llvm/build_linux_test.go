@@ -20,16 +20,19 @@ import (
 const mathLibraryName = "libm.so"
 
 // TestMathLibraryNeeded holds what an optimized Linux program records
-// of the system's library of mathematics: one whose code calls none of
-// its functions does not name it among the libraries it needs, and so
-// starts without loading it, and one that calls one names it, and runs.
+// of the system's library of mathematics: none, whether its code does
+// arithmetic alone or calls the functions of package math, which are
+// the library's own code in the program, so that it starts without
+// loading the system's. The link names the library only as needed, for
+// the C a package binds, which native's TestSystemLinkFlags holds, and
+// examples/bound, whose C calls the library, builds and runs with it.
 func TestMathLibraryNeeded(t *testing.T) {
 	for _, c := range []struct {
 		name, src, want string
 		needs           bool
 	}{
 		{"plain", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"no mathematics\")\n}\n", "no mathematics\n", false},
-		{"powers", "package main\n\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Println(math.Pow(f64(len(os.Args)+1), 10))\n}\n", "1024\n", true},
+		{"powers", "package main\n\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Println(math.Pow(f64(len(os.Args)+1), 10), math.Sin(f64(len(os.Args))))\n}\n", "1024 0.8414709848078965\n", false},
 	} {
 		prog := checkProgram(t, c.name, c.src)
 		bin, log, err := BuildProgram(t.TempDir(), c.name, prog, platform.Host(), false, lower.Bindings(prog.Info, prog.Libraries)...)
@@ -48,8 +51,8 @@ func TestMathLibraryNeeded(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 
-		if got := slices.ContainsFunc(needed, func(library string) bool { return strings.HasPrefix(library, mathLibraryName) }); got != c.needs {
-			t.Errorf("%s: the program needs %v, the library of mathematics among them %v, want %v", c.name, needed, got, c.needs)
+		if got, want := slices.ContainsFunc(needed, func(library string) bool { return strings.HasPrefix(library, mathLibraryName) }), c.needs; got != want {
+			t.Errorf("%s: the program needs %v, the library of mathematics among them %v, want %v", c.name, needed, got, want)
 		}
 
 		out, err := testproc.Command(bin).Output()

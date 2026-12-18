@@ -16,11 +16,12 @@
 // task unbounded rather than smaller. A recursion, a call through a
 // pointer whose targets are not known, a jump through a register, a
 // frame whose size depends on a value, a write to the stack pointer of
-// a kind not recognized, a call into a shared library other than the
-// system's C library or to one of its functions whose stack was not
-// measured: each is a reason, and the task keeps a large stack. The C
-// library's functions are counted at what each was measured to use on
-// every system the runtime supports, and a margin more.
+// a kind not recognized, a call into a shared library: each is a
+// reason, and the task keeps a large stack. No small stack runs the C
+// library's code: the runtime makes every call into it through a
+// function that moves to the scheduler's stack when its caller is on a
+// small one, so a task's bound covers only code the build compiled,
+// which the analysis reads, and holds no figure of any library's.
 package stack
 
 import (
@@ -31,24 +32,26 @@ import (
 )
 
 const (
-	// cLibraryMargin is how much more than its measured figure a call
-	// into the C library is counted at, in percent: room for an update
-	// of a system's C library that deepens a function, which the test
-	// that measures every function again on each system catches.
-	cLibraryMargin = 50
+	// libraryRule ends the reason of a task a call into the C library
+	// leaves unbounded: the rule the call breaks, and how the runtime
+	// makes such a call.
+	libraryRule = ": no small stack runs the C library's code, and the runtime makes such a call through its sn_c_ function"
 
-	// stackAlign is what every frame's size is a multiple of, on both
-	// processors, and what a C library function's allowance is rounded
-	// up to.
-	stackAlign = 16
+	// threadLocalAccessor names the system's accessor of thread-local
+	// variables, which macOS calls through a pointer rather than by a
+	// name: in the record of the function a register holds, and in a
+	// task's deepest path.
+	threadLocalAccessor = "thread_local"
 
-	// threadLocalKey is the entry of cLibraryStacks for the system's
-	// accessor of thread-local variables, which macOS calls through a
-	// pointer rather than by a name: once the thread has its block of
-	// them, which every thread of the runtime makes before its first
-	// task, as it writes the running task, so that no task's access
-	// takes the accessor's first, which makes the block.
-	threadLocalKey = "thread_local"
+	// threadLocalFrame is the stack the accessor of thread-local
+	// variables uses below its caller's: none. Once a thread has its
+	// block of them the accessor is a few loads and a return, which
+	// keeps no frame, and every thread of the runtime makes its block
+	// before its first task, as it writes the running task, so that no
+	// task's access is the thread's first, which makes the block. It is
+	// a property of the system's interface for thread-locals, as the
+	// red zone is, and no figure of a library's.
+	threadLocalFrame = 0
 
 	// redZone is the space below the stack pointer a function may use
 	// without moving it, which the ABI of macOS on arm64 and of every
@@ -59,12 +62,6 @@ const (
 	// returnAddress is what a call pushes on x86-64; on arm64 the
 	// return address is in a register, saved in the callee's frame.
 	returnAddress = 8
-
-	// overrideDefault ends the name a Windows C runtime function's own
-	// code has where the runtime lets the function be overridden, the
-	// linker's function overriding: memset's is memset_$fo_default$,
-	// which a call of memset reaches, and is counted as memset.
-	overrideDefault = "_$fo_default$"
 
 	// symbolPrefix is what macOS puts before the name of every C
 	// symbol: the function sn_spawn is _sn_spawn in a Mach-O binary.
@@ -95,387 +92,23 @@ const (
 	threadLocal                 // the system's accessor of thread-local variables, which macOS calls through a pointer
 )
 
-// measured are the systems and processors the tables of the libraries'
-// stacks were measured on, which TestCLibraryStack measures again on
-// every run of CI: a call into the library of another makes a task
-// unbounded, since its library's functions may take more stack, and a
-// bound too small is a task writing over its neighbour's. macOS on
-// x86-64 is not among them, since otool's listing of its code loses its
-// place at the zero bytes the linker pads between functions, which can
-// take a function's instructions for others; nor Windows on arm64,
-// whose CI job does not block a change, so a figure that grew there
-// would fail no merge before a task was given a stack too small.
-var measured = map[system][]arch{darwin: {arm64}, linux: {amd64, arm64}, windows: {amd64}}
-
-// cLibraryStacks is the stack each function of the system's C library
-// that the runtime calls was measured to use on Linux and macOS, in
-// bytes below its caller's stack pointer: the most of macOS on arm64
-// and of Linux on arm64 and x86-64, built with gcc and with clang, as
-// testdata/libc.c measures each on a stack filled with a pattern, down
-// its heavier paths. getaddrinfo is not here, since it runs on threads
-// of its own and loads other libraries.
-var cLibraryStacks = map[string]int64{
-	"__errno_location":                       24,
-	"__error":                                16,
-	"__memcpy_chk":                           24,
-	"__memset_chk":                           24,
-	"__sched_cpucount":                       152,
-	"__stack_chk_fail":                       2760,
-	"abort":                                  312,
-	"accept":                                 120,
-	"acos":                                   56,
-	"aligned_alloc":                          784,
-	"asin":                                   56,
-	"atan":                                   48,
-	"atan2":                                  80,
-	"bind":                                   24,
-	"bzero":                                  0,
-	"calloc":                                 656,
-	"cbrt":                                   96,
-	"chdir":                                  24,
-	"chmod":                                  64,
-	"clock_gettime":                          384,
-	"clock_gettime_nsec_np":                  240,
-	"close":                                  120,
-	"closedir":                               344,
-	"connect":                                120,
-	"cos":                                    56,
-	"cosh":                                   80,
-	"dirfd":                                  32,
-	"epoll_create1":                          24,
-	"epoll_ctl":                              40,
-	"epoll_wait":                             136,
-	"exit":                                   624,
-	"exp":                                    40,
-	"fclose":                                 472,
-	"fcntl":                                  136,
-	"fdopendir":                              2576,
-	"fflush":                                 312,
-	"fmod":                                   40,
-	"fopen":                                  536,
-	"fputc":                                  112,
-	"fputs":                                  928,
-	"free":                                   400,
-	"freeaddrinfo":                           336,
-	"fscanf":                                 2752,
-	"fstat":                                  168,
-	"fstatat":                                168,
-	"fsync":                                  120,
-	"fwrite":                                 224,
-	"gai_strerror":                           560,
-	"getcwd":                                 1720,
-	"getentropy":                             24,
-	"gethostname":                            472,
-	"getpeername":                            168,
-	"getpid":                                 24,
-	"getrlimit":                              40,
-	"getsockname":                            40,
-	"getsockopt":                             40,
-	"hypot":                                  24,
-	"if_indextoname":                         544,
-	"if_nametoindex":                         912,
-	"inet_ntop":                              2128,
-	"inet_pton":                              200,
-	"kevent":                                 96,
-	"kill":                                   16,
-	"kqueue":                                 16,
-	"listen":                                 24,
-	"log":                                    32,
-	"log10":                                  56,
-	"log2":                                   32,
-	"lseek":                                  24,
-	"lstat":                                  168,
-	"malloc":                                 584,
-	"memchr":                                 32,
-	"memcmp":                                 32,
-	"memcpy":                                 24,
-	"memmove":                                24,
-	"memset":                                 24,
-	"mkdir":                                  24,
-	"madvise":                                32,
-	"mmap":                                   64,
-	"mprotect":                               24,
-	"munmap":                                 32,
-	"nanosleep":                              176,
-	"open":                                   200,
-	"openat":                                 200,
-	"os_sync_wait_on_address":                64,
-	"os_sync_wake_by_address_any":            64,
-	"os_unfair_lock_lock":                    20,
-	"os_unfair_lock_unlock":                  20,
-	"pipe":                                   32,
-	"pipe2":                                  96,
-	"posix_memalign":                         832,
-	"posix_spawn":                            768,
-	"posix_spawn_file_actions_addchdir_np":   304,
-	"posix_spawn_file_actions_adddup2":       424,
-	"posix_spawn_file_actions_addinherit_np": 32,
-	"posix_spawn_file_actions_addopen":       336,
-	"posix_spawn_file_actions_destroy":       128,
-	"posix_spawn_file_actions_init":          112,
-	"posix_spawnattr_destroy":                168,
-	"posix_spawnattr_init":                   160,
-	"posix_spawnattr_setflags":               8,
-	"posix_spawnattr_setsigdefault":          144,
-	"posix_spawnattr_setsigmask":             144,
-	"pow":                                    56,
-	"prctl":                                  56,
-	"pthread_attr_destroy":                   48,
-	"pthread_attr_init":                      48,
-	"pthread_attr_setdetachstate":            24,
-	"pthread_cond_broadcast":                 128,
-	"pthread_cond_init":                      72,
-	"pthread_cond_signal":                    160,
-	"pthread_cond_timedwait":                 336,
-	"pthread_cond_wait":                      288,
-	"pthread_condattr_destroy":               48,
-	"pthread_condattr_init":                  40,
-	"pthread_condattr_setclock":              48,
-	"pthread_create":                         656,
-	"pthread_mutex_destroy":                  72,
-	"pthread_mutex_init":                     120,
-	"pthread_mutex_lock":                     112,
-	"pthread_mutex_unlock":                   80,
-	"raise":                                  104,
-	"read":                                   120,
-	"readdir":                                144,
-	"realloc":                                976,
-	"rename":                                 24,
-	"rewinddir":                              64,
-	"rmdir":                                  24,
-	"sched_getaffinity":                      176,
-	"sched_yield":                            24,
-	"send":                                   120,
-	"setrlimit":                              48,
-	"setsockopt":                             40,
-	"shutdown":                               16,
-	"sigaddset":                              144,
-	"sigemptyset":                            144,
-	"siglongjmp":                             112,
-	"signal":                                 664,
-	"sigsetjmp":                              88,
-	"sin":                                    56,
-	"sinh":                                   80,
-	"snprintf":                               3312,
-	"socket":                                 24,
-	"sqrt":                                   24,
-	"stat":                                   168,
-	"strchr":                                 24,
-	"strerror":                               656,
-	"strlen":                                 24,
-	"strtoul":                                112,
-	"syscall":                                32,
-	"sysconf":                                1392,
-	"sysctlbyname":                           176,
-	"tan":                                    72,
-	"tanh":                                   48,
-	"thread_local":                           16,
-	"unlink":                                 32,
-	"unlinkat":                               24,
-	"waitid":                                 208,
-	"waitpid":                                104,
-	"write":                                  120,
-}
+// readable are the systems and processors whose binaries the analysis
+// reads to bound their tasks: a task of a program built for another
+// keeps a large stack, since a bound too small is a task writing over
+// its neighbour's. macOS on x86-64 is not among them, since otool's
+// listing of its code loses its place at the zero bytes the linker pads
+// between functions, which can take a function's instructions for
+// others; nor Windows on arm64, whose CI job does not block a change,
+// so that nothing would hold its bounds before a merge.
+var readable = map[system][]arch{darwin: {arm64}, linux: {amd64, arm64}, windows: {amd64}}
 
 // stackProbes are the names of the function that checks the pages of a
 // frame larger than one before the frame is taken, which a compiler
 // calls on Windows: two names of one function, either of which a
-// binary's symbols may give it.
+// binary's symbols may give it. The C runtime a Windows program links
+// supplies it, and its code is walked as the binary's own, never taken
+// for the C runtime's (readLinkMap).
 var stackProbes = map[string]bool{"__chkstk": true, "_alloca_probe": true}
-
-// windowsLibraryStacks is the stack each function of Windows' system
-// libraries and of its C runtime that the runtime calls was measured to
-// use, in bytes below its caller's stack pointer: the most of Windows on
-// x86-64 and on arm64, as testdata/libc_windows.c measures each. Its
-// figures are its own, never the most of it and cLibraryStacks, since
-// the two are different libraries: a socket's call takes a kilobyte or
-// more through Winsock's providers and a hundred bytes on Linux, and a
-// table of both would deepen every Linux task for Windows' sake.
-var windowsLibraryStacks = map[string]int64{
-	"AcquireSRWLockExclusive":            64,
-	"CancelIoEx":                         128,
-	"CancelWaitableTimer":                56,
-	"CloseHandle":                        840,
-	"CreateDirectoryW":                   4368,
-	"CreateFileW":                        2512,
-	"CreateIoCompletionPort":             152,
-	"CreateNamedPipeW":                   2512,
-	"CreateProcessW":                     14160,
-	"CreateThread":                       1968,
-	"CreateWaitableTimerExW":             200,
-	"DeleteFileW":                        2256,
-	"DeleteProcThreadAttributeList":      496,
-	"DuplicateHandle":                    792,
-	"FindClose":                          1104,
-	"FindFirstFileExW":                   3056,
-	"FindNextFileW":                      1704,
-	"FormatMessageW":                     6728,
-	"FreeAddrInfoW":                      320,
-	"FreeEnvironmentStringsW":            1032,
-	"GetActiveProcessorCount":            760,
-	"GetCommandLineW":                    56,
-	"GetComputerNameExW":                 2456,
-	"GetConsoleMode":                     448,
-	"GetCurrentDirectoryW":               320,
-	"GetCurrentProcess":                  56,
-	"GetCurrentProcessId":                56,
-	"GetEnvironmentStringsW":             1320,
-	"GetExitCodeProcess":                 840,
-	"GetFileAttributesW":                 2176,
-	"GetFileInformationByHandle":         360,
-	"GetFileInformationByHandleEx":       184,
-	"GetFileSizeEx":                      168,
-	"GetFullPathNameW":                   1040,
-	"GetLastError":                       56,
-	"GetModuleHandleW":                   4016,
-	"GetOverlappedResult":                840,
-	"GetProcAddress":                     4016,
-	"GetProcessAffinityMask":             456,
-	"GetProcessHeap":                     56,
-	"GetQueuedCompletionStatusEx":        408,
-	"GetStdHandle":                       256,
-	"GetSystemInfo":                      328,
-	"GetSystemTimePreciseAsFileTime":     160,
-	"GetTempPathW":                       1232,
-	"HeapAlloc":                          1368,
-	"HeapFree":                           864,
-	"InitializeProcThreadAttributeList":  920,
-	"InitializeSRWLock":                  56,
-	"LoadLibraryExW":                     6016,
-	"LocalFree":                          760,
-	"MoveFileExW":                        2608,
-	"MultiByteToWideChar":                4144,
-	"NtCreateFile":                       184,
-	"NtDeviceIoControlFile":              120,
-	"PostQueuedCompletionStatus":         72,
-	"QueryPerformanceCounter":            64,
-	"QueryPerformanceFrequency":          56,
-	"ReadConsoleW":                       824,
-	"ReadFile":                           216,
-	"ReleaseSRWLockExclusive":            64,
-	"RemoveDirectoryW":                   2288,
-	"RtlInitUnicodeString":               120,
-	"RtlLookupFunctionEntry":             272,
-	"RtlNtStatusToDosError":              64,
-	"RtlVirtualUnwind":                   1840,
-	"SetCurrentDirectoryW":               448,
-	"SetEnvironmentVariableW":            1728,
-	"SetFileAttributesW":                 2272,
-	"SetFileCompletionNotificationModes": 144,
-	"SetLastError":                       8,
-	"SetWaitableTimer":                   216,
-	"Sleep":                              224,
-	"SleepConditionVariableSRW":          296,
-	"SwitchToThread":                     112,
-	"TerminateProcess":                   4880,
-	"UpdateProcThreadAttribute":          512,
-	"VirtualAlloc":                       120,
-	"VirtualFree":                        56,
-	"WSAGetLastError":                    56,
-	"WSAIoctl":                           1704,
-	"WSASetLastError":                    8,
-	"WSASocketW":                         8720,
-	"WSAStartup":                         5536,
-	"WaitForSingleObject":                1968,
-	"WaitOnAddress":                      256,
-	"WakeAllConditionVariable":           32,
-	"WakeByAddressSingle":                48,
-	"WakeConditionVariable":              64,
-	"WideCharToMultiByte":                4128,
-	"WriteConsoleW":                      536,
-	"WriteFile":                          184,
-	"__acrt_iob_func":                    56,
-	"__stdio_common_vfprintf":            5024,
-	"__stdio_common_vsprintf":            4928,
-	"__stdio_common_vswprintf":           4096,
-	"_aligned_malloc":                    1600,
-	"_close":                             1096,
-	"_commit":                            184,
-	"_dsign":                             56,
-	"_errno":                             1392,
-	"_get_osfhandle":                     56,
-	"_lock_file":                         80,
-	"_lseeki64":                          424,
-	"_open_osfhandle":                    240,
-	"_setmode":                           176,
-	"_unlock_file":                       80,
-	"abort":                              480,
-	"accept":                             2896,
-	"acos":                               96,
-	"asin":                               112,
-	"atan":                               80,
-	"atan2":                              144,
-	"bind":                               1288,
-	"calloc":                             1416,
-	"cbrt":                               144,
-	"ceil":                               56,
-	"closesocket":                        1032,
-	"connect":                            1392,
-	"cos":                                96,
-	"cosh":                               128,
-	"exit":                               10128,
-	"exp":                                64,
-	"fflush":                             6784,
-	"floor":                              56,
-	"fmod":                               160,
-	"fputc":                              240,
-	"fputs":                              1696,
-	"free":                               896,
-	"fwrite":                             472,
-	"getpeername":                        1160,
-	"getsockname":                        1208,
-	"getsockopt":                         2192,
-	"htons":                              56,
-	"hypot":                              64,
-	"if_indextoname":                     2360,
-	"if_nametoindex":                     8336,
-	"inet_ntop":                          3200,
-	"inet_pton":                          424,
-	"ioctlsocket":                        1640,
-	"listen":                             1096,
-	"log":                                112,
-	"log10":                              112,
-	"log2":                               96,
-	"malloc":                             1416,
-	"memchr":                             56,
-	"memcmp":                             56,
-	"memcpy":                             48,
-	"memmove":                            48,
-	"memset":                             48,
-	"ntohs":                              56,
-	"pow":                                192,
-	"realloc":                            2280,
-	"recv":                               1360,
-	"round":                              56,
-	"send":                               1360,
-	"setsockopt":                         1520,
-	"shutdown":                           2192,
-	"sin":                                96,
-	"sinh":                               128,
-	"snprintf":                           4976,
-	"sqrt":                               56,
-	"strchr":                             56,
-	"strcmp":                             56,
-	"strerror":                           1408,
-	"strlen":                             56,
-	"strtoul":                            288,
-	"tan":                                160,
-	"tanh":                               144,
-	"trunc":                              104,
-	"wcslen":                             56,
-	"wcsncmp":                            56,
-}
-
-// cLibraryAliases are the names a system's headers give a function of
-// cLibraryStacks, which a binary imports it by.
-var cLibraryAliases = map[string]string{
-	"__isoc23_fscanf":  "fscanf",
-	"__isoc23_strtoul": "strtoul",
-	"__isoc99_fscanf":  "fscanf",
-	"__isoc99_strtoul": "strtoul",
-	"__sigsetjmp":      "sigsetjmp",
-	"bcmp":             "memcmp",
-}
 
 // A callKind says how a function calls another.
 type callKind int
@@ -511,13 +144,13 @@ type Options struct {
 	// the frame they push on this one: the switch to another task, and
 	// the call of a function on a stack of its own, as a panic runs.
 	// What they run after they set the stack pointer is not counted.
-	// A function of Roomed's names is counted the same way.
+	// A function of InPlace's names is counted the same way.
 	Switches []string
 
-	// Roomed begins the names of the functions called only where the
-	// stack has the room they need, counted at their own frame as a
-	// switch is; empty for none.
-	Roomed string
+	// InPlace begins the names of the functions called only where the
+	// stack is no small stack, counted at their own frame as a switch
+	// is; empty for none.
+	InPlace string
 
 	// Cold begins the names of the functions the compiler wrote for the
 	// regions made in building a failure (lower.ColdPrefix), each run in
@@ -550,16 +183,14 @@ type function struct {
 	spCopies map[string]int64 // arm64: registers holding the stack pointer less an immediate, which a realignment masks back into it
 	setsSP   bool             // it sets the stack pointer to a value of a register, as a switch to another stack does
 	shared   bool             // two functions of the binary have its name, merged into one
+	returns  bool             // it has a way back to its caller: a return, a jump out of its code, or what the analysis does not understand
 }
 
-// An Image is the functions of one linked binary, by name, and the
-// shared library each imported function comes from.
+// An Image is the functions of one linked binary, by name.
 type Image struct {
 	arch      arch
 	os        system
 	functions map[string]*function
-	cLibrary  map[string]bool   // imported functions that are the system's C library's
-	lazy      bool              // imports are bound at their first calls, by the dynamic linker's resolver on the caller's stack
 	tlvNames  map[string]bool   // macOS's thread-local descriptors, by the name the disassembler gives them, for x86-64's calls through one
 	stubs     map[uint64]string // a Mach-O binary's stubs, by address: the imported function each calls, for a call otool left unnamed
 	slots     map[uint64]string // a PE binary's slots of its table of imports, by their addresses: the function each holds
@@ -569,12 +200,12 @@ type Image struct {
 	symbolStart map[string]uint64 // the first address of each symbol of a PE binary named once
 }
 
-// Measured reports whether the stacks of the C library's functions are
-// measured on the system and processor goos and goarch, named as Go
-// names them: every task of a program built for a platform that is not
-// is unbounded, since its calls into the library have no allowance.
-func Measured(goos, goarch string) bool {
-	return slices.Contains(measured[system(goos)], arch(goarch))
+// Readable reports whether the analysis reads the binaries of the
+// system and processor goos and goarch, named as Go names them, and so
+// bounds the stacks of their tasks: every task of a program built for a
+// platform that is not is unbounded.
+func Readable(goos, goarch string) bool {
+	return slices.Contains(readable[system(goos)], arch(goarch))
 }
 
 // Bound returns the bound of the stack of a task that runs entry, the
@@ -582,8 +213,13 @@ func Measured(goos, goarch string) bool {
 // the runtime's function a task's stack begins in, whose call through
 // a pointer is the call of entry, below top, the bytes between the top
 // of the stack and the stack pointer base begins with, which the
-// runtime's first context holds.
+// runtime's first context holds. A binary of a platform Readable does
+// not report gives no task a bound.
 func (img *Image) Bound(entry, base string, top int64, opts Options) Bound {
+	if !Readable(string(img.os), string(img.arch)) {
+		return Bound{Reason: "the analysis does not read the binaries of " + string(img.os) + "/" + string(img.arch)}
+	}
+
 	b := img.function(base)
 	if b == nil {
 		return Bound{Reason: "no function " + base}
@@ -730,48 +366,25 @@ func (w *walker) decided(f *function, r result) result {
 	return cut
 }
 
-// calls returns the deepest of f's calls, without f's own frame.
+// calls returns the deepest of f's calls, without f's own frame. A call
+// into a shared library, or of a function of the C runtime linked into
+// a Windows program, leaves the task unbounded, whatever the function:
+// its code is the C library's, which no small stack runs.
 func (w *walker) calls(f *function) result {
 	var deepest result
 	for _, c := range f.calls {
 		var r result
 		switch c.kind {
 		case direct:
-			if n, linked, ok := w.linkedCLibrary(c.target); linked {
-				if !ok {
-					return result{reason: "a call of " + c.target + ", a function of the C runtime whose stack is not measured"}
-				}
-
-				r = result{bytes: n, path: []string{c.target}}
-				break
+			if w.linkedCLibrary(c.target) {
+				return result{reason: "a call of " + c.target + ", a function of the C runtime linked into the program" + libraryRule}
 			}
 
 			r = w.depth(c.target)
-		case library, threadLocal:
-			if !slices.Contains(measured[w.img.os], w.img.arch) {
-				return result{reason: "a call into the C library, whose stacks are not measured on " + string(w.img.os) + "/" + string(w.img.arch)}
-			}
-
-			if c.kind == threadLocal {
-				n, _ := libraryStack(w.img.os, threadLocalKey)
-				r = result{bytes: n, path: []string{threadLocalKey}}
-				break
-			}
-
-			if !w.img.cLibrary[c.target] {
-				return result{reason: "a call of " + w.img.plain(c.target) + ", from a shared library other than the C library"}
-			}
-
-			if w.img.lazy {
-				return result{reason: "a call of " + w.img.plain(c.target) + ", which the binary binds at its first call, on the task's stack"}
-			}
-
-			n, ok := libraryStack(w.img.os, w.img.plain(c.target))
-			if !ok {
-				return result{reason: "a call of " + w.img.plain(c.target) + ", a function of the C library whose stack is not measured"}
-			}
-
-			r = result{bytes: n, path: []string{w.img.plain(c.target)}}
+		case library:
+			return result{reason: "a call of " + w.img.plain(c.target) + ", a function of a shared library" + libraryRule}
+		case threadLocal:
+			r = result{bytes: threadLocalFrame, path: []string{threadLocalAccessor}}
 		case pointer:
 			targets, ok := w.opts.Targets[w.img.origin(f.name)]
 			if !ok {
@@ -808,58 +421,20 @@ func (w *walker) calls(f *function) result {
 
 // linkedCLibrary reports whether the binary's function name is the C
 // library's, linked into the program as it is on Windows, which the
-// linker's map says, where the system's figures are measured, and what
-// a call of it is counted at: the function's allowance, rather than a
-// walk of its code, which calls through the pointers the library keeps
-// of its own and is cut into pieces at its own labels; no figure, ok
-// false, for a function the table does not hold, which leaves the task
-// unbounded. A function of the program is not the library's, whatever
+// linker's map says: its code is in the binary, and is the C library's
+// all the same, never walked. A piece of such a function's code is the
+// function's. A function of the program is not the library's, whatever
 // its name.
-func (w *walker) linkedCLibrary(name string) (n int64, linked, ok bool) {
-	symbol := baseSymbol(name) // a piece of a function of the library's is the function's code, which its figure covers
-	if w.img.os != windows || !w.img.cRuntime[symbol] || !slices.Contains(measured[w.img.os], w.img.arch) {
-		return 0, false, false
-	}
-
-	n, ok = libraryStack(windows, symbol)
-	return n, true, ok
-}
-
-// cLibraryStack returns what a call of the C library's function name,
-// its name in C, is counted at on Linux and macOS: libraryStack's.
-func cLibraryStack(name string) (int64, bool) {
-	return libraryStack(linux, name)
-}
-
-// libraryStack returns what a call of the library's function name, its
-// name in C, is counted at on the system os: its figure in the system's
-// table and the margin, aligned. A name of the function's own code under
-// the function overriding on Windows, or an alias a system's headers
-// give it elsewhere, is counted as the function.
-func libraryStack(os system, name string) (int64, bool) {
-	table := cLibraryStacks
-	if os == windows {
-		table = windowsLibraryStacks
-		name = strings.TrimSuffix(name, overrideDefault)
-	} else if a, ok := cLibraryAliases[name]; ok {
-		name = a
-	}
-
-	n, ok := table[name]
-	if !ok {
-		return 0, false
-	}
-
-	n += n * cLibraryMargin / 100
-	return (n + stackAlign - 1) &^ (stackAlign - 1), true
+func (w *walker) linkedCLibrary(name string) bool {
+	return w.img.os == windows && w.img.cRuntime[baseSymbol(name)]
 }
 
 // trusted reports whether the analysis takes the function of name for
 // the runtime's own, which it counts by what the runtime's does rather
 // than by what it reads of it: a switch, a call made only where the
-// stack has room, or a function whose calls through a pointer reach
-// targets it is told. A function of the program's that shares such a
-// name would be counted as the runtime's.
+// stack is no small stack, or a function whose calls through a pointer
+// reach targets it is told. A function of the program's that shares
+// such a name would be counted as the runtime's.
 func (w *walker) trusted(name string) bool {
 	_, targets := w.opts.Targets[w.img.origin(name)]
 	return targets || w.isSwitch(name) || w.isCold(name)
@@ -872,7 +447,7 @@ func (w *walker) isCold(name string) bool {
 }
 
 func (w *walker) isSwitch(name string) bool {
-	if w.opts.Roomed != "" && strings.HasPrefix(w.img.origin(name), w.opts.Roomed) {
+	if w.opts.InPlace != "" && strings.HasPrefix(w.img.origin(name), w.opts.InPlace) {
 		return true
 	}
 

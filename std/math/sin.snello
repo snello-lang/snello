@@ -1,0 +1,453 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+//
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// Optimized by Bruce D. Evans.
+
+package math
+
+import "math/bits"
+
+// The bits that bound the ranges of the sine, the cosine and the
+// tangent: |x| below the high word of pi/4 needs no reduction, below
+// 2^-26, 2^-27 sqrt(2) and 2^-27 the sine, the cosine and the tangent
+// are x, 1 and x to the last bit, and from about 2^20 pi/2 the
+// reduction is by the bits of 2/pi.
+const piOverFourBits u64 = 0x3FE921FC00000000
+const sineTinyBits u64 = 0x3E50000000000000
+const cosineTinyBits u64 = 0x3E46A09E00000000
+const tangentTinyBits u64 = 0x3E40000000000000
+const mediumBoundBits u64 = 0x413921FB00000000
+
+// The sine on [-pi/4, pi/4]: sin(x) ~ x + S1 x^3 + ... + S6 x^13, a
+// minimax polynomial within 2^-58 of the sine there.
+const sineS1 f64 = -1.66666666666666324348e-01
+const sineS2 f64 = 8.33333333332248946124e-03
+const sineS3 f64 = -1.98412698298579493134e-04
+const sineS4 f64 = 2.75573137070700676789e-06
+const sineS5 f64 = -2.50507602534068634195e-08
+const sineS6 f64 = 1.58969099521155010221e-10
+
+// The cosine on [-pi/4, pi/4]: cos(x) ~ 1 - x^2/2 + C1 x^4 + ... + C6
+// x^14, within 2^-58.
+const cosineC1 f64 = 4.16666666666666019037e-02
+const cosineC2 f64 = -1.38888888888741095749e-03
+const cosineC3 f64 = 2.48015872894767294178e-05
+const cosineC4 f64 = -2.75573143513906633035e-07
+const cosineC5 f64 = 2.08757232129817482790e-09
+const cosineC6 f64 = -1.13596475577881948265e-11
+
+// The tangent on [-pi/4, pi/4]: above 0.6744, tangentFoldBits, the
+// argument is folded to pi/4 - x, pi/4 held in two parts, so that the
+// polynomial is evaluated where it is accurate.
+const tangentFoldBits u64 = 0x3FE5942800000000
+const piOverFourHigh f64 = 7.85398163397448278999e-01
+const piOverFourLow f64 = 3.06161699786838301793e-17
+
+// The medium reduction, Cody and Waite's: the multiple n of pi/2 is the
+// whole number nearest x 2/pi, rounded by adding and taking off
+// roundingShift, 1.5 * 2^52, and n pi/2 is taken off in parts of 33
+// bits, each exact times any n below 2^20, pio2One, pio2Two and
+// pio2Three, each followed by the rest of pi/2 after it, as many as the
+// cancellation calls for: a second when the first difference is below
+// 2^-16 of x, a third below 2^-49.
+const twoOverPi f64 = 6.36619772367581382433e-01
+const pio2One f64 = 1.57079632673412561417e+00
+const pio2OneTail f64 = 6.07710050650619224932e-11
+const pio2Two f64 = 6.07710050630396597660e-11
+const pio2TwoTail f64 = 2.02226624879595063154e-21
+const pio2Three f64 = 2.02226624871116645580e-21
+const pio2ThreeTail f64 = 8.47842766036889956997e-32
+const roundingShift f64 = 6.755399441055744e+15
+const twoToMinus16 f64 = 1.52587890625e-05
+const twoToMinus49 f64 = 1.7763568394002505e-15
+
+// The wide reduction, from 2^20 pi/2 to 2^29 pi/2, wideBoundBits: Cody
+// and Waite's with pi/2 in four parts of 24 bits, each exact times any
+// n below 2^29, and the rest; every difference is taken with its
+// rounding error kept, so that the result is exact to 2^-120 whatever
+// the cancellation, with no test for it.
+const wideBoundBits u64 = 0x41C921FB54442D18
+const widePiOverTwo1 f64 = 1.5707963705062866
+const widePiOverTwo2 f64 = -4.371138828673793e-08
+const widePiOverTwo3 f64 = -1.7151245100058819e-15
+const widePiOverTwo4 f64 = 1.056299898220315e-23
+const widePiOverTwoTail f64 = 8.4784276603689e-32
+
+// The large reduction, Payne and Hanek's in the integer form of K. C.
+// Ng ("Argument reduction for huge arguments: good to the last bit",
+// 1992): x is m 2^e with m a whole number of 53 bits, and x 2/pi
+// modulo 4 is m times the 192 bits of 2/pi from the one worth 2^-(e-2)
+// on, the bits before it giving multiples of 4 alone. The table is the
+// bits of 2/pi after the point, 64 a word, behind a word of zeros, so
+// that the window of an e down to -62 starts inside it.
+const windowOffset int = 62
+const wordShift int = 6
+const wordMask int = 63
+const integerShift u64 = 62
+const fractionShift u64 = 2
+const wordWidth u64 = 64
+const halfFractionBit u64 = 63
+const significandShift u64 = 11
+const significandBits int = 52
+const lowFractionMask u64 = 0x7FF
+const twoToMinus64 f64 = 5.421010862427522e-20
+
+// pi/2 times 2^63, rounded down: the top 64 bits of pi/2.
+const piOverTwoFixed u64 = 0xC90FDAA22168C234
+
+// The bits of 2/pi after the point, 64 to a word, behind a word of
+// zeros: enough for the window of the largest f64, which ends near bit
+// 1161.
+var twoOverPiWords = [21]u64{
+	0x0000000000000000, 0xA2F9836E4E441529, 0xFC2757D1F534DDC0, 0xDB6295993C439041,
+	0xFE5163ABDEBBC561, 0xB7246E3A424DD2E0, 0x06492EEA09D1921C, 0xFE1DEB1CB129A73E,
+	0xE88235F52EBB4484, 0xE99C7026B45F7E41, 0x3991D639835339F4, 0x9C845F8BBDF9283B,
+	0x1FF897FFDE05980F, 0xEF2F118B5A0A6D1F, 0x6D367ECF27CB09B7, 0x4F463F669E5FEA2D,
+	0x7527BAC7EBE5F17B, 0x3D0739F78A5292EA, 0x6BFB5FB11F8D5D08, 0x56033046FC7B6BAB,
+	0xF0CFBC209AF4361D,
+}
+
+// The tangent's polynomial on [0, 0.67434]: tan(x) ~ x + T0 x^3 + ... +
+// T12 x^27, within 2^-59.2, evaluated in its odd and even terms apart,
+// each by Estrin's scheme, pairs of terms joined by powers of x^8, so
+// that its chain of dependent steps is short.
+var tangentT = [13]f64{
+	3.33333333333334091986e-01, 1.33333333333201242699e-01, 5.39682539762260521377e-02,
+	2.18694882948595424599e-02, 8.86323982359930005737e-03, 3.59207910759131235356e-03,
+	1.45620945432529025516e-03, 5.88041240820264096874e-04, 2.46463134818469906812e-04,
+	7.81794442939557092300e-05, 7.14072491382608190305e-05, -1.85586374855275456654e-05,
+	2.59073051863633712884e-05,
+}
+
+// Sin returns the sine of x, an angle in radians. It is NaN for an
+// infinity, and a zero keeps its sign.
+//
+// x is reduced to y in [-pi/4, pi/4] and a multiple n of pi/2, exactly
+// enough for any f64, and the sine or the cosine of y, by the quadrant
+// n gives, is a polynomial; within one unit in the last place.
+func Sin(x f64) f64 {
+	magnitude := Float64bits(x) & magnitudeMask
+	match {
+		magnitude < piOverFourBits => {
+			if magnitude < sineTinyBits {
+				return x
+			}
+
+			return sineKernel(x, 0, false)
+		},
+		magnitude >= positiveInfinityBits => return x - x,
+		_ => {},
+	}
+
+	n, high, low := reducePiOverTwo(x, magnitude)
+	value := 0.0
+	if n&1 == 0 {
+		value = sineKernel(high, low, true)
+	} else {
+		value = cosineKernel(high, low)
+	}
+
+	return quadrantSign(value, n)
+}
+
+// Cos returns the cosine of x, an angle in radians. It is NaN for an
+// infinity.
+//
+// It is Sin's reduction, with the quadrants a quarter turn on.
+func Cos(x f64) f64 {
+	magnitude := Float64bits(x) & magnitudeMask
+	match {
+		magnitude < piOverFourBits => {
+			if magnitude < cosineTinyBits {
+				return 1
+			}
+
+			return cosineKernel(x, 0)
+		},
+		magnitude >= positiveInfinityBits => return x - x,
+		_ => {},
+	}
+
+	n, high, low := reducePiOverTwo(x, magnitude)
+	value := 0.0
+	if n&1 == 0 {
+		value = cosineKernel(high, low)
+	} else {
+		value = sineKernel(high, low, true)
+	}
+
+	return quadrantSign(value, n+1)
+}
+
+// Tan returns the tangent of x, an angle in radians. It is NaN for an
+// infinity, and a zero keeps its sign.
+//
+// It is Sin's reduction, the tangent of y for an even n and -1 over it
+// for an odd one.
+func Tan(x f64) f64 {
+	magnitude := Float64bits(x) & magnitudeMask
+	match {
+		magnitude < piOverFourBits => {
+			if magnitude < tangentTinyBits {
+				return x
+			}
+
+			return tangentKernel(x, 0, 1)
+		},
+		magnitude >= positiveInfinityBits => return x - x,
+		_ => {},
+	}
+
+	n, high, low := reducePiOverTwo(x, magnitude)
+	if n&1 == 0 {
+		return tangentKernel(high, low, 1)
+	}
+
+	return tangentKernel(high, low, -1)
+}
+
+// quadrantSign returns value negated in the third and fourth quadrants
+// of n, the halves of the turn where the sine is negative: a choice, not
+// a branch, since the quadrant of a run of arguments is no pattern.
+func quadrantSign(value f64, n int) f64 {
+	negated := -value
+	if n&2 != 0 {
+		return negated
+	}
+
+	return value
+}
+
+// sineKernel is the sine of x + tail on [-pi/4, pi/4], tail being the
+// part of a reduced argument below x's last bit, which is added to the
+// polynomial's first-order term when hasTail says there is one.
+func sineKernel(x, tail f64, hasTail bool) f64 {
+	z := x * x
+	w := z * z
+	r := sineS2 + z*(sineS3+z*sineS4) + z*w*(sineS5+z*sineS6)
+	v := z * x
+	if !hasTail {
+		return x + v*(sineS1+z*r)
+	}
+
+	return x - ((z*(0.5*tail-v*r) - tail) - v*sineS1)
+}
+
+// cosineKernel is the cosine of x + tail on [-pi/4, pi/4]: 1 - x^2/2 is
+// taken in two parts, 1 - x^2/2 rounded and the rounding's error added
+// back with the rest, so that the sum keeps its last bit.
+func cosineKernel(x, tail f64) f64 {
+	z := x * x
+	w := z * z
+	r := z*(cosineC1+z*(cosineC2+z*cosineC3)) + w*w*(cosineC4+z*(cosineC5+z*cosineC6))
+	half := 0.5 * z
+	rounded := 1 - half
+	return rounded + (((1 - rounded) - half) + (z*r - x*tail))
+}
+
+// tangentKernel is the tangent of x + tail on [-pi/4, pi/4] when sign is
+// 1 and -1 over it when sign is -1. Past 0.6744 the argument is folded,
+// tan(pi/4 - y) = (1 - tan y)/(1 + tan y), and -1/tan is worked out with
+// the tangent and its reciprocal split into leading parts of 21 bits,
+// whose product is exact, so that the quotient keeps its precision.
+func tangentKernel(x, tail f64, sign int) f64 {
+	encoding := Float64bits(x)
+	folded := encoding&magnitudeMask >= tangentFoldBits
+	if folded {
+		if encoding&signBit != 0 {
+			x = -x
+			tail = -tail
+		}
+
+		x = (piOverFourHigh - x) + (piOverFourLow - tail)
+		tail = 0
+	}
+
+	square := x * x
+	fourth := square * square
+	eighth := fourth * fourth
+	odd := (tangentT[1] + fourth*tangentT[3]) + eighth*((tangentT[5]+fourth*tangentT[7])+eighth*(tangentT[9]+fourth*tangentT[11]))
+	even := square * ((tangentT[2] + fourth*tangentT[4]) + eighth*((tangentT[6]+fourth*tangentT[8])+eighth*(tangentT[10]+fourth*tangentT[12])))
+	cube := square * x
+	rest := tail + square*(cube*(odd+even)+tail)
+	rest += tangentT[0] * cube
+	value := x + rest
+	if folded {
+		signed := f64(sign)
+		result := signed - 2.0*(x-(value*value/(value+signed)-rest))
+		if encoding&signBit != 0 {
+			return -result
+		}
+
+		return result
+	}
+
+	if sign == 1 {
+		return value
+	}
+
+	valueHigh := leadingPart(value, splitTo21Bits)
+	valueLow := rest - (valueHigh - x)
+	quotient := -1.0 / value
+	quotientHigh := leadingPart(quotient, splitTo21Bits)
+	s := 1.0 + quotientHigh*valueHigh
+	return quotientHigh + quotient*(s+quotientHigh*valueLow)
+}
+
+// reducePiOverTwo returns n and y with x = n pi/2 + y, |y| at most
+// about pi/4, y held as a high part and the low part below its last
+// bit, for a finite x from pi/4 up in magnitude: by Cody and Waite's
+// reduction below about 2^20 pi/2 and its wide form below 2^29 pi/2,
+// and by the bits of 2/pi past it.
+func reducePiOverTwo(x f64, magnitude u64) (int, f64, f64) {
+	if magnitude >= mediumBoundBits {
+		if magnitude < wideBoundBits {
+			return reduceWide(x)
+		}
+
+		return reduceLarge(x)
+	}
+
+	multiple := x*twoOverPi + roundingShift - roundingShift
+	n := int(multiple)
+	r := x - multiple*pio2One
+	w := multiple * pio2OneTail
+	y := r - w
+	size := Abs(x)
+	if Abs(y) < size*twoToMinus16 {
+		t := r
+		w = multiple * pio2Two
+		r = t - w
+		w = multiple*pio2TwoTail - ((t - r) - w)
+		y = r - w
+		if Abs(y) < size*twoToMinus49 {
+			t = r
+			w = multiple * pio2Three
+			r = t - w
+			w = multiple*pio2ThreeTail - ((t - r) - w)
+			y = r - w
+		}
+	}
+
+	return (n, y, (r-y)-w)
+}
+
+// reduceWide is reducePiOverTwo from 2^20 pi/2 to 2^29 pi/2: n is the
+// whole number nearest x 2/pi, n times the first part of pi/2 is taken
+// off exactly, and each further part with the rounding of the
+// difference kept, the errors summed with n times the rest into the
+// low part.
+func reduceWide(x f64) (int, f64, f64) {
+	multiple := x*twoOverPi + roundingShift - roundingShift
+	n := int(multiple)
+	r := x - multiple*widePiOverTwo1
+	r, second := addExactly(r, -(multiple * widePiOverTwo2))
+	r, third := addExactly(r, -(multiple * widePiOverTwo3))
+	r, fourth := addExactly(r, -(multiple * widePiOverTwo4))
+	tail := ((second + third) + fourth) - multiple*widePiOverTwoTail
+	y := r + tail
+	return (n, y, (r-y)+tail)
+}
+
+// reduceLarge is reducePiOverTwo past 2^29 pi/2, in whole numbers: the
+// 53 bits of x's significand times 192 bits of 2/pi give x 2/pi modulo
+// 4 as a 256-bit product whose two bits above the point are the
+// quadrant and whose next 128 bits, the fraction, hold the reduced
+// argument over pi/2 to far past an f64's precision. A fraction of a
+// half or more is taken from 1, one quadrant on; the fraction's leading
+// 64 bits times the top 64 bits of pi/2 give y to 2^-62 of itself.
+func reduceLarge(x f64) (int, f64, f64) {
+	encoding := Float64bits(x)
+	exponent := int(encoding>>exponentShift&exponentField) - exponentBias - significandBits
+	significand := encoding&fractionMask | implicitOne
+	start := exponent + windowOffset
+	word := start >> wordShift
+	shift := u64(start & wordMask)
+	high := twoOverPiWords[word]<<shift | twoOverPiWords[word+1]>>(wordWidth-shift)
+	middle := twoOverPiWords[word+1]<<shift | twoOverPiWords[word+2]>>(wordWidth-shift)
+	low := twoOverPiWords[word+2]<<shift | twoOverPiWords[word+3]>>(wordWidth-shift)
+
+	// The product's words from bit 64 to 191; bit 190 is the units.
+	highProductHigh, highProductLow := bits.Mul64(significand, high)
+	middleProductHigh, middleProductLow := bits.Mul64(significand, middle)
+	lowProductHigh, _ := bits.Mul64(significand, low)
+	second, carry := bits.Add64(lowProductHigh, middleProductLow, 0)
+	third, _ := bits.Add64(middleProductHigh, highProductLow, carry)
+	_ = highProductHigh
+
+	n := int(third >> integerShift)
+	fractionHigh := third<<fractionShift | second>>integerShift
+	fractionLow := second << fractionShift
+	negative := fractionHigh>>halfFractionBit != 0
+	if negative { // y is below zero: 1 - the fraction, the next quadrant's
+		n++
+		fractionLow = -fractionLow
+		fractionHigh = ^fractionHigh
+		if fractionLow == 0 {
+			fractionHigh++
+		}
+	}
+
+	leading := u64(bits.LeadingZeros64(fractionHigh))
+	top := fractionHigh<<leading | fractionLow>>(wordWidth-leading)
+	productHigh, productLow := bits.Mul64(top, piOverTwoFixed)
+	if productHigh>>halfFractionBit == 0 {
+		productHigh = productHigh<<1 | productLow>>halfFractionBit
+		productLow <<= 1
+		leading++
+	}
+
+	// y is productHigh:productLow times 2^-(127 + leading): its leading 53
+	// bits and the 64 after them, each times its power of two.
+	scale := Float64frombits(u64(exponentBias-significandBits-int(leading)) << exponentShift)
+	yHigh := f64(productHigh>>significandShift) * scale
+	yLow := f64((productHigh&lowFractionMask)<<(wordWidth-significandShift)|productLow>>significandShift) * scale * twoToMinus64
+	y := yHigh + yLow
+	tail := yLow - (y - yHigh)
+	if negative != (encoding&signBit != 0) {
+		y = -y
+		tail = -tail
+	}
+
+	if encoding&signBit != 0 {
+		return (-n, y, tail)
+	}
+
+	return (n, y, tail)
+}

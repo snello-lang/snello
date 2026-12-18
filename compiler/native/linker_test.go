@@ -158,7 +158,12 @@ func TestWithoutLTO(t *testing.T) {
 // ThinLTO.
 func TestLTOFlag(t *testing.T) {
 	host := platform.Host()
-	if got := LTOFlag(Compiler(), host); host.OS != platform.Windows && got != toolchain.ThinLTO {
+	clang := filepath.Join(t.TempDir(), "clang") // named, since the system's cc is gcc on some, Alpine's among them
+	if err := os.WriteFile(clang, []byte("#!/bin/sh\necho 'clang version 19.1.7'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := LTOFlag(clang, host); host.OS != platform.Windows && got != toolchain.ThinLTO {
 		t.Errorf("LTOFlag(clang, %v) = %q", host, got)
 	}
 

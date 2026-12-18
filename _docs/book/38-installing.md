@@ -78,9 +78,12 @@ go build -o bin/snello ./cmd/snello
 | System | What installs it |
 |---|---|
 | macOS | `xcode-select --install`, Apple's Command Line Tools, which bring clang, `cc` and the linker |
-| Debian, Ubuntu | `sudo apt install clang` |
-| Fedora | `sudo dnf install clang` |
+| Debian 13, Ubuntu 24.04 and later | `sudo apt install clang` |
+| Debian 12 | `sudo apt install clang-19`, then `export CLANG=clang-19 CC=clang-19`, since its package named clang is clang 14 |
+| Ubuntu 22.04 | `sudo apt install clang-15`, then `export CLANG=clang-15 CC=clang-15`, since its package named clang is clang 14 |
+| Fedora, Red Hat Enterprise Linux 9 and 10, Amazon Linux 2023 | `sudo dnf install clang` |
 | Arch | `sudo pacman -S clang` |
+| Alpine | `sudo apk add clang gcc linux-headers`: gcc, whose library clang links against there, and the kernel's headers, which musl's do not bring |
 | Windows | `winget install LLVM.LLVM`, then `C:\Program Files\LLVM\bin` added to your `Path` and a new window, since the installer adds it to no Path; and Visual Studio's Build Tools with the C++ workload, which hold the Windows SDK and the C runtime clang links against |
 
 `snello doctor` checks each of these by trying it as a build does and prints, for anything missing, the one line that installs it; every line should say `ok` before you build. `CLANG` and `CC` name other compilers to use instead of the ones on the path, and [chapter 32](32-the-snello-command.md) has every variable `snello` reads.
@@ -100,14 +103,14 @@ A release is a tag `vX.Y.Z` with its archives on the Releases page; a pre-releas
 
 | Platform | Archive | Tier | Oldest system its programs run on |
 |---|---|---|---|
-| Linux, x86-64 | `linux-amd64` | 1 | kernel 5.4 with glibc 2.29 |
-| Linux, arm64 | `linux-arm64` | 1 | kernel 5.4 with glibc 2.29 |
+| Linux, x86-64 | `linux-amd64` | 1, and 2 with musl | kernel 5.4 with glibc 2.34, or musl |
+| Linux, arm64 | `linux-arm64` | 1, and 2 with musl | kernel 5.4 with glibc 2.34, or musl |
 | macOS, Apple silicon | `darwin-arm64` | 1 | macOS 14.4 |
 | macOS, Intel | `darwin-amd64` | 1 once its tests pass on every change; its archive is smoke-tested before a release as tier 1's are | macOS 14.4 |
 | Windows, x86-64 | `windows-amd64` | 1 | Windows 10, Windows Server 2016 |
 | Windows, arm64 | `windows-arm64` | 2 | Windows 10, Windows Server 2016 |
 
-A tier-1 platform is tested on every change, a failure blocks the change, and a release whose archive fails its smoke test on it is not published; a tier-2 platform's failure is fixed before the next release, and its archive's tier is named in the release notes. [Chapter 34](34-platforms.md) says what each tier promises and why each system's oldest version is the one it is. The `snello` binary itself is a static program and runs on any Linux, musl's included; the column is about the programs it builds.
+A tier-1 platform is tested on every change, a failure blocks the change, and a release whose archive fails its smoke test on it is not published; a tier-2 platform's failure is fixed before the next release, and its archive's tier is named in the release notes. [Chapter 34](34-platforms.md) says what each tier promises and why each system's oldest version is the one it is. The `snello` binary itself is a static program and runs on any Linux, musl's included; the column is about the programs it builds. On Linux those are the distributions their makers still give security fixes to, Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Red Hat Enterprise Linux 9 and 10 and the distributions built from them, Amazon Linux 2023, Fedora, Arch and Alpine, each tested on every change; a program runs on the C library it was built against or a newer one, so one meant for all of them is built on the oldest, and one built on Alpine runs on musl alone.
 
 A build needs **clang 15 or later** beside the binary, as [the section above](#what-a-build-needs-beside-the-binary) says, and `snello doctor` checks it by compiling a line of what Snello writes rather than reading a version number.
 

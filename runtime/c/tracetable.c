@@ -11,7 +11,7 @@
 // these definitions would be folded into its code, and the program's
 // tables, linked after, would answer nothing.
 
-#include "snello.h"
+#include "internal.h"
 
 __attribute__((weak)) const sn_trace_table sn_trace = { SN_TRACE_UNWRITTEN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 __attribute__((

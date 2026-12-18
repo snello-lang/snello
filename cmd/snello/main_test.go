@@ -470,8 +470,8 @@ func TestCheckTarget(t *testing.T) {
 // TestCrossBuild builds three examples for every target but the host
 // that this machine has the tools for: bound, whose packages bind C and
 // choose files by platform; pipeline, whose tasks the stacks' analysis
-// bounds, which it must for every target whose C library's stacks are
-// measured, read by the objdump for the target's processor; and group,
+// bounds, which it must for every target whose binaries the analysis
+// reads, read by the objdump for the target's processor; and group,
 // in a release build and in a debug build, whose tasks run functions of
 // the same code, which its link must keep apart for the analysis to
 // find each by its symbol.
@@ -535,7 +535,7 @@ func crossBuild(t *testing.T, dir string, example crossExample, target platform.
 		return
 	}
 
-	if example.spawns && stacksMeasured(target) {
+	if example.spawns && stacksBounded(target) {
 		table, err := stack.Table(bin) // the bounds the build wrote, from the link's map on Windows
 		if err != nil || len(table) == 0 {
 			t.Errorf("%s: the build bounded %d tasks, %v", what, len(table), err)
@@ -574,10 +574,10 @@ func crossBuild(t *testing.T, dir string, example crossExample, target platform.
 	t.Logf("%s: built and ran under %s", what, filepath.Base(runner[0]))
 }
 
-// stacksMeasured reports whether the stacks' analysis bounds the tasks
-// of a program for target: where its C library's stacks are measured.
-func stacksMeasured(target platform.Target) bool {
-	return stack.Measured(target.OS, target.Arch)
+// stacksBounded reports whether the stacks' analysis bounds the tasks
+// of a program for target: where it reads the target's binaries.
+func stacksBounded(target platform.Target) bool {
+	return stack.Readable(target.OS, target.Arch)
 }
 
 // checkFormat says whether the binary at path is an executable for the

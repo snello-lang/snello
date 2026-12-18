@@ -25,9 +25,6 @@
 // Spans are never given back to the system: a program's footprint is
 // the most it ever held of each class.
 
-#define _DEFAULT_SOURCE // glibc's mmap flags under -std=c11
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <stdatomic.h>
@@ -381,15 +378,15 @@ ENTRY size_t sn_alloc_alignment(size_t n) { return alignment_of(n); }
 // given back the same way.
 static void *system_alloc(size_t n, size_t align) {
 #if defined(_WIN32)
-    return sn_c_aligned_malloc(align, n);
+    return sn_aligned_alloc(align, n);
 #else
-    return align > 16 ? sn_c_aligned_malloc(align, n) : sn_c_malloc(n);
+    return align > 16 ? sn_c_aligned_alloc(align, n) : sn_c_malloc(n);
 #endif
 }
 
 static void system_free(void *p) {
 #if defined(_WIN32)
-    sn_c_aligned_free(p);
+    sn_aligned_free(p);
 #else
     sn_c_free(p);
 #endif
@@ -404,7 +401,7 @@ HELPER void *heap_alloc(size_t n) {
     cache *k = &local;
     void *p = k->head[c];
     if (p == NULL) {
-        return sn_on_scheduler_stack(SN_ROOM_NONE, refill_off_stack, &(refill_call){ k, c });
+        return sn_on_scheduler_stack(refill_off_stack, &(refill_call){ k, c });
     }
 
     k->head[c] = *(void **)p;
@@ -478,7 +475,7 @@ HELPER void note(size_t n) {
     cache *k = &local;
     counts *c = k->counts;
     if (c == NULL) {
-        c = sn_on_scheduler_stack(SN_ROOM_NONE, enlist_off_stack, k);
+        c = sn_on_scheduler_stack(enlist_off_stack, k);
     }
 
     if (c == &shared) {

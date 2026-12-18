@@ -60,6 +60,16 @@ static const uint64_t mask = 0x5c5c5c5c5c5c5c5c;
 
 static unsigned char at(int64_t seed, int i) { return (unsigned char)((seed * 31 + i * 37 + 11) ^ (i << 3)); }
 
+// unmasked returns word without the mask, through an empty piece of
+// assembly, so that the comparison after it cannot be turned into one with
+// the key itself, which the compiler would then keep in a register or on the
+// stack, where the search would find it.
+static uint64_t unmasked(uint64_t word) {
+    word ^= mask;
+    __asm__("" : "+r"(word));
+    return word;
+}
+
 // masked is piece half, 0 or 1, of the key's second half, under the mask.
 static uint64_t masked(int64_t seed, int half) {
     unsigned char bytes[piece];
@@ -105,7 +115,7 @@ int64_t snm_memory_Pieces(int64_t seed) {
             for (ssize_t i = 0; i + piece <= got; i++) {
                 uint64_t word;
                 memcpy(&word, block + i, piece);
-                word ^= mask;
+                word = unmasked(word);
                 found += word == first || word == second;
             }
         }
@@ -205,7 +215,7 @@ int64_t snm_memory_Registers(int64_t seed) {
     store(words);
     int64_t found = 0;
     for (int i = 0; i < 2 * vectors; i++) {
-        uint64_t word = words[i] ^ mask;
+        uint64_t word = unmasked(words[i]);
         found += word == masked(seed, 0) || word == masked(seed, 1);
     }
 
@@ -566,10 +576,12 @@ func main() {
 }
 `
 
-// Zeros on their way to the stack: arm64's zero register stored there,
-// a zero stored by x86-64, or a vector register cleared, which neither
-// function has another use for.
-var zeroStored = regexp.MustCompile(`(?m)^\s+(?:stp?\s+xzr, .*\[(?:sp|x29)|movi.*#0|movq\s+\$0, .*\(%r[sb]p|xorps|pxor).*$`)
+// Zeros on their way to the array: arm64's zero register stored, alone or
+// in a pair, a zero stored by x86-64, or a vector register cleared, which
+// neither function has another use for. A store may go through any register,
+// since clang 15 keeps Zeroize's loop, which writes through the slice's
+// pointer.
+var zeroStored = regexp.MustCompile(`(?m)^\s+(?:st(?:r|p|ur)\s+xzr, .*\[|movi.*#0|movq\s+\$0, .*\(%|xorps|pxor).*$`)
 
 // The zeros Zeroize writes are written on every target, where those of a
 // plain loop, which nothing reads, are left out.

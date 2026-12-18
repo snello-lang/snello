@@ -49,7 +49,7 @@ const (
 )
 
 // amd64Prefixes are the prefixes objdump prints before an operation.
-var amd64Prefixes = map[string]bool{"notrack": true, "bnd": true, "rep": true, "repz": true, "repe": true, "repnz": true, "repne": true, "lock": true, "data16": true, "cs": true, "ds": true, "es": true, "fs": true, "gs": true, "ss": true}
+var amd64Prefixes = map[string]bool{"notrack": true, "bnd": true, "addr32": true, "rep": true, "repz": true, "repe": true, "repnz": true, "repne": true, "lock": true, "data16": true, "cs": true, "ds": true, "es": true, "fs": true, "gs": true, "ss": true}
 
 // amd64Sized are the mnemonics the analysis reads that objdump may
 // print with a size suffix, callq for call and movl for mov.
@@ -125,9 +125,11 @@ func (d *decoder) amd64() {
 			}
 		case in.op == amd64OpReturn:
 			d.stop(in)
+			d.leave()
 		case in.op == amd64OpJump:
 			d.stop(in)
 			if strings.HasPrefix(in.args, amd64Indirect) {
+				d.leave()
 				if name, ok := amd64Import(in); ok {
 					d.f.calls = append(d.f.calls, call{kind: library, target: name})
 				} else if name, ok := amd64HeldImport(held, i, in); ok {

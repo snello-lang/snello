@@ -7,11 +7,27 @@
 // the queues a task waits on, which chan.c and sync.c both use. The
 // names begin with sn_, as snello.h's do, since a function here is
 // external and meets the program's names and the system's when linked.
-// A file of the runtime includes this header first, after the feature
-// macros it asks for.
+// A file of the runtime includes this header first, before any header
+// of the system: libc.h, which it includes, gives the C library's
+// functions the runtime's own names, and a header of the system read
+// after it would have its declarations rewritten.
 #ifndef SN_INTERNAL_H
 #define SN_INTERNAL_H
 
+// Every file of the runtime asks the system's headers for one set of
+// declarations, the widest, on Linux and macOS: a C library that
+// declares only what a file asks for would otherwise give each file a
+// set of its own, and libc.h declares for them all.
+#if !defined(_WIN32)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#endif
+
+#include "libc.h"
 #include "snello.h"
 #include "system.h"
 
@@ -908,6 +924,11 @@ struct sockaddr_storage;
 int sn_net_parse(sn_string host, int64_t port, struct sockaddr_storage *addr);
 sn_string sn_net_format(const struct sockaddr *addr, bool port);
 
+// sn_errno_text is the text of an error number, the same on every
+// system whatever its C library's wording, or NULL for a number it does
+// not word; snello.c's.
+const char *sn_errno_text(int code);
+
 #if defined(_WIN32)
 // On Windows the sockets' polls, the keeper's wake and its deadline all
 // come through one completion port, net.c's, each packet with its key:
@@ -936,11 +957,6 @@ bool sn_winsock_start(void);
 // own code, the one the same failure has on the other systems, which
 // io.Kind and the messages read; os_windows.c's.
 int sn_errno_of(unsigned long code);
-
-// sn_errno_text is the text of an error number the runtime gives on
-// Windows, worded as the other systems word it, or NULL for one it does
-// not give; os_windows.c's.
-const char *sn_errno_text(int code);
 
 // sn_os_env_system sets the variable key of the process's environment
 // to value, or unsets it for NULL, so that the system's own calls that
@@ -1058,50 +1074,78 @@ static inline size_t sn_stack_room(void) {
     return SN_ROOM_NONE;
 }
 
-// What each call below needs of a stack at most: the C library's
-// function as the analysis of a program's stacks counts it, on every
-// system of the kind, and the frames between. The analysis's own test
-// holds each to its table.
-#if defined(_WIN32)
-enum {
-    SN_ROOM_MALLOC = 2192,
-    SN_ROOM_CALLOC = 2192,
-    SN_ROOM_REALLOC = 3488,
-    SN_ROOM_FREE = 1408,
-    SN_ROOM_STRERROR = 2176,
-    SN_ROOM_CLOCK = 384
-};
+// sn_on_small_stack reports whether the caller is on a task's small
+// stack, where no code of the C library runs.
+static inline bool sn_on_small_stack(void) { return sn_stack_room() != SN_ROOM_NONE; }
+
+// sn_small_top returns the top of the small stack the caller is on,
+// below which its own words are, the task, the runner that runs it and
+// where that runner's thread keeps errno, or 0 off a small stack of the
+// reservation.
+static inline uintptr_t sn_small_top(void) {
+    uintptr_t sp = sn_stack_pointer();
+    const sn_small_stacks *r = atomic_load_explicit(&sn_small, memory_order_acquire);
+    if (r != NULL) {
+        size_t off = sp - (uintptr_t)r->low;
+        if (off < r->size) {
+            return (sp | (((uintptr_t)1 << r->shift_of[off >> SN_SMALL_BLOCK_SHIFT]) - 1)) + 1;
+        }
+    }
+
+    return 0;
+}
+
+// sn_small_place says where the caller is, for a call into the C
+// library, with one look at the reservation: the top of its small stack
+// there, 1 on a small stack outside the reservation, which exists only
+// under a limit on the address space, and 0 on no small stack, where
+// the call is made in place.
+static inline uintptr_t sn_small_place(void) {
+    uintptr_t top = sn_small_top();
+    if (top != 0) {
+        return top;
+    }
+
+    return SN_UNLIKELY(atomic_load_explicit(&sn_small_scattered, memory_order_relaxed)) &&
+                   sn_stack_room_scattered(sn_stack_pointer()) != SN_ROOM_NONE
+               ? 1
+               : 0;
+}
+
+// sn_moved_call_at is sn_moved_call for a caller that has looked at its
+// place, sn_small_place, and is on a small stack: the stack's words are
+// read at the top it found, with no second look.
+void *sn_moved_call_at(uintptr_t place, void *(*fn)(void *), void *arg);
+
+// sn_moved_if_small calls fn(arg) on the scheduler's stack and reports
+// true when the caller is on a small stack, and does nothing and
+// reports false off one, where the caller makes its call in place: one
+// look at the stack, shared by every function of the C library's layer,
+// so that each of them is its operands packed and two calls.
+bool sn_moved_if_small(void *(*fn)(void *), void *arg);
+
+// SN_IN_PLACE_CHECK begins every function named sn_in_place_: a debug
+// build ends the program if one is reached from a small stack, where
+// the analysis of a task's stack trusts that none is.
+#ifdef SN_DEBUG
+void sn_in_place_check(void);
+#define SN_IN_PLACE_CHECK() sn_in_place_check()
 #else
-enum {
-    SN_ROOM_MALLOC = 944,
-    SN_ROOM_CALLOC = 1056,
-    SN_ROOM_REALLOC = 1536,
-    SN_ROOM_FREE = 672,
-    SN_ROOM_STRERROR = 1056,
-    SN_ROOM_CLOCK = 704
-};
+#define SN_IN_PLACE_CHECK() ((void)0)
 #endif
 
-// The functions named sn_with_room_ are called only where the stack has
-// the room they need, or is no small stack: the analysis counts each at
-// its own frame, as it does a move to another stack. The functions named
-// sn_moved_ make the same call on the scheduler's stack.
-void *sn_with_room_call(void *(*fn)(void *), void *arg);
-void *sn_with_room_malloc(size_t n);
-void *sn_with_room_calloc(size_t count, size_t size);
-void *sn_with_room_realloc(void *p, size_t n);
-void sn_with_room_free(void *p);
-void *sn_with_room_aligned_malloc(size_t align, size_t n);
-void sn_with_room_aligned_free(void *p);
-const char *sn_with_room_strerror(int code);
+// The functions named sn_in_place_ are called only where the stack is no
+// small stack, a guarded stack, a thread's own or the scheduler's: the
+// analysis counts each at its own frame, as it does a move to another
+// stack. sn_moved_call runs a function on the scheduler's stack, from a
+// small stack. sn_errno_place is where the running task's errno is, the
+// word of the thread that runs it, and sn_in_place_errno the C
+// library's own answer for the calling thread. The calls into the C
+// library are libc.c's, on every system.
+int *sn_errno_place(void);
+int *sn_in_place_errno(void);
+void *sn_in_place_call(void *(*fn)(void *), void *arg);
 void *sn_moved_call(void *(*fn)(void *), void *arg);
-void *sn_moved_malloc(size_t n);
-void *sn_moved_calloc(size_t count, size_t size);
-void *sn_moved_realloc(void *p, size_t n);
-void sn_moved_free(void *p);
-void *sn_moved_aligned_malloc(size_t align, size_t n);
-void sn_moved_aligned_free(void *p);
-const char *sn_moved_strerror(int code);
 
 // sn_stack_room_read is sn_stack_room for the program's code, which
 // reads the room before a call it makes in building a failure, the
@@ -1153,51 +1197,12 @@ void sn_secret_erase(uintptr_t low, uintptr_t high);
 uintptr_t sn_secret_main_low(uintptr_t from);
 #endif
 
-// sn_on_scheduler_stack calls fn(arg), which needs need bytes of stack,
-// in place or on the scheduler's stack, and returns what fn returns.
-static inline void *sn_on_scheduler_stack(size_t need, void *(*fn)(void *), void *arg) {
-    return sn_stack_room() >= need ? sn_with_room_call(fn, arg) : sn_moved_call(fn, arg);
-}
-
-// The C library's calls with large frames that a task's code reaches.
-static inline void *sn_c_malloc(size_t n) {
-    return sn_stack_room() >= SN_ROOM_MALLOC ? sn_with_room_malloc(n) : sn_moved_malloc(n);
-}
-
-static inline void *sn_c_calloc(size_t count, size_t size) {
-    return sn_stack_room() >= SN_ROOM_CALLOC ? sn_with_room_calloc(count, size) : sn_moved_calloc(count, size);
-}
-
-static inline void *sn_c_realloc(void *p, size_t n) {
-    return sn_stack_room() >= SN_ROOM_REALLOC ? sn_with_room_realloc(p, n) : sn_moved_realloc(p, n);
-}
-
-static inline void sn_c_free(void *p) {
-    if (sn_stack_room() >= SN_ROOM_FREE) {
-        sn_with_room_free(p);
-    } else {
-        sn_moved_free(p);
-    }
-}
-
-// sn_c_aligned_malloc and sn_c_aligned_free are the system's aligned
-// allocation and its free, for a block the allocator's reservation does
-// not serve at an alignment above the system's own.
-static inline void *sn_c_aligned_malloc(size_t align, size_t n) {
-    return sn_stack_room() >= SN_ROOM_MALLOC ? sn_with_room_aligned_malloc(align, n)
-                                             : sn_moved_aligned_malloc(align, n);
-}
-
-static inline void sn_c_aligned_free(void *p) {
-    if (sn_stack_room() >= SN_ROOM_FREE) {
-        sn_with_room_aligned_free(p);
-    } else {
-        sn_moved_aligned_free(p);
-    }
-}
-
-static inline const char *sn_c_strerror(int code) {
-    return sn_stack_room() >= SN_ROOM_STRERROR ? sn_with_room_strerror(code) : sn_moved_strerror(code);
+// sn_on_scheduler_stack calls fn(arg), which calls into the C library,
+// on the scheduler's stack from a small stack and in place off one, and
+// returns what fn returns.
+static inline void *sn_on_scheduler_stack(void *(*fn)(void *), void *arg) {
+    uintptr_t place = sn_small_place();
+    return place != 0 ? sn_moved_call_at(place, fn, arg) : sn_in_place_call(fn, arg);
 }
 
 // sn_time_mono_here reads the monotonic clock as sn_time_mono does,
@@ -1205,14 +1210,14 @@ static inline const char *sn_c_strerror(int code) {
 // scheduler's stack or a thread's own and never on a task's small one,
 // so that a look for work reads it with no look at the stack's room.
 int64_t sn_time_mono_here(void);
-int64_t sn_with_room_mono(void);
+int64_t sn_in_place_mono(void);
 int64_t sn_moved_mono(void);
 
-// sn_time_mono_on reads the monotonic clock in place when roomy, the
-// stack having had SN_ROOM_CLOCK of room when the caller looked, and on
-// the scheduler's stack otherwise: for a loop that reads the clock many
-// times on one stack, which looks at its room once.
-static inline int64_t sn_time_mono_on(bool roomy) { return roomy ? sn_with_room_mono() : sn_moved_mono(); }
+// sn_time_mono_on reads the monotonic clock in place when the caller
+// found itself on no small stack, and on the scheduler's stack
+// otherwise: for a loop that reads the clock many times on one stack,
+// which looks once.
+static inline int64_t sn_time_mono_on(bool in_place) { return in_place ? sn_in_place_mono() : sn_moved_mono(); }
 
 // sn_panic_text and sn_panic_numbers panic as sn_panic does, with the
 // message format makes of text, where it holds %s, or of the numbers,

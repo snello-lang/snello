@@ -77,6 +77,43 @@ func TestBitOps(t *testing.T) {
 	}
 }
 
+// floatCalls calls math's square root and its three roundings, and
+// takes one of them as a value.
+const floatCalls = `package main
+import (
+	"fmt"
+	"math"
+	"os"
+)
+func apply(f func(f64) f64, x f64) f64 { return f(x) }
+func main() {
+	x := f64(len(os.Args)) + 0.5
+	fmt.Println(math.Sqrt(x), math.Floor(x), math.Ceil(x), math.Trunc(x), apply(math.Floor, x))
+}
+`
+
+// A call of math's square root or of one of its roundings is LLVM's
+// intrinsic for the operation, never a call of the library's function;
+// a value of one is the library's function.
+func TestFloatInstructions(t *testing.T) {
+	body := irFunction(t, emitSource(t, floatCalls), "sn_main")
+	for _, want := range []string{"call double @llvm.sqrt.f64(", "call double @llvm.floor.f64(", "call double @llvm.ceil.f64(", "call double @llvm.trunc.f64("} {
+		if !strings.Contains(body, want) {
+			t.Errorf("main lacks %s:\n%s", want, body)
+		}
+	}
+
+	for _, call := range []string{"call double @sn_math_Sqrt(", "call double @sn_math_Floor(", "call double @sn_math_Ceil(", "call double @sn_math_Trunc("} {
+		if strings.Contains(body, call) {
+			t.Errorf("main calls the library's function where the intrinsic belongs, %s:\n%s", call, body)
+		}
+	}
+
+	if !strings.Contains(body, "sn_math_Floor") {
+		t.Errorf("main lacks the library's function for the value of Floor:\n%s", body)
+	}
+}
+
 // verbCalls prints with each verb past %v, %d, %s, %q, %f and %t, with
 // the zero flag where it pads and where it does not, with %g and %x on
 // types that print as their String, and with Fprint.

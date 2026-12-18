@@ -19,6 +19,7 @@ Snello builds for three systems, Linux, macOS and Windows, each on two processor
 | `darwin/amd64` | 1 once its tests pass | GitHub's Intel macOS machine, `macos-15-intel`, its job not blocking until they do |
 | `windows/amd64` | 1 | GitHub's Windows x86-64 machine |
 | `windows/arm64` | 2 | GitHub's Windows arm64 machine, its tests run and not blocking |
+| `linux/*` with musl | 2 | Alpine, on both GitHub's Linux machines, its job not blocking |
 
 A platform holds its tier once its tests run and pass there. Both Windows jobs run the suite natively, `go test ./...`, `make test` and `make check`, and pass, the tests of what the last section lists as not built on Windows skipped there.
 
@@ -28,7 +29,7 @@ A program is built to run on these versions and every later one:
 
 | System | Oldest version | Why |
 |---|---|---|
-| Linux | kernel 5.4, with glibc 2.29 | a child process's pidfd and the wait on it, and a child started in a directory of its own, `posix_spawn_file_actions_addchdir_np` |
+| Linux | kernel 5.4, with glibc 2.34 or musl | a child process's pidfd and the wait on it, and a child started in a directory of its own, `posix_spawn_file_actions_addchdir_np`; glibc 2.34 is the C library of the oldest distributions Snello supports, Red Hat Enterprise Linux 9 and Amazon Linux 2023, and a build on an older one stops with one line that says so |
 | macOS | 14.4 | the waits on an address the scheduler and the locks are built on |
 | Windows | Windows 10, Windows Server 2016 | the system's random source, `ProcessPrng`; a deadline is kept by the high-resolution timer from Windows 10 1803, and on an earlier version comes on the system's tick of about 16 ms |
 
@@ -65,7 +66,7 @@ A program does not ask which system it runs on to do the ordinary things: the st
 - **Temporary files.** `os.TempDir()` is the directory Windows names for them, from `TMP`, `TEMP` or the user's profile, where elsewhere it is `TMPDIR` or `/tmp`.
 - **Processors.** `os.Cores()` counts the processors in the process's affinity mask, which a job object or `start /affinity` may narrow, within the processor group the process runs in, a group being at most 64 processors.
 - **Binding C.** `link m` and `link c` in `snello.mod` link nothing more on Windows, where the C runtime holds the C library and its mathematics in one, so a module that names them builds on every system. A package's C for Windows is compiled by clang against Microsoft's headers, `shim_windows.c`.
-- **A task's stack** is bounded as it is elsewhere, from the program's binary, a call into Windows' system libraries or its C runtime counted at the stack it was measured to use on Windows; on arm64, a tier-2 platform whose figures no failing test blocks a change on, a task that calls into them runs on the large guarded stack. A task the compiler cannot bound runs on the large guarded stack, 256 KB, which Windows sets aside in full against its commit limit, where Linux and macOS set aside only what is touched: a program of a hundred thousand such tasks at once asks for some 25 GB, and a spawn past the limit panics, `cannot reserve a task's stack: the system's commit limit is reached`.
+- **A task's stack** is bounded as it is elsewhere, from the program's binary, a call into Windows' system libraries or its C runtime made on the worker's own stack, as the C library's calls are on every system; on arm64, a tier-2 platform whose bounds no failing test holds before a change merges, every task runs on the large guarded stack. A task the compiler cannot bound runs on the large guarded stack, 256 KB, which Windows sets aside in full against its commit limit, where Linux and macOS set aside only what is touched: a program of a hundred thousand such tasks at once asks for some 25 GB, and a spawn past the limit panics, `cannot reserve a task's stack: the system's commit limit is reached`.
 - **The debugger** is `cdb`, Windows' own, which reads a debug build's PDB, `prog.pdb`, with the visualizers that show the program's values as it writes them inside it, and `snello debug` loads Snello's script into it, `!tasks` listing the tasks; WinDbg and Visual Studio read the same PDB (chapter 30).
 - **A failure's message** reads as it does elsewhere: a Windows failure is reported as the error the same failure is on Linux and macOS, so `io.NotExist` and `open C:\x\notes.txt: no such file or directory` read alike everywhere.
 

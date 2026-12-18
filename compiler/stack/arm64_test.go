@@ -15,7 +15,7 @@ var tlvRange = [2]uint64{0x10000c1b8, 0x10000c200}
 // decodeArm64 reads one macOS listing of functions.
 func decodeArm64(t *testing.T, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: arm64, os: darwin, functions: map[string]*function{}, cLibrary: map[string]bool{"_malloc": true}}
+	img := &Image{arch: arm64, os: darwin, functions: map[string]*function{}}
 	img.read([]byte(listing), tlvRange)
 	return img
 }
@@ -150,8 +150,69 @@ func TestArm64WholeLoop(t *testing.T) {
 	}
 }
 
+// TestArm64NeverReturns ends a path at a call of a function with no
+// return, no jump out of its code and an end of its own, and goes on
+// past a call of one that returns, jumps through a register or to
+// another function, or ends in a call: the room made before the call
+// is on a cycle only where the call may come back.
+func TestArm64NeverReturns(t *testing.T) {
+	for end, want := range map[string]string{
+		"b	400704 <stop+0x4>": "",
+		"ret":                 "a stack decrement in a loop in run",
+		"br	x16":              "a stack decrement in a loop in run",
+		"b	400800 <other>":    "a stack decrement in a loop in run",
+		"bl	400700 <stop>":    "a stack decrement in a loop in run",
+	} {
+		img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
+		img.read([]byte(`0000000000400600 <run>:
+  400600:	stp	x29, x30, [sp, #-48]!
+  400604:	cbz	x0, 400618 <run+0x18>
+  400608:	sub	sp, sp, #32
+  40060c:	bl	400700 <stop>
+  400610:	nop
+  400614:	b	400604 <run+0x4>
+  400618:	ret
+
+0000000000400700 <stop>:
+  400700:	nop
+  400704:	`+end+`
+`), [2]uint64{})
+		if f := img.functions["run"]; f.unknown != want {
+			t.Errorf("stop ends in %q: got %q, want %q", end, f.unknown, want)
+		}
+	}
+}
+
+// TestArm64RunsOn has a function whose branch goes to the padding after
+// its end, and on into the function that follows, which returns: it has
+// a way back to its caller, so the room made before a call of it is on
+// a cycle.
+func TestArm64RunsOn(t *testing.T) {
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
+	img.read([]byte(`0000000000400600 <run>:
+  400600:	stp	x29, x30, [sp, #-48]!
+  400604:	cbz	x0, 400618 <run+0x18>
+  400608:	sub	sp, sp, #32
+  40060c:	bl	400700 <stop>
+  400610:	nop
+  400614:	b	400604 <run+0x4>
+  400618:	ret
+
+0000000000400700 <stop>:
+  400700:	cbz	x0, 400708 <stop+0x8>
+  400704:	b	400700 <stop>
+  400708:	nop
+
+000000000040070c <tail>:
+  40070c:	ret
+`), [2]uint64{})
+	if f := img.functions["run"]; f.unknown != "a stack decrement in a loop in run" {
+		t.Fatalf("got %q: stop runs on into tail, which returns", f.unknown)
+	}
+}
+
 func TestArm64Linux(t *testing.T) {
-	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{}}
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400600 <run>:
   400600:	stp	x29, x30, [sp, #-48]!
   400604:	bl	400480 <malloc@plt>
@@ -295,7 +356,7 @@ func TestArm64Immediate(t *testing.T) {
 // is a call through a pointer, a size built of two instructions, and a
 // branch to the probe's call.
 func TestArm64Windows(t *testing.T) {
-	img := &Image{arch: arm64, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{}, slots: map[uint64]string{0x140068220: "CreateWaitableTimerExW", 0x140002060: "GetCurrentProcessId"}}
+	img := &Image{arch: arm64, os: windows, functions: map[string]*function{}, slots: map[uint64]string{0x140068220: "CreateWaitableTimerExW", 0x140002060: "GetCurrentProcessId"}}
 	img.read([]byte(`0000000140001000 <probed>:
 140001000:     	stp	x29, x30, [sp, #-0x10]!
 140001004:     	mov	x15, #0x4e2             // =1250

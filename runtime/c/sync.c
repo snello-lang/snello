@@ -2,9 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 // Locks: one object serves the sync package's Mutex, RwLock and

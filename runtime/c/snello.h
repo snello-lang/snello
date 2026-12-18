@@ -649,38 +649,9 @@ void sn_eprint_owned(sn_string s);
 // system's error number, zero on success, and store their result
 // through their last parameter.
 double sn_math_Sqrt(double x);
-double sn_math_Cbrt(double x);
 double sn_math_Floor(double x);
 double sn_math_Ceil(double x);
 double sn_math_Trunc(double x);
-double sn_math_Round(double x);
-double sn_math_Mod(double x, double y);
-double sn_math_Pow(double x, double y);
-double sn_math_Exp(double x);
-double sn_math_Log(double x);
-double sn_math_Log2(double x);
-double sn_math_Log10(double x);
-double sn_math_Sin(double x);
-double sn_math_Cos(double x);
-double sn_math_Tan(double x);
-double sn_math_Asin(double x);
-double sn_math_Acos(double x);
-double sn_math_Atan(double x);
-double sn_math_Atan2(double y, double x);
-double sn_math_Sinh(double x);
-double sn_math_Cosh(double x);
-double sn_math_Tanh(double x);
-double sn_math_Hypot(double p, double q);
-double sn_math_Copysign(double x, double sign);
-double sn_math_ldexp(double frac, int64_t exp);
-double sn_math_Remainder(double x, double y);
-double sn_math_FMA(double x, double y, double z);
-double sn_math_Expm1(double x);
-double sn_math_Log1p(double x);
-double sn_math_Exp2(double x);
-double sn_math_Acosh(double x);
-double sn_math_Nextafter(double x, double y);
-double sn_math_frexp(double x, int64_t *exp);
 uint64_t sn_math_Float64bits(double x);
 double sn_math_Float64frombits(uint64_t b);
 uint32_t sn_math_Float32bits(float x);
@@ -785,9 +756,10 @@ typedef struct {
 sn_time sn_time_read(void);
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono); // package time's clock
 int64_t sn_time_mono(void);                                     // the monotonic clock, in nanoseconds, never 0
-void sn_outside(int64_t n);    // wakes promised by a thread that is not a worker; see sched.c
-void sn_block_begin(void);     // a call of the system that may wait begins; see sched.c
-void sn_block_end(void);       // and ends
+void sn_outside(int64_t n);                            // wakes promised by a thread that is not a worker; see sched.c
+void sn_block_begin(void);                             // a call of the system that may wait begins; see sched.c
+void sn_block_end(void);                               // and ends
+void *sn_foreign_call(void *(*fn)(void *), void *arg); // fn(arg) off a task's small stack; see sched.c
 int64_t sn_sync_newLock(void); // a sync lock's handle is its address; see the lock section of snello.c
 int64_t sn_sync_newRwLock(void);
 void sn_sync_freeLock(int64_t h);

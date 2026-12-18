@@ -8,9 +8,6 @@
 // frame, and the registers a call may change. Which stretch, and when,
 // is the scheduler's to say, which owns the tasks' stacks (sched.c).
 
-#define _DEFAULT_SOURCE // glibc's madvise and mincore under -std=c11
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <stdio.h>

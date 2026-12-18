@@ -20,17 +20,18 @@ snello 0.1.0 (8477985) devel darwin/arm64
 
 `snello help` lists every command with a line saying what it does, and `snello help build` the flags and arguments of one, as `go help build` does; `-h` after a command prints the same.
 
-`snello doctor` checks what a build needs from your system, by trying each thing as a build uses it: clang, which compiles what Snello writes and must be version 15 or later; a link with link-time optimization, which a release build links with; a C compiler, which a debug build compiles the runtime and links with; and, apart from the build, whether `snello`'s directory is on your path. A check that fails prints the command that fixes it on your system, and the command exits 1 when a build would fail:
+`snello doctor` checks what a build needs from your system, by trying each thing as a build uses it: clang, which compiles what Snello writes and must be version 15 or later; a link with link-time optimization, which a release build links with; a C compiler, which a debug build compiles the runtime and links with; on Linux, the C library, glibc 2.34 or later, or musl; and, apart from the build, whether `snello`'s directory is on your path. A check that fails prints the command that fixes it on your system, and the command exits 1 when a build would fail:
 
 ```
 $ snello doctor
 ok    clang: Debian clang version 19.1.7 (3+b1)
 ok    link-time optimization: clang links with -flto=thin
 ok    C compiler: Debian clang version 19.1.7 (3+b1)
+ok    C library: glibc 2.41
 ok    snello on the path: /usr/local/bin
 ```
 
-Installing clang is all a build needs on Linux and macOS: `xcode-select --install` on macOS, `sudo apt install clang` on Debian and Ubuntu, `sudo dnf install clang` on Fedora, `sudo pacman -S clang` on Arch; each brings a C compiler and a linker that takes link-time optimization with it. On Windows a build takes LLVM, `winget install LLVM.LLVM`, which brings clang and its linker, and Visual Studio's Build Tools with the C++ workload, which hold Microsoft's SDK and C runtime; clang finds them by itself. A build that cannot start clang says the same, `clang not found: install it with sudo apt install clang, or set CLANG`; `CLANG` and `CC` name the compilers to use instead. Chapter 32 has every command in full.
+Installing clang is all a build needs on Linux and macOS: `xcode-select --install` on macOS, `sudo apt install clang` on Debian and Ubuntu, `sudo dnf install clang` on Fedora, Red Hat Enterprise Linux and Amazon Linux, `sudo pacman -S clang` on Arch; each brings a C compiler and a linker that takes link-time optimization with it. Debian 12's and Ubuntu 22.04's package named clang is clang 14, too old, so there a newer one is installed under its version's name, `sudo apt install clang-19` on Debian 12 and `sudo apt install clang-15` on Ubuntu 22.04, and `CLANG` and `CC` name it, `export CLANG=clang-19 CC=clang-19`. Alpine takes gcc and the kernel's headers beside clang, `sudo apk add clang gcc linux-headers`. A Linux whose glibc is older than 2.34, which no distribution still fixed by its maker has, is told so in one line by `snello doctor`, `build`, `run` and `test`: `glibc 2.31 is older than 2.34, the oldest Snello supports`. On Windows a build takes LLVM, `winget install LLVM.LLVM`, which brings clang and its linker, and Visual Studio's Build Tools with the C++ workload, which hold Microsoft's SDK and C runtime; clang finds them by itself. A build that cannot start clang says the same, `clang not found: install it with sudo apt install clang, or set CLANG`; `CLANG` and `CC` name the compilers to use instead. Chapter 32 has every command in full.
 
 ## A first module
 

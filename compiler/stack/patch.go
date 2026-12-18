@@ -28,10 +28,11 @@ const (
 	// switchTask, onStack, onBoundedStack and longJump are the
 	// runtime's functions that move to another stack, or back up this
 	// one: the switch to another task; the call of a function on a stack
-	// of its own, which a panic runs through, and on Windows its form
+	// of its own, which a panic runs through and a call into the C
+	// library from a small stack is moved by, and on Windows its form
 	// that sets the stack's bounds in the thread's information block; and
-	// the runtime's own long jump of Windows, which a contained panic
-	// takes to the mark of the innermost catch still running, an
+	// the runtime's own long jump, on every system, which a contained
+	// panic takes to the mark of the innermost catch still running, an
 	// ancestor's frame on the same stack, so no deeper than a path
 	// already counted.
 	switchTask     = "sn_switch"
@@ -39,14 +40,14 @@ const (
 	onBoundedStack = "sn_on_stack_bounded"
 	longJump       = "sn_longjmp_regs"
 
-	// withRoom begins the name of each function the runtime calls only
-	// where the stack has the room the function needs, which it reads
-	// before the call, or is no small stack, as the calls of the C
-	// library's functions with large frames are made; from a small
-	// stack without the room the same call is made on the scheduler's
-	// stack. So what such a function runs is counted against no task's
-	// bound, as what runs after a move to another stack is not.
-	withRoom = "sn_with_room_"
+	// inPlace begins the name of each function the runtime calls only
+	// where the stack is no small stack, as every call into the C
+	// library is made: in place on a guarded stack, a thread's own or
+	// the scheduler's, and from a small stack on the scheduler's, after
+	// a move. So what such a function runs is counted against no task's
+	// bound, as what runs after a move to another stack is not, and a
+	// call into the C library anywhere else leaves its task unbounded.
+	inPlace = "sn_in_place_"
 
 	// roomRead and mover are the runtime's functions a cold region's
 	// function (lower.ColdRun) runs on the task's stack beside the
@@ -102,11 +103,12 @@ const (
 	codesignAdHoc = "-"
 )
 
-// contextTop is the bytes between the top of a task's stack and the
-// stack pointer taskBase begins with, by processor: none on arm64,
-// whose first switch pops the whole context the runtime lays there,
-// and on x86-64 the slot of the return address the switch returned
-// through.
+// contextTop is the bytes between where a task's first context is laid,
+// the top of its stack or, on a small stack, below the stack's own
+// words, and the stack pointer taskBase begins with, by processor: none
+// on arm64, whose first switch pops the whole context the runtime lays
+// there, and on x86-64 the slot of the return address the switch
+// returned through.
 var contextTop = map[arch]int64{arm64: 0, amd64: returnAddress}
 
 // A places is where variables the analysis writes are in the program's
@@ -128,10 +130,10 @@ type places map[string]uint64
 // the analysis it is left with every task unbounded, which is always
 // safe. A program with no spawn is not read past its symbols. linkMap
 // is the linker's map of a Windows link, which names the library each
-// function of the binary came from: a function of Microsoft's C
-// runtime, linked into the program, is counted at its measured stack,
-// and with no map, "", every function's code is walked, as it is on
-// Linux and macOS.
+// function of the binary came from: a call of a function of Microsoft's
+// C runtime, linked into the program, leaves a task unbounded, as a call
+// into a shared library does, and with no map, "", every function's
+// code is walked, as it is on Linux and macOS.
 func Patch(path string, data []byte, linkMap string) (map[string]Bound, error) {
 	given := data != nil
 	bounds, data, wrote, err := bound(path, data, linkMap)
@@ -280,7 +282,7 @@ func (img *Image) runtimeOptions() Options {
 		targets[img.origin(name)] = keys
 	}
 
-	return Options{Targets: targets, Switches: []string{switchTask, onStack, onBoundedStack, longJump}, Roomed: withRoom, Cold: lower.ColdPrefix, Dispatch: []string{roomRead, mover}, Needs: map[string]int64{}}
+	return Options{Targets: targets, Switches: []string{switchTask, onStack, onBoundedStack, longJump}, InPlace: inPlace, Cold: lower.ColdPrefix, Dispatch: []string{roomRead, mover}, Needs: map[string]int64{}}
 }
 
 // A found is where the variables the analysis writes are in the

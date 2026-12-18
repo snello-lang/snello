@@ -1,0 +1,442 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+package math
+
+// pi and its fractions, each as the f64 nearest it and, where a result
+// needs it, the rest of it below that f64's last bit.
+const piHigh f64 = 3.14159265358979311600e+00
+const piLow f64 = 1.2246467991473531772e-16
+const piOverTwoHigh f64 = 1.57079632679489655800e+00
+const piOverTwoLow f64 = 6.12323399573676603587e-17
+const piOverFour f64 = 7.85398163397448278999e-01
+
+// The high words that bound the ranges of the inverse sine and cosine:
+// 1, 0.5, 0.975, past which the inverse sine takes the square root's
+// tail in one piece, and below 2^-26 and 2^-57, where the inverse sine
+// is x and the inverse cosine pi/2 to the last bit.
+const highOne i32 = 0x3FF00000
+const highHalf i32 = 0x3FE00000
+const highAsinNearOne i32 = 0x3FEF3333
+const highAsinTiny i32 = 0x3E500000
+const highAcosTiny i32 = 0x3C600000
+
+// The inverse sine and cosine of a z, through asin(x) = x + x^3 R(x^2)
+// with R(t) = P(t)/Q(t), P in pS0 to pS5 and Q in 1 and qS1 to qS4,
+// within 2^-58.75 on [0, 0.5].
+const asinPS0 f64 = 1.66666666666666657415e-01
+const asinPS1 f64 = -3.25565818622400915405e-01
+const asinPS2 f64 = 2.01212532134862925881e-01
+const asinPS3 f64 = -4.00555345006794114027e-02
+const asinPS4 f64 = 7.91534994289814532176e-04
+const asinPS5 f64 = 3.47933107596021167570e-05
+const asinQS1 f64 = -2.40339491173441421878e+00
+const asinQS2 f64 = 2.02094576023350569471e+00
+const asinQS3 f64 = -6.88283971605453293030e-01
+const asinQS4 f64 = 7.70381505559019352791e-02
+
+// The high words that choose the inverse tangent's reduction: past
+// 2^66 it is pi/2; below 7/16 the polynomial alone, below 2^-27 x; and
+// between, x is taken to one of four points, 0.5, 1, 1.5 and infinity,
+// by the ranges up to 11/16, 19/16 and 39/16.
+const highAtanLarge i32 = 0x44100000
+const highAtanSmall i32 = 0x3FDC0000
+const highAtanTiny i32 = 0x3E400000
+const highAtanToHalf i32 = 0x3FE60000
+const highAtanToOne i32 = 0x3FF30000
+const highAtanToOneAndHalf i32 = 0x40038000
+
+// Atan2's bounds on the exponent's difference of y and x, past which
+// y/x is beyond 2^60 or below 2^-60 and the angle is pi/2 or zero to
+// the last bit; and the range of x, from 2^-500 to 2^500, into which
+// y and x are scaled, by 2^-600 or 2^600, before y/x is reduced.
+const atan2Spread i32 = 60
+const atanQuotientLowBits u64 = 0x20B0000000000000
+const atanQuotientHighBits u64 = 0x5F30000000000000
+const atanDownScale f64 = 2.409919865102884e-181
+const atanUpScale f64 = 4.149515568880993e+180
+
+// The bounds of the inverse tangent's reduction as numbers, for Atan2,
+// which chooses its point from y/x: from 7/16 the point 0.5, from 11/16
+// the point 1, from 19/16 the point 1.5 and from 39/16 infinity; and
+// 2^-27, below which atan(x) is x.
+const atanHalfFrom f64 = 0.4375
+const atanOneFrom f64 = 0.6875
+const atanOneAndHalfFrom f64 = 1.1875
+const atanInfinityFrom f64 = 2.4375
+const atanTiny f64 = 7.450580596923828e-09
+
+// The inverse tangents of 0.5, 1, 1.5 and infinity, each as its
+// nearest f64 and the rest below it.
+var atanHigh = [4]f64{
+	4.63647609000806093515e-01, 7.85398163397448278999e-01, 9.82793723247329054082e-01,
+	1.57079632679489655800e+00,
+}
+
+var atanLow = [4]f64{
+	2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17,
+	6.12323399573676603587e-17,
+}
+
+// The inverse tangent on [-7/16, 7/16]: atan(x) ~ x - x^3 (aT0 + aT1
+// x^2 + ... + aT10 x^20), within 2^-56.2, evaluated in its odd and even
+// terms apart.
+var atanT = [11]f64{
+	3.33333333333329318027e-01, -1.99999999998764832476e-01, 1.42857142725034663711e-01,
+	-1.11111104054623557880e-01, 9.09088713343650656196e-02, -7.69187620504482999495e-02,
+	6.66107313738753120669e-02, -5.83357013379057348645e-02, 4.97687799461593236017e-02,
+	-3.65315727442169155270e-02, 1.62858201153657823623e-02,
+}
+
+// Asin returns the angle, in radians from -Pi/2 to Pi/2, whose sine is
+// x. It is NaN for an x outside -1 to 1.
+//
+// Below 0.5 it is x + x^3 R(x^2), a rational function; from 0.5 to 1
+// it is pi/2 - 2 asin(sqrt((1-|x|)/2)), the square root split in two
+// so that the sum keeps its last bit; within one unit in the last
+// place.
+func Asin(x f64) f64 {
+	high := highWord(x)
+	magnitude := high & highMagnitudeMask
+	match {
+		magnitude >= highOne => {
+			if (magnitude-highOne)|i32(lowWord(x)) == 0 {
+				return x*piOverTwoHigh + x*piOverTwoLow // +-pi/2
+			}
+
+			return NaN()
+		},
+		magnitude < highHalf => {
+			if magnitude < highAsinTiny {
+				return x
+			}
+
+			return x + x*asinRatio(x*x)
+		},
+		_ => {},
+	}
+
+	w := 1 - Abs(x)
+	t := w * 0.5
+	s := Sqrt(t)
+	if magnitude >= highAsinNearOne {
+		t = piOverTwoHigh - (2.0*(s+s*asinRatio(t)) - piOverTwoLow)
+	} else {
+		w = withoutLowWord(s)
+		c := (t - w*w) / (s + w)
+		p := 2.0*s*asinRatio(t) - (piOverTwoLow - 2.0*c)
+		q := piOverFour - 2.0*w
+		t = piOverFour - (p - q)
+	}
+
+	if high > 0 {
+		return t
+	}
+
+	return -t
+}
+
+// Acos returns the angle, in radians from 0 to Pi, whose cosine is x.
+// It is NaN for an x outside -1 to 1.
+//
+// Below 0.5 it is pi/2 - asin(x); below -0.5 pi - 2 asin(sqrt((1+x)/2));
+// above 0.5 2 asin(sqrt((1-x)/2)), the square root split in two so that
+// the sum keeps its last bit; within one unit in the last place.
+func Acos(x f64) f64 {
+	high := highWord(x)
+	magnitude := high & highMagnitudeMask
+	match {
+		magnitude >= highOne => {
+			if (magnitude-highOne)|i32(lowWord(x)) == 0 {
+				if high > 0 {
+					return 0
+				}
+
+				return piHigh + 2.0*piOverTwoLow
+			}
+
+			return NaN()
+		},
+		magnitude < highHalf => {
+			if magnitude <= highAcosTiny {
+				return piOverTwoHigh + piOverTwoLow
+			}
+
+			return piOverTwoHigh - (x - (piOverTwoLow - x*asinRatio(x*x)))
+		},
+		high < 0 => {
+			z := (1 + x) * 0.5
+			s := Sqrt(z)
+			w := asinRatio(z)*s - piOverTwoLow
+			return piHigh - 2.0*(s+w)
+		},
+		_ => {},
+	}
+
+	z := (1 - x) * 0.5
+	s := Sqrt(z)
+	high21 := withoutLowWord(s)
+	c := (z - high21*high21) / (s + high21)
+	w := asinRatio(z)*s + c
+	return 2.0 * (high21 + w)
+}
+
+// Atan returns the angle, in radians from -Pi/2 to Pi/2, whose tangent
+// is x; an infinity gives Pi/2 with its sign.
+//
+// |x| is taken to a point near it, 0.5, 1, 1.5 or infinity, by
+// atan(x) = atan(c) + atan((x-c)/(1+xc)), and the rest is a polynomial;
+// within one unit in the last place.
+func Atan(x f64) f64 {
+	top := highWord(x)
+	magnitude := top & highMagnitudeMask
+	point := -1
+	reduced := x
+	match {
+		magnitude >= highAtanLarge => {
+			if magnitude > highInfinity || (magnitude == highInfinity && lowWord(x) != 0) {
+				return x + x // NaN
+			}
+
+			if top > 0 {
+				return atanHigh[3] + atanLow[3]
+			}
+
+			return -atanHigh[3] - atanLow[3]
+		},
+		magnitude < highAtanSmall => {
+			if magnitude < highAtanTiny {
+				return x
+			}
+		},
+		_ => {
+			a := Abs(x)
+			match {
+				magnitude < highAtanToHalf => {
+					point = 0
+					reduced = (2.0*a - 1) / (2.0 + a)
+				},
+				magnitude < highAtanToOne => {
+					point = 1
+					reduced = (a - 1) / (a + 1)
+				},
+				magnitude < highAtanToOneAndHalf => {
+					point = 2
+					reduced = (a - 1.5) / (1 + 1.5*a)
+				},
+				_ => {
+					point = 3
+					reduced = -1.0 / a
+				},
+			}
+		},
+	}
+
+	p := reduced * atanPolynomial(reduced)
+	if point < 0 {
+		return reduced - p
+	}
+
+	z := atanHigh[point] - ((p - atanLow[point]) - reduced)
+	if top < 0 {
+		return -z
+	}
+
+	return z
+}
+
+// Atan2 returns the angle of the point (x, y) from the positive x axis,
+// in radians from -Pi to Pi: the arc tangent of y/x in the quadrant the
+// signs of the two say, defined where y/x is not, for an x of zero.
+// Note the order: y first.
+//
+//	math.Atan2(1, -1) // 3*Pi/4
+//
+// It is the inverse tangent of |y/x|, reduced on y and x themselves,
+// put in its quadrant with pi held in two parts and rounded once; the
+// zeros and the infinities get the angles IEEE 754 sets for them.
+func Atan2(y, x f64) f64 {
+	xHigh := highWord(x)
+	xLow := lowWord(x)
+	xMagnitude := xHigh & highMagnitudeMask
+	yHigh := highWord(y)
+	yLow := lowWord(y)
+	yMagnitude := yHigh & highMagnitudeMask
+	if x != x || y != y {
+		return x + y
+	}
+
+	if xHigh == highOne && xLow == 0 {
+		return Atan(y)
+	}
+
+	quadrant := (yHigh>>31)&1 | (xHigh>>30)&2 // 2 * sign of x + sign of y
+	if yMagnitude|i32(yLow) == 0 {
+		match quadrant {
+			0 | 1 => return y,
+			2 => return piHigh,
+			_ => return -piHigh,
+		}
+	}
+
+	if xMagnitude|i32(xLow) == 0 {
+		if yHigh < 0 {
+			return -piOverTwoHigh
+		}
+
+		return piOverTwoHigh
+	}
+
+	if xMagnitude == highInfinity {
+		if yMagnitude == highInfinity {
+			match quadrant {
+				0 => return piOverFour,
+				1 => return -piOverFour,
+				2 => return 3.0 * piOverFour,
+				_ => return -3.0 * piOverFour,
+			}
+		}
+
+		match quadrant {
+			0 => return 0,
+			1 => return Copysign(0, -1),
+			2 => return piHigh,
+			_ => return -piHigh,
+		}
+	}
+
+	if yMagnitude == highInfinity {
+		if yHigh < 0 {
+			return -piOverTwoHigh
+		}
+
+		return piOverTwoHigh
+	}
+
+	spread := (yMagnitude - xMagnitude) >> highExponentShift
+	high := 0.0
+	low := 0.0
+	match {
+		spread > atan2Spread => {
+			high = piOverTwoHigh
+			low = 0.5 * piLow
+			quadrant &= 1
+		},
+		xHigh < 0 && spread < -atan2Spread => {},
+		_ => {
+			high, low = atanOfQuotient(Abs(y), Abs(x))
+		},
+	}
+
+	// pi less the angle in two parts, the rounding of the high
+	// difference kept, so that the result is rounded once.
+	match quadrant {
+		0 => return high + low,
+		1 => return -(high + low),
+		2 => {
+			difference := piHigh - high
+			return difference + (((piHigh - difference) - high) + (piLow - low))
+		},
+		_ => {
+			difference := piHigh - high
+			return -(difference + (((piHigh - difference) - high) + (piLow - low)))
+		},
+	}
+}
+
+// atanNearZero is the inverse tangent of x + tail for |x| below 7/16,
+// the tail already divided by 1 + x^2: x less x^3 times a polynomial in
+// x^2, as x and the rest.
+func atanNearZero(x f64, correction f64) (f64, f64) {
+	return (x, correction-x*atanPolynomial(x))
+}
+
+// atanFromPoint is atan(c) + atan(reduced), c the point's, as atan(c)'s
+// f64 and the rest.
+func atanFromPoint(reduced f64, point int, correction f64) (f64, f64) {
+	return (atanHigh[point], reduced-((reduced*atanPolynomial(reduced)-atanLow[point])-correction))
+}
+
+// atanPolynomial is (x - atan(x))/x on [-7/16, 7/16]: x^2 (aT0 + aT1 x^2
+// + ...), evaluated in its odd and even terms apart.
+func atanPolynomial(x f64) f64 {
+	square := x * x
+	fourth := square * square
+	odd := square * (atanT[0] + fourth*(atanT[2]+fourth*(atanT[4]+fourth*(atanT[6]+fourth*(atanT[8]+fourth*atanT[10])))))
+	even := fourth * (atanT[1] + fourth*(atanT[3]+fourth*(atanT[5]+fourth*(atanT[7]+fourth*atanT[9]))))
+	return odd + even
+}
+
+// atanOfQuotient is the inverse tangent of y/x for positive y and x
+// within 2^60 of each other, as a high part and the rest: y and x are
+// scaled by a power of two, exactly, into the range from 2^-500 to
+// 2^500 where nothing atanInRange works out overflows or loses bits.
+func atanOfQuotient(y, x f64) (f64, f64) {
+	quotient := y / x
+	if quotient < atanTiny { // atan(y/x) is y/x, which the scaling could take below the range
+		return (quotient, 0)
+	}
+
+	magnitude := Float64bits(x)
+	match {
+		magnitude > atanQuotientHighBits => return atanInRange(y*atanDownScale, x*atanDownScale),
+		magnitude < atanQuotientLowBits => return atanInRange(y*atanUpScale, x*atanUpScale),
+		_ => return atanInRange(y, x),
+	}
+}
+
+// atanInRange is atanOfQuotient for x from 2^-500 to 2^500: the
+// reduction to a point c is taken on y and x themselves, (y - cx)/(x +
+// cy), its numerator rounded once at most, where atan(y/x) would round
+// the quotient as well; and below 7/16,
+// where no point is taken off, the quotient's rounding, its remainder
+// exact by Dekker's product, is carried as a correction.
+func atanInRange(y, x f64) (f64, f64) {
+	quotient := y / x
+	match {
+		quotient < atanHalfFrom => {
+			productHigh, productLow := multiplyExactly(quotient, x)
+			remainder := (y - productHigh) - productLow
+			return atanNearZero(quotient, remainder/(x*(1+quotient*quotient)))
+		},
+		quotient < atanOneFrom => return atanFromPoint((2*y-x)/(2*x+y), 0, 0),
+		quotient < atanOneAndHalfFrom => return atanFromPoint((y-x)/(x+y), 1, 0),
+		quotient < atanInfinityFrom => {
+			// 2y - 3x rounded once: y - x, or y - 2x past 2, is exact.
+			numerator := 2*(y-x) - x
+			if y > 2*x {
+				numerator = 2*(y-2*x) + x
+			}
+
+			return atanFromPoint(numerator/(2*x+3*y), 2, 0)
+		},
+		_ => return atanFromPoint(-x/y, 3, 0),
+	}
+}
+
+// asinRatio is R(t) = P(t)/Q(t), the rational function asin(x) = x +
+// x^3 R(x^2) is written with, for t from 0 to 0.25.
+func asinRatio(t f64) f64 {
+	p := t * (asinPS0 + t*(asinPS1+t*(asinPS2+t*(asinPS3+t*(asinPS4+t*asinPS5)))))
+	q := 1 + t*(asinQS1+t*(asinQS2+t*(asinQS3+t*asinQS4)))
+	return p / q
+}

@@ -1,0 +1,80 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The cheapest calls a task makes that leave the program's own code: a
+// read of the clock and a sine, each twenty million times in a spawned
+// task, whose stack is a small one, the sine of ordinary arguments, from
+// 0 to about 10, and of large ones, up to twenty million, which need the
+// long reduction to a quarter turn; it prints the calls made, then the
+// cost of a call of each, in tenths of a nanosecond.
+
+package main
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+// How many times each call is made, and the unit of the timings,
+// tenths of a nanosecond.
+const rounds i64 = 20000000
+const tenthsPerNanosecond i64 = 10
+
+func clocks(done chan i64) {
+	start := time.Now()
+	total := 0
+	for i := i64(0); i < rounds; i++ {
+		total += time.Now().Nanosecond()
+	}
+
+	elapsed := time.Since(start).Nanoseconds()
+	if total == -1 {
+		fmt.Println("the clock read below zero")
+	}
+
+	done <- elapsed
+}
+
+func sines(done chan i64) {
+	start := time.Now()
+	total := 0.0
+	for i := i64(0); i < rounds; i++ {
+		total += math.Sin(f64(i%1024) * 0.01)
+	}
+
+	elapsed := time.Since(start).Nanoseconds()
+	if total == 1.5 {
+		fmt.Println("the sines summed to one and a half")
+	}
+
+	done <- elapsed
+}
+
+func largeSines(done chan i64) {
+	start := time.Now()
+	total := 0.0
+	for i := i64(0); i < rounds; i++ {
+		total += math.Sin(f64(i))
+	}
+
+	elapsed := time.Since(start).Nanoseconds()
+	if total == 1.5 {
+		fmt.Println("the sines summed to one and a half")
+	}
+
+	done <- elapsed
+}
+
+func main() {
+	done := make(chan i64)
+	spawn clocks(done.Clone())
+	clock := <-done ?? 0
+	spawn sines(done.Clone())
+	sine := <-done ?? 0
+	spawn largeSines(done.Clone())
+	large := <-done ?? 0
+	fmt.Println("called", 3*rounds)
+	fmt.Println("clock", clock*tenthsPerNanosecond/rounds, "sin", sine*tenthsPerNanosecond/rounds, "large", large*tenthsPerNanosecond/rounds)
+}

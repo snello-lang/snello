@@ -12,7 +12,7 @@ import (
 // decodeAmd64 reads one listing of objdump's on x86-64.
 func decodeAmd64(t *testing.T, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: amd64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{"malloc": true, "free": true}}
+	img := &Image{arch: amd64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(listing), [2]uint64{})
 	return img
 }
@@ -77,7 +77,7 @@ func TestAmd64LLVM(t *testing.T) {
 // reaches a thread-local variable through the descriptor lea loads,
 // which is the system's accessor, not a call through a pointer.
 func TestAmd64Otool(t *testing.T) {
-	img := &Image{arch: amd64, os: darwin, functions: map[string]*function{}, cLibrary: map[string]bool{"_abort": true}, tlvNames: map[string]bool{"_current": true}}
+	img := &Image{arch: amd64, os: darwin, functions: map[string]*function{}, tlvNames: map[string]bool{"_current": true}}
 	img.read([]byte(`_run:
 0000000100005550	pushq	%rax
 0000000100005551	leaq	_current(%rip), %rdi
@@ -111,6 +111,30 @@ func TestAmd64Calls(t *testing.T) {
 	}
 }
 
+// TestAmd64RelaxedCall counts a call the linker rewrote from one
+// through the table of imports into a direct one, which keeps its
+// length by a prefix: the function called is on the caller's path.
+func TestAmd64RelaxedCall(t *testing.T) {
+	img := decodeAmd64(t, `0000000000401000 <run>:
+  401000:	push   %rbx
+  401001:	addr32 call 402000 <deep>
+  401007:	pop    %rbx
+  401008:	ret
+
+0000000000402000 <deep>:
+  402000:	sub    $0x1000,%rsp
+  402007:	add    $0x1000,%rsp
+  40200e:	ret
+`)
+	if got := kinds(img.functions["run"]); got != "deep" {
+		t.Fatalf("got calls %q, want deep", got)
+	}
+
+	if b := img.Bound("run", "run", 0, Options{}); !b.Known() || b.Bytes < 8+0x1000 {
+		t.Fatalf("got %+v, want deep's frame under run's", b)
+	}
+}
+
 func TestAmd64Unknown(t *testing.T) {
 	for _, c := range []struct {
 		name, body, want string
@@ -133,6 +157,8 @@ func TestAmd64Plain(t *testing.T) {
 	for _, c := range []struct{ in, op, args string }{
 		{"notrack jmp *%rax", "jmp", "*%rax"},
 		{"bnd jmp 401000 <x>", "jmp", "401000 <x>"},
+		{"addr32 call 401000 <x>", "call", "401000 <x>"},
+		{"addr32 \tcallq\t0x401000 <x>", "call", "0x401000 <x>"},
 		{"callq 401000 <x>", "call", "401000 <x>"},
 		{"pushq %rbp", "push", "%rbp"},
 		{"subq $0x38, %rsp", "sub", "$0x38,%rsp"},
@@ -157,7 +183,7 @@ func TestAmd64Plain(t *testing.T) {
 // before they meet at the probe's call, and a size not put in eax just
 // before the call.
 func TestAmd64Windows(t *testing.T) {
-	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{"GetProcAddress": true}}
+	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}}
 	img.read([]byte(`0000000140001000 <probed>:
 140001000:     	movl	$0x4e40, %eax           # imm = 0x4E40
 140001005:     	callq	0x140001060 <__chkstk>

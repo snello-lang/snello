@@ -17,9 +17,6 @@
 // come wakes the task; a lookup its task gave up on runs to its end on
 // its thread, since getaddrinfo cannot be stopped, and is freed there.
 
-#define _GNU_SOURCE // glibc's EAI_NODATA and the socket calls under -std=c11
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>

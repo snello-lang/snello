@@ -13,9 +13,13 @@
 // rand.c, time.c and testing.c for theirs, with os_windows.c in place
 // of os.c on Windows. alloc.c is the allocator, unicode.c the tables of
 // Unicode's properties that mkunicode.go writes, sched.c the scheduler
-// that runs the tasks, scope.c the scopes their cancellation
-// and deadlines belong to, timer.c the timers, net.c the sockets over
-// its poller, lookup.c the addresses and the names they look up,
+// that runs the tasks, libc.c every call the runtime makes into the C
+// library and, on Windows, the system's libraries, none of them on a
+// task's small stack, which libc.h names for the other files, memory.c
+// the functions over memory and text the compiler and the runtime call,
+// scope.c the scopes their cancellation and deadlines belong to,
+// timer.c the timers, net.c the sockets over its poller, lookup.c the
+// addresses and the names they look up,
 // process.c the signals and the programs a program runs, with the
 // Windows child in process_windows.c, and trace.c and tracetable.c the
 // trace a panic prints and its tables. The build compiles these files
@@ -31,25 +35,28 @@ import (
 	"path/filepath"
 )
 
-//go:embed c/snello.h c/internal.h c/system.h c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c c/cpu.c c/secret.c
+//go:embed c/snello.h c/internal.h c/system.h c/libc.h c/libc.c c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c c/cpu.c c/secret.c c/memory.c
 var files embed.FS
 
 // sources are the runtime's files a build compiles.
 var sources = []string{
 	"snello.c", "slice.c", "sort.c", "string.c", "map.c",
 	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c",
-	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c", "cpu.c", "secret.c",
+	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c", "cpu.c", "secret.c", "memory.c", "libc.c",
 }
 
 // Native names the runtime's files a build compiles to native code
 // whatever its optimization: the tables of a panic's trace as a program
 // without one has them, which the link binds and the optimizer must
-// not.
-var Native = map[string]bool{"tracetable.c": true}
+// not; and the memory functions, which the code generator calls after
+// link-time optimization has run, so their definitions must be native
+// code the link finds, not bitcode the optimizer may drop.
+var Native = map[string]bool{"tracetable.c": true, "memory.c": true}
 
 // headers are the runtime's headers: snello.h, which a package's C
-// includes too, and internal.h, which only the runtime's files do.
-var headers = []string{"snello.h", "internal.h", "system.h"}
+// includes too, and internal.h, which only the runtime's files do, with
+// system.h and libc.h, which it includes.
+var headers = []string{"snello.h", "internal.h", "system.h", "libc.h"}
 
 // Files returns the runtime's files by name.
 func Files() map[string][]byte {

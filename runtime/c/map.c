@@ -12,9 +12,6 @@
 // the targets of those calls, and a call through any other pointer here
 // would be counted wrong (compiler/stack).
 
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <string.h>

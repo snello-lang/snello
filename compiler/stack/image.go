@@ -54,12 +54,6 @@ const (
 	// descriptors of its thread-local variables.
 	threadVars = "__thread_vars"
 
-	// lazyPointers is the section of a Mach-O binary that holds the
-	// pointers of the imports bound at their first calls, which one
-	// built with chained fixups, binding every import as it starts,
-	// does not have.
-	lazyPointers = "__la_symbol_ptr"
-
 	// machoSegment64 is the size of a 64-bit segment command's own
 	// fields, machoSection64 of each section header after them, and
 	// machoStubsName, machoStubsType and machoStubsTypeMask the section of
@@ -77,13 +71,6 @@ const (
 	machoSectionFlags     = 64
 	machoSectionReserved1 = 68
 	machoSectionReserved2 = 72
-
-	// machoTypeMask is the bits of a Mach-O symbol's type that say what
-	// kind it is; an imported function's are zero, N_UNDF. The library
-	// ordinal of such a symbol is the high byte of its description,
-	// machoOrdinalShift bits up.
-	machoTypeMask     = 0x0e
-	machoOrdinalShift = 8
 
 	// stubNote is how otool names the imported function a call goes to
 	// through its stub, "symbol stub for: _malloc".
@@ -106,11 +93,6 @@ const (
 	symbolClose = ">"
 )
 
-// cLibraries are the C library's shared objects, by the start of their
-// names: macOS's libSystem and the GNU C library's parts on Linux. A
-// call into any other shared library makes a task unbounded.
-var cLibraries = []string{"/usr/lib/libSystem", "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so", "ld-linux"}
-
 // elfMachines are the processors as GNU's tools name them, which begins
 // the name of the objdump built for one.
 var elfMachines = map[arch]string{amd64: "x86_64", arm64: "aarch64"}
@@ -124,6 +106,20 @@ var noteSeparators = []string{" ; ", "\t; ", " // ", "\t// ", " ## ", "\t## ", "
 // headings are the first words of the lines of a listing that are not
 // instructions: otool's section line, objdump's file and section lines.
 var headings = []string{"(", "file", "Disassembly"}
+
+// What the disassemblers print in an instruction's place for bytes they
+// could not read as one. GNU objdump's is for bytes in a function's
+// code, which may be an instruction that moves the stack pointer: the
+// function has no bound. LLVM's objdump, which reads a PE binary, prints
+// its own also for the constants a function keeps after its code, which
+// no path runs and a PE binary does not mark as data: there it tells
+// only that the function may hold a way back to its caller that was not
+// read.
+const (
+	unreadOp  = "(bad)"
+	unsureOp  = "<unknown>"
+	unreadWhy = "an instruction the disassembler could not read in "
+)
 
 var (
 	otoolLabel   = regexp.MustCompile(`^(_\S+):$`)
@@ -152,12 +148,11 @@ type target struct {
 	known   bool // a name or an address was read
 }
 
-// Load reads the linked binary at path: its format, its architecture
-// and the libraries its imported functions come from, then every
-// function's frame and calls from the system's disassembler, otool on
-// macOS, objdump on Linux and LLVM's on Windows.
+// Load reads the linked binary at path: its format and its
+// architecture, then every function's frame and calls from the system's
+// disassembler, otool on macOS, objdump on Linux and LLVM's on Windows.
 func Load(path string) (*Image, error) {
-	img := &Image{functions: map[string]*function{}, cLibrary: map[string]bool{}}
+	img := &Image{functions: map[string]*function{}}
 	var tlv [2]uint64 // macOS's section of thread-local descriptors
 	if m, err := macho.Open(path); err == nil {
 		defer m.Close()
@@ -171,17 +166,9 @@ func Load(path string) (*Image, error) {
 			return nil, fmt.Errorf("%s: unsupported processor %v", path, m.Cpu)
 		}
 
-		if err := machoLibraries(m, img.cLibrary); err != nil {
-			return nil, err
-		}
-
 		if s := m.Section(threadVars); s != nil {
 			tlv = [2]uint64{s.Addr, s.Addr + s.Size}
 			img.tlvNames = descriptors(m, tlv)
-		}
-
-		if s := m.Section(lazyPointers); s != nil && s.Size > 0 {
-			img.lazy = true
 		}
 
 		img.stubs = machoStubs(m)
@@ -196,19 +183,6 @@ func Load(path string) (*Image, error) {
 		default:
 			return nil, fmt.Errorf("%s: unsupported processor %v", path, e.Machine)
 		}
-
-		syms, err := e.ImportedSymbols()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v", path, err)
-		}
-
-		for _, s := range syms {
-			if isCLibrary(s.Library) {
-				img.cLibrary[s.Name] = true
-			}
-		}
-
-		img.lazy = len(syms) > 0 && !elfBindsNow(e)
 	} else if p, err := pe.Open(path); err == nil {
 		defer p.Close()
 		if err := loadPE(path, p, img); err != nil {
@@ -244,50 +218,6 @@ func descriptors(m *macho.File, tlv [2]uint64) map[string]bool {
 	}
 
 	return names
-}
-
-// elfBindsNow reports whether the binary has the dynamic linker bind
-// every import as it starts, by any of the three marks a linker writes
-// for it.
-func elfBindsNow(e *elf.File) bool {
-	if v, err := e.DynValue(elf.DT_BIND_NOW); err == nil && len(v) > 0 {
-		return true
-	}
-
-	if v, err := e.DynValue(elf.DT_FLAGS); err == nil && len(v) > 0 && v[0]&uint64(elf.DF_BIND_NOW) != 0 {
-		return true
-	}
-
-	v, err := e.DynValue(elf.DT_FLAGS_1)
-	return err == nil && len(v) > 0 && v[0]&uint64(elf.DF_1_NOW) != 0
-}
-
-// machoLibraries marks the imported functions that macOS binds from
-// libSystem: an undefined symbol's library is the ordinal in its
-// description, an index into the libraries the binary loads, in their
-// order.
-func machoLibraries(m *macho.File, into map[string]bool) error {
-	libs, err := m.ImportedLibraries()
-	if err != nil {
-		return err
-	}
-
-	if m.Symtab == nil {
-		return nil
-	}
-
-	for _, s := range m.Symtab.Syms {
-		if s.Type&machoTypeMask != 0 {
-			continue
-		}
-
-		n := int(s.Desc >> machoOrdinalShift)
-		if n >= 1 && n <= len(libs) && isCLibrary(libs[n-1]) {
-			into[s.Name] = true
-		}
-	}
-
-	return nil
 }
 
 // machoStubs returns the imported function each stub of the binary
@@ -342,16 +272,6 @@ func machoStubs(m *macho.File) map[uint64]string {
 	}
 
 	return stubs
-}
-
-func isCLibrary(lib string) bool {
-	for _, p := range cLibraries {
-		if strings.HasPrefix(lib, p) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // disassemble runs the system's disassembler over the binary's code:
@@ -470,7 +390,13 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 		}
 
 		if in, ok := parseInst(line); ok {
-			cur.insts = append(cur.insts, in)
+			if in.op == unsureOp {
+				cur.unsure = true
+			}
+
+			cur.insts = append(cur.insts, in) // what was not read keeps its place among the instructions, whose addresses a branch may name
+		} else if unreadInst(line) {
+			cur.unread = true
 		}
 	}
 
@@ -485,22 +411,41 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 		}
 	}
 
+	decoded := make([]*function, 0, len(bodies))
+	var loops []decoder                           // the functions whose flow is still to be read for a decrement on a cycle
+	returns := make(map[string]bool, len(bodies)) // whether a function of each name returns: any of them, where two share the name
 	for _, b := range bodies {
-		f := &function{name: b.name}
-		d := decoder{img: img, f: f, insts: b.insts, starts: starts, tlv: tlv}
+		d := decoder{img: img, f: &function{name: b.name}, insts: b.insts, unread: b.unread, unsure: b.unsure, starts: starts, tlv: tlv}
 		d.decode()
-		if old := img.functions[f.name]; old != nil {
+		decoded = append(decoded, d.f)
+		returns[d.f.name] = returns[d.f.name] || d.f.returns
+		if d.loopsToCheck() {
+			loops = append(loops, d)
+		}
+	}
+
+	for _, f := range decoded {
+		f.returns = returns[f.name]
+		if img.functions[f.name] == nil {
+			img.functions[f.name] = f
+		}
+	}
+
+	for i := range loops {
+		loops[i].checkLoops() // once every function a call may name says whether it returns
+	}
+
+	for _, f := range decoded {
+		if old := img.functions[f.name]; old != f {
 			merge(old, f) // two local functions of one name: the worst of both, and noted, since the name may be one the analysis trusts
 			old.shared = true
-			continue
 		}
-
-		img.functions[f.name] = f
 	}
 }
 
 // merge keeps in a the worst of a and b: the larger frame, both calls,
-// and either's unknown.
+// and either's unknown. Whether they return is already one answer for
+// the name, the worse, before any caller asks.
 func merge(a, b *function) {
 	a.frame = max(a.frame, b.frame)
 	a.calls = append(a.calls, b.calls...)
@@ -509,6 +454,17 @@ func merge(a, b *function) {
 	}
 
 	a.setsSP = a.setsSP || b.setsSP
+}
+
+// unreadInst reports whether a line of a listing is of bytes GNU
+// objdump could not read as an instruction.
+func unreadInst(line string) bool {
+	if !strings.Contains(line, unreadOp) { // looked for first, since nearly no line has one
+		return false
+	}
+
+	m := instLine.FindStringSubmatch(line)
+	return m != nil && m[2] == unreadOp
 }
 
 // parseInst reads one instruction line of otool's or objdump's: the

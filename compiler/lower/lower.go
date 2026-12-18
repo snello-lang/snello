@@ -57,6 +57,18 @@ const (
 // and a value inside a composite print.
 var PlainVerb = types.FormatPiece{Verb: 'v', Width: -1, Prec: -1}
 
+// floatInstructions are the functions of package math the backend
+// writes in place of a call as one instruction of every processor
+// Snello builds for, each by the name of its operation: the square root
+// and the three roundings to a whole number, which arm64 has and x86-64
+// has from SSE4.1, which every x86-64 build's level includes.
+var floatInstructions = map[string]string{
+	"math.Sqrt":  "sqrt",
+	"math.Floor": "floor",
+	"math.Ceil":  "ceil",
+	"math.Trunc": "trunc",
+}
+
 // A Library is a package written in Snello that the program imports, as
 // the importer loaded it: its import path, its source file and its
 // syntax, checked into the program's Info, and the .c and .h files of
@@ -850,15 +862,24 @@ func HasSymbol(fn *types.Func) bool {
 	return key == "" || inPlace(key)
 }
 
+// FloatInstruction returns the operation of a function of package math
+// the backend writes in place of a call as one instruction, sqrt, floor,
+// ceil or trunc, and whether key names one.
+func FloatInstruction(key string) (string, bool) {
+	op, ok := floatInstructions[key]
+	return op, ok
+}
+
 // inPlace reports whether key names a function the backend writes in
 // place of a call as the processor's instructions or a copy, each with
-// a symbol too, for a value of it: the functions of math/bits and the
-// float bits of math.
+// a symbol too, for a value of it: the functions of math/bits, the
+// float bits of math, its square root and its roundings.
 func inPlace(key string) bool {
 	_, _, bit := BitOp(key)
 	_, wide := WideOp(key)
 	_, _, float := FloatBits(key)
-	return bit || wide || float || crcLoops[key]
+	_, instruction := FloatInstruction(key)
+	return bit || wide || float || instruction || crcLoops[key]
 }
 
 // Links returns the system libraries the bindings link, each once, in

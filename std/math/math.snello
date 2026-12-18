@@ -2,6 +2,46 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// Erf, Erfc and Asinh are FreeBSD's msun (s_erf.c, s_asinh.c), and
+// Lgamma and Atanh its e_lgamma_r.c and e_atanh.c, under Sun's notices
+// above; Gamma is Cephes', under Moshier's below.
+
+// Cephes Math Library Release 2.8: June, 2000
+// Copyright 1984, 1987, 1989, 1992, 2000 by Stephen L. Moshier
+//
+// The readme file at http://netlib.sandia.gov/cephes/ says:
+//    Some software in this archive may be from the book _Methods and
+// Programs for Mathematical Functions_ (Prentice-Hall or Simon & Schuster
+// International, 1989) or from the Cephes Mathematical Library, a
+// commercial product. In either event, it is copyrighted by the author.
+// What you see here may be used freely but it comes with no support or
+// guarantee.
+//
+//    The two known misprints in the book are repaired here in the
+// source listings for the gamma function and the incomplete beta
+// integral.
+//
+//    Stephen L. Moshier
+//    moshier@na-net.ornl.gov
+
 // Package math has the constants and functions of floating-point
 // arithmetic, over f64, and the limits of the number types.
 //
@@ -10,14 +50,19 @@
 // call, f64(x), and a literal written as an argument takes the type on
 // its own, so math.Min(2, 7) needs no 2.0.
 //
-// The functions without a body here are the system's math library's,
-// called by their names, one call each. Erf, Erfc, Asinh, Atanh, Gamma
-// and Lgamma are this package's own, written from the reference
-// algorithms over those calls, since the system's are slower; so are
-// Pow10 and Modf. Sqrt, Floor, Ceil, Trunc, Round, Mod, Abs and
-// Copysign are exact, the same on every system; the others are within
-// a few units in the last place of the true result, so their last
-// digits may differ from one system to another. The special cases, an
+// Every function but Sqrt, Floor, Ceil and Trunc, each one instruction
+// of the processor, is written in this package, from the published
+// algorithms: argument reduction, by a multiple of pi/2 for the
+// circular functions, exact for any f64, and of ln 2 for the
+// exponentials and logarithms, then a minimax polynomial or rational
+// function on the reduced range. So a function gives the same result,
+// to the last bit, on every system, and runs on the stack of the task
+// that calls it. Sqrt, Floor, Ceil, Trunc, Round, Mod, Remainder, Abs,
+// Copysign, Nextafter, Frexp, Ldexp, Modf and FMA are exact; Exp, Exp2,
+// Expm1, Log, Log2, Log10, Log1p, Pow, Cbrt, Hypot, the circular
+// functions and their inverses, Sinh, Cosh, Tanh and Acosh are within
+// one unit in the last place of the true result; Asinh, Atanh, Erf,
+// Erfc, Gamma and Lgamma within a few. The special cases, an
 // infinity, a NaN or a zero as an argument, are those IEEE 754 sets
 // and the C standard lists for each function. No function panics: a
 // result that has no number is NaN, and one too large for an f64 is
@@ -94,11 +139,6 @@ const twoTo28 f64 = 268435456
 const twoTo52 f64 = 4503599627370496
 const twoTo53 f64 = 9007199254740992
 const twoTo58 f64 = 288230376151711744
-
-// ldexpBound holds Ldexp's exponent to past twice a float's exponent
-// range either way, which overflows or underflows the same as any
-// larger one and fits the int the library's call takes.
-const ldexpBound int = 4096
 
 // The error function and its complement, each computed on four ranges
 // of |x| by a rational function fitted to that range. The ranges, the
@@ -212,116 +252,6 @@ const pow10Step int = 32
 //	math.Sqrt(2) // 1.4142135623730951
 func Sqrt(x f64) f64
 
-// Cbrt returns the cube root of x, which, unlike the square root, has
-// the sign of x: Cbrt(-8) is -2. An infinity, a NaN and a zero are
-// returned as they are.
-func Cbrt(x f64) f64
-
-// Floor returns the greatest whole number not above x, exact:
-// Floor(1.5) is 1 and Floor(-1.5) is -2. An infinity, a NaN and a zero
-// are returned as they are.
-func Floor(x f64) f64
-
-// Ceil returns the least whole number not below x, exact: Ceil(1.5) is
-// 2 and Ceil(-1.5) is -1. An infinity, a NaN and a zero are returned as
-// they are.
-func Ceil(x f64) f64
-
-// Trunc returns x without its fraction, the whole number toward zero,
-// exact: Trunc(1.5) is 1 and Trunc(-1.5) is -1. An infinity, a NaN and
-// a zero are returned as they are.
-func Trunc(x f64) f64
-
-// Round returns the whole number nearest x, a half going away from
-// zero, exact: Round(2.5) is 3 and Round(-2.5) is -3. An infinity, a
-// NaN and a zero are returned as they are.
-func Round(x f64) f64
-
-// Mod returns the remainder of x divided by y, x - n*y for the whole n
-// that x/y truncates to, exact: it has the sign of x and is smaller
-// than y in magnitude. Mod(7, 3) is 1 and Mod(-7, 3) is -1. It is NaN
-// when x is an infinity, y is zero or either is NaN, and x when y is
-// an infinity.
-func Mod(x, y f64) f64
-
-// Pow returns x to the power y. Pow(x, 0) is 1 for every x, NaN
-// included, and Pow(1, y) is 1 for every y; a negative x to a y that
-// is not whole is NaN, and a result too large for an f64 is an
-// infinity.
-//
-//	math.Pow(2, 10) // 1024
-func Pow(x, y f64) f64
-
-// Exp returns e, the constant E, to the power x: +Inf when the result
-// is too large for an f64, which is from about 709.8 up, and 0 when it
-// is too small, from about -745.1 down.
-func Exp(x f64) f64
-
-// Log returns the natural logarithm of x, the power E is raised to to
-// make x. It is -Inf for a zero, NaN for a negative x, and +Inf for
-// +Inf.
-func Log(x f64) f64
-
-// Log2 returns the logarithm of x to base 2: Log2(8) is 3, within the
-// precision the system's library gives. It is -Inf for a zero and NaN
-// for a negative x.
-func Log2(x f64) f64
-
-// Log10 returns the logarithm of x to base 10: Log10(1000) is 3, within
-// the precision the system's library gives. It is -Inf for a zero and
-// NaN for a negative x.
-func Log10(x f64) f64
-
-// Sin returns the sine of x, an angle in radians. It is NaN for an
-// infinity, and a zero keeps its sign.
-func Sin(x f64) f64
-
-// Cos returns the cosine of x, an angle in radians. It is NaN for an
-// infinity.
-func Cos(x f64) f64
-
-// Tan returns the tangent of x, an angle in radians. It is NaN for an
-// infinity, and a zero keeps its sign.
-func Tan(x f64) f64
-
-// Asin returns the angle, in radians from -Pi/2 to Pi/2, whose sine is
-// x. It is NaN for an x outside -1 to 1.
-func Asin(x f64) f64
-
-// Acos returns the angle, in radians from 0 to Pi, whose cosine is x.
-// It is NaN for an x outside -1 to 1.
-func Acos(x f64) f64
-
-// Atan returns the angle, in radians from -Pi/2 to Pi/2, whose tangent
-// is x; an infinity gives Pi/2 with its sign.
-func Atan(x f64) f64
-
-// Atan2 returns the angle of the point (x, y) from the positive x axis,
-// in radians from -Pi to Pi: the arc tangent of y/x in the quadrant the
-// signs of the two say, defined where y/x is not, for an x of zero.
-// Note the order: y first.
-//
-//	math.Atan2(1, -1) // 3*Pi/4
-func Atan2(y, x f64) f64
-
-// Sinh returns the hyperbolic sine of x, (e^x - e^-x) / 2, an infinity
-// with the sign of x when it is too large for an f64.
-func Sinh(x f64) f64
-
-// Cosh returns the hyperbolic cosine of x, (e^x + e^-x) / 2, never
-// below 1, and +Inf when it is too large for an f64.
-func Cosh(x f64) f64
-
-// Tanh returns the hyperbolic tangent of x, Sinh(x) / Cosh(x), from -1
-// to 1: an infinity gives 1 with its sign.
-func Tanh(x f64) f64
-
-// Hypot returns the square root of p*p + q*q, the length of the
-// hypotenuse of a right triangle with legs p and q, without the
-// overflow or the underflow the squares would have on the way. It is
-// +Inf when either is an infinity, a NaN among them included.
-func Hypot(p, q f64) f64
-
 // Inf returns the positive infinity when sign is zero or more, and the
 // negative one when it is below zero.
 //
@@ -363,11 +293,6 @@ func Signbit(x f64) bool {
 	return Float64bits(x)&signBit != 0
 }
 
-// Copysign returns a value with the magnitude of x and the sign of
-// sign, exact: Copysign(3, -1) is -3. It reads the sign bit of sign, so
-// a -0 or a NaN with its sign bit set counts as negative.
-func Copysign(x, sign f64) f64
-
 // Float64bits returns the bits of x as a u64, the IEEE 754 encoding:
 // the sign, the exponent and the fraction as the memory holds them,
 // which a binary format writes and a hash reads. It is a copy of the
@@ -393,24 +318,13 @@ func Float32frombits(b u32) f32
 //
 //	frac, exp := math.Frexp(8) // 0.5, 4
 func Frexp(x f64) (f64, int) {
-	if x == 0 || x != x || x > MaxFloat64 || x < -MaxFloat64 {
-		return (x, 0)
-	}
-
-	exp := 0
-	frac := frexp(x, mut exp)
-	return (frac, exp)
+	return frexp(x)
 }
 
 // Ldexp returns frac * 2^exp, the inverse of Frexp: +Inf or -Inf when
-// the result is too large, zero when too small, the sign kept.
+// the result is too large, zero when too small, the sign kept, and
+// rounded once when it is subnormal.
 func Ldexp(frac f64, exp int) f64 {
-	if exp > ldexpBound {
-		exp = ldexpBound
-	} else if exp < -ldexpBound {
-		exp = -ldexpBound
-	}
-
 	return ldexp(frac, exp)
 }
 
@@ -427,68 +341,31 @@ func Modf(x f64) (f64, f64) {
 	return (whole, Copysign(x-whole, x))
 }
 
-// Remainder returns the IEEE 754 remainder of x divided by y: x less
-// the multiple of y nearest to x, a tie going to the even multiple, so
-// its magnitude is at most half of y, where Mod's has the sign of x.
-// It is NaN when x is an infinity or y is zero, and x when y is an
-// infinity.
-func Remainder(x, y f64) f64
-
-// FMA returns x*y + z rounded once, as the fused multiply-add
-// instruction computes it, where x*y + z written out rounds twice.
-func FMA(x, y, z f64) f64
-
-// Expm1 returns e^x - 1, exact for an x near zero, where Exp(x) - 1
-// loses its digits to cancellation.
-func Expm1(x f64) f64
-
-// Log1p returns the natural logarithm of 1 + x, exact for an x near
-// zero, where Log(1 + x) loses its digits to the rounding of the sum.
-func Log1p(x f64) f64
-
-// Exp2 returns 2^x.
-func Exp2(x f64) f64
-
 // Asinh returns the inverse hyperbolic sine of x: log(2x) past 2^28,
-// log(2x + 1/(sqrt(x^2+1) + x)) above 2, log1p of the small form
-// between, and x itself below 2^-28; an infinity and NaN come back as
-// they are.
+// log(2x + 1/(sqrt(x^2+1) + x)) above 2, log1p of x + x^2/(1 +
+// sqrt(1 + x^2)) between, and x itself below 2^-28; an infinity and NaN
+// come back as they are.
 func Asinh(x f64) f64 {
 	if x != x || x > MaxFloat64 || x < -MaxFloat64 {
 		return x
 	}
 
-	neg := x < 0
-	a := x
-	if neg {
-		a = -x
-	}
-
+	a := Abs(x)
 	r := 0.0
-	if a > twoTo28 {
-		r = Log(a) + Ln2
-	} else if a > 2 {
-		r = Log(2*a + 1/(Sqrt(a*a+1)+a))
-	} else if a < twoToMinus28 {
-		r = a
-	} else {
-		r = Log1p(a + a*a/(1+Sqrt(1+a*a)))
+	match {
+		a > twoTo28 => r = Log(a) + Ln2,
+		a > 2 => r = Log(2*a + 1/(Sqrt(a*a+1)+a)),
+		a < twoToMinus28 => r = a,
+		_ => r = Log1p(a + a*a/(1+Sqrt(1+a*a))),
 	}
 
-	if neg {
-		return -r
-	}
-
-	return r
+	return Copysign(r, x)
 }
-
-// Acosh returns the inverse hyperbolic cosine of x, defined for x at
-// least 1; below it NaN.
-func Acosh(x f64) f64
 
 // Atanh returns the inverse hyperbolic tangent of x, defined for x
 // between -1 and 1; at them an infinity of the sign, beyond them NaN.
-// It is x itself below 2^-28, and half the log1p of two forms above.
+// It is x itself below 2^-28, half of log1p(2x + 2x^2/(1 - x)) below a
+// half, and half of log1p(2x/(1 - x)) above.
 func Atanh(x f64) f64 {
 	if x != x || x < -1 || x > 1 {
 		return NaN()
@@ -498,27 +375,18 @@ func Atanh(x f64) f64 {
 		return Inf(int(x))
 	}
 
-	neg := x < 0
-	a := x
-	if neg {
-		a = -x
-	}
-
+	a := Abs(x)
 	r := 0.0
-	if a < twoToMinus28 {
-		r = a
-	} else if a < 0.5 {
-		t := a + a
-		r = 0.5 * Log1p(t+t*a/(1-a))
-	} else {
-		r = 0.5 * Log1p((a+a)/(1-a))
+	match {
+		a < twoToMinus28 => r = a,
+		a < 0.5 => {
+			doubled := a + a
+			r = 0.5 * Log1p(doubled+doubled*a/(1-a))
+		},
+		_ => r = 0.5 * Log1p((a+a)/(1-a)),
 	}
 
-	if neg {
-		return -r
-	}
-
-	return r
+	return Copysign(r, x)
 }
 
 // Gamma returns the gamma function of x, (x-1)! for a positive whole x:
@@ -724,10 +592,10 @@ func Lgamma(x f64) (f64, int) {
 // deviate lies within x standard deviations times the square root of
 // two: -1 at -Inf, 0 at 0, 1 at +Inf. It is x times a constant below
 // 2^-28, and a rational function in each of three ranges above; the
-// range below 0.84375, the commonest, comes first and calls the library
-// for nothing, so that the function keeps no registers for it.
+// range below 0.84375, the commonest, comes first and calls no
+// exponential, so that the function keeps no registers for it.
 func Erf(x f64) f64 {
-	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no library call: a leaf
+	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no exponential: a leaf
 		a := x
 		if x < 0 {
 			a = -x
@@ -789,7 +657,7 @@ func Erf(x f64) f64 {
 // where 1 - Erf(x) would lose its digits for a large x: 0 at +Inf, 2 at
 // -Inf, and 0 or 2 past 28 either way.
 func Erfc(x f64) f64 {
-	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no library call: a leaf
+	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no exponential: a leaf
 		a := x
 		if x < 0 {
 			a = -x
@@ -859,12 +727,6 @@ func Erfc(x f64) f64 {
 	return 0
 }
 
-// Nextafter returns the f64 next to x in the direction of y: x itself
-// when the two are equal, NaN when either is NaN.
-//
-//	math.Nextafter(1, 2) // 1.0000000000000002
-func Nextafter(x, y f64) f64
-
 // Pow10 returns 10^n within one unit in the last place over the whole
 // range of a double, 10^-323 to 10^308, and exact for n from 0 to 22,
 // where a double holds the power: zero below the range and +Inf above
@@ -918,11 +780,7 @@ func Dim(x, y f64) f64 {
 //
 //	math.Abs(-2.5) // 2.5
 func Abs(x f64) f64 {
-	if x < 0 || x == 0 && 1/x < 0 {
-		return -x
-	}
-
-	return x
+	return Float64frombits(Float64bits(x) & magnitudeMask)
 }
 
 // Min returns the smaller of x and y, with the special cases settled
@@ -1157,7 +1015,7 @@ func lgammaBelowEight(x f64) f64 {
 }
 
 // sinPi is sin(pi * x) for a positive x, exact at the whole numbers and
-// reduced modulo 2 before the library's sine, as the reflection formula
+// reduced modulo 2 before Sin, as the reflection formula
 // of the logarithm of the gamma function needs it.
 func sinPi(x f64) f64 {
 	if x < 0.25 {
@@ -1283,11 +1141,3 @@ func erfTail(x f64) f64 {
 	z := Float64frombits(Float64bits(x) & highWordMask)
 	return Exp(-z*z-erfTailShift) * Exp((z-x)*(z+x)+r/q) / x
 }
-
-// frexp breaks a finite x that is not zero into a fraction in [0.5, 1),
-// returned, and a power of two, stored: the library's call.
-func frexp(x f64, exp mut int) f64
-
-// ldexp returns frac * 2^exp for an exp within ldexpBound: the
-// library's call.
-func ldexp(frac f64, exp int) f64

@@ -1,0 +1,596 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Copyright (c) 2018-2026, Arm Limited.
+// SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
+//
+// Permission is hereby granted, free of charge, to any person obtaining
+// a copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to
+// permit persons to whom the Software is furnished to do so, subject to
+// the following conditions:
+//
+// The above copyright notice and this permission notice shall be
+// included in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+// LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+// OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+// WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// Optimized by Bruce D. Evans.
+
+package math
+
+// Pow's logarithm is Log's method with a table of its own, 128
+// subintervals of [powLogOffset, 2 powLogOffset), whose 1/c has few
+// enough bits that z/c - 1 is exact in two parts, and whose log(c) is
+// held in two parts too, so that log(x) comes out with about 15 bits
+// past an f64's; e^(y log x) is then Exp's method with that tail added
+// to its reduced argument.
+const powLogOffset u64 = 0x3FE6955500000000
+const powLn2High f64 = 0.6931471805598903
+const powLn2Low f64 = 5.497923018708371e-14
+
+// log(1 + r) - r + r^2/2 = A0 r^2 (A1 r + A2 r^2 + A0 r^3 (A3 + ...)),
+// within 1.5 * 2^-68 relative of the logarithm.
+const powA0 f64 = -0.5
+const powA1 f64 = -0.6666666666666679
+const powA2 f64 = 0.5000000000000007
+const powA3 f64 = 0.7999999995323976
+const powA4 f64 = -0.6666666663487739
+const powA5 f64 = -1.142909628459501
+const powA6 f64 = 1.0000415263675542
+
+// The tops that send Pow to its special cases: an x below the smallest
+// normal, an infinity or a NaN; a y below 2^-65 in magnitude, where
+// x^y is 1 + y log x to the last bit, or from 2^63, where it is an
+// infinity or zero unless x is 1, or an infinity or a NaN.
+const powSmallYTop u32 = 0x3BE
+const powLargeYTop u32 = 0x43E
+const signTop u32 = 0x800
+
+// The cube root's first guess: dividing the high word by 3 and adding
+// cbrtBias, (1023 - 1023/3 - 0.03306235651) * 2^20, gives the root to
+// about 5 bits; cbrtSubnormalBias does it for a subnormal x scaled up
+// by 2^54. cbrtP0 to cbrtP4 then take it to 23 bits, a polynomial within
+// 2^-23.5 of 1/cbrt(r) near 1, and one step of Halley's iteration to 53.
+const cbrtBias u32 = 715094163
+const cbrtSubnormalBias u32 = 696219795
+const highTwoTo54 i32 = 0x43500000
+const cbrtP0 f64 = 1.87595182427177009643
+const cbrtP1 f64 = -1.88497979543377169875
+const cbrtP2 f64 = 1.621429720105354466140
+const cbrtP3 f64 = -0.758397934778766047437
+const cbrtP4 f64 = 0.145996192886612446982
+const cbrtRoundUp u64 = 0x80000000
+const cbrtKeptBits u64 = 0xFFFFFFFFC0000000
+
+// Hypot's bounds: a ratio past 2^60 makes the result the larger alone;
+// past 2^500 and below 2^-500 the two are scaled by 2^-600 and 2^600,
+// hypotScale, and a subnormal by 2^1022, highTwoTo1022.
+const highHypotRatio i32 = 0x3C00000
+const highHypotLarge i32 = 0x5F300000
+const highHypotSmall i32 = 0x20B00000
+const highHypotScale i32 = 0x25800000
+const hypotScale int = 600
+const highTwoTo1022 i32 = 0x7FD00000
+const twoTo1022Exponent int = 1022
+
+// The sign of a negative result, added to k's bits so that it lands on
+// the scale's sign bit.
+const powSignBias u64 = 0x800 << 7
+
+// The mask that splits y and log x into parts of 26 bits, whose
+// products are exact, and the bit that rounds z's split into its high
+// word and the rest.
+const powSplitMask u64 = 0xFFFFFFFFF8000000
+const powRoundBit u64 = 0x80000000
+
+// Pow's table, three words an entry for each of 128 subintervals: 1/c,
+// log(c) rounded to a multiple of 2^-43, and the rest of log(c).
+var powLogTable = [384]f64{
+	1.4140625, -0.3464667673462145, 5.929407345889625e-15,
+	1.40625, -0.34092658697056777, -2.544157440035963e-14,
+	1.3984375, -0.3353555419211034, -3.443525940775045e-14,
+	1.390625, -0.3297532863724655, -2.500123826022799e-15,
+	1.3828125, -0.32411946865420305, -8.929337133850617e-15,
+	1.375, -0.31845373111855224, 1.7625431312172662e-14,
+	1.3671875, -0.31275571000389846, 1.5688303180062087e-15,
+	1.359375, -0.3070250352949415, 2.9655274673691784e-14,
+	1.3515625, -0.3012613305781997, 3.7923164802093147e-14,
+	1.34375, -0.2954642128938758, 3.993416384387844e-14,
+	1.3359375, -0.28963329258306203, 1.9352855826489123e-14,
+	1.3359375, -0.28963329258306203, 1.9352855826489123e-14,
+	1.328125, -0.28376817313062475, -1.9852665484979036e-14,
+	1.3203125, -0.27786845100342816, -2.814323765595281e-14,
+	1.3125, -0.2719337154836694, 2.7643769993528702e-14,
+	1.3046875, -0.2659635484970977, -4.025092402293806e-14,
+	1.296875, -0.25995752443691345, -1.2621729398885316e-14,
+	1.2890625, -0.25391520998095984, -3.600176732637335e-15,
+	1.2890625, -0.25391520998095984, -3.600176732637335e-15,
+	1.28125, -0.2478361639045943, 1.3029797173308663e-14,
+	1.2734375, -0.2417199368871934, 4.8230289429940886e-14,
+	1.265625, -0.23556607131274632, -2.0592242769647135e-14,
+	1.2578125, -0.22937410106487732, 3.149265065191484e-14,
+	1.25, -0.22314355131425145, 4.169796584527195e-14,
+	1.25, -0.22314355131425145, 4.169796584527195e-14,
+	1.2421875, -0.21687393830063684, 2.2477465222466186e-14,
+	1.234375, -0.21056476910735, 3.6507188831790577e-16,
+	1.2265625, -0.2042155414286526, -3.827767260205414e-14,
+	1.2265625, -0.2042155414286526, -3.827767260205414e-14,
+	1.21875, -0.19782574332987224, -4.7641388950792196e-14,
+	1.2109375, -0.19139485299967873, 4.9278276214647115e-14,
+	1.203125, -0.18492233849406148, 4.9485167661250996e-14,
+	1.203125, -0.18492233849406148, 4.9485167661250996e-14,
+	1.1953125, -0.1784076574728033, -1.5003333854266542e-14,
+	1.1875, -0.17185025692663203, -2.7194441649495324e-14,
+	1.1875, -0.17185025692663203, -2.7194441649495324e-14,
+	1.1796875, -0.1652495728952772, -2.99659267292569e-14,
+	1.171875, -0.15860503017665906, 2.0472357800461955e-14,
+	1.171875, -0.15860503017665906, 2.0472357800461955e-14,
+	1.1640625, -0.15191604202584585, 3.879296723063646e-15,
+	1.15625, -0.1451820098444614, -3.6506824353335045e-14,
+	1.1484375, -0.13840232285906495, -5.4183331379008994e-14,
+	1.1484375, -0.13840232285906495, -5.4183331379008994e-14,
+	1.140625, -0.131576357788731, 1.1729485484531301e-14,
+	1.140625, -0.131576357788731, 1.1729485484531301e-14,
+	1.1328125, -0.12470347850091912, -3.811763084710266e-14,
+	1.125, -0.11778303565643, 4.654729747598445e-14,
+	1.125, -0.11778303565643, 4.654729747598445e-14,
+	1.1171875, -0.11081436634026431, -2.5799991283069902e-14,
+	1.109375, -0.10379679368168127, 3.7700471749674615e-14,
+	1.109375, -0.10379679368168127, 3.7700471749674615e-14,
+	1.1015625, -0.09672962645856842, 1.7306161136093256e-14,
+	1.1015625, -0.09672962645856842, 1.7306161136093256e-14,
+	1.09375, -0.089612158689647, -4.012913552726574e-14,
+	1.0859375, -0.08244366921110213, 2.7541708360737882e-14,
+	1.0859375, -0.08244366921110213, 2.7541708360737882e-14,
+	1.078125, -0.07522342123763792, 5.0396178134370583e-14,
+	1.078125, -0.07522342123763792, 5.0396178134370583e-14,
+	1.0703125, -0.06795066190852594, 1.8195060030168815e-14,
+	1.0625, -0.06062462181648698, 5.213620639136504e-14,
+	1.0625, -0.06062462181648698, 5.213620639136504e-14,
+	1.0546875, -0.053244514518837605, 2.532168943117445e-14,
+	1.0546875, -0.053244514518837605, 2.532168943117445e-14,
+	1.046875, -0.045809536031242715, -5.148849572685811e-14,
+	1.046875, -0.045809536031242715, -5.148849572685811e-14,
+	1.0390625, -0.038318864302141264, 4.6652946995830086e-15,
+	1.0390625, -0.038318864302141264, 4.6652946995830086e-15,
+	1.03125, -0.03077165866670839, -4.529814257790929e-14,
+	1.03125, -0.03077165866670839, -4.529814257790929e-14,
+	1.0234375, -0.023167059281490765, -4.361324067851568e-14,
+	1.015625, -0.015504186535963527, -1.7274567499706107e-15,
+	1.015625, -0.015504186535963527, -1.7274567499706107e-15,
+	1.0078125, -0.0077821404420319595, -2.298941004620351e-14,
+	1.0078125, -0.0077821404420319595, -2.298941004620351e-14,
+	1.0, 0.0, 0.0,
+	1.0, 0.0, 0.0,
+	0.9921875, 0.007843177461040796, -1.4902732911301337e-14,
+	0.984375, 0.01574835696817445, -3.527980389655325e-14,
+	0.9765625, 0.023716526617363343, -4.730054772033249e-14,
+	0.96875, 0.03174869831457272, 7.580310369375161e-15,
+	0.9609375, 0.039845908547249564, -4.9893776716773285e-14,
+	0.953125, 0.048009219186383234, -2.262629393030674e-14,
+	0.9453125, 0.056239718322899535, -2.345674491018699e-14,
+	0.94140625, 0.06038051098892083, -1.3352588834854848e-14,
+	0.93359375, 0.06871389254808946, -3.765296820388875e-14,
+	0.92578125, 0.07711730334438016, 5.1128335719851986e-14,
+	0.91796875, 0.08559193033545398, -5.046674438470119e-14,
+	0.9140625, 0.08985632912185793, 3.1218748807418837e-15,
+	0.90625, 0.09844007281321865, 3.3871241029241416e-14,
+	0.8984375, 0.10709813555638448, -1.7376727386423858e-14,
+	0.89453125, 0.11145544092528326, 3.957125899799804e-14,
+	0.88671875, 0.12022742699821265, -5.2849453521890294e-14,
+	0.8828125, 0.12464244520731427, -3.767012502308738e-14,
+	0.875, 0.13353139262449076, 3.1859736349078334e-14,
+	0.87109375, 0.13800567301939282, 5.0900642926060466e-14,
+	0.86328125, 0.14701474296180095, 8.710783796122478e-15,
+	0.859375, 0.15154989812720032, 6.157896229122976e-16,
+	0.8515625, 0.16068238169043525, 3.821577743916796e-14,
+	0.84765625, 0.16528009093906348, 3.9440046718453496e-14,
+	0.83984375, 0.17453941635187675, 2.2924522154618074e-14,
+	0.8359375, 0.17920142945774842, -3.742530094732263e-14,
+	0.83203125, 0.18388527877016259, -2.5223102140407338e-14,
+	0.82421875, 0.1933193110035063, -1.0320443688698849e-14,
+	0.8203125, 0.19806991376208316, 1.0634128304268335e-14,
+	0.8125, 0.20763936477828793, -4.3425422595242564e-14,
+	0.80859375, 0.21245865121420593, -1.2527395755711364e-14,
+	0.8046875, 0.21730127569003344, -5.204008743405884e-14,
+	0.80078125, 0.22216746534115828, -3.979844515951702e-15,
+	0.79296875, 0.2319714654378231, -4.7955860343296286e-14,
+	0.7890625, 0.2369097470783572, 5.015686013791602e-16,
+	0.78515625, 0.24187253642048745, -7.252318953240293e-16,
+	0.78125, 0.2468600779315011, 2.4688324156011588e-14,
+	0.7734375, 0.2569104137850218, 5.465121253624792e-15,
+	0.76953125, 0.26197371574153294, 4.102651071698446e-14,
+	0.765625, 0.2670627852490952, -4.996736502345936e-14,
+	0.76171875, 0.27217788591576664, 4.903580708156347e-14,
+	0.7578125, 0.27731928541618345, 5.089628039500759e-14,
+	0.75390625, 0.28248725557466514, 1.1782016386565151e-14,
+	0.74609375, 0.29290401643288533, 4.727452940514406e-14,
+	0.7421875, 0.29815337231912054, -4.4204083338755686e-14,
+	0.73828125, 0.3034304294199046, 1.548345993498083e-14,
+	0.734375, 0.30873548164959175, 2.1522127491642888e-14,
+	0.73046875, 0.3140688276249648, 1.1054030169005386e-14,
+	0.7265625, 0.31943077076641657, -5.534326352070679e-14,
+	0.72265625, 0.3248216194012912, -5.351646604259541e-14,
+	0.71875, 0.33024168687052224, 5.4612144489920215e-14,
+	0.71484375, 0.3356912916381134, 2.8136969901227338e-14,
+	0.7109375, 0.3411707574027787, -1.156568624616423e-14,
+}
+
+// Pow returns x to the power y. Pow(x, 0) is 1 for every x, NaN
+// included, and Pow(1, y) is 1 for every y; a negative x to a y that
+// is not whole is NaN, and a result too large for an f64 is an
+// infinity.
+//
+//	math.Pow(2, 10) // 1024
+//
+// It is e^(y log x), log x worked out to about 68 bits in two parts,
+// their product with y split the same way, and e^z by Exp's method with
+// the tail added to its reduced argument; within 0.54 of a unit in the
+// last place.
+func Pow(x, y f64) f64 {
+	xEncoding := Float64bits(x)
+	yEncoding := Float64bits(y)
+	xTop := topBits(x)
+	yTop := topBits(y)
+	signBias := u64(0)
+	if xTop-1 >= exponentTop-1 || (yTop&exponentTop)-powSmallYTop >= powLargeYTop-powSmallYTop {
+		if isZeroInfinityOrNaN(yEncoding) {
+			match {
+				yEncoding<<1 == 0 || xEncoding == oneBits => return 1,
+				xEncoding<<1 > positiveInfinityBits<<1 || yEncoding<<1 > positiveInfinityBits<<1 => return x + y,
+				xEncoding<<1 == oneBits<<1 => return 1,
+				(xEncoding<<1 < oneBits<<1) == (yEncoding&signBit == 0) => return 0, // |x| < 1 to +Inf, or |x| > 1 to -Inf
+				_ => return y * y,
+			}
+		}
+
+		if isZeroInfinityOrNaN(xEncoding) {
+			square := x * x
+			if xEncoding&signBit != 0 && wholeKind(yEncoding) == oddWhole {
+				square = -square
+			}
+
+			if yEncoding&signBit != 0 {
+				return 1 / square
+			}
+
+			return square
+		}
+
+		// x and y are finite and not zero.
+		if xEncoding&signBit != 0 {
+			kind := wholeKind(yEncoding)
+			match {
+				kind == notWhole => return NaN(),
+				kind == oddWhole => signBias = powSignBias,
+				_ => {},
+			}
+
+			xEncoding &= magnitudeMask
+			xTop &= exponentTop
+		}
+
+		if (yTop&exponentTop)-powSmallYTop >= powLargeYTop-powSmallYTop {
+			match {
+				xEncoding == oneBits => return 1,
+				yTop&exponentTop < powSmallYTop && xEncoding > oneBits => return 1 + y,
+				yTop&exponentTop < powSmallYTop => return 1 - y,
+				(xEncoding > oneBits) == (yTop < signTop) => return Inf(1),
+				_ => return 0,
+			}
+		}
+
+		if xTop == 0 { // a subnormal x, scaled into the normal range
+			xEncoding = (Float64bits(x*twoTo52) & magnitudeMask) - subnormalExponentBits
+		}
+	}
+
+	high, low := powLog(xEncoding)
+	yHigh := Float64frombits(yEncoding & powSplitMask)
+	yLow := y - yHigh
+	logHigh := Float64frombits(Float64bits(high) & powSplitMask)
+	logLow := high - logHigh + low
+	return powExp(yHigh*logHigh, yLow*logHigh+y*logLow, signBias)
+}
+
+// Cbrt returns the cube root of x, which, unlike the square root, has
+// the sign of x: Cbrt(-8) is -2. An infinity, a NaN and a zero are
+// returned as they are.
+//
+// A first guess from dividing the exponent by 3 is taken to 23 bits by
+// a polynomial and to 53 by one step of Halley's iteration; within 0.667
+// of a unit in the last place.
+func Cbrt(x f64) f64 {
+	high := u32(highWord(x))
+	low := lowWord(x)
+	sign := high & highSignBit
+	high ^= sign
+	if high >= u32(highInfinity) {
+		return x + x
+	}
+
+	t := 0.0
+	if high < u32(highImplicitOne) { // a zero or a subnormal x
+		if high|low == 0 {
+			return x
+		}
+
+		t = fromWords(highTwoTo54, 0) * x
+		scaledHigh := u32(highWord(t))
+		t = fromWords(i32(sign|((scaledHigh&u32(highMagnitudeMask))/3+cbrtSubnormalBias)), 0)
+	} else {
+		t = fromWords(i32(sign|(high/3+cbrtBias)), 0)
+	}
+
+	r := (t * t) * (t / x)
+	t = t * ((cbrtP0 + r*(cbrtP1+r*cbrtP2)) + ((r*r)*r)*(cbrtP3+r*cbrtP4))
+
+	// t rounded away from zero to 23 bits, so that its error is one-sided.
+	t = Float64frombits((Float64bits(t) + cbrtRoundUp) & cbrtKeptBits)
+
+	// One step of Halley's iteration, every operation but the divisions
+	// exact.
+	square := t * t
+	r = x / square
+	r = (r - t) / (t + t + r)
+	return t + t*r
+}
+
+// Hypot returns the square root of p*p + q*q, the length of the
+// hypotenuse of a right triangle with legs p and q, without the
+// overflow or the underflow the squares would have on the way. It is
+// +Inf when either is an infinity, a NaN among them included.
+//
+// The two are scaled into a range where their squares are exact in two
+// parts each, and the sum under the root is taken in that precision;
+// within one unit in the last place.
+func Hypot(p, q f64) f64 {
+	a := p
+	b := q
+	highA := highWord(p) & highMagnitudeMask
+	highB := highWord(q) & highMagnitudeMask
+	if highB > highA {
+		a = q
+		b = p
+		highA, highB = highB, highA
+	}
+
+	a = Abs(a)
+	b = Abs(b)
+	if highA-highB > highHypotRatio {
+		return a + b // a/b past 2^60
+	}
+
+	k := 0
+	if highA > highHypotLarge { // a past 2^500
+		if highA >= highInfinity {
+			w := Abs(p+0) - Abs(q+0)
+			if (highA&highFractionMask)|i32(lowWord(a)) == 0 {
+				w = a
+			}
+
+			if (highB^highInfinity)|i32(lowWord(b)) == 0 {
+				w = b
+			}
+
+			return w
+		}
+
+		highA -= highHypotScale
+		highB -= highHypotScale
+		k += hypotScale
+		a = withHighWord(a, highA)
+		b = withHighWord(b, highB)
+	}
+
+	if highB < highHypotSmall { // b below 2^-500
+		if highB <= highFractionMask { // a subnormal b, or a zero
+			if highB|i32(lowWord(b)) == 0 {
+				return a
+			}
+
+			t1 := fromWords(highTwoTo1022, 0)
+			b *= t1
+			a *= t1
+			k -= twoTo1022Exponent
+		} else {
+			highA += highHypotScale
+			highB += highHypotScale
+			k -= hypotScale
+			a = withHighWord(a, highA)
+			b = withHighWord(b, highB)
+		}
+	}
+
+	w := a - b
+	if w > b {
+		t1 := fromWords(highA, 0)
+		t2 := a - t1
+		w = Sqrt(t1*t1 - (b*(-b) - t2*(a+t1)))
+	} else {
+		a = a + a
+		y1 := fromWords(highB, 0)
+		y2 := b - y1
+		t1 := fromWords(highA+highImplicitOne, 0)
+		t2 := a - t1
+		w = Sqrt(t1*y1 - (w*(-w) - (t1*y2 + t2*b)))
+	}
+
+	if k != 0 {
+		return fromWords(i32(exponentBias+k)<<highExponentShift, 0) * w
+	}
+
+	return w
+}
+
+// wholeKind returns whether the finite, nonzero y whose encoding is
+// given is a whole number, and if it is whether odd or even.
+func wholeKind(encoding u64) int {
+	exponent := encoding >> exponentShift & exponentField
+	match {
+		exponent < u64(exponentBias) => return notWhole,
+		exponent > u64(exponentBias+fractionBits) => return evenWhole,
+		_ => {},
+	}
+
+	unit := u64(1) << (u64(exponentBias+fractionBits) - exponent)
+	match {
+		encoding&(unit-1) != 0 => return notWhole,
+		encoding&unit != 0 => return oddWhole,
+		_ => return evenWhole,
+	}
+}
+
+// isZeroInfinityOrNaN reports whether the encoding is that of a zero of
+// either sign, an infinity or a NaN.
+func isZeroInfinityOrNaN(encoding u64) bool {
+	return encoding<<1-1 >= positiveInfinityBits<<1-1
+}
+
+// powLog returns log(x) for the encoding of a normal positive x as its
+// f64 and a tail of about 15 more bits.
+func powLog(encoding u64) (f64, f64) {
+	offset := encoding - powLogOffset
+	index := int(offset>>logIndexShift&logIndexMask) * 3
+	k := i64(offset) >> i64(exponentShift)
+	zEncoding := encoding - offset&exponentFieldMask
+	z := Float64frombits(zEncoding)
+	kd := f64(k)
+	inverse := powLogTable[index]
+	logC := powLogTable[index+1]
+	logCTail := powLogTable[index+2]
+
+	// z/c - 1 in two parts: z split so that the products of its high
+	// part and of r's high part with themselves are exact.
+	zHigh := Float64frombits((zEncoding + powRoundBit) & highWordMask)
+	zLow := z - zHigh
+	rHigh := zHigh*inverse - 1
+	rLow := zLow * inverse
+	r := rHigh + rLow
+
+	// k ln2 + log(c) + r, and the rounding of each sum kept.
+	t1 := kd*powLn2High + logC
+	t2 := t1 + r
+	low1 := kd*powLn2Low + logCTail
+	low2 := t1 - t2 + r
+
+	// The r^2/2 term in two parts, then the rest of the polynomial.
+	ar := powA0 * r
+	ar2 := r * ar
+	ar3 := r * ar2
+	arHigh := powA0 * rHigh
+	arHigh2 := rHigh * arHigh
+	high := t2 + arHigh2
+	low3 := rLow * (ar + arHigh)
+	low4 := t2 - high + arHigh2
+	p := ar3 * (powA1 + r*powA2 + ar2*(powA3+r*powA4+ar2*(powA5+r*powA6)))
+	low := low1 + low2 + low3 + low4 + p
+	y := high + low
+	return (y, high-y+low)
+}
+
+// powExp returns e^(x + tail), negated when signBias is powSignBias,
+// for |tail| below 2^-15 of |x|: Exp's method with the tail added to the
+// reduced argument.
+func powExp(x f64, tail f64, signBias u64) f64 {
+	top := topBits(x) & exponentTop
+	scaled := false
+	if top-expTinyTop >= expScaledTop-expTinyTop {
+		match {
+			top < expTinyTop => {
+				one := 1 + x
+				if signBias != 0 {
+					return -one
+				}
+
+				return one
+			},
+			top >= expBoundTop => {
+				result := Inf(1)
+				if x < 0 {
+					result = 0
+				}
+
+				if signBias != 0 {
+					return -result
+				}
+
+				return result
+			},
+			_ => scaled = true,
+		}
+	}
+
+	kd := expInverseLn2N*x + expShift
+	ki := Float64bits(kd)
+	kd -= expShift
+	r := x + kd*expNegativeLn2HighN + kd*expNegativeLn2LowN
+	r += tail
+	scaleBits, entryTail := expTableEntry(ki + signBias)
+	r2 := r * r
+	terms := entryTail + r + r2*(expC2+r*expC3) + r2*r2*(expC4+r*expC5)
+	if scaled {
+		return powScaled(terms, scaleBits, ki)
+	}
+
+	scale := Float64frombits(scaleBits)
+	return scale + scale*terms
+}
+
+// powScaled is expScaled for Pow, whose scale may carry the result's
+// sign: a small result is rounded once toward its own sign, and a zero
+// keeps the sign.
+func powScaled(terms f64, scaleBits u64, ki u64) f64 {
+	if ki&negativeMultiple == 0 {
+		scale := Float64frombits(scaleBits - largeScaleBits)
+		return (scale + scale*terms) * twoTo1009
+	}
+
+	scaleBits += smallScaleBits
+	scale := Float64frombits(scaleBits)
+	y := scale + scale*terms
+	if Abs(y) < 1 {
+		one := 1.0
+		if y < 0 {
+			one = -1
+		}
+
+		low := scale - y + scale*terms
+		high := one + y
+		low = one - high + y + low
+		y = (high + low) - one
+		if y == 0 {
+			y = Float64frombits(scaleBits & signBit)
+		}
+	}
+
+	return smallestNormal * y
+}

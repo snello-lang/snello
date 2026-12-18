@@ -13,7 +13,7 @@ import (
 // whose slots hold WakeByAddressSingle and GetAddrInfoW.
 func decodeWindows(t *testing.T, a arch, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: a, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{},
+	img := &Image{arch: a, os: windows, functions: map[string]*function{},
 		slots: map[uint64]string{0x140066560: "WakeByAddressSingle", 0x140066570: "GetAddrInfoW", 0x140002060: "WakeByAddressSingle", 0x140002068: "GetAddrInfoW"}}
 	img.read([]byte(listing), [2]uint64{})
 	return img
@@ -192,6 +192,37 @@ func TestPiecesSound(t *testing.T) {
 
 	if f := img.functions["table"]; f == nil || kinds(f) != "* caller" || img.functions["table+0x3"] != nil {
 		t.Errorf("table: %+v, pieces %v, want one piece", f, img.Functions())
+	}
+}
+
+// TestPiecesUnsure takes every piece of a symbol's code that holds
+// bytes LLVM's objdump could not read to have a way back to its caller,
+// whichever piece they are printed in, since what was not read may be a
+// return, and gives each its bound all the same, since they may as well
+// be the constants after a function's code.
+func TestPiecesUnsure(t *testing.T) {
+	img := decodeWindows(t, amd64, `0000000140001000 <split>:
+140001000:     	jmp	0x140001000 <split>
+140001002:     	int3
+140001003:     	<unknown>
+140001004:     	jmp	0x140001004 <split+0x4>
+
+0000000140001010 <whole>:
+140001010:     	jmp	0x140001010 <whole>
+`)
+	for _, name := range []string{"split", "split+0x3"} { // the second from the bytes not read on
+		f := img.functions[name]
+		if f == nil {
+			t.Fatalf("no piece %s in %v", name, img.Functions())
+		}
+
+		if !f.returns || f.unknown != "" {
+			t.Errorf("%s: returns %v, unknown %q; want a way back and a bound", name, f.returns, f.unknown)
+		}
+	}
+
+	if f := img.functions["whole"]; f == nil || f.returns {
+		t.Errorf("whole, with every byte read, loops for ever: got %+v", f)
 	}
 }
 

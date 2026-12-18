@@ -57,9 +57,10 @@ const (
 // they checked, the diagnostics it last published, by path, and the
 // requests about the documents waiting for the check of what changed.
 type Server struct {
-	in   *jsonrpc.Reader
-	out  *jsonrpc.Writer
-	logs io.Writer
+	in    *jsonrpc.Reader
+	out   *jsonrpc.Writer
+	logs  io.Writer
+	quiet time.Duration // how long the editor sends nothing before what changed is checked: typingQuiet
 
 	encoding        string
 	markup          string
@@ -115,6 +116,7 @@ func New(in io.Reader, out io.Writer, logs io.Writer) *Server {
 		in:        jsonrpc.NewReader(in),
 		out:       jsonrpc.NewWriter(out),
 		logs:      logs,
+		quiet:     typingQuiet,
 		encoding:  protocol.PositionEncodingUTF16,
 		markup:    protocol.MarkupKindPlainText,
 		docs:      make(map[protocol.DocumentURI]*document),
@@ -206,7 +208,7 @@ func (s *Server) settle(messages <-chan incoming) bool {
 			if done := s.receive(in); done {
 				return true
 			}
-		case <-time.After(typingQuiet):
+		case <-time.After(s.quiet):
 			return false
 		}
 	}

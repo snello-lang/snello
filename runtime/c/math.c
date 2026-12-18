@@ -2,8 +2,9 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// The math package's functions, each the system's math library's, and
-// the predeclared min and max of floats.
+// The math package's square root, its roundings to a whole number and
+// the bits of its floats, the functions of math/bits under the
+// library's names, and the predeclared min and max of floats.
 
 #include "internal.h"
 
@@ -35,54 +36,18 @@ double sn_f64_max(double a, double b) {
     return a > b ? a : b;
 }
 
-// The functions of package math, each one call of the math library's.
-// A build that optimizes the program and the runtime as one unit
-// writes the library's in its place, and the compiler knows the square
-// root and the four roundings as instructions where the processor has
-// them.
-double sn_math_Sqrt(double x) { return sqrt(x); }
-double sn_math_Cbrt(double x) { return cbrt(x); }
-double sn_math_Floor(double x) { return floor(x); }
-double sn_math_Ceil(double x) { return ceil(x); }
-double sn_math_Trunc(double x) { return trunc(x); }
-double sn_math_Round(double x) { return round(x); }
-double sn_math_Mod(double x, double y) { return fmod(x, y); }
-double sn_math_Pow(double x, double y) { return pow(x, y); }
-double sn_math_Exp(double x) { return exp(x); }
-double sn_math_Log(double x) { return log(x); }
-double sn_math_Log2(double x) { return log2(x); }
-double sn_math_Log10(double x) { return log10(x); }
-double sn_math_Sin(double x) { return sin(x); }
-double sn_math_Cos(double x) { return cos(x); }
-double sn_math_Tan(double x) { return tan(x); }
-double sn_math_Asin(double x) { return asin(x); }
-double sn_math_Acos(double x) { return acos(x); }
-double sn_math_Atan(double x) { return atan(x); }
-double sn_math_Atan2(double y, double x) { return atan2(y, x); }
-double sn_math_Sinh(double x) { return sinh(x); }
-double sn_math_Cosh(double x) { return cosh(x); }
-double sn_math_Tanh(double x) { return tanh(x); }
-double sn_math_Hypot(double p, double q) { return hypot(p, q); }
-double sn_math_Copysign(double x, double sign) { return copysign(x, sign); }
-double sn_math_Remainder(double x, double y) { return remainder(x, y); }
-double sn_math_FMA(double x, double y, double z) { return fma(x, y, z); }
-double sn_math_Expm1(double x) { return expm1(x); }
-double sn_math_Log1p(double x) { return log1p(x); }
-double sn_math_Exp2(double x) { return exp2(x); }
-double sn_math_Acosh(double x) { return acosh(x); }
-double sn_math_Nextafter(double x, double y) { return nextafter(x, y); }
-
-// sn_math_frexp and sn_math_ldexp are the library's frexp and ldexp,
-// whose exponent is an int: the package holds Ldexp's within an int
-// before the call and gives frexp no zero, infinity or NaN.
-double sn_math_frexp(double x, int64_t *exp) {
-    int e;
-    double frac = frexp(x, &e);
-    *exp = e;
-    return frac;
-}
-
-double sn_math_ldexp(double frac, int64_t exp) { return ldexp(frac, (int)exp); }
+// sn_math_Sqrt, sn_math_Floor, sn_math_Ceil and sn_math_Trunc are the
+// functions of package math the package does not write itself: the
+// processor's square root and its roundings to a whole number, each one
+// instruction on arm64 and on the level of x86-64 every build is
+// compiled for, which the backend writes in place of a call and which
+// these symbols are for a value of the function. The compiler's builtin
+// is that instruction where errno is not set, which the runtime's files
+// are compiled not to set (-fno-math-errno).
+double sn_math_Sqrt(double x) { return __builtin_sqrt(x); }
+double sn_math_Floor(double x) { return __builtin_floor(x); }
+double sn_math_Ceil(double x) { return __builtin_ceil(x); }
+double sn_math_Trunc(double x) { return __builtin_trunc(x); }
 
 // The bits of a float and back, under the library's names, for a value
 // of one of them; a call is written in place.

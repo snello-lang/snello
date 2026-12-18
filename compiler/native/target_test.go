@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/toolchain"
 )
 
 // otherLinux is the Linux target that is not the host: the other
@@ -36,8 +37,12 @@ func otherLinux() platform.Target {
 // name, and LLVM's linker on the path; and macOS from macOS alone.
 func TestCheckTarget(t *testing.T) {
 	cc := Compiler()
+	if IsGCC(cc) { // a build for another platform takes clang, which the system's cc is not on some, Alpine's among them
+		cc = toolchain.Clang()
+	}
+
 	if _, err := CompilerID(cc); err != nil {
-		t.Skip("no C compiler")
+		t.Skip("no clang")
 	}
 
 	if err := CheckTarget(cc, platform.Host()); err != nil {

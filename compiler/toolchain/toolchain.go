@@ -48,6 +48,11 @@ const (
 	gitName = "git"
 	gitNeed = "a build needs it only to fetch a module a require line names by version"
 
+	// gitDownloads is git's own page of downloads, which names the
+	// command that installs it on every system and distribution, kept
+	// current by git's project rather than by a table of Snello's.
+	gitDownloads = "https://git-scm.com/downloads"
+
 	// MinClang is the oldest clang that reads the IR the LLVM backend
 	// writes, whose pointers are opaque, ptr; irProbe is a module of
 	// that IR, which the clang check compiles.
@@ -100,6 +105,7 @@ const (
 	ubuntu  = "ubuntu"
 	fedora  = "fedora"
 	arch    = "arch"
+	alpine  = "alpine"
 
 	// buildTools is what a build on Windows needs beside clang: the SDK
 	// and the C runtime Visual Studio's Build Tools install, which clang
@@ -108,12 +114,30 @@ const (
 	llvmPathNote    = `, then add C:\Program Files\LLVM\bin to your Path and open a new window`
 	buildToolsCheck = "Visual Studio's Build Tools"
 
-	// The keys of os-release a system is named by, and what may quote a
-	// value; lineEnd ends a line a compiler prints.
-	idKey     = "ID="
-	idLikeKey = "ID_LIKE="
-	quotes    = `"'`
-	lineEnd   = "\n"
+	// The keys of os-release a system is named by, and its release, and
+	// what may quote a value; lineEnd ends a line a compiler prints.
+	idKey      = "ID="
+	idLikeKey  = "ID_LIKE="
+	versionKey = "VERSION_ID="
+	quotes     = `"'`
+	lineEnd    = "\n"
+
+	// The C library a Linux build compiles against, read by preprocessing
+	// libcProbe, a header every C library has, with preprocessFlags,
+	// which list the macros it defines, each on a line of defineWord, its
+	// name and its value: glibc's headers give its version by glibcMajor
+	// and glibcMinor, and musl's give none, which the doctor names by
+	// the target clang builds for, as machineFlag asks it. libcCheck
+	// names the doctor's check, and supported the distributions whose
+	// glibc is the oldest supported or newer, for the fix of an older
+	// one.
+	libcProbe   = "#include <stdio.h>\n"
+	glibcMajor  = "__GLIBC__"
+	glibcMinor  = "__GLIBC_MINOR__"
+	defineWord  = "#define"
+	machineFlag = "-dumpmachine"
+	libcCheck   = "C library"
+	supported   = "Ubuntu 22.04, Debian 12, Red Hat Enterprise Linux 9, Amazon Linux 2023 or newer"
 
 	// Why a compiler cannot be used, as MissingError says it: it is on
 	// no directory of the path, it is found only through a relative
@@ -125,13 +149,24 @@ const (
 	reasonStart = ": "
 )
 
+// preprocessFlags preprocess a program read from standard input as C,
+// and list the macros it defines in place of its text.
+var preprocessFlags = []string{"-E", "-dM", languageFlag, "c", "-"}
+
+// MinGlibc is the oldest glibc Snello supports: the oldest of the Linux
+// distributions whose makers still give them security fixes, Red Hat
+// Enterprise Linux 9's and Amazon Linux 2023's.
+var MinGlibc = GlibcVersion{Major: 2, Minor: 34}
+
 // osReleaseFiles are where a Linux system describes itself, in the
 // order os-release(5) says to read them: the second only when the first
 // does not exist.
 var osReleaseFiles = []string{"/etc/os-release", "/usr/lib/os-release"}
 
 // installs are the commands that install clang, which brings a C
-// compiler with it, on each system the fixes name.
+// compiler with it, on each system the fixes name: on Alpine with gcc,
+// whose libgcc_s clang links against there, and the kernel's headers,
+// which its C library's do not bring.
 var installs = map[string]string{
 	darwin:  "xcode-select --install",
 	windows: "winget install LLVM.LLVM",
@@ -139,17 +174,16 @@ var installs = map[string]string{
 	ubuntu:  "sudo apt install clang",
 	fedora:  "sudo dnf install clang",
 	arch:    "sudo pacman -S clang",
+	alpine:  "sudo apk add clang gcc linux-headers",
 }
 
-// gitInstalls are the commands that install git, on each system the
-// fixes name; macOS's command-line tools bring it with clang.
-var gitInstalls = map[string]string{
-	darwin:  "xcode-select --install",
-	windows: "winget install Git.Git",
-	debian:  "sudo apt install git",
-	ubuntu:  "sudo apt install git",
-	fedora:  "sudo dnf install git",
-	arch:    "sudo pacman -S git",
+// clangPackages are the packages of a clang new enough on the releases
+// whose package named clang is older than MinClang, by the ID and
+// VERSION_ID of os-release: each installs clang under its version's
+// name, which CLANG and CC then name, and no cc.
+var clangPackages = map[string]string{
+	debian + " 12":    "clang-19",
+	ubuntu + " 22.04": "clang-15",
 }
 
 // A Check is one thing a build needs: what is checked, whether it
@@ -176,6 +210,35 @@ type MissingError struct {
 // set CLANG.
 func (e *MissingError) Error() string {
 	return e.what() + reasonStart + InstallFix(e.Env)
+}
+
+// A GlibcVersion is a version of glibc, as its headers give it.
+type GlibcVersion struct {
+	Major, Minor int
+}
+
+// String returns the version as glibc numbers it: 2.34.
+func (v GlibcVersion) String() string {
+	return strconv.Itoa(v.Major) + "." + strconv.Itoa(v.Minor)
+}
+
+// Before reports whether v is older than o.
+func (v GlibcVersion) Before(o GlibcVersion) bool {
+	return v.Major < o.Major || v.Major == o.Major && v.Minor < o.Minor
+}
+
+// An OldGlibcError is a build against a glibc older than MinGlibc, which
+// no supported distribution has: the runtime's headers may not compile
+// against it, so a program built against it is refused before its
+// runtime is compiled.
+type OldGlibcError struct {
+	Version GlibcVersion
+}
+
+// Error says which glibc it is, in one line: glibc 2.31 is older than
+// 2.34, the oldest Snello supports.
+func (e *OldGlibcError) Error() string {
+	return "glibc " + e.Version.String() + " is older than " + MinGlibc.String() + ", the oldest Snello supports"
 }
 
 // Clang returns the clang a build runs: the one CLANG names, else clang
@@ -231,17 +294,6 @@ func Unusable(name, env string, output []byte, err error) error {
 	return &MissingError{Name: name, Env: env, Reason: failsToRun + " (" + said(output, err) + ")"}
 }
 
-// pathNote returns what installing clang leaves undone on Windows,
-// where LLVM's installer puts its directory on no Path, and nothing
-// elsewhere.
-func pathNote() string {
-	if runtime.GOOS == windows {
-		return llvmPathNote
-	}
-
-	return ""
-}
-
 // Install returns the command that installs clang on the system the
 // compiler runs on, or what to do where it knows none. It reads
 // os-release on Linux.
@@ -250,28 +302,84 @@ func Install() string {
 }
 
 // InstallFix returns the fix for a compiler a build cannot use: the
-// command that installs clang here, which brings a C compiler, on
-// Windows with the directory to put on the Path, or env, which names
-// another compiler.
+// command that installs clang here, which brings a C compiler, with
+// what installing it leaves undone, or env, which names another
+// compiler.
 func InstallFix(env string) string {
-	return "install it with " + Install() + pathNote() + ", or set " + env
+	return "install it with " + Install() + afterInstall() + ", or set " + env
 }
 
-// GitInstall returns the command that installs git on the system the
-// compiler runs on, or what to do where it knows none. It reads
-// os-release on Linux.
+// GitInstall says how git is installed, the same on every system: by
+// the command git's own page names for it.
 func GitInstall() string {
-	return gitInstallFor(system())
+	return "the command git's page names for your system, " + gitDownloads
+}
+
+// Glibc returns the version of glibc whose headers the compiler cc
+// compiles against with flags, and false when they are another C
+// library's, musl's among them; the error says why cc could not
+// preprocess a header of the C library.
+func Glibc(cc string, flags []string) (GlibcVersion, bool, error) {
+	cmd := exec.Command(cc, append(append([]string{}, flags...), preprocessFlags...)...)
+	cmd.Stdin = strings.NewReader(libcProbe)
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return GlibcVersion{}, false, errors.New(said(exit.Stderr, err))
+		}
+
+		return GlibcVersion{}, false, err
+	}
+
+	major, minor := -1, -1
+	for _, line := range strings.Split(string(out), lineEnd) {
+		fields := strings.Fields(line) // #define, the name, the value
+		if len(fields) != 3 || fields[0] != defineWord {
+			continue
+		}
+
+		n, err := strconv.Atoi(fields[2])
+		if err != nil {
+			continue
+		}
+
+		switch fields[1] {
+		case glibcMajor:
+			major = n
+		case glibcMinor:
+			minor = n
+		}
+	}
+
+	if major < 0 || minor < 0 {
+		return GlibcVersion{}, false, nil
+	}
+
+	return GlibcVersion{Major: major, Minor: minor}, true, nil
+}
+
+// CheckGlibc returns an *OldGlibcError when the compiler cc compiles
+// with flags against a glibc older than MinGlibc, and nil otherwise:
+// another C library is not glibc, and a compiler that cannot preprocess
+// leaves the compile it was asked for to say why.
+func CheckGlibc(cc string, flags []string) error {
+	version, isGlibc, err := Glibc(cc, flags)
+	if err == nil && isGlibc && version.Before(MinGlibc) {
+		return &OldGlibcError{Version: version}
+	}
+
+	return nil
 }
 
 // Checks runs every check, in the order the doctor prints them: clang,
 // on Windows the SDK and the C runtime Visual Studio's Build Tools
-// install, a link with link-time optimization, the C compiler, git,
-// which a build needs only for a module required by version, and
-// whether running snello by name runs self, the command running, which
-// only that needs. It runs the compilers on small programs it writes
-// into a temporary directory, which it removes; a directory it cannot
-// make is the one check it reports.
+// install, a link with link-time optimization, the C compiler, on Linux
+// the C library, git, which a build needs only for a module required by
+// version, and whether running snello by name runs self, the command
+// running, which only that needs. It runs the compilers on small
+// programs it writes into a temporary directory, which it removes; a
+// directory it cannot make is the one check it reports.
 func Checks(self string) []Check {
 	dir, err := os.MkdirTemp("", probeDir)
 	if err != nil {
@@ -285,7 +393,12 @@ func Checks(self string) []Check {
 		checks = append(checks, checkBuildTools(dir, clang.OK))
 	}
 
-	return append(checks, checkLTO(dir, clang.OK), checkCC(dir), checkGit(), checkPath(self))
+	checks = append(checks, checkLTO(dir, clang.OK), checkCC(dir))
+	if runtime.GOOS == linux {
+		checks = append(checks, checkCLibrary())
+	}
+
+	return append(checks, checkGit(), checkPath(self))
 }
 
 // what says which compiler e is about and why it cannot be used: the
@@ -334,7 +447,7 @@ func checkClang(dir string) Check {
 
 	if out, err := exec.Command(clang, languageFlag, irLanguage, compileFlag, outputFlag, obj, src).CombinedOutput(); err != nil || !exists(obj) {
 		c.Detail = version + " cannot read the IR Snello writes, which needs clang " + strconv.Itoa(MinClang) + " or later" + reasonStart + said(out, err)
-		c.Fix = "install a newer clang with " + Install() + ", or set " + ClangEnv + " to one"
+		c.Fix = "install a newer clang with " + Install() + afterInstall() + ", or set " + ClangEnv + " to one"
 		return c
 	}
 
@@ -451,6 +564,38 @@ func ccArgs(t platform.Target, object, src string) []string {
 	return append(args, outputFlag, object, src)
 }
 
+// checkCLibrary reads the version of glibc from the headers clang
+// compiles against, as a build reads it before it compiles the
+// runtime: one older than MinGlibc fails, and another C library, which
+// it names by the target clang builds for, passes. Any clang that runs
+// reads them, one too old for Snello's IR among them, so that a system
+// no clang makes supported is told so at once.
+func checkCLibrary() Check {
+	c := Check{Name: libcCheck, Needed: true}
+	if _, err := usable(Clang(), ClangEnv); err != nil {
+		c.Detail, c.Fix = "not tried without clang", "install clang first"
+		return c
+	}
+
+	version, isGlibc, err := Glibc(Clang(), nil)
+	switch {
+	case err != nil:
+		c.Detail, c.Fix = "clang cannot read the C library's headers"+reasonStart+err.Error(), InstallFix(ClangEnv)
+	case isGlibc && version.Before(MinGlibc):
+		c.Detail = (&OldGlibcError{Version: version}).Error()
+		c.Fix = "build on a distribution whose glibc is " + MinGlibc.String() + " or later: " + supported
+	case isGlibc:
+		c.OK, c.Detail = true, "glibc "+version.String()
+	default:
+		c.OK, c.Detail = true, "not glibc"
+		if out, err := exec.Command(Clang(), machineFlag).Output(); err == nil {
+			c.Detail += ", the C library of " + firstOf(string(out))
+		}
+	}
+
+	return c
+}
+
 // checkGit finds git on the path, and asks its version, which a build
 // fetching a module by version runs it for: a git not found, or found
 // and failing to run, as the stub macOS puts on the path before its
@@ -546,66 +691,89 @@ func sameFile(a, b string) bool {
 	return err == nil && os.SameFile(fa, fb)
 }
 
+// afterInstall returns what installing clang leaves undone on the
+// system the compiler runs on, as afterInstallFor says it.
+func afterInstall() string {
+	return afterInstallFor(system())
+}
+
+// afterInstallFor returns what installing clang leaves undone on the
+// system named as installs keys it, of the release version: on
+// Windows, where LLVM's installer puts its directory on no Path, to put
+// it there, and on a release whose clang is installed under its
+// version's name, to name it in CLANG and CC; nothing elsewhere.
+func afterInstallFor(system, version string) string {
+	if system == windows {
+		return llvmPathNote
+	}
+
+	if pkg, ok := clangPackages[system+" "+version]; ok {
+		return ", then set " + ClangEnv + " and " + CCEnv + " to " + pkg
+	}
+
+	return ""
+}
+
 // system names the system the compiler runs on as installs keys it:
 // darwin, windows, or the Linux distribution os-release names, by its
-// ID or by one it is like; "" for any other.
-func system() string {
+// ID or by one it is like, with its release when it is named by its
+// ID; "" for any other.
+func system() (name, version string) {
 	if runtime.GOOS == darwin || runtime.GOOS == windows {
-		return runtime.GOOS
+		return runtime.GOOS, ""
 	}
 
 	if runtime.GOOS != linux {
-		return ""
+		return "", ""
 	}
 
 	return release(osReleaseFiles)
 }
 
 // release returns the distribution the first of files that exists
-// names, as os-release(5) says to read them: a file that exists and
-// does not read names none, and the next is not read.
-func release(files []string) string {
-	for _, name := range files {
-		f, err := os.Open(name)
+// names, and its release, as os-release(5) says to read them: a file
+// that exists and does not read names none, and the next is not read.
+func release(files []string) (name, version string) {
+	for _, path := range files {
+		f, err := os.Open(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 
 		if err != nil {
-			return ""
+			return "", ""
 		}
 
 		defer f.Close()
 		return distribution(f)
 	}
 
-	return ""
+	return "", ""
 }
 
 // installFor returns the command that installs clang on the system
-// named as installs keys it, or what to do on one it knows none for.
-func installFor(system string) string {
-	if cmd, ok := installs[system]; ok {
-		return cmd
+// named as installs keys it, of the release version, or what to do on
+// one it knows none for: on a release whose package named clang is
+// older than MinClang, the system's command for the package of a newer
+// one.
+func installFor(system, version string) string {
+	cmd, ok := installs[system]
+	if !ok {
+		return "your system's package manager, clang " + strconv.Itoa(MinClang) + " or later"
 	}
 
-	return "your system's package manager, clang " + strconv.Itoa(MinClang) + " or later"
-}
-
-// gitInstallFor returns the command that installs git on system, as
-// gitInstalls names it, or the package manager for one it does not.
-func gitInstallFor(system string) string {
-	if cmd, ok := gitInstalls[system]; ok {
-		return cmd
+	if pkg, ok := clangPackages[system+" "+version]; ok {
+		return strings.TrimSuffix(cmd, clangName) + pkg
 	}
 
-	return "your system's package manager"
+	return cmd
 }
 
 // distribution returns the distribution an os-release file, read from
-// r, names that installs knows: its ID, else the first of its ID_LIKE
-// that installs knows, the closest first, as the file lists them.
-func distribution(r io.Reader) string {
+// r, names that installs knows: its ID, with its VERSION_ID, else the
+// first of its ID_LIKE that installs knows, the closest first, as the
+// file lists them, whose release the file does not give.
+func distribution(r io.Reader) (name, version string) {
 	var id string
 	var like []string
 	s := bufio.NewScanner(r)
@@ -616,20 +784,26 @@ func distribution(r io.Reader) string {
 			id = strings.Trim(strings.TrimPrefix(line, idKey), quotes)
 		case strings.HasPrefix(line, idLikeKey):
 			like = strings.Fields(strings.Trim(strings.TrimPrefix(line, idLikeKey), quotes))
+		case strings.HasPrefix(line, versionKey):
+			version = strings.Trim(strings.TrimPrefix(line, versionKey), quotes)
 		}
 	}
 
 	if s.Err() != nil {
-		return "" // a file that does not read names no system
+		return "", "" // a file that does not read names no system
 	}
 
-	for _, d := range append([]string{id}, like...) {
+	if _, ok := installs[id]; ok {
+		return id, version
+	}
+
+	for _, d := range like {
 		if _, ok := installs[d]; ok {
-			return d
+			return d, ""
 		}
 	}
 
-	return ""
+	return "", ""
 }
 
 // firstOf returns the first line of s, trimmed.

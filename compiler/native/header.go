@@ -38,7 +38,11 @@ func Header(b lower.Binding) []byte {
 // so that the two are never further apart than the stub. The package's
 // C is compiled apart from the program and outside the code a
 // preemption lands in, so the task stays on its thread from the one to
-// the other.
+// the other. Between them the stub packs the arguments and makes the
+// call through sn_foreign_call, which runs it on the scheduler's stack
+// from a task's small stack: the package's C, and every library it
+// calls, is code the analysis of a task's stack does not read, and no
+// small stack runs it.
 func Announcers(b lower.Binding) []byte {
 	var out bytes.Buffer
 	put(&out, "// Written by the Snello compiler for package ", b.Path, ": each function the package binds, called through a stub that announces the call. Do not edit.\n\n#include \"", b.Header, "\"\n")
@@ -57,14 +61,43 @@ func Announcers(b lower.Binding) []byte {
 		}
 
 		result := resultType(sig)
-		put(&out, "\n__attribute__((noinline)) ", result, " ", lower.AnnouncedName(fn), "(", list, ") {\n    sn_block_begin();\n")
-		call := lower.FuncName(fn) + "(" + strings.Join(names, ", ") + ")"
-		if result == "void" {
-			put(&out, "    ", call, ";\n    sn_block_end();\n}\n")
-			continue
+		name := lower.AnnouncedName(fn)
+		put(&out, "\nstruct ", name, "_call {\n")
+		for i, p := range sig.Params() {
+			put(&out, "    ", cType(p.Type()), " ", names[i], ";\n")
 		}
 
-		put(&out, "    ", result, " result = ", call, ";\n    sn_block_end();\n    return result;\n}\n")
+		if result != "void" {
+			put(&out, "    ", result, " result;\n")
+		} else if len(names) == 0 {
+			put(&out, "    char unused;\n")
+		}
+
+		fields := make([]string, len(names))
+		for i, n := range names {
+			fields[i] = "call->" + n
+		}
+
+		call := lower.FuncName(fn) + "(" + strings.Join(fields, ", ") + ")"
+		put(&out, "};\n\nstatic void *", name, "_run(void *arg) {\n    struct ", name, "_call *call = arg;\n")
+		if result == "void" {
+			put(&out, "    ", call, ";\n")
+		} else {
+			put(&out, "    call->result = ", call, ";\n")
+		}
+
+		put(&out, "    return 0;\n}\n")
+		put(&out, "\n__attribute__((noinline)) ", result, " ", name, "(", list, ") {\n    struct ", name, "_call call;\n")
+		for _, n := range names {
+			put(&out, "    call.", n, " = ", n, ";\n")
+		}
+
+		put(&out, "    sn_block_begin();\n    sn_foreign_call(", name, "_run, &call);\n    sn_block_end();\n")
+		if result != "void" {
+			put(&out, "    return call.result;\n")
+		}
+
+		put(&out, "}\n")
 	}
 
 	return out.Bytes()

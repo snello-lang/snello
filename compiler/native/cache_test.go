@@ -5,9 +5,14 @@
 package native
 
 import (
+	"debug/elf"
+	"debug/macho"
+	"debug/pe"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -21,6 +26,19 @@ import (
 	"github.com/snello-lang/snello/compiler/toolchain"
 )
 
+// layerObject is the object of the runtime's one file that calls the C
+// library and the system's libraries, libc.c's.
+const layerObject = "libc"
+
+// importsAllowed are the names an object of the runtime other than
+// layerObject may import, besides what another of its objects defines:
+// the system's thread-local and stack-probe helpers, macOS's probe under
+// the name each processor's compiler gives it, the data the C
+// library, the compiler and the linker name, Windows' security cookie,
+// and the compiler's support routines, none of them the C library's
+// functions.
+var importsAllowed = regexp.MustCompile(`^(_?tlv_bootstrap|__tls_get_addr|__chkstk|___?chkstk_darwin|_fltused|_tls_index|__security_.*|__guard_.*|environ|__environ|__stdoutp|__stderrp|stdout|stderr|_mh_execute_header|__dso_handle|_GLOBAL_OFFSET_TABLE_|__aarch64_.*|__(ashl|ashr|lshr|u?div|u?mod|mul|neg|u?cmp|fix|fixuns|float|floatun|extend|trunc|popcount|clz|ctz|bswap|powi)[a-z0-9]*)$`)
+
 // TestCacheOff checks that SNELLO_CACHE=off compiles the runtime where
 // the program is built, every time.
 func TestCacheOff(t *testing.T) {
@@ -33,7 +51,7 @@ func TestCacheOff(t *testing.T) {
 	args := append(append([]string{}, Flags...), Debug...)
 	for i := 1; i <= 2; i++ {
 		dir := t.TempDir()
-		objs, out, err := RuntimeObjects(dir, cc, args)
+		objs, out, err := RuntimeObjects(dir, cc, platform.Host(), args)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -318,6 +336,39 @@ func TestDepfilePaths(t *testing.T) {
 	}
 }
 
+// TestOldGlibc refuses to compile the runtime for Linux against a glibc
+// older than the oldest Snello supports, with the cache off and on,
+// in one line and before any file of it is compiled: a compiler that
+// says its version, which the cache's key holds, lists glibc 2.31's
+// macros and compiles nothing.
+func TestOldGlibc(t *testing.T) {
+	if goruntime.GOOS == platform.Windows {
+		t.Skip("the fake compiler is a shell script, which Windows does not run")
+	}
+
+	dir := t.TempDir()
+	log, cc := filepath.Join(dir, "runs"), filepath.Join(dir, "cc")
+	script := "#!/bin/sh\necho \"$@\" >> '" + log + "'\n[ \"$1\" = --version ] && { echo 'clang version 19.1.0'; exit 0; }\nfor a; do [ \"$a\" = -dM ] && { cat >/dev/null; printf '#define __GLIBC__ 2\\n#define __GLIBC_MINOR__ 31\\n'; exit 0; }; done\nexit 1\n"
+	if err := os.WriteFile(cc, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	linux := platform.Target{OS: platform.Linux, Arch: platform.Host().Arch}
+	args := append(append([]string{}, Flags...), Debug...)
+	for _, cache := range []string{CacheOff, t.TempDir()} {
+		t.Setenv(CacheEnv, cache)
+		_, _, err := RuntimeObjects(t.TempDir(), cc, linux, args)
+		var old *toolchain.OldGlibcError
+		if !errors.As(err, &old) || err.Error() != "glibc 2.31 is older than 2.34, the oldest Snello supports" {
+			t.Errorf("SNELLO_CACHE=%s: %v", cache, err)
+		}
+	}
+
+	if got := backendtest.RuntimeCompiles(t, log); got != 0 {
+		t.Errorf("the runtime was compiled %d times against glibc 2.31", got)
+	}
+}
+
 // TestFillOnce checks that builds of one process that miss the same
 // entry at once compile the runtime once, and leave the entry whole
 // with nothing being made beside it.
@@ -332,7 +383,7 @@ func TestFillOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+			objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args)
 			if err != nil {
 				t.Errorf("%v\n%s", err, out)
 			}
@@ -379,7 +430,7 @@ func TestFillRace(t *testing.T) {
 		made = work
 	}
 
-	objs, out, err := RuntimeObjects(t.TempDir(), cc, append(append([]string{}, Flags...), Debug...))
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), append(append([]string{}, Flags...), Debug...))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -399,13 +450,13 @@ func TestStaleEntry(t *testing.T) {
 	cc, log := backendtest.CountingCompiler(t, "cc")
 	t.Setenv("SNELLO_CACHE", t.TempDir())
 	args := append(append([]string{}, Flags...), Debug...)
-	objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
 	os.Remove(objs[3])
-	if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+	if _, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
@@ -427,7 +478,7 @@ func TestCompilerInKey(t *testing.T) {
 	ccA, log := backendtest.CountingCompiler(t, "cc")
 	ccB, _ := backendtest.CountingCompiler(t, "cc") // the same compiler at another path
 	for _, cc := range []string{ccA, ccB} {
-		if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+		if _, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
@@ -446,7 +497,7 @@ func TestHeaderChangeRebuilds(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("SNELLO_CACHE", cache)
 	args := append(append([]string{}, Flags...), Debug...)
-	objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -469,7 +520,7 @@ func TestHeaderChangeRebuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+	if _, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
@@ -505,7 +556,7 @@ func TestDeadEntry(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("SNELLO_CACHE", cache)
 	args := append(append([]string{}, Flags...), Debug...)
-	objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -513,7 +564,7 @@ func TestDeadEntry(t *testing.T) {
 	entry := filepath.Dir(objs[0])
 	os.Remove(filepath.Join(entry, manifestName))
 	for i := 0; i < 2; i++ {
-		if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+		if _, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
@@ -551,7 +602,7 @@ func TestCacheFallback(t *testing.T) {
 
 		t.Setenv("SNELLO_CACHE", cache)
 		dir := t.TempDir()
-		objs, out, err := RuntimeObjects(dir, cc, args)
+		objs, out, err := RuntimeObjects(dir, cc, platform.Host(), args)
 		if err != nil {
 			t.Errorf("%s: the build failed: %v\n%s", name, err, out)
 			continue
@@ -613,14 +664,14 @@ func TestRuntimeEntryRenewed(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(CacheEnv, root)
 	args := append(append([]string{}, Flags...), Debug...)
-	objs, out, err := RuntimeObjects(t.TempDir(), cc, args)
+	objs, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
 	entry := filepath.Dir(objs[0])
 	aged(t, entry)
-	if _, out, err := RuntimeObjects(t.TempDir(), cc, args); err != nil {
+	if _, out, err := RuntimeObjects(t.TempDir(), cc, platform.Host(), args); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
@@ -645,4 +696,149 @@ func TestRuntimeEntryRenewed(t *testing.T) {
 	if !slices.ContainsFunc(records, renewed) {
 		t.Error("a build that read the compiler's record left its time as it was")
 	}
+}
+
+// TestRuntimeImports holds the runtime to its one way into the C library
+// and the system's libraries, as a build compiles it: a release build's
+// files with clang and a debug build's with the C compiler, each with
+// the build's own options, for the host and, where a sysroot for it is
+// named, for each Windows target. No object but the layer's imports a
+// function no object of the runtime defines, beyond importsAllowed, so
+// that no code of those libraries runs on a task's small stack. It reads
+// the objects themselves, so it holds on every system, Windows's among
+// them, whatever the analysis of a binary reads there.
+func TestRuntimeImports(t *testing.T) {
+	t.Setenv("SNELLO_CACHE", "off")
+	targets := []platform.Target{platform.Host()}
+	for _, arch := range []string{platform.AMD64, platform.ARM64} {
+		target := platform.Target{OS: platform.Windows, Arch: arch}
+		if target != platform.Host() && os.Getenv(target.SysrootVariable()) != "" {
+			targets = append(targets, target)
+		}
+	}
+
+	for _, target := range targets {
+		for _, debug := range []bool{false, true} {
+			cc := toolchain.Clang()
+			if debug {
+				cc = Compiler()
+			}
+
+			if _, err := CompilerID(cc); err != nil {
+				t.Skipf("no %s", cc)
+			}
+
+			t.Run(fmt.Sprintf("%v debug=%t", target, debug), func(t *testing.T) {
+				objs, out, err := RuntimeObjects(t.TempDir(), cc, target, withoutLTO(BuildFlags(cc, target, debug)))
+				if err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+
+				defined := map[string]bool{}
+				imports := map[string][]string{}
+				for _, obj := range objs {
+					own, needed, err := objectSymbols(obj)
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					for _, name := range own {
+						defined[name] = true
+					}
+
+					imports[obj] = needed
+				}
+
+				for _, obj := range objs {
+					name := strings.TrimSuffix(filepath.Base(obj), filepath.Ext(obj))
+					if name == layerObject {
+						continue
+					}
+
+					var bad []string
+					for _, symbol := range imports[obj] {
+						if !defined[symbol] && !strings.HasPrefix(symbol, "sn_") && !importsAllowed.MatchString(symbol) {
+							bad = append(bad, symbol)
+						}
+					}
+
+					if len(bad) > 0 {
+						slices.Sort(bad)
+						t.Errorf("%s imports %s, which only the layer, libc.c, may call", filepath.Base(obj), strings.Join(slices.Compact(bad), ", "))
+					}
+				}
+			})
+		}
+	}
+}
+
+// objectSymbols returns the external names an object defines and those
+// it imports, read as its format has them: ELF, Mach-O, whose names the
+// underscore before every C name is taken from, or COFF, whose imports
+// through a slot of the table of imports are named after the function.
+func objectSymbols(path string) (defined, imported []string, err error) {
+	if f, err := elf.Open(path); err == nil {
+		defer f.Close()
+		syms, err := f.Symbols()
+		if err != nil {
+			return nil, nil, err
+		}
+
+		for _, s := range syms {
+			switch {
+			case s.Name == "" || elf.ST_BIND(s.Info) == elf.STB_LOCAL:
+			case s.Section == elf.SHN_UNDEF:
+				imported = append(imported, s.Name)
+			default:
+				defined = append(defined, s.Name)
+			}
+		}
+
+		return defined, imported, nil
+	}
+
+	if f, err := macho.Open(path); err == nil {
+		defer f.Close()
+		if f.Symtab == nil {
+			return nil, nil, nil
+		}
+
+		for _, s := range f.Symtab.Syms {
+			const external, typeMask, undefined = 0x01, 0x0e, 0x00
+			if s.Type&external == 0 {
+				continue
+			}
+
+			name := strings.TrimPrefix(s.Name, "_")
+			if s.Type&typeMask == undefined && s.Sect == 0 {
+				imported = append(imported, name)
+			} else {
+				defined = append(defined, name)
+			}
+		}
+
+		return defined, imported, nil
+	}
+
+	f, err := pe.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: neither ELF, Mach-O nor COFF", path)
+	}
+
+	defer f.Close()
+	for _, s := range f.Symbols {
+		const externalClass = 2
+		if s.StorageClass != externalClass {
+			continue
+		}
+
+		name := strings.TrimPrefix(s.Name, "__imp_")
+		if s.SectionNumber == 0 && s.Value == 0 {
+			imported = append(imported, name)
+		} else if s.SectionNumber > 0 {
+			defined = append(defined, name)
+		}
+	}
+
+	return defined, imported, nil
 }

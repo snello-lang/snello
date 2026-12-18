@@ -23,9 +23,13 @@
 #   windows-11-arm     arm64 Windows, tier 2: its job runs every time
 #                      and its failure does not fail the run
 #
+# The Alpine job runs the suite against musl in Alpine's image on both
+# Linux runners, tier 2, its failure not failing the run.
+#
 # The distributions job runs a developer's first five minutes on each
-# Linux distribution snello doctor names a fix for, in images of their
-# own on both Linux runners, as make distros runs them.
+# supported Linux distribution, in images of their own on both Linux
+# runners, as make distros runs them, and holds the runtime built
+# against each one's C library to its one way into it.
 #
 # The Linux jobs run inside the image build/Dockerfile describes, the
 # one the Makefile's Snello targets run in on a developer's machine,
@@ -243,12 +247,14 @@ jobs:
           CLANG: clang
 
   distros:
-    # A developer's first five minutes on Debian 13, Ubuntu 24.04,
-    # Fedora and Arch, each in an image of its own built from the
+    # A developer's first five minutes on each supported Linux
+    # distribution, a job each, in an image of its own built from the
     # distribution's base image, bare and with clang, as make distros
-    # runs them; Arch publishes no arm64 image, so the arm64 runner
-    # leaves it out.
-    name: distributions (${{ matrix.os }})
+    # runs them, with the runtime built against its C library making no
+    # call into it but through its layer, and on Ubuntu 22.04 the tests
+    # of crypto/secret with clang 15, the oldest Snello reads; Arch
+    # publishes no arm64 image, so the arm64 runner leaves it out.
+    name: distribution (${{ matrix.distro }}, ${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
@@ -256,11 +262,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            distros: debian ubuntu fedora arch
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        distro: [debian-12, debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, fedora, rhel-9, rhel-10, amazonlinux-2023, arch, alpine]
+        exclude:
           - os: ubuntu-24.04-arm
-            distros: debian ubuntu fedora
+            distro: arch
     env:
       DOCKER_HUB_LOGIN: ${{ secrets.DOCKERHUB_TOKEN != '' }} # false on a fork's pull request and Dependabot's, which are given no secret
     steps:
@@ -275,10 +281,46 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Check the first five minutes in each distribution's images
+      - name: Check the first five minutes and the runtime's calls in the distribution's images
         run: make distros
         env:
-          DISTROS: ${{ matrix.distros }}
+          DISTROS: ${{ matrix.distro }}
+
+  alpine:
+    # The suite on Alpine, whose C library is musl, tier 2: go test, make
+    # test and make check natively in Alpine's image on both Linux
+    # runners, on every change and never blocking it, with the Go of the
+    # version go.mod names, Alpine's build of it. Alpine's first five
+    # minutes and the runtime's calls into musl are the distributions
+    # job's, which blocks.
+    name: go test (alpine, ${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true # tier 2: run on every change, never blocking it
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    env:
+      DOCKER_HUB_LOGIN: ${{ secrets.DOCKERHUB_TOKEN != '' }} # false on a fork's pull request and Dependabot's, which are given no secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Log in to Docker Hub # which has Alpine's image
+        if: env.DOCKER_HUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Read the Go version
+        run: echo "GO_VERSION=$(awk '/^go /{print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Test natively in Alpine's image # Go of go.mod's version, built for Alpine; the compilers and make from Alpine's packages, as a developer there has them
+        run: >-
+          docker run --rm -v "$PWD:/src" -w /src -e GOFLAGS=-buildvcs=false golang:${{ env.GO_VERSION }}-alpine
+          sh -c 'apk add --no-cache clang gcc linux-headers git make bash
+          && git config --global --add safe.directory /src
+          && go test ./... -timeout 25m && make test NATIVE=1 && make check NATIVE=1'
 
   bench:
     # The performance table, measured on both Linux processors inside
@@ -344,7 +386,7 @@ jobs:
     # above: green only when each passed or was skipped, red on any
     # other result, a job no runner took among them.
     name: all checks
-    needs: [changes, scripts, powershell, checks, test, distros, bench]
+    needs: [changes, scripts, powershell, checks, test, distros, alpine, bench]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
