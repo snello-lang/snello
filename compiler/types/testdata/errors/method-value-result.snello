@@ -27,7 +27,7 @@ func (b ref Box) Size() int {
 
 func declared() {
 	names := []string{"first".Clone()}
-	head := names.First // ERROR "cannot use First as a value: its result borrows its receiver, which a call through a value does not name"
+	head := names.First // ERROR "cannot use First as a value: its result borrows its receiver, which a call through a value does not name; call the method on its receiver, or pass a function that takes the value as a parameter"
 	name := head() ?? return
 	names.Clear()
 	fmt.Println(*name)
@@ -35,7 +35,7 @@ func declared() {
 
 func written() {
 	box := Box{label: "label".Clone()}
-	label := box.Label // ERROR "cannot use Label as a value: its result borrows its receiver, which a call through a value does not name"
+	label := box.Label // ERROR "cannot use Label as a value: its result borrows its receiver, which a call through a value does not name; call the method on its receiver, or pass a function that takes the value as a parameter"
 	size := box.Size
 	fmt.Println(*label(), size())
 }

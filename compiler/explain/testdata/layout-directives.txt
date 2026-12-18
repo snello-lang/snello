@@ -1,0 +1,89 @@
+package main
+
+import "time"
+
+func show(t time.Time, d time.PlainDate, c time.PlainTime, dt time.PlainDateTime, value ref string) {
+	_ = t.Format("%.2f")
+	_ = t.Format("%:H")
+	_ = t.Format("%-:z")
+	_ = t.Format("%:K")
+	_ = d.Format("%H")
+	_ = d.Format("%.3f")
+	_ = c.Format("%d")
+	_ = dt.Format("%z")
+	_ = time.Parse("%Q", value)
+	_ = time.Parse("%H %p", value)
+}
+
+func main() {}
+---
+main.snello:6:15: t.Format: %.2 is not a directive: the fraction of a second is %.f, %.3f, %.6f or %.9f
+
+  6 | _ = t.Format("%.2f")
+    |              ^
+
+  write one of them
+
+main.snello:7:15: t.Format: %:H is not a directive: a colon goes before z or Q alone, %:z
+
+  7 | _ = t.Format("%:H")
+    |              ^
+
+  write %H
+
+main.snello:8:15: t.Format: %-:z is not a directive: a colon goes before z or Q alone, %:z
+
+  8 | _ = t.Format("%-:z")
+    |              ^
+
+  write %:z
+
+main.snello:9:15: t.Format: %:K is not a directive: a colon goes before z or Q alone, %:z
+
+  9 | _ = t.Format("%:K")
+    |              ^
+
+  write the directive meant, as %m for the month and %M for the minute
+
+main.snello:10:15: d.Format: a PlainDate has no time of day: %H
+
+  10 | _ = d.Format("%H")
+     |              ^
+
+  leave it out of the layout
+
+main.snello:11:15: d.Format: a PlainDate has no time of day: %.3f
+
+  11 | _ = d.Format("%.3f")
+     |              ^
+
+  leave it out of the layout
+
+main.snello:12:15: c.Format: a PlainTime has no day: %d
+
+  12 | _ = c.Format("%d")
+     |              ^
+
+  leave it out of the layout
+
+main.snello:13:16: dt.Format: a PlainDateTime has no zone: %z
+
+  13 | _ = dt.Format("%z")
+     |               ^
+
+  leave it out of the layout
+
+main.snello:14:17: time.Parse: %Q names a zone, which a Time keeps none of
+
+  14 | _ = time.Parse("%Q", value)
+     |                ^
+
+  read it with ParseInLocation
+
+main.snello:15:17: time.Parse: %p says which half of the day an hour is in, and the layout has no %I for it
+
+  15 | _ = time.Parse("%H %p", value)
+     |                ^
+
+  write %I for the hour, or leave %p out
+

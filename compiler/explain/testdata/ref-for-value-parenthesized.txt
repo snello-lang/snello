@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+func take(s string) int { return len(s) }
+
+func main() {
+	src := "1 + 2"
+	fmt.Println(take((ref src)))
+}
+---
+main.snello:9:19: take takes a string, and (ref src) is a ref string
+
+  5 | func take(s string) int { return len(s) }
+    |           -------- s is a string
+    ...
+  9 |     fmt.Println(take((ref src)))
+    |                      ^^^^^^^^^ a ref string
+
+  fix: give it the value itself
+    9 | fmt.Println(take(src))
+      |                  +++
+
+  or:  copy it
+    9 | fmt.Println(take(src.Clone()))
+      |                  +++++++++++
+

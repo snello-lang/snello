@@ -11,12 +11,12 @@
 
 package p
 
-type Rows []f64 impl Index<int, f64> // ERROR "Index is listed by a struct or an enum: Rows is declared over []f64"
+type Rows []f64 impl Index<int, f64> // ERROR "Index is listed by a struct or an enum: Rows is declared over []f64; hold the []f64 in a field, struct Rows { v []f64 }, and list the trait on the struct"
 
 func (r ref Rows) Index(i int) ref f64 { return ref r[i] }
 
-type Name string impl Lookup<int, byte> // ERROR "Lookup is listed by a struct or an enum: Name is declared over string"
+type Name string impl Lookup<int, byte> // ERROR "Lookup is listed by a struct or an enum: Name is declared over string; hold the string in a field, struct Name { v string }, and list the trait on the struct"
 
 trait Seq: Lookup<int, int> {}
 
-type Count int impl Seq // ERROR "Lookup is listed by a struct or an enum: Count is declared over int"
+type Count int impl Seq // ERROR "Lookup is listed by a struct or an enum: Count is declared over int; hold the int in a field, struct Count { v int }, and list the trait on the struct"

@@ -34,8 +34,8 @@ func take(x mut int) { *x = 0 }
 
 func set(b mut Bag) {
 	b[0] = 1       // ERROR "cannot assign to b[0]: Bag lends an option; write if v := mut b[0] { *v = x }"
-	b[1] += 1      // ERROR "cannot assign to b[1]: Bag lends an option"
-	b[2]++         // ERROR "cannot assign to b[2]: Bag lends an option"
+	b[1] += 1      // ERROR "cannot assign to b[1]: Bag lends an option; write if v := mut b[1] { *v = x }"
+	b[2]++         // ERROR "cannot assign to b[2]: Bag lends an option; write if v := mut b[2] { *v = x }"
 	take(mut b[3]) // ERROR "cannot use a value of type mut int? as mut int in argument"
 }
 

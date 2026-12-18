@@ -390,7 +390,7 @@ func (c *Checker) constOf(x ast.Expr, obj Object) (Constant, bool) {
 	}
 
 	if k.val.kind == ConstUnknown && k.typ != nil && k.typ != Typ[Invalid] {
-		c.errorf(x.Pos(), exprText(x)+" is not constant: a struct constant is no part of a constant expression, which is made of numbers, bools and strings")
+		c.errorf(x.Pos(), exprText(x)+" is not constant: a struct constant is no part of a constant expression, which is made of numbers, bools and strings; write its value, or make what asks for it a variable")
 	}
 
 	return k.val, k.val.kind != ConstUnknown
@@ -606,7 +606,7 @@ func (c *Checker) foldConversion(x *ast.CallExpr, t Type) (Constant, bool) {
 	switch {
 	case hasInfo(t, IsString) || hasInfo(t, IsBoolean): // a string stays a string, a bool a bool, under the type's name
 		if hasInfo(t, IsString) != (v.kind == ConstString) || hasInfo(t, IsBoolean) != (v.kind == ConstBool) {
-			c.errorf(x.Pos(), "constant "+v.text()+" does not convert to "+t.String()+": a constant conversion keeps a string a string and a bool a bool")
+			c.errorf(x.Pos(), "constant "+v.text()+" does not convert to "+t.String()+": a constant conversion keeps a string a string and a bool a bool; write a literal of that type")
 			return failed()
 		}
 
@@ -820,7 +820,7 @@ func (c *Checker) collectConsts(fs []*ast.File) {
 func (c *Checker) checkDefaults() {
 	for _, d := range c.fieldDefaults {
 		c.enter(d.file)
-		c.constValue(d.x, d.typ, "field default")
+		c.constValue(d.x, d.typ, roleDefault)
 	}
 
 	c.fieldDefaults = nil
@@ -900,8 +900,9 @@ func (c *Checker) constCycle(k *Const) {
 	}
 
 	chain := c.constPath[at:]
-	msg := "initialization cycle: " + k.name + " refers to itself"
+	msg, one := "initialization cycle: "+k.name+" refers to itself", "it"
 	if len(chain) > 1 {
+		one = "one of them"
 		msg = "initialization cycle: "
 		for i, from := range chain {
 			to := k
@@ -917,7 +918,7 @@ func (c *Checker) constCycle(k *Const) {
 		}
 	}
 
-	c.errorf(k.pos, msg)
+	c.errorf(k.pos, msg+"; give "+one+" a value that does not lead back")
 	for _, in := range chain {
 		in.typ = Typ[Invalid]
 	}

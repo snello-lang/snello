@@ -20,6 +20,6 @@ enum ConfigError impl Error {
 }
 
 func load(path string) Result<string, ConfigError> {
-	text := os.ReadToString(ref path)? // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, ConfigError>: no variant of ConfigError holds an io.Error"
+	text := os.ReadToString(ref path)? // ERROR "? cannot pass on an error of type io.Error from a function returning Result<string, ConfigError>: no variant of ConfigError holds an io.Error; give ConfigError a variant that holds one, or build the error meant with MapErr"
 	return Ok(text)
 }

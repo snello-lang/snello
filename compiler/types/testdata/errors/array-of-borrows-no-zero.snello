@@ -9,11 +9,11 @@
 package p
 
 func empty() int {
-	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value"
+	var pair [2]ref string // ERROR "cannot declare pair without a value: [2]ref string has no zero value; give it one, or declare it ([2]ref string)?"
 	return len(pair)
 }
 
 func filled() int {
-	words := make([]ref string, 3) // ERROR "make cannot fill a []ref string: ref string has no zero value"
+	words := make([]ref string, 3) // ERROR "make cannot fill a []ref string: ref string has no zero value; use make([]ref string, 0, n) and Push"
 	return len(words)
 }

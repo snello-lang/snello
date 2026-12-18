@@ -12,6 +12,10 @@ import (
 	"github.com/snello-lang/snello/compiler/token"
 )
 
+// buildError is what to do about an error that ? cannot pass into the
+// error type of its function.
+const buildError = "build the error meant with MapErr"
+
 // expr checks e and records its type. expected is the type the context
 // asks for, or nil: it gives a literal its type, None and Some their
 // element, and an elided composite literal its type. It is a hint, not
@@ -251,7 +255,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 	}
 
 	if e.Sel.Name == "Drop" && implements(base, DropTrait) {
-		c.errorf(e.Sel.Pos(), dropByHand(e.X))
+		c.errorDetail(e.Sel.Pos(), dropByHand(e.X), dropByHandDetail(e.X))
 		return invalidOperand
 	}
 
@@ -304,7 +308,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 
 		if sl, ok := base.Underlying().(*Slice); ok {
 			if tr := elementBound(e.Sel.Name); tr != nil && !elementHas(sl.elem, tr) {
-				c.errorf(e.Sel.Pos(), e.Sel.Name+" needs the elements to be "+tr.obj.name+": "+sl.elem.String()+" is not")
+				c.errorf(e.Sel.Pos(), e.Sel.Name+" needs the elements to be "+tr.obj.name+": "+sl.elem.String()+" is not; "+c.elementAdvice(e.Sel.Name, sl.elem, tr))
 				return invalidOperand
 			}
 		}
@@ -320,7 +324,7 @@ func (c *Checker) selector(e *ast.SelectorExpr) operand {
 
 		c.receiver(e, x, sig)
 		if _, stored := storedBy(e.Sel.Name, sig); c.callee != ast.Expr(e) && holdsBorrow(stored) {
-			c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing") // as a function that keeps a parameter is refused as a value
+			c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps a borrow in its receiver, and a call through a value keeps nothing; call the method on its receiver") // as a function that keeps a parameter is refused as a value
 			return invalidOperand
 		}
 
@@ -427,7 +431,7 @@ func (c *Checker) resultOfReceiver(e *ast.SelectorExpr, sig *Signature) bool {
 	if sig.recv != nil { // what it stores in its receiver, or of it, a call through the value would not say
 		for i := range sig.operands(true) {
 			if v := sig.operand(i, true); v.keep() && sig.stores(i, true, true) && (i == 0 || takesBorrow(sig.recv.typ, true)) {
-				c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps "+v.name+", and a call through a value does not name the receiver")
+				c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: it keeps "+v.name+", and a call through a value does not name the receiver; call the method on its receiver")
 				return true
 			}
 		}
@@ -437,7 +441,7 @@ func (c *Checker) resultOfReceiver(e *ast.SelectorExpr, sig *Signature) bool {
 		return false
 	}
 
-	c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: its result borrows its receiver, which a call through a value does not name")
+	c.errorf(e.Sel.Pos(), "cannot use "+e.Sel.Name+" as a value: its result borrows its receiver, which a call through a value does not name; call the method on its receiver, or pass a function that takes the value as a parameter")
 	return true
 }
 
@@ -943,7 +947,7 @@ func (c *Checker) packageObject(x *ast.SelectorExpr) Object {
 
 // needsPlace ends the refusal of mut of x, which unchangeable decided.
 func needsPlace(x ast.Expr) string {
-	return "needs a place, a variable or a field, element or *p of one: " + exprText(x) + " is not one"
+	return "needs a place, a variable or a field, element or *p of one: " + exprText(x) + " is not one; copy it into a variable, and lend the variable"
 }
 
 func (c *Checker) unary(e *ast.UnaryExpr, expected Type) operand {
@@ -1295,7 +1299,7 @@ func (c *Checker) try(e *ast.TryExpr) operand {
 	case *Result:
 		if r, ok := xt.Underlying().(*Result); ok {
 			if lent != nil && !IsCopy(r.err) {
-				c.errorf(e.Question, "cannot pass on the error of "+exprText(e.X)+" through a borrow: its type "+r.err.String()+" is not Copy")
+				c.errorf(e.Question, "cannot pass on the error of "+exprText(e.X)+" through a borrow: its type "+r.err.String()+" is not Copy; "+passOnAdvice(r.err))
 				return invalidOperand
 			}
 
@@ -1377,7 +1381,7 @@ func (c *Checker) passError(e *ast.TryExpr, from, to Type) {
 
 	en, ok := n.Underlying().(*Enum)
 	if !ok {
-		c.errorf(e.Question, head+": "+n.String()+" is not an enum")
+		c.errorf(e.Question, head+": "+n.String()+" is not an enum; "+buildError)
 		return
 	}
 
@@ -1392,7 +1396,7 @@ func (c *Checker) passError(e *ast.TryExpr, from, to Type) {
 	case 1:
 		c.info.Wraps[e] = holders[0]
 	case 0:
-		c.errorf(e.Question, head+": no variant of "+n.String()+" holds "+article(from.String()))
+		c.errorf(e.Question, head+": no variant of "+n.String()+" holds "+article(from.String())+"; "+c.variantAdvice(n))
 	default:
 		where := ""
 		for i, v := range holders {
@@ -1528,6 +1532,28 @@ func (c *Checker) unify(a, b operand, pos token.Pos, what string) operand {
 
 	c.errorf(pos, what+" branches have different types: "+a.typ.String()+" and "+b.typ.String())
 	return invalidOperand
+}
+
+// passOnAdvice says how a function passes on the error of a Result it
+// only borrows, whose type err is not Copy: a clone of it when it can be
+// cloned, and otherwise an error built from it.
+func passOnAdvice(err Type) string {
+	if cloneable(err) {
+		return "match on the borrow, and pass on a clone of the error"
+	}
+
+	return "match on the borrow, and build the error to pass on from it"
+}
+
+// variantAdvice says what to do about n, the error enum of a function,
+// which has no variant for an error that ? would pass on: a type the
+// package declares takes one, and for any other the error is built.
+func (c *Checker) variantAdvice(n *Named) string {
+	if n.obj.pkg == c.pkg {
+		return "give " + n.String() + " a variant that holds one, or build the error meant with MapErr"
+	}
+
+	return buildError
 }
 
 // dropByHand is the message for a program reaching a type's Drop as a

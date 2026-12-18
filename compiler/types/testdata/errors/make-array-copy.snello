@@ -9,5 +9,5 @@
 package p
 
 func names() [2]string {
-	return make([2]string, "x") // ERROR "make([2]string, v) copies v into every slot, so the element is Copy: string is not"
+	return make([2]string, "x") // ERROR "make([2]string, v) copies v into every slot, so the element is Copy: string is not; write the array's literal, with a value for each slot"
 }

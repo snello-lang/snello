@@ -19,7 +19,7 @@ func declared() {
 }
 
 func made() {
-	fs := make([]F, 2) // ERROR "make cannot fill a []F"
+	fs := make([]F, 2) // ERROR "make cannot fill a []F: F has no zero value; use make([]F, 0, n) and Push"
 	print(fs)
 }
 
@@ -28,5 +28,5 @@ func read(m map[string]F) {
 }
 
 func positional() {
-	print(F{1}) // ERROR "a positional struct literal gives every field but the last ones that declare a default: F has 2 fields, not 1"
+	print(F{1}) // ERROR "a positional struct literal gives every field but the last ones that declare a default: F has 2 fields, not 1; give every field, or name the ones it gives"
 }

@@ -32,5 +32,5 @@ func hide<T: Show + Copy>(x ref T) Show { return Wrap<T>{x: *x} }
 func main() {
 	s := "a".Clone()
 	v := View{s: ref s}
-	fmt.Println(hide(ref v).Text()) // ERROR "hide's T cannot hold View: it holds a borrow, which hide hides in a trait value"
+	fmt.Println(hide(ref v).Text()) // ERROR "hide's T cannot hold View: it holds a borrow, which hide hides in a trait value at 30:50; use a type that holds no borrow for T"
 }

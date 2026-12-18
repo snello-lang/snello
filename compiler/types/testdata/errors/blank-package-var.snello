@@ -11,4 +11,4 @@ package p
 
 func compute() int { return 5 }
 
-var _ = compute() // ERROR "a package variable cannot be named _"
+var _ = compute() // ERROR "a package variable cannot be named _: nothing could ever use it; compute the value where it is wanted, or name the variable and use it"

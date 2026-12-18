@@ -133,6 +133,57 @@ func TestProveFirst(t *testing.T) {
 	}
 }
 
+// TestProveMoves drops a fix that moves a value when the check then finds
+// a new error, even one of a later stage on another line: a use of the
+// value after the move. It drops it too when another error of types is
+// left, which keeps the check from the moves and so from that use. It
+// keeps the fix when nothing new is refused, and judges a fix that moves
+// nothing as before.
+func TestProveMoves(t *testing.T) {
+	const used = "take(ref b)\nuse(b)\n"
+	const last = "take(ref b)\nend\n"
+	const beside = "take(ref b)\nuse(b)\nmistyped\n"
+	check := checkOf(rule{"take(ref b)", scanner.Types}, rule{"mistyped", scanner.Types}, rule{"use(b)", scanner.Flow})
+	give := func(src string, moves bool) scanner.Fix {
+		return scanner.Fix{Say: "give", Edits: []scanner.Edit{edit(src, "ref b", "ref b", "b")}, Moves: moves}
+	}
+
+	duplicate := func(src string) scanner.Fix {
+		return scanner.Fix{Say: "copy", Edits: []scanner.Edit{edit(src, "ref b", "ref b", "b.Clone()")}}
+	}
+
+	for _, tt := range []struct {
+		name  string
+		src   string
+		fixes []scanner.Fix
+		want  string
+	}{
+		{"used after the move", used, []scanner.Fix{give(used, true), duplicate(used)}, "copy"},
+		{"not used after the move", last, []scanner.Fix{give(last, true), duplicate(last)}, "give copy"},
+		{"a fix that moves nothing", used, []scanner.Fix{give(used, false)}, "give"},
+		{"beside another error of types", beside, []scanner.Fix{give(beside, true), duplicate(beside)}, "copy"},
+	} {
+		var list scanner.ErrorList
+		list.AddDetail(edit(tt.src, "take", "", "").Pos, "take", &scanner.Detail{Fixes: tt.fixes}, scanner.Types)
+		if strings.Contains(tt.src, "mistyped") {
+			list.AddDetail(edit(tt.src, "mistyped", "", "").Pos, "mistyped", &scanner.Detail{}, scanner.Types)
+		}
+
+		Prove(list, func(string) ([]byte, error) { return []byte(tt.src), nil }, func(read func(string) ([]byte, error)) error {
+			text, err := read(fileName)
+			if err != nil {
+				return err
+			}
+
+			return check(string(text))
+		})
+
+		if got := said(list[0]); got != tt.want {
+			t.Errorf("%s: %q proved, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 // TestProveNothing keeps no fix when a file cannot be read, or when the
 // check fails with something other than a list of errors. It runs no check
 // for errors without fixes.

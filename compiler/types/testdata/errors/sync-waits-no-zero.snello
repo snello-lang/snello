@@ -12,9 +12,9 @@ package p
 import "sync"
 
 func main() {
-	var c sync.Cond      // ERROR "cannot declare c without a value: sync.Cond has no zero value"
-	var b sync.Barrier   // ERROR "cannot declare b without a value: sync.Barrier has no zero value"
-	var s sync.Semaphore // ERROR "cannot declare s without a value: sync.Semaphore has no zero value"
-	var l sync.Lazy<int> // ERROR "cannot declare l without a value: sync.Lazy<int> has no zero value"
+	var c sync.Cond      // ERROR "cannot declare c without a value: sync.Cond has no zero value; give it one, or declare it sync.Cond?"
+	var b sync.Barrier   // ERROR "cannot declare b without a value: sync.Barrier has no zero value; give it one, or declare it sync.Barrier?"
+	var s sync.Semaphore // ERROR "cannot declare s without a value: sync.Semaphore has no zero value; give it one, or declare it sync.Semaphore?"
+	var l sync.Lazy<int> // ERROR "cannot declare l without a value: sync.Lazy<int> has no zero value; give it one, or declare it sync.Lazy<int>?"
 	print(c, b, s, l)
 }

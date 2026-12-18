@@ -239,9 +239,9 @@ func (c *Checker) writable(e ast.Expr, x operand) {
 	switch _, kind := c.placeOf(e); {
 	case kind != notPlace:
 	case c.static(e):
-		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+": a constant or a literal is no place")
+		c.errorf(e.Pos(), "cannot assign to "+exprText(e)+": a constant or a literal is no place; declare a variable for a value that changes")
 	default:
-		c.errorf(e.Pos(), "cannot assign to "+temporaryText(e)+": it is no place, but a value the expression makes, which the statement would drop with what it stores")
+		c.errorf(e.Pos(), "cannot assign to "+temporaryText(e)+": it is no place, but a value the expression makes, which the statement would drop with what it stores; assign to the place the value was meant to change")
 	}
 }
 

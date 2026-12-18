@@ -15,5 +15,5 @@ func fifth<N: int>(xs ref [N]int) int {
 
 func use() int {
 	small := [4]int{}
-	return fifth(ref small) // ERROR "fifth<4>: index 5 out of bounds for [4]int"
+	return fifth(ref small) // ERROR "fifth<4>: index 5 out of bounds for [4]int; use an index below every length the function is used with, or check the length first"
 }

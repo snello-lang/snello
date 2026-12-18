@@ -81,7 +81,7 @@ func (c *Checker) checkIndexForms(listed []*Trait, pos token.Pos, who, verb stri
 	}
 
 	if place && option {
-		c.errorf(pos, who+" "+verb+" Index and Lookup: a type is indexed as a place or as an option, not both")
+		c.errorf(pos, who+" "+verb+" Index and Lookup: a type is indexed as a place or as an option, not both; keep the place form when every key has an element, and the option form when a key may have none")
 		return true
 	}
 
@@ -250,7 +250,7 @@ func (c *Checker) indexWrite(e ast.Expr, refused string, named ast.Expr) bool {
 					c.errorf(x.Pos(), fmt.Sprintf(refused, exprText(named))+": "+ix.container.String()+" lends an option; write if v := mut "+exprText(x)+" { *v = x }")
 					return false
 				case ix.write == nil:
-					c.errorf(x.Pos(), fmt.Sprintf(refused, exprText(named))+": "+ix.container.String()+" implements "+indexTraitName(ix, false)+" and not "+indexTraitName(ix, true))
+					c.errorf(x.Pos(), fmt.Sprintf(refused, exprText(named))+": "+ix.container.String()+" implements "+indexTraitName(ix, false)+" and not "+indexTraitName(ix, true)+"; "+c.indexWriteAdvice(ix))
 					return false
 				case ix.constant:
 					c.errorf(x.Pos(), ix.write.name+" lends its receiver mut, which "+needsPlace(x.X))
@@ -311,6 +311,24 @@ func indexTraitName(ix *indexCall, write bool) string {
 	return "Index"
 }
 
+// indexWriteAdvice says what to do about a type indexed through its read
+// trait alone, where a use writes: a type the package declares lists the
+// write trait, a type parameter is bounded by it, and for any other type,
+// which the program cannot change, another is used.
+func (c *Checker) indexWriteAdvice(ix *indexCall) string {
+	read, write := indexTraitName(ix, false), indexTraitName(ix, true)
+	switch t := pointee(ix.container).(type) {
+	case *TypeParam:
+		return "bound " + t.String() + " by " + write
+	case *Named:
+		if t.obj.pkg == c.pkg {
+			return "list " + write + ", which refines " + read + ", and write its method"
+		}
+	}
+
+	return "use a type that implements " + write
+}
+
 // lendIndex checks ref c[k] and mut c[k] where c[k] is indexed as an
 // option: the borrow is the option the method lends, ref c[k] what Get
 // lends and mut c[k] what GetMut lends, which changes c; take and
@@ -325,7 +343,7 @@ func (c *Checker) lendIndex(e *ast.UnaryExpr, ix *indexCall, x operand, forBuilt
 		c.errorf(e.X.Pos(), "cannot lend "+text+" as a place: "+ix.container.String()+" lends an option; write if v := mut "+text+" { ... }")
 		return invalidOperand
 	case ix.write == nil:
-		c.errorf(e.X.Pos(), "cannot borrow "+text+" as mut: "+ix.container.String()+" implements Lookup and not LookupMut")
+		c.errorf(e.X.Pos(), "cannot borrow "+text+" as mut: "+ix.container.String()+" implements Lookup and not LookupMut; "+c.indexWriteAdvice(ix))
 		return invalidOperand
 	case ix.constant:
 		c.errorf(e.X.Pos(), ix.write.name+" lends its receiver mut, which "+needsPlace(container))

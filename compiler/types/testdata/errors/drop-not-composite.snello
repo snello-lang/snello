@@ -18,23 +18,23 @@ type Handle int impl Drop // ERROR "Handle cannot implement Drop: it is declared
 
 func (h mut Handle) Drop() { fmt.Println(int(*h)) }
 
-type Name string impl Drop // ERROR "Name cannot implement Drop: it is declared over string"
+type Name string impl Drop // ERROR "Name cannot implement Drop: it is declared over string, and only a struct or an enum has a Drop; hold the string in a field, struct Name { v string }"
 
 func (n mut Name) Drop() {}
 
-type Buf []byte impl Drop // ERROR "Buf cannot implement Drop: it is declared over []byte"
+type Buf []byte impl Drop // ERROR "Buf cannot implement Drop: it is declared over []byte, and only a struct or an enum has a Drop; hold the []byte in a field, struct Buf { v []byte }"
 
 func (b mut Buf) Drop() {}
 
 trait Counted: Drop { func (c ref Self) N() int }
 
-type Count int impl Counted // ERROR "Count cannot implement Drop, which Counted requires: it is declared over int"
+type Count int impl Counted // ERROR "Count cannot implement Drop, which Counted requires: it is declared over int, and only a struct or an enum has a Drop; hold the int in a field, struct Count { v int }"
 
 func (c ref Count) N() int { return 1 }
 
 func (c mut Count) Drop() {}
 
-type Bare int impl Drop // ERROR "Bare cannot implement Drop: it is declared over int"
+type Bare int impl Drop // ERROR "Bare cannot implement Drop: it is declared over int, and only a struct or an enum has a Drop; hold the int in a field, struct Bare { v int }"
 
 struct File impl Drop { fd int }
 

@@ -13,6 +13,6 @@ import "fmt"
 
 func main() {
 	s := "shown".Clone()
-	spawn fmt.Println(s) // ERROR "a spawned task cannot hold a borrow: fmt.Println lends what it is given"
+	spawn fmt.Println(s) // ERROR "a spawned task cannot hold a borrow: fmt.Println lends what it is given; spawn a closure that calls it"
 	fmt.Println(s)
 }

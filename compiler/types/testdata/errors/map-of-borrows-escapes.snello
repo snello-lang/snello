@@ -27,7 +27,7 @@ func name(names mut map[int]ref string, word ref string) {
 func spawned() {
 	local := "local".Clone()
 	names := map[int]ref string{1: ref local}
-	spawn func() { // ERROR "cannot spawn with names"
+	spawn func() { // ERROR "cannot spawn with names: ref string is a borrow; give the task a value whose type is Send"
 		fmt.Println(len(names))
 	}()
 }

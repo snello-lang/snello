@@ -1,0 +1,25 @@
+package main
+
+trait It<T> {
+	func (p mut Self) Next() T?
+}
+
+struct Bad impl It<ref string> {
+	xs mut []string
+}
+
+func (b mut Bad) Next() ref string? {
+	return Some(ref b.xs[0])
+}
+
+func main() {}
+---
+main.snello:12:9: cannot return a borrow through b.xs
+
+  12 | return Some(ref b.xs[0])
+     |        ^^^^
+
+  why: it is a mut borrow, and It<ref string>.Next returns only what is reached through ref borrows, since the next call could change or free it
+
+  hold a ref borrow where b.xs holds a mut one
+

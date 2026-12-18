@@ -89,6 +89,13 @@ func unborrowedDetail(head, why string) *scanner.Detail {
 	return &scanner.Detail{Head: head, Why: why, Advice: "give it the value itself, or a clone"}
 }
 
+// dropByHandDetail returns the detail of a program that reaches the Drop
+// of x as a method. It shows the statement that drops x now.
+func dropByHandDetail(x ast.Expr) *scanner.Detail {
+	text := exprText(x)
+	return &scanner.Detail{Head: "cannot call Drop by hand", Why: "it runs once, when " + text + " goes", Write: "_ = " + text + "  to drop it now"}
+}
+
 // temporaryArrayDetail returns the detail of a slice expression on e, an
 // array that no variable holds.
 func temporaryArrayDetail(e ast.Expr) *scanner.Detail {

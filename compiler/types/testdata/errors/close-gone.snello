@@ -10,5 +10,5 @@ package main
 
 func main() {
 	ch := make(chan int)
-	close(ch) // ERROR "close is gone: a channel ends when its last sending handle is dropped"
+	close(ch) // ERROR "close is gone: a channel ends when its last sending handle is dropped; drop the handle when nothing more is sent"
 }

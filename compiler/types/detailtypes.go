@@ -34,6 +34,7 @@ const (
 	roleCondition   = "condition"
 	roleAssignment  = "assignment"
 	roleField       = "field "
+	roleDefault     = "field default"
 
 	// convertIt is what a fix that converts a value does.
 	convertIt = "convert it"
@@ -157,10 +158,14 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 	}
 
 	if isBorrow(from) && Identical(read, to) {
-		if IsCopy(to) {
+		lent := lentPlace(e)
+		switch {
+		case IsCopy(to):
 			become("read what it borrows", "*"+text)
-		} else if cloneable(to) {
-			d.Fixes = append(d.Fixes, c.lendOrCopy(withoutRef(e))...)
+		case lent != nil:
+			d.Fixes = append(d.Fixes, c.giveOrCopy(e, lent, to)...)
+		case cloneable(to):
+			d.Fixes = append(d.Fixes, c.lendOrCopy(e)...)
 		}
 
 		return
@@ -168,6 +173,15 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 
 	if what == roleCondition {
 		c.tellCondition(d, e, from)
+		return
+	}
+
+	if s, ok := read.Underlying().(*Slice); ok && what == roleArgument && Identical(s.elem, to) { // works when the parameter is variadic, which takes the slice
+		d.Fixes = append(d.Fixes, scanner.Fix{Say: "pass its elements", Edits: []scanner.Edit{c.rewrite(e, text+"...")}, Moves: true})
+		if cloneable(read) {
+			become("pass a copy of its elements", text+".Clone()...")
+		}
+
 		return
 	}
 
@@ -373,6 +387,16 @@ func withoutRef(e ast.Expr) ast.Expr {
 	}
 
 	return e
+}
+
+// lentPlace returns the borrow that e is when it is written ref x or mut
+// x, in parentheses or not, and nil otherwise.
+func lentPlace(e ast.Expr) *ast.UnaryExpr {
+	if u, ok := unparen(e).(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) {
+		return u
+	}
+
+	return nil
 }
 
 // isBytes reports whether t is a []u8.

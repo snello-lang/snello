@@ -13,5 +13,5 @@ import "sync"
 func main() {
 	counter := sync.NewArc(sync.NewMutex(0))
 	g := counter.Get().Lock()
-	spawn func() { *g.Get() += 1 }() // ERROR "cannot spawn with g: mut int is a borrow"
+	spawn func() { *g.Get() += 1 }() // ERROR "cannot spawn with g: mut int is a borrow; give the task a value whose type is Send"
 }

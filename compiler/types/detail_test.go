@@ -34,6 +34,12 @@ func TestDetails(t *testing.T) {
 		{"func longer(keep a, b ref string) ref string { return a }\nfunc same<T>(f func(T, T) T) func(T, T) T { return f }\nfunc f() { g := same<ref string>(longer); print(len(g(\"a\", \"b\"))) }",
 			"longer keeps b after the call, and same keeps it after the call", "passed here, kept here: returned", "write keep in the function type same takes"},
 		{"func f() { print(zzz) }", "zzz is not defined here", "", ""},
+		{"struct V {\n r ref []int\n own []int\n}\nfunc f() { a := []int{7}; v := V{r: ref a, own: []int{1}}; v.r = ref v.own; v.own = []int{2}; print(len(v.r)) }",
+			"v.own cannot be changed: v holds a borrow of it", "changed here, v borrows v.own here, still used here", "keep an index instead, or keep the borrow in a value of its own beside v"},
+		{"struct I {\n xs []int\n n int\n}\nstruct V {\n r ref I\n own I\n}\nfunc f() { a := I{xs: []int{7}, n: 1}; v := V{r: ref a, own: I{xs: []int{1}, n: 1}}; v.r = ref v.own; v.own.n = 2; print(v.r.n) }",
+			"v.own.n cannot be changed: v holds a borrow of v.own", "changed here, v borrows v.own here, still used here", "keep an index instead, or keep the borrow in a value of its own beside v"},
+		{"struct V {\n r ref []int\n own []int\n}\nfunc f() { a := []int{7}; v := V{r: ref a, own: []int{1}}; v.r = ref v.own; w := v; print(len(w.r)) }",
+			"v cannot be moved: it holds a borrow of itself", "moved here, v borrows v.own here", "lend v where it is needed, and leave it in place"}, // the move is the use: it is marked once
 	} {
 		list := detailsOf(t, "package p\n"+tt.src)
 		if len(list) != 1 {
@@ -53,6 +59,51 @@ func TestDetails(t *testing.T) {
 
 		if got := strings.Join(marks, ", "); head != tt.head || got != tt.marks || fix != tt.fix {
 			t.Errorf("%s:\n  got  %q, %q, %q\n  want %q, %q, %q", tt.src, head, got, fix, tt.head, tt.marks, tt.fix)
+		}
+	}
+}
+
+// TestBorrowForValue checks the fixes offered where a borrow is given and
+// the value itself is required, before any is proved. Written ref x or mut
+// x, in parentheses or not, the borrow is replaced whole: by the value,
+// which is marked as a move, or by a clone. Returned, the result may be
+// made a borrow of the same kind instead. A variable that holds a borrow
+// has no value to give, and is borrowed again or cloned.
+func TestBorrowForValue(t *testing.T) {
+	const moves = " (moves)"
+	for _, tt := range []struct{ src, want string }{
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take(ref s) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take(mut s) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take((ref s)) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"struct N { v string }\nfunc take(s string) {}\nfunc f() { n := N{v: \"a\".Clone()}; take(ref n.v) }", "give it the value itself (moves): n.v; copy it: n.v.Clone()"},
+		{"func f() { s := \"a\".Clone(); var t string = ref s; print(t) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"struct N { v string }\nfunc f(n ref N) string { return ref n.v }", "give the caller the value itself (moves): n.v; lend it to the caller: ref string; give the caller a copy: n.v.Clone()"},
+		{"struct N { v string }\nfunc f(n mut N) string { return mut n.v }", "give the caller the value itself (moves): n.v; lend it to the caller: mut string; give the caller a copy: n.v.Clone()"},
+		{"func take(s string) {}\nfunc f(r ref string) { take(r) }", "borrow it: ref r; copy it: r.Clone()"},
+	} {
+		list := detailsOf(t, "package p\n"+tt.src)
+		if len(list) != 1 || list[0].Detail == nil {
+			t.Errorf("%s: want one error with a detail: %v", tt.src, list)
+			continue
+		}
+
+		var fixes []string
+		for _, f := range list[0].Detail.Fixes {
+			said := f.Say
+			if f.Moves {
+				said += moves
+			}
+
+			var written []string
+			for _, e := range f.Edits {
+				written = append(written, e.New)
+			}
+
+			fixes = append(fixes, said+": "+strings.Join(written, ", "))
+		}
+
+		if got := strings.Join(fixes, "; "); got != tt.want {
+			t.Errorf("%s:\n  got  %q\n  want %q", tt.src, got, tt.want)
 		}
 	}
 }

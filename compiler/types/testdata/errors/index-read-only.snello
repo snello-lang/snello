@@ -15,8 +15,8 @@ struct Row impl Index<int, f64> { v []f64 }
 func (r ref Row) Index(i int) ref f64 { return ref r.v[i] }
 
 func set(r mut Row) {
-	r[0] = 1.0    // ERROR "cannot assign to r[0]: Row implements Index and not IndexMut"
-	r[1] += 1.0   // ERROR "cannot assign to r[1]: Row implements Index and not IndexMut"
-	p := mut r[2] // ERROR "cannot borrow r[2] as mut: Row implements Index and not IndexMut"
+	r[0] = 1.0    // ERROR "cannot assign to r[0]: Row implements Index and not IndexMut; list IndexMut, which refines Index, and write its method"
+	r[1] += 1.0   // ERROR "cannot assign to r[1]: Row implements Index and not IndexMut; list IndexMut, which refines Index, and write its method"
+	p := mut r[2] // ERROR "cannot borrow r[2] as mut: Row implements Index and not IndexMut; list IndexMut, which refines Index, and write its method"
 	*p = 0.0
 }

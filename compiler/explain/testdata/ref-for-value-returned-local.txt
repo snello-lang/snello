@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+func made() string {
+	s := "made"
+	return ref s
+}
+
+func main() {
+	fmt.Println(made())
+}
+---
+main.snello:7:9: made returns a string, and ref s is a ref string
+
+  5 | func made() string {
+    |             ------ made returns a string
+  6 |     s := "made"
+  7 |     return ref s
+    |            ^^^^^ a ref string
+
+  fix: give the caller the value itself
+    7 | return s
+
+  or:  give the caller a copy
+    7 | return s.Clone()
+      |        +++++++++
+

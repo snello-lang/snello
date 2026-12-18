@@ -565,7 +565,7 @@ func mayReturn(sig *Signature, v *Var) returnSource {
 // parameter, whose arguments the caller lays out for the call alone,
 // from the function's body or from a closure inside it.
 func lentReturn(v *Var) string {
-	return "cannot return a borrow of " + v.name + ": the arguments of a variadic ...ref parameter are lent for the call alone"
+	return "cannot return a borrow of " + v.name + ": the arguments of a variadic ...ref parameter are lent for the call alone; return a clone, or take one ref parameter for the value returned"
 }
 
 // slotType returns the type of what the i-th element of the literal x

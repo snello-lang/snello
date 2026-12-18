@@ -39,7 +39,7 @@ An error with no detail is shown from its message, which is written as `headline
 8. One mistake gives one error. A name that is not defined is not refused again at each use, and a type that lacks two methods is refused once, with both. The checker still reports each, and marks the later ones `Told`.
 9. A package that does not compile is told by its own errors, in place of the import's.
 
-`TestEveryRefusal` checks that every error of the refused programs gives a reason, a mark or something to do. `TestTold` holds the whole text of one program for each kind of mistake, under `compiler/explain/testdata`.
+`TestEveryRefusal` checks that every error of the refused programs says what to do, in words or as the code to write: a fix is shown only once it is proved, so it cannot be all an error has. `TestTold` holds the whole text of one program for each kind of mistake, under `compiler/explain/testdata`.
 
 ## 3. How a fix is proved
 
@@ -50,6 +50,8 @@ The checker offers the fixes that might work, the likeliest first, and does not 
 - there is no new error of the same stage or an earlier one.
 
 The third condition is there because an error can hide another. A file that does not parse is not typed, and a body with a type error is not checked for moves. So a fix that breaks the types would seem to remove a move error. Each error records its stage, `Syntax`, `Types` or `Flow`, for this.
+
+**A fix that gives a value away is held to more.** Where a borrow is written and the value itself is required, as in `take(ref src)` for a function that takes a `string`, the first fix writes `take(src)`, which moves `src`. A use of `src` after that is refused in a later stage and on another line, so the three conditions would keep the fix. Such a fix is marked `Moves`, and it is kept only when the check finds no new error at all, and no error of syntax or of types anywhere: a function with a type error is not checked for moves, so a later use of `src` in it would go unseen. With `src` used afterwards, or the call in a loop, only the copy is shown, `take(src.Clone())`. An error that the first one was hiding holds the fix back too, since the check cannot tell it from one the fix made.
 
 A file that does not parse is not checked any further. So a fix of a syntax error is judged with the other syntax errors fixed too, and is not shown when one of them has no fix.
 

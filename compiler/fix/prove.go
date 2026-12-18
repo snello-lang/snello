@@ -53,6 +53,12 @@ type spot struct {
 // new error of the same or an earlier Stage, which could have kept the
 // check from finding the first error again.
 //
+// A fix that Moves a value works only when the check finds no new error at
+// all, and no error before the Flow stage. A use of the value after the
+// move is refused in the Flow stage and on another line, and it is the fix
+// that made it an error; and a function with an error of an earlier stage
+// is not checked for moves, so nothing would be known of the use.
+//
 // A file that does not parse is not checked any further, so a fix of a
 // syntax error is judged with the other syntax errors fixed too, and is
 // removed when they cannot be. A type error elsewhere in a function is left
@@ -142,10 +148,10 @@ func (p *program) places(edits []scanner.Edit, name string) map[int]bool {
 	return places
 }
 
-// mends reports whether a fix of e works, as Prove defines it. before
-// holds the errors of the original program, e among them, edits are the
-// fix's own, and after is what the check returned with it applied.
-func (p *program) mends(before scanner.ErrorList, e *scanner.Error, edits []scanner.Edit, after error) bool {
+// mends reports whether f, a fix of e, works, as Prove defines it. before
+// holds the errors of the original program, e among them, and after is
+// what the check returned with f applied.
+func (p *program) mends(before scanner.ErrorList, e *scanner.Error, f *scanner.Fix, after error) bool {
 	left, ok := scanner.Every(after)
 	if after != nil && !ok { // refused, with no error of the program's to tell why
 		return false
@@ -163,7 +169,11 @@ func (p *program) mends(before scanner.ErrorList, e *scanner.Error, edits []scan
 			return false
 		}
 
-		if at == own || !known[at] && (l.Stage <= e.Stage || p.wrote(edits, l)) {
+		if at == own || !known[at] && (f.Moves || l.Stage <= e.Stage || p.wrote(f.Edits, l)) {
+			return false
+		}
+
+		if f.Moves && l.Stage < scanner.Flow { // its function's moves may not have been checked
 			return false
 		}
 	}
@@ -184,7 +194,7 @@ func prove(before scanner.ErrorList, e *scanner.Error, read func(name string) ([
 	for i := range e.Detail.Fixes {
 		f := &e.Detail.Fixes[i]
 		p, ok := corrected(append(slices.Clone(others), f.Edits...), read)
-		if !ok || !p.mends(before, e, f.Edits, check(p.read)) {
+		if !ok || !p.mends(before, e, f, check(p.read)) {
 			continue
 		}
 

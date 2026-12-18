@@ -123,7 +123,7 @@ func ParseFormat(format string) ([]FormatPiece, error) {
 		}
 
 		if p.Width > FormatMost || p.Prec > FormatMost {
-			return nil, &FormatError{"fmt takes a width and a precision of " + strconv.Itoa(FormatMost) + " at most: " + formatQuoted(format)}
+			return nil, &FormatError{"fmt takes a width and a precision of " + strconv.Itoa(FormatMost) + " at most: " + formatQuoted(format) + "; write a smaller one"}
 		}
 
 		if i >= len(format) {
@@ -147,7 +147,7 @@ func ParseFormat(format string) ([]FormatPiece, error) {
 		}
 
 		if p.Zero && formatHasByte("cqst", p.Verb) {
-			return nil, &FormatError{"fmt takes the 0 flag on a number only, not with %" + string(p.Verb) + ": " + formatQuoted(format)}
+			return nil, &FormatError{"fmt takes the 0 flag on a number only, not with %" + string(p.Verb) + ": " + formatQuoted(format) + "; write a width alone, which pads with spaces"}
 		}
 
 		p.Zero = p.Zero && !p.Minus

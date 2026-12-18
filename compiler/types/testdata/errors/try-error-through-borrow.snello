@@ -10,6 +10,6 @@
 package p
 
 func size(r ref Result<string, string>) Result<int, string> {
-	s := r? // ERROR "cannot pass on the error of r through a borrow"
+	s := r? // ERROR "cannot pass on the error of r through a borrow: its type string is not Copy; match on the borrow, and pass on a clone of the error"
 	return Ok(len(s))
 }

@@ -193,6 +193,47 @@ func byteSliceMethod(t *Slice, name string) *Signature {
 	return nil
 }
 
+// arrayAdvice says what to write in place of make for the array a, whose
+// element is not Copy: its literal, which keeps the type, when the length
+// is a number; and when the length is a parameter, which a literal cannot
+// list, an array of options, which is another type.
+func arrayAdvice(a *Array) string {
+	if a.lenParam != nil {
+		return "make it an array of options, with ?{} after the type, whose slots start as None"
+	}
+
+	return "write the array's literal, with a value for each slot"
+}
+
+// elementAdvice says what to do about the slice method called method,
+// which needs the trait tr of the element type elem, which has none: a
+// type the package declares lists the trait, and a type parameter is
+// bounded by it. Bytes are copied only of
+// what is Copy, so elements that can be cloned are: each into its place
+// for Copy, and for CopyWithin through another slice, since the places
+// read and written may overlap.
+func (c *Checker) elementAdvice(method string, elem Type, tr *Trait) string {
+	switch {
+	case tr == CopyTrait && !cloneable(elem):
+		return "use it on a slice whose elements are Copy"
+	case tr == CopyTrait && method == "CopyWithin":
+		return "clone the elements to move into another slice, and assign them from it"
+	case tr == CopyTrait:
+		return "assign a clone of each element to its place in a loop"
+	}
+
+	switch t := elem.(type) {
+	case *TypeParam:
+		return "bound " + t.String() + " by " + tr.obj.name
+	case *Named:
+		if t.obj.pkg == c.pkg {
+			return "list " + tr.obj.name + " on " + t.obj.name
+		}
+	}
+
+	return "use it on a slice whose elements are " + tr.obj.name
+}
+
 // elementBound names the trait a slice method needs of the element,
 // which the checker asks as it asks a generic function's bound: the
 // search needs Eq, the sort Ord, Extend and Clone the Clone they copy

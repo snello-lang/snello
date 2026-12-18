@@ -446,7 +446,25 @@ func deriveMethod(n *Named, listed, tr *Trait) string {
 		reason += ", required by " + listed.obj.name
 	}
 
-	return n.obj.name + " does not implement " + tr.obj.name + ": " + reason
+	return n.obj.name + " does not implement " + tr.obj.name + ": " + reason + "; " + derivedAdvice(n, tr)
+}
+
+// derivedAdvice says what to do about the trait tr, which the compiler
+// cannot write for n. A type keeps a method it writes itself, so the
+// method is written by hand; Copy has none, and is left out. Eq and Hash
+// are written together by a type that lists both, since equal values must
+// hash alike.
+func derivedAdvice(n *Named, tr *Trait) string {
+	switch {
+	case tr == CopyTrait:
+		return "leave Copy out"
+	case tr == ErrorTrait:
+		return "write Error(), or keep that value out of the error"
+	case (tr == EqTrait || tr == HashTrait) && n.Implements(EqTrait) && n.Implements(HashTrait):
+		return "write the methods of Eq and Hash by hand, or give the field another type"
+	}
+
+	return "write the method of " + tr.obj.name + " by hand, or give the field another type"
 }
 
 // undeserved returns why the fields of n do not give it the standard

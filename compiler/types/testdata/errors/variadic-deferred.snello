@@ -26,7 +26,7 @@ func block() {
 }
 
 func temporary() {
-	defer show(ref "t".Clone()) // ERROR "a deferred call borrows only a whole variable"
+	defer show(ref "t".Clone()) // ERROR "a deferred call borrows only a whole variable or a field of one, one that is a borrow or holds none: ref "t".Clone() is not one; take the value, or call it before the function returns"
 }
 
 func moved() {

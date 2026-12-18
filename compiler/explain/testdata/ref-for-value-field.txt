@@ -1,0 +1,30 @@
+package main
+
+import "fmt"
+
+struct Person {
+	name string
+	age  int
+}
+
+func main() {
+	src := "Ada"
+	p := Person{name: ref src, age: 36}
+	fmt.Println(p.age)
+}
+---
+main.snello:12:20: field name is a string, and ref src is a ref string
+
+   6 | name string
+     | ---- name is a string
+     ...
+  12 | p := Person{name: ref src, age: 36}
+     |                   ^^^^^^^ a ref string
+
+  fix: give it the value itself
+    12 | p := Person{name: src, age: 36}
+
+  or:  copy it
+    12 | p := Person{name: src.Clone(), age: 36}
+       |                   +++++++++++
+

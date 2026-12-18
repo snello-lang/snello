@@ -409,12 +409,17 @@ func (c *Checker) keyed(e *ast.CompositeLit, t Type, st *Struct) bool {
 	}
 
 	if positional > len(st.fields) || positional < len(st.fields) && !st.defaultsFrom(positional) {
+		advice := "give every field, or name the ones it gives"
+		if positional > len(st.fields) {
+			advice = "give one value for each field"
+		}
+
 		rule := "a positional struct literal gives every field: "
 		if st.hasDefaults() {
 			rule = "a positional struct literal gives every field but the last ones that declare a default: "
 		}
 
-		c.errorf(e.Lbrace, rule+t.String()+" has "+plural(len(st.fields), "field")+", not "+strconv.Itoa(positional))
+		c.errorf(e.Lbrace, rule+t.String()+" has "+plural(len(st.fields), "field")+", not "+strconv.Itoa(positional)+"; "+advice)
 		c.looseElements(e.Elts)
 		return false
 	}

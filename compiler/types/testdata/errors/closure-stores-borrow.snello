@@ -16,7 +16,7 @@ func main() {
 	r := ref s
 	z := "other".Clone()
 	point := func() {
-		r = ref z // ERROR "cannot store a borrow in r from inside a closure: r is declared outside it"
+		r = ref z // ERROR "cannot store a borrow in r from inside a closure: r is declared outside it, and what the closure borrows ends with each call; store in the function that owns the variable, or return what is to be stored from the closure"
 	}
 
 	point()

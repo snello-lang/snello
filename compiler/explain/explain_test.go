@@ -88,8 +88,9 @@ func TestTold(t *testing.T) {
 }
 
 // TestEveryRefusal checks the programs that the checker's own tests
-// refuse. Every error must give a person a reason, a mark, or something to
-// do.
+// refuse. Every error must say what to do, in words or as the code to
+// write: a fix is shown only once it is proved, so it cannot be all an
+// error has.
 func TestEveryRefusal(t *testing.T) {
 	names, err := filepath.Glob("../types/testdata/errors/*.snello")
 	if err != nil || len(names) == 0 {
@@ -106,9 +107,8 @@ func TestEveryRefusal(t *testing.T) {
 
 		for _, e := range list {
 			d := Tell(e)
-			form := strings.Contains(d.Head, ": ") // a message that is whole as it is, "fmt.Printf: ..."
-			if !d.Told && !form && d.Why == "" && d.Write == "" && d.Advice == "" && len(d.Marks) == 0 {
-				t.Errorf("%v: neither why nor what to do is said", e)
+			if !d.Told && d.Advice == "" && d.Write == "" {
+				t.Errorf("%v: what to do is not said", e)
 			}
 		}
 	}

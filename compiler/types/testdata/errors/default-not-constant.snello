@@ -21,10 +21,10 @@ struct A { n int = size() } // ERROR "size() is not constant"
 
 struct B { n int = "four" } // ERROR "cannot use a value of type string as int in field default"
 
-struct C<T> { item T = 0 } // ERROR "a field of type T takes no default"
+struct C<T> { item T = 0 } // ERROR "a field of type T takes no default: no constant has every type a type parameter stands for; give the value in a function that builds the struct"
 
-struct E { w, h int = 1 } // ERROR "a default for each field: 2 names but 1 default"
+struct E { w, h int = 1 } // ERROR "a default for each field: 2 names but 1 default; write a default for each name"
 
 struct G { n int = count } // ERROR "count is not constant"
 
-trait Named { var name string = "x" } // ERROR "a trait field takes no default"
+trait Named { var name string = "x" } // ERROR "a trait field takes no default: the type that implements the trait gives the field its value; give the field its value in a literal of the type that implements the trait"

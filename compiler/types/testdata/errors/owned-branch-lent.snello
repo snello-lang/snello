@@ -28,16 +28,16 @@ func pass(s ref string) int {
 }
 
 func returned(c bool, p ref string) ref string {
-	return if c { p } else { owned() } // ERROR "the if gives a borrow, and this branch an owned value"
+	return if c { p } else { owned() } // ERROR "the if gives a borrow, and this branch an owned value, which it would move into its result and never drop: make it a variable first and lend that, or give every branch an owned value"
 }
 
 func declared(c bool, p ref string) int {
-	var q ref string = if c { ref p } else { owned() } // ERROR "the if gives a borrow, and this branch an owned value"
+	var q ref string = if c { ref p } else { owned() } // ERROR "the if gives a borrow, and this branch an owned value, which it would move into its result and never drop: make it a variable first and lend that, or give every branch an owned value"
 	return len(q)
 }
 
 func passed(c bool, p ref string) int {
-	return pass(if c { ref p } else { owned() }) // ERROR "the if gives a borrow, and this branch an owned value"
+	return pass(if c { ref p } else { owned() }) // ERROR "the if gives a borrow, and this branch an owned value, which it would move into its result and never drop: make it a variable first and lend that, or give every branch an owned value"
 }
 
 func nested(c bool, d bool, p ref string) ref string {
@@ -54,7 +54,7 @@ func holding(c bool, p ref string) int {
 func byType<T>(p ref string) int {
 	r := match T {
 		int => p,
-		_ => owned(), // ERROR "the match gives a borrow, and this branch an owned value"
+		_ => owned(), // ERROR "the match gives a borrow, and this branch an owned value, which it would move into its result and never drop: make it a variable first and lend that, or give every branch an owned value"
 	}
 
 	return len(r)
@@ -63,6 +63,6 @@ func byType<T>(p ref string) int {
 func matched(n int, p ref string) ref string {
 	return match n {
 		0 => p,
-		_ => owned(), // ERROR "the match gives a borrow, and this branch an owned value"
+		_ => owned(), // ERROR "the match gives a borrow, and this branch an owned value, which it would move into its result and never drop: make it a variable first and lend that, or give every branch an owned value"
 	}
 }

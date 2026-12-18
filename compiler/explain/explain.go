@@ -47,8 +47,9 @@ var wide = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana
 // advice holds the verbs that begin an instruction. A clause of a message
 // that begins with one of them says what to do: "write mut xs".
 var advice = map[string]bool{
-	"build": true, "change": true, "clone": true, "convert": true, "declare": true, "defer": true, "give": true, "hold": true, "keep": true,
-	"lend": true, "make": true, "match": true, "name": true, "pass": true, "range": true, "spawn": true, "take": true, "test": true, "use": true, "write": true,
+	"assign": true, "bound": true, "build": true, "call": true, "change": true, "choose": true, "clone": true, "compute": true, "convert": true, "copy": true, "declare": true,
+	"defer": true, "drop": true, "give": true, "hold": true, "keep": true, "leave": true, "lend": true, "list": true, "make": true, "match": true, "name": true,
+	"pass": true, "print": true, "range": true, "read": true, "return": true, "send": true, "spawn": true, "store": true, "take": true, "test": true, "use": true, "write": true,
 }
 
 // A mark is a part of one line to underline.

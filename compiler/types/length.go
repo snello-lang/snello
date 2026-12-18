@@ -195,7 +195,7 @@ func (w *reachWalk) lengthIndex(e *ast.IndexExpr, sub map[*TypeParam]Type) {
 	}
 
 	if length, ok := subst(a.lenParam, sub).(*Length); ok && at >= length.n {
-		w.report(w.where() + "index " + strconv.FormatInt(at, 10) + " out of bounds for " + subst(a, sub).String())
+		w.report(w.where() + "index " + strconv.FormatInt(at, 10) + " out of bounds for " + subst(a, sub).String() + "; use an index below every length the function is used with, or check the length first")
 	}
 }
 

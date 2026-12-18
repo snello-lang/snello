@@ -10,7 +10,7 @@ package main
 
 import "fmt"
 
-struct Key impl Eq { // ERROR "Key does not implement Eq: field text has type mut string, which is not Eq"
+struct Key impl Eq { // ERROR "Key does not implement Eq: field text has type mut string, which is not Eq; write the method of Eq by hand, or give the field another type"
 	text mut string
 }
 

@@ -1,0 +1,20 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	shared := sync.NewArc([]int{})
+	shared.Get().Push(1)
+	fmt.Println(len(shared.Get()))
+}
+---
+main.snello:10:2: shared.Get() is lent for reading, and Push changes it
+
+  10 | shared.Get().Push(1)
+     | ^^^^^^^^^^^^ changed here
+
+  get it from a call that lends it with mut, as the guard of a sync.Mutex does
+
