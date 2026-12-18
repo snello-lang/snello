@@ -94,6 +94,7 @@ type Fix struct {
 	Say     string // what it does, in a few words
 	Edits   []Edit // the changes to make, in one file or several
 	Renames string // the name it writes in place of one that is not defined, or ""
+	Moves   bool   // whether it gives a value away, which no later use of the value may follow
 	Proved  bool   // whether the program was checked with it, and the error was gone
 }
 

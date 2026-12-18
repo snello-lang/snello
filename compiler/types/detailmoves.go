@@ -26,9 +26,13 @@ const (
 	// taskRule is the reason why a task owns what it uses.
 	taskRule = "a task may outlive this function, so it borrows nothing from it"
 
-	// What the two fixes of lendOrCopy do.
-	borrowIt = "borrow it"
-	copyIt   = "copy it"
+	// What the fixes of lendOrCopy and giveOrCopy do.
+	borrowIt   = "borrow it"
+	copyIt     = "copy it"
+	giveIt     = "give it the value itself"
+	lendCaller = "lend it to the caller"
+	copyCaller = "give the caller a copy"
+	giveCaller = "give the caller the value itself"
 )
 
 // A goal is where a moved value went.
@@ -388,14 +392,11 @@ func (c *Checker) markParameter(p *ast.Param, text string) scanner.Mark {
 func (c *Checker) lendOrCopy(e ast.Expr) []scanner.Fix {
 	lend := scanner.Fix{Say: borrowIt, Edits: []scanner.Edit{c.rewrite(e, "ref "+writtenAs(e))}}
 	duplicate := copyIt
-	path := c.around(e)
-	if len(path) > 1 {
-		if _, ok := path[len(path)-2].(*ast.ReturnStmt); ok {
-			duplicate = "give the caller a copy"
-			if _, results := c.functionOf(e); len(results) == 1 {
-				lend.Say = "lend it to the caller"
-				lend.Edits = append(lend.Edits, c.rewrite(results[0], "ref "+ast.SourceType(results[0])))
-			}
+	if result, returned := c.returnedAs(e); returned {
+		duplicate = copyCaller
+		if result != nil {
+			lend.Say = lendCaller
+			lend.Edits = append(lend.Edits, c.rewrite(result, "ref "+ast.SourceType(result)))
 		}
 	}
 
@@ -405,6 +406,49 @@ func (c *Checker) lendOrCopy(e ast.Expr) []scanner.Fix {
 	}
 
 	return fixes
+}
+
+// giveOrCopy returns the fixes for e, which is written as the borrow lent
+// where a value of type t is required: to give the value itself, and to
+// clone it. When e is returned, the function's result may be made a borrow
+// instead. Giving the value moves it, which is right only when nothing
+// uses it afterwards, so that fix is marked Moves.
+func (c *Checker) giveOrCopy(e ast.Expr, lent *ast.UnaryExpr, t Type) []scanner.Fix {
+	place := writtenAs(lent.X)
+	fixes := []scanner.Fix{{Say: giveIt, Edits: []scanner.Edit{c.rewrite(e, place)}, Moves: true}}
+	duplicate := copyIt
+	if result, returned := c.returnedAs(e); returned {
+		fixes[0].Say, duplicate = giveCaller, copyCaller
+		if result != nil {
+			fixes = append(fixes, scanner.Fix{Say: lendCaller, Edits: []scanner.Edit{c.rewrite(result, lent.Op.String()+" "+ast.SourceType(result))}})
+		}
+	}
+
+	if cloneable(t) {
+		fixes = append(fixes, scanner.Fix{Say: duplicate, Edits: []scanner.Edit{c.rewrite(e, place+".Clone()")}})
+	}
+
+	return fixes
+}
+
+// returnedAs reports whether e is the value of a return statement. It
+// also returns the result type of the function, when the function has one
+// result and not several.
+func (c *Checker) returnedAs(e ast.Expr) (result ast.Type, returned bool) {
+	path := c.around(e)
+	if len(path) < 2 {
+		return nil, false
+	}
+
+	if _, ok := path[len(path)-2].(*ast.ReturnStmt); !ok {
+		return nil, false
+	}
+
+	if _, results := c.functionOf(e); len(results) == 1 {
+		result = results[0]
+	}
+
+	return result, true
 }
 
 // outOfBorrowDetail returns the detail of a move of e, which is only

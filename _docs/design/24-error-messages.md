@@ -51,6 +51,8 @@ The checker offers the fixes that might work, the likeliest first, and does not 
 
 The third condition is there because an error can hide another. A file that does not parse is not typed, and a body with a type error is not checked for moves. So a fix that breaks the types would seem to remove a move error. Each error records its stage, `Syntax`, `Types` or `Flow`, for this.
 
+**A fix that gives a value away is held to more.** Where a borrow is written and the value itself is required, as in `take(ref src)` for a function that takes a `string`, the first fix writes `take(src)`, which moves `src`. A use of `src` after that is refused in a later stage and on another line, so the three conditions would keep the fix. Such a fix is marked `Moves`, and it is kept only when the check finds no new error at all, and no error of syntax or of types anywhere: a function with a type error is not checked for moves, so a later use of `src` in it would go unseen. With `src` used afterwards, or the call in a loop, only the copy is shown, `take(src.Clone())`. An error that the first one was hiding holds the fix back too, since the check cannot tell it from one the fix made.
+
 A file that does not parse is not checked any further. So a fix of a syntax error is judged with the other syntax errors fixed too, and is not shown when one of them has no fix.
 
 This settles questions the checker cannot answer where it stands. Whether a function can borrow a parameter depends on its body. The compiler need not work that out: it changes the parameter to `ref` and checks.

@@ -157,10 +157,14 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 	}
 
 	if isBorrow(from) && Identical(read, to) {
-		if IsCopy(to) {
+		lent := lentPlace(e)
+		switch {
+		case IsCopy(to):
 			become("read what it borrows", "*"+text)
-		} else if cloneable(to) {
-			d.Fixes = append(d.Fixes, c.lendOrCopy(withoutRef(e))...)
+		case lent != nil:
+			d.Fixes = append(d.Fixes, c.giveOrCopy(e, lent, to)...)
+		case cloneable(to):
+			d.Fixes = append(d.Fixes, c.lendOrCopy(e)...)
 		}
 
 		return
@@ -373,6 +377,16 @@ func withoutRef(e ast.Expr) ast.Expr {
 	}
 
 	return e
+}
+
+// lentPlace returns the borrow that e is when it is written ref x or mut
+// x, in parentheses or not, and nil otherwise.
+func lentPlace(e ast.Expr) *ast.UnaryExpr {
+	if u, ok := unparen(e).(*ast.UnaryExpr); ok && (u.Op == token.REF || u.Op == token.MUT) {
+		return u
+	}
+
+	return nil
 }
 
 // isBytes reports whether t is a []u8.

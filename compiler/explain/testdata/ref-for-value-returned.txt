@@ -1,0 +1,33 @@
+package main
+
+import "fmt"
+
+struct Person {
+	name string
+	age  int
+}
+
+func name(p ref Person) string {
+	return ref p.name
+}
+
+func main() {
+	p := Person{name: "Ada", age: 36}
+	fmt.Println(name(ref p))
+}
+---
+main.snello:11:9: name returns a string, and ref p.name is a ref string
+
+  10 | func name(p ref Person) string {
+     |                         ------ name returns a string
+  11 |     return ref p.name
+     |            ^^^^^^^^^^ a ref string
+
+  fix: lend it to the caller
+    10 | func name(p ref Person) ref string {
+       |                         ++++
+
+  or:  give the caller a copy
+    11 | return p.name.Clone()
+       |        ++++++++++++++
+

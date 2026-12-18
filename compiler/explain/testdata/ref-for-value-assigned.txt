@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+func main() {
+	src := "1 + 2"
+	t := "x"
+	t = ref src
+	fmt.Println(t)
+}
+---
+main.snello:8:2: t is a string, and ref src is a ref string
+
+  7 | t := "x"
+    | - t is a string since here
+  8 | t = ref src
+    |     ------- a ref string
+    | ^
+
+  fix: give it the value itself
+    8 | t = src
+
+  or:  copy it
+    8 | t = src.Clone()
+      |     +++++++++++
+

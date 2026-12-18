@@ -57,6 +57,51 @@ func TestDetails(t *testing.T) {
 	}
 }
 
+// TestBorrowForValue checks the fixes offered where a borrow is given and
+// the value itself is required, before any is proved. Written ref x or mut
+// x, in parentheses or not, the borrow is replaced whole: by the value,
+// which is marked as a move, or by a clone. Returned, the result may be
+// made a borrow of the same kind instead. A variable that holds a borrow
+// has no value to give, and is borrowed again or cloned.
+func TestBorrowForValue(t *testing.T) {
+	const moves = " (moves)"
+	for _, tt := range []struct{ src, want string }{
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take(ref s) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take(mut s) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"func take(s string) {}\nfunc f() { s := \"a\".Clone(); take((ref s)) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"struct N { v string }\nfunc take(s string) {}\nfunc f() { n := N{v: \"a\".Clone()}; take(ref n.v) }", "give it the value itself (moves): n.v; copy it: n.v.Clone()"},
+		{"func f() { s := \"a\".Clone(); var t string = ref s; print(t) }", "give it the value itself (moves): s; copy it: s.Clone()"},
+		{"struct N { v string }\nfunc f(n ref N) string { return ref n.v }", "give the caller the value itself (moves): n.v; lend it to the caller: ref string; give the caller a copy: n.v.Clone()"},
+		{"struct N { v string }\nfunc f(n mut N) string { return mut n.v }", "give the caller the value itself (moves): n.v; lend it to the caller: mut string; give the caller a copy: n.v.Clone()"},
+		{"func take(s string) {}\nfunc f(r ref string) { take(r) }", "borrow it: ref r; copy it: r.Clone()"},
+	} {
+		list := detailsOf(t, "package p\n"+tt.src)
+		if len(list) != 1 || list[0].Detail == nil {
+			t.Errorf("%s: want one error with a detail: %v", tt.src, list)
+			continue
+		}
+
+		var fixes []string
+		for _, f := range list[0].Detail.Fixes {
+			said := f.Say
+			if f.Moves {
+				said += moves
+			}
+
+			var written []string
+			for _, e := range f.Edits {
+				written = append(written, e.New)
+			}
+
+			fixes = append(fixes, said+": "+strings.Join(written, ", "))
+		}
+
+		if got := strings.Join(fixes, "; "); got != tt.want {
+			t.Errorf("%s:\n  got  %q\n  want %q", tt.src, got, tt.want)
+		}
+	}
+}
+
 // TestNearest finds the name that was meant: letters changed, left out,
 // added or exchanged, one for each three the name has and one more, and
 // none for a name that is like no other.

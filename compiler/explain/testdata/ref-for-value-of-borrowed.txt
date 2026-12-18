@@ -1,0 +1,32 @@
+package main
+
+import "fmt"
+
+struct Person {
+	name string
+	age  int
+}
+
+func take(s string) int { return len(s) }
+
+func show(p ref Person) {
+	fmt.Println(take(ref p.name))
+}
+
+func main() {
+	p := Person{name: "Ada", age: 36}
+	show(ref p)
+}
+---
+main.snello:13:19: take takes a string, and ref p.name is a ref string
+
+  10 | func take(s string) int { return len(s) }
+     |           -------- s is a string
+     ...
+  13 |     fmt.Println(take(ref p.name))
+     |                      ^^^^^^^^^^ a ref string
+
+  fix: copy it
+    13 | fmt.Println(take(p.name.Clone()))
+       |                  ++++++++++++++
+
