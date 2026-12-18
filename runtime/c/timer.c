@@ -36,9 +36,6 @@
 // now and then, and a worker with nothing to run keeps time for them
 // all.
 
-#define _DEFAULT_SOURCE
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <stdatomic.h>

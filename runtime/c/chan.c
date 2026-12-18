@@ -8,9 +8,6 @@
 // for it to have room or a value; an unbuffered channel is the two
 // queues alone, a sender and a receiver meeting under the lock.
 
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <stdio.h>

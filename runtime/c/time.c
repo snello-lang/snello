@@ -4,9 +4,6 @@
 
 // The clocks, and time.Sleep.
 
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <time.h>
@@ -48,11 +45,16 @@ static int64_t mono_read(void) {
 
 #else
 
+// wall and mono_read are reached only where the stack is no small
+// stack, in place or inside a move the caller made for the whole read,
+// so each calls the C library's clock in place, with no look at the
+// stack (libc.h).
+
 // wall reads the wall clock into seconds and nanoseconds since 1970 in
 // UTC.
 static void wall(int64_t *sec, int64_t *nsec) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    sn_in_place_clock_gettime(CLOCK_REALTIME, &ts);
     *sec = (int64_t)ts.tv_sec;
     *nsec = ts.tv_nsec;
 }
@@ -66,10 +68,10 @@ static int64_t mono_read(void) {
     // of day, at several times the cost; this one is the processor's
     // counter, which stands still while the machine sleeps, as Linux's
     // CLOCK_MONOTONIC does.
-    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 1;
+    return (int64_t)sn_in_place_clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 1;
 #else
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    sn_in_place_clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec + 1;
 #endif
 }
@@ -77,9 +79,10 @@ static int64_t mono_read(void) {
 #endif
 
 // The clocks are read on the scheduler's stack when a task's small stack
-// asks: the C library's clock takes more of a stack than a task's own
-// code does (internal.h, sn_on_scheduler_stack). A clock_reading is what
-// a read gives back there.
+// asks, one move for a whole read, the wall clock's and the monotonic
+// one's together: no code of the C library runs on a small stack
+// (internal.h, sn_on_scheduler_stack). A clock_reading is what a read
+// gives back there.
 typedef struct {
     int64_t sec, nsec, mono;
 } clock_reading;
@@ -107,17 +110,21 @@ SN_HELD_STATIC static void *read_both(void *arg) {
 // 1970 in UTC.
 int64_t sn_time_now(void) {
     clock_reading r;
-    sn_on_scheduler_stack(SN_ROOM_CLOCK, read_wall, &r);
+    sn_on_scheduler_stack(read_wall, &r);
     return r.sec * sn_ns_per_s + r.nsec;
 }
 
 int64_t sn_time_mono_here(void) { return mono_read(); }
 
-// sn_with_room_mono and sn_moved_mono read the monotonic clock in place
+// sn_in_place_mono and sn_moved_mono read the monotonic clock in place
 // and on the scheduler's stack, as the C library's calls are made
-// (internal.h), with no call through a pointer: a contended lock reads
-// the clock as it spins, on every switch of tasks that hand values over.
-SN_HELD int64_t sn_with_room_mono(void) { return mono_read(); }
+// (libc.c), for a caller that looked at its stack once: a contended
+// lock reads the clock as it spins, on every switch of tasks that hand
+// values over.
+SN_HELD int64_t sn_in_place_mono(void) {
+    SN_IN_PLACE_CHECK();
+    return mono_read();
+}
 
 SN_HELD int64_t sn_moved_mono(void) {
     clock_reading r;
@@ -126,13 +133,13 @@ SN_HELD int64_t sn_moved_mono(void) {
 }
 
 // sn_time_mono reads the monotonic clock: nanoseconds plus one.
-int64_t sn_time_mono(void) { return sn_stack_room() >= SN_ROOM_CLOCK ? sn_with_room_mono() : sn_moved_mono(); }
+int64_t sn_time_mono(void) { return sn_time_mono_on(!sn_on_small_stack()); }
 
 // sn_time_clock is package time's clock: the wall clock's seconds and
 // nanoseconds, and the monotonic clock's reading.
 void sn_time_clock(int64_t *sec, int64_t *nsec, int64_t *mono) {
     clock_reading r;
-    sn_on_scheduler_stack(SN_ROOM_CLOCK, read_both, &r);
+    sn_on_scheduler_stack(read_both, &r);
     *sec = r.sec;
     *nsec = r.nsec;
     *mono = r.mono;

@@ -83,13 +83,13 @@ var ColdNeeds = map[string]map[string]bool{
 // given none that the table gives one, or the reverse; a need given is
 // held under the smallest stack in an optimized build, release, as the
 // frames of a failure's making are, an unoptimized build's frames being
-// larger. A platform whose C library's stacks are not measured is not
+// larger. A platform whose binaries the analysis does not read is not
 // checked, as Bounded does not check it: every region runs in place
 // there.
 func Cold(t *testing.T, name, bin string, release bool) {
 	t.Helper()
 	calls, ok := ColdNeeds[name]
-	if !ok || !stack.Measured(runtime.GOOS, runtime.GOARCH) {
+	if !ok || !stack.Readable(runtime.GOOS, runtime.GOARCH) {
 		return
 	}
 
@@ -121,7 +121,7 @@ func Cold(t *testing.T, name, bin string, release bool) {
 // smallest stack whole by themselves.
 func Small(t *testing.T, name, bin string) {
 	t.Helper()
-	if _, ok := Smallest[name]; !ok || !stack.Measured(runtime.GOOS, runtime.GOARCH) || runtime.GOOS == windows {
+	if _, ok := Smallest[name]; !ok || !stack.Readable(runtime.GOOS, runtime.GOARCH) || runtime.GOOS == windows {
 		return
 	}
 
@@ -150,11 +150,11 @@ func Small(t *testing.T, name, bin string) {
 // spawn the linker removed has no task to bound, one of the
 // FunctionValues programs may call a function value, and one of the
 // Recursions programs must keep the recursion its type's drop is. A binary of a
-// platform whose C library's stacks are not measured is not checked:
+// platform whose binaries the analysis does not read is not checked:
 // every task of its programs runs on a guarded stack.
 func Bounded(t *testing.T, name, bin string) {
 	t.Helper()
-	if !stack.Measured(runtime.GOOS, runtime.GOARCH) {
+	if !stack.Readable(runtime.GOOS, runtime.GOARCH) {
 		return
 	}
 

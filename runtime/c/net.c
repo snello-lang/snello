@@ -18,9 +18,6 @@
 // and stores its result through its last parameter, as the os functions
 // do.
 
-#define _GNU_SOURCE // glibc's accept4 and the socket calls under -std=c11
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>
@@ -167,13 +164,15 @@ SN_HELD_STATIC static __attribute__((noinline)) int last_error(void) {
 // made, where the system can: Linux takes both as flags to socket and
 // accept4, so a socket is never open across an exec for a moment and
 // costs no further call. Darwin has neither flag, and prepare sets both
-// with fcntl there.
-#if defined(_WIN32)
-#define SN_SOCK_FLAGS 0 // made not inherited by NEW_SOCKET, and non-blocking by prepare
-#elif defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+// with fcntl there. The choice is made by the system, not by the flags'
+// value, which a test of the preprocessor cannot read where the C
+// library names the flags by an enum, as glibc does: there the test read
+// zero, and every accepted socket took accept and three calls of fcntl,
+// open across an exec until the first of them.
+#if defined(__linux__)
 #define SN_SOCK_FLAGS (SOCK_NONBLOCK | SOCK_CLOEXEC)
 #else
-#define SN_SOCK_FLAGS 0
+#define SN_SOCK_FLAGS 0 // set by prepare, and on Windows made not inherited by NEW_SOCKET
 #endif
 
 // prepare makes a socket non-blocking and closed on exec, where it was
@@ -194,7 +193,7 @@ SN_HELD_STATIC static const char *prepare(int fd) {
         return "setsockopt";
     }
 #endif
-#if SN_SOCK_FLAGS == 0 && !defined(_WIN32)
+#if !defined(__linux__) && !defined(_WIN32)
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
         return "fcntl";
     }
@@ -282,7 +281,7 @@ SN_HELD_STATIC static int backlog(void) {
 #define CLOSE_SOCKET(s)          close(s)
 #define READ_SOCKET(s, p, n)     read(s, p, n)
 #define SEND_SOCKET(s, p, n)     send(s, p, n, SN_NOSIGNAL)
-#if SN_SOCK_FLAGS != 0
+#if defined(__linux__)
 #define ACCEPT_SOCKET(s) accept4(s, NULL, NULL, SN_SOCK_FLAGS)
 #else
 #define ACCEPT_SOCKET(s) accept(s, NULL, NULL)

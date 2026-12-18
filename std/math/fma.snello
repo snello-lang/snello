@@ -1,0 +1,167 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Copyright (c) 2005-2011 David Schultz <das@FreeBSD.ORG>
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+// ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+// FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+// DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+// OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+// HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+// LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+// OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+// SUCH DAMAGE.
+
+package math
+
+// The precision of an f64, 53 bits, and the smallest normal f64,
+// 2^-1022.
+const precisionBits int = 53
+const smallestNormal f64 = 2.2250738585072014e-308
+
+// Splitting a float into two halves of 26 bits, whose products are
+// exact: 2^27 + 1.
+const dekkerSplit f64 = 134217729
+
+// The top two bits of an encoding, the sign and the top of the
+// exponent, which tell whether two parts of a sum share a sign.
+const topBitsShift u64 = 62
+const signDifference u64 = 2
+
+// FMA returns x*y + z rounded once, as the fused multiply-add
+// instruction computes it, where x*y + z written out rounds twice.
+//
+// The three are scaled to fractions, the product is formed exactly in
+// two parts and added to z exactly in two parts, and the parts are
+// summed with the last bit kept as a sticky bit, so that the one
+// rounding is the final one; a result in the subnormal range is
+// rounded once there too.
+func FMA(x, y, z f64) f64 {
+	if x == 0 || y == 0 {
+		return x*y + z
+	}
+
+	if z == 0 {
+		return x * y
+	}
+
+	if !isFinite(x) || !isFinite(y) {
+		return x*y + z
+	}
+
+	if !isFinite(z) {
+		return z
+	}
+
+	xFraction, xExponent := frexp(x)
+	yFraction, yExponent := frexp(y)
+	zFraction, zExponent := frexp(z)
+	spread := xExponent + yExponent - zExponent
+	// x*y is below a quarter of z's last unit only when the exponents are
+	// 55 or more apart: at 54 apart the product can still be past half
+	// of z's last unit below a power of two, where that unit halves, as
+	// FMA(1.5 * 2^-54, -0.8, 1) is, whose result is the f64 below 1.
+	// The threshold is one lower than msun's, which returns z there.
+	if spread < -precisionBits-1 {
+		return z
+	}
+
+	if spread <= precisionBits*2 {
+		zFraction = ldexp(zFraction, -spread)
+	} else {
+		zFraction = Copysign(smallestNormal, zFraction)
+	}
+
+	productHigh, productLow := multiplyExactly(xFraction, yFraction)
+	sumHigh, sumLow := addExactly(productHigh, zFraction)
+	spread = xExponent + yExponent
+	if sumHigh == 0 && productLow == 0 {
+		return productHigh + zFraction // the zero of the sign the sum has
+	}
+
+	adjustment := addSticky(sumLow, productLow)
+	total := sumHigh + adjustment
+	if total != 0 && spread+exponentOf(total) > -exponentBias {
+		return ldexp(total, spread)
+	}
+
+	return addAndDenormalize(sumHigh, adjustment, spread)
+}
+
+// addExactly returns a + b as the f64 nearest it and the error of that
+// rounding, which sum to a + b exactly, for any finite a and b.
+func addExactly(a, b f64) (f64, f64) {
+	high := a + b
+	s := high - a
+	return (high, (a-(high-s))+(b-s))
+}
+
+// multiplyExactly returns a * b as two parts that sum to it exactly, for
+// normal a and b whose product neither overflows nor underflows: each
+// is split into two halves of 26 bits, whose products are exact.
+func multiplyExactly(a, b f64) (f64, f64) {
+	p := a * dekkerSplit
+	aHigh := a - p
+	aHigh += p
+	aLow := a - aHigh
+	p = b * dekkerSplit
+	bHigh := b - p
+	bHigh += p
+	bLow := b - bHigh
+	p = aHigh * bHigh
+	q := aHigh*bLow + aLow*bHigh
+	high := p + q
+	return (high, p-high+q+aLow*bLow)
+}
+
+// addSticky returns a + b with the last bit of the result made a sticky
+// bit, set when any bit was lost to the rounding: added to a larger
+// number later, it then rounds the way the exact sum would.
+func addSticky(a, b f64) f64 {
+	high, low := addExactly(a, b)
+	if low != 0 {
+		highBits := Float64bits(high)
+		if highBits&1 == 0 {
+			lowBits := Float64bits(low)
+			highBits += 1 - (highBits^lowBits)>>topBitsShift
+			high = Float64frombits(highBits)
+		}
+	}
+
+	return high
+}
+
+// addAndDenormalize returns (a + b) 2^scale for a result in the
+// subnormal range, rounded once: when two or more bits are lost to the
+// scaling, the last kept bit is made a sticky bit; when only one is,
+// the tie is broken here by hand.
+func addAndDenormalize(a, b f64, scale int) f64 {
+	high, low := addExactly(a, b)
+	if low != 0 {
+		highBits := Float64bits(high)
+		bitsLost := -int(highBits>>u64(fractionBits)&exponentField) - scale + 1
+		if (bitsLost != 1) != (highBits&1 == 1) {
+			lowBits := Float64bits(low)
+			highBits += 1 - ((highBits^lowBits)>>topBitsShift)&signDifference
+			high = Float64frombits(highBits)
+		}
+	}
+
+	return ldexp(high, scale)
+}

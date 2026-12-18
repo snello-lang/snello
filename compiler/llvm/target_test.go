@@ -230,12 +230,12 @@ func TestTargeted(t *testing.T) {
 }
 
 // A release build writes a function of the runtime into the program
-// in place of a call of it: the cube root's one-line function, called
-// from the program alone, is in a debug build's binary, which links
-// the runtime as it was compiled, and gone from a release build's,
-// where every call of it became the math library's.
+// in place of a call of it: the minimum of two floats, a few lines of
+// the runtime's called from the program alone, is in a debug build's
+// binary, which links the runtime as it was compiled, and gone from a
+// release build's, where every call of it was written into its caller.
 func TestRuntimeInlined(t *testing.T) {
-	const src = "package main\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Println(math.Cbrt(f64(len(os.Args)) * 27))\n}\n"
+	const src = "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\nfunc main() {\n\tfmt.Println(min(f64(len(os.Args)), 27.0))\n}\n"
 	for _, debug := range []bool{true, false} {
 		module, err := emit(t, "inlined", src, Config{Debug: debug})
 		if err != nil {
@@ -256,8 +256,8 @@ func TestRuntimeInlined(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if has := bytes.Contains(data, []byte("sn_math_Cbrt")); has != debug {
-			t.Errorf("debug=%t: the binary holds the runtime's sn_math_Cbrt: %t, want %t; a release build that holds it was linked with a module whose functions do not name the runtime's processor", debug, has, debug)
+		if has := bytes.Contains(data, []byte("sn_f64_min")); has != debug {
+			t.Errorf("debug=%t: the binary holds the runtime's sn_f64_min: %t, want %t; a release build that holds it was linked with a module whose functions do not name the runtime's processor", debug, has, debug)
 		}
 	}
 }
@@ -270,7 +270,7 @@ func TestRuntimeInlined(t *testing.T) {
 // each such task a stack of twice the size. Windows' own calls take
 // more, and its bound is not held to this.
 func TestSenderFitsSmallestStack(t *testing.T) {
-	if goruntime.GOOS == platform.Windows || !stack.Measured(goruntime.GOOS, goruntime.GOARCH) {
+	if goruntime.GOOS == platform.Windows || !stack.Readable(goruntime.GOOS, goruntime.GOARCH) {
 		t.Skip("the stacks of this system's tasks are not held to the smallest")
 	}
 

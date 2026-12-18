@@ -5,10 +5,6 @@
 // Files and directories, and the reads and writes of the io and os
 // packages, with the reasons of their errors.
 
-#define _POSIX_C_SOURCE 200809L
-#define _DEFAULT_SOURCE // glibc's kinds of a directory's entries and the sticky bit under -std=c11
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>
@@ -80,18 +76,14 @@ SN_HELD_STATIC static ssize_t sysread(int fd, void *p, size_t len) {
 }
 #endif
 
-// sn_io_reason is the system's text for an error number, with its
-// first letter in lower case; the library puts the
-// operation and the path in front.
+// sn_io_reason is the text of an error number, the runtime's own where
+// it words the number and the system's otherwise, with its first letter
+// in lower case; the library puts the operation and the path in front.
 SN_HELD sn_string sn_io_reason(int64_t code) {
-#if defined(_WIN32)
-    const char *reason = sn_errno_text((int)code); // the C library's own wording differs from the other systems'
+    const char *reason = sn_errno_text((int)code); // the runtime's own wording, the same whatever the C library's
     if (reason == NULL) {
         reason = sn_c_strerror((int)code);
     }
-#else
-    const char *reason = sn_c_strerror((int)code);
-#endif
     sn_string r = SN_STR(reason, (int64_t)strlen(reason));
     uint8_t *p = sn_alloc((size_t)r.len);
     memcpy(p, r.ptr, (size_t)r.len);
@@ -284,7 +276,7 @@ SN_HELD_STATIC static int remove_entry(int fd, const char *name, const char *pat
         return failed_at(path, "unlinkat", failed, op);
     }
 
-    int sub = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int sub = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
     if (sub < 0) {
         return errno == ENOENT ? 0 : failed_at(path, "openfdat", failed, op);
     }

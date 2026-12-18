@@ -141,6 +141,7 @@ func TestMethodName(t *testing.T) {
 struct on { n int }
 struct with { n int }
 struct with_room { n int }
+struct in_place { n int }
 struct Pair<T> { a T; b T }
 func with_room_deep() {}
 func main() {}`))
@@ -187,8 +188,8 @@ func main() {}`))
 		seen[got] = true
 	}
 
-	if got := TypeSymbol(named("with_room")) + "_as_Shape"; got != "sn__9with_room_as_Shape" {
-		t.Errorf("a trait table's symbol is %q, want sn__9with_room_as_Shape, out of the runtime's sn_with_room_", got)
+	if got := TypeSymbol(named("in_place")) + "_as_Shape"; got != "sn__8in_place_as_Shape" {
+		t.Errorf("a trait table's symbol is %q, want sn__8in_place_as_Shape, out of the runtime's sn_in_place_", got)
 	}
 }
 

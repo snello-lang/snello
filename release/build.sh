@@ -8,8 +8,9 @@
 # working on the compiler: the compiler for each of the six platforms,
 # each in an archive named by the version, the system and the
 # processor, snello-0.1.0-linux-amd64.tar.gz, a zip for Windows,
-# holding the binary, the LICENSE and the README in a directory of the
-# archive's name; then SHA256SUMS over the archives. The version is
+# holding the binary, the LICENSE, the third-party notices and the
+# README in a directory of the archive's name; then SHA256SUMS over the
+# archives. The version is
 # read from compiler/version/version.go, where the pull request
 # preparing the release raises it, and TAG, when set, must be that
 # version after a v, which the workflow checks a tag by; the binary is
@@ -62,7 +63,7 @@ for target in $targets; do
     [ "$os" = windows ] && bin=snello.exe
     mkdir -p "$stage"
     CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -buildid= -X $module/compiler/version.channel=$channel" -o "$stage/$bin" ./cmd/snello
-    cp LICENSE README.md "$stage/"
+    cp LICENSE THIRD_PARTY_NOTICES.md README.md "$stage/"
     form=tar
     [ "$os" = windows ] && form=zip
     go run ./release/archive "$out" "$dir" "$epoch" "$form"

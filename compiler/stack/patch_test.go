@@ -27,9 +27,14 @@ import (
 // It prints its bounds as it runs.
 // windowsLineEnd and unixLineEnd are a line's end as Windows' C library
 // writes one to a stream in text mode and as every other system does.
+// systemCC is the system's C compiler, windowsCC Windows', which has no
+// cc, and windowsSuffix what ends the name of a Windows program.
 const (
 	windowsLineEnd = "\r\n"
 	unixLineEnd    = "\n"
+	systemCC       = "cc"
+	windowsCC      = "clang"
+	windowsSuffix  = ".exe"
 	patchSource    = `#include <stdint.h>
 #include <stdio.h>
 volatile uint32_t sn_task_a_bound = 4294967295u;
@@ -48,8 +53,12 @@ int main(int argc, char **argv) {
 )
 
 // patchWindowsFlags link a program on Windows as a Snello program is:
-// by LLVM's linker, keeping the symbol table.
-var patchWindowsFlags = []string{"-D_CRT_SECURE_NO_WARNINGS", "-fuse-ld=lld", "-Wl,/debug:symtab"}
+// by LLVM's linker, keeping the symbol table; patchLinuxFlags on Linux,
+// binding every import as the program starts.
+var (
+	patchWindowsFlags = []string{"-D_CRT_SECURE_NO_WARNINGS", "-fuse-ld=lld", "-Wl,/debug:symtab"}
+	patchLinuxFlags   = []string{"-Wl,-z,now"}
+)
 
 // buildPatch builds src with the system's compiler as a Snello program
 // is linked, and returns the binary: on Windows by clang through LLVM's
@@ -58,9 +67,9 @@ func buildPatch(t *testing.T, src string) string {
 	t.Helper()
 	cc := os.Getenv("CC")
 	if cc == "" {
-		cc = libcCC
+		cc = systemCC
 		if runtime.GOOS == platform.Windows {
-			cc = libcWindowsCC
+			cc = windowsCC
 		}
 	}
 
@@ -86,13 +95,13 @@ func buildPatch(t *testing.T, src string) string {
 
 	bin := filepath.Join(dir, "p")
 	if system(runtime.GOOS) == windows {
-		bin += libcWindowsSuffix
+		bin += windowsSuffix
 	}
 
 	args := []string{"-O1", "-fno-stack-protector", "-o", bin, c}
 	switch system(runtime.GOOS) {
 	case linux:
-		args = append(args, libcLinuxFlags...)
+		args = append(args, patchLinuxFlags...)
 	case windows:
 		args = append(args, patchWindowsFlags...)
 	}
@@ -104,6 +113,11 @@ func buildPatch(t *testing.T, src string) string {
 	return bin
 }
 
+// TestPatch patches the bounds of a program of the system the tests run
+// on: the bounded task's written, the recursive task's left unbounded,
+// the bounds read back as written and the patched program run. On a
+// platform whose binaries the analysis does not read, neither task has
+// a bound and the program is left as linked.
 func TestPatch(t *testing.T) {
 	bin := buildPatch(t, patchSource)
 	bounds, err := Patch(bin, nil, "")
@@ -112,13 +126,18 @@ func TestPatch(t *testing.T) {
 	}
 
 	a, b := bounds["sn_task_a_run"], bounds["sn_task_b_run"]
-	if len(bounds) != 2 || !a.Known() || a.Bytes < 200 || b.Known() || !strings.Contains(b.Reason, "recursion") {
-		t.Fatalf("bounds %+v, want sn_task_a_run's known and sn_task_b_run's a recursion", bounds)
+	want, why := uint32(lower.Unbounded), "does not read the binaries"
+	if Readable(runtime.GOOS, runtime.GOARCH) {
+		want, why = uint32(a.Bytes), "recursion"
+	}
+
+	if len(bounds) != 2 || a.Known() != Readable(runtime.GOOS, runtime.GOARCH) || a.Known() && a.Bytes < 200 || b.Known() || !strings.Contains(b.Reason, why) {
+		t.Fatalf("bounds %+v, want sn_task_a_run's known where the analysis reads the platform's binaries, and sn_task_b_run's none: %s", bounds, why)
 	}
 
 	table, err := Table(bin)
-	if err != nil || len(table) != 2 || int64(table["sn_task_a_run"]) != a.Bytes || table["sn_task_b_run"] != lower.Unbounded {
-		t.Fatalf("table %v, %v, want %d and unbounded", table, err, a.Bytes)
+	if err != nil || len(table) != 2 || table["sn_task_a_run"] != want || table["sn_task_b_run"] != lower.Unbounded {
+		t.Fatalf("table %v, %v, want %d and unbounded", table, err, want)
 	}
 
 	out, err := testproc.Command(bin).CombinedOutput()                  // on macOS, a binary whose signature no longer matched would be killed
@@ -197,8 +216,8 @@ func TestRuntimeOptions(t *testing.T) {
 		t.Error("a function of no map has targets")
 	}
 
-	if strings.Join(opts.Switches, " ") != switchTask+" "+onStack+" "+onBoundedStack+" "+longJump || opts.Roomed != withRoom {
-		t.Errorf("switches %v, roomed %q", opts.Switches, opts.Roomed)
+	if strings.Join(opts.Switches, " ") != switchTask+" "+onStack+" "+onBoundedStack+" "+longJump || opts.InPlace != inPlace {
+		t.Errorf("switches %v, in place %q", opts.Switches, opts.InPlace)
 	}
 
 	if opts.Cold != lower.ColdPrefix || opts.Needs == nil || strings.Join(opts.Dispatch, " ") != roomRead+" "+mover {

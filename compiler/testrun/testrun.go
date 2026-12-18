@@ -518,6 +518,10 @@ func (p *Plan) Build(outDir string, debug bool) (string, error) {
 		return "", missing // what to do, said as the doctor says it
 	}
 
+	if old := (*toolchain.OldGlibcError)(nil); errors.As(err, &old) {
+		return "", old // the one line the doctor says, with no compiler's output
+	}
+
 	if err != nil {
 		return "", errors.New(err.Error() + "\n" + string(log))
 	}

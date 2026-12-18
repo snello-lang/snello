@@ -215,8 +215,10 @@ func TestCancelWaiting(t *testing.T) {
 
 // TestSettleLimit starts the check of what changed once nothing has come for
 // typingQuiet, and, while an editor types without a pause, once the first
-// change has waited for typingLimit. The editor here always has a message
-// ready, so that no pause of the test's own is taken for a quiet moment.
+// change has waited for typingLimit. While it types, the server's quiet
+// moment is made longer than the limit, so that a pause of the test's own
+// goroutine, which a loaded machine may leave unscheduled for longer than
+// typingQuiet, is not taken for one.
 func TestSettleLimit(t *testing.T) {
 	s := New(strings.NewReader(""), io.Discard, io.Discard)
 	s.changed = true
@@ -241,6 +243,7 @@ func TestSettleLimit(t *testing.T) {
 		}
 	}()
 
+	s.quiet = time.Hour
 	began = time.Now()
 	if done := s.settle(messages); done {
 		t.Error("the session is over")

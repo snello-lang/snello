@@ -10,7 +10,7 @@ import (
 )
 
 func TestDecodeTargets(t *testing.T) {
-	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{}}
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400600 <intomiddle>:
   400600:	bl	400704 <other+0x4>
 
@@ -61,7 +61,7 @@ func TestMerge(t *testing.T) {
 // another, as gcc shares the tail two functions end in alike: at least
 // the other's frame and the deepest of its calls, on the caller's own.
 func TestDecodeSharedTail(t *testing.T) {
-	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{"exit": true}}
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400500 <base>:
   400500:	stp	x29, x30, [sp, #-16]!
   400504:	blr	x8
@@ -79,11 +79,15 @@ func TestDecodeSharedTail(t *testing.T) {
   40070c:	ret
   400710:	nop
   400714:	mov	w0, #0x2
-  400718:	bl	400800 <exit@plt>
+  400718:	bl	400800 <ender>
+
+0000000000400800 <ender>:
+  400800:	stp	x29, x30, [sp, #-96]!
+  400804:	ldp	x29, x30, [sp], #96
+  400808:	ret
 `), [2]uint64{})
 	b := img.Bound("jumper", "base", 0, Options{})
-	exit, _ := cLibraryStack("exit")
-	if !b.Known() || b.Bytes < 16+32+64+exit+redZone {
+	if !b.Known() || b.Bytes < 16+32+64+96+redZone {
 		t.Fatalf("got %+v", b)
 	}
 }
@@ -135,7 +139,7 @@ func TestDecodeLoops(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		img := &Image{arch: amd64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{}}
+		img := &Image{arch: amd64, os: linux, functions: map[string]*function{}}
 		img.read([]byte(c.listing), [2]uint64{})
 		f := img.functions["f"]
 		switch {

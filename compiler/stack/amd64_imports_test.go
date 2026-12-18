@@ -10,7 +10,7 @@ import "testing"
 // x86-64 binary whose slot at 0x140066840 holds QueryPerformanceCounter.
 func decodeWindowsAmd64(t *testing.T, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{}, slots: map[uint64]string{0x140066840: "QueryPerformanceCounter"}}
+	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}, slots: map[uint64]string{0x140066840: "QueryPerformanceCounter"}}
 	img.read([]byte(listing), [2]uint64{})
 	return img
 }

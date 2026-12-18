@@ -4,7 +4,7 @@ This directory holds everything a release is made with, apart from the developme
 
 ## What a release is
 
-A release is a tag `vX.Y.Z` on `main` and a GitHub release under it holding one archive per platform, `snello-X.Y.Z-linux-amd64.tar.gz` and five more, each with the `snello` binary, the `LICENSE` and the `README.md`; `SHA256SUMS` over them, signed; build provenance and an SBOM for each. A developer downloads one archive and has the whole toolchain but for the system's clang, since the binary carries the runtime and the standard library.
+A release is a tag `vX.Y.Z` on `main` and a GitHub release under it holding one archive per platform, `snello-X.Y.Z-linux-amd64.tar.gz` and five more, each with the `snello` binary, the `LICENSE`, `THIRD_PARTY_NOTICES.md` and the `README.md`; `SHA256SUMS` over them, signed; build provenance and an SBOM for each. A developer downloads one archive and has the whole toolchain but for the system's clang, since the binary carries the runtime and the standard library.
 
 The maintainers decide what is released and when. **Nothing is released by a push, by a pull request or on a schedule.** One act releases: a maintainer pushing a tag, described below.
 

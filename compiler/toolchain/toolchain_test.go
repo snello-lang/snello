@@ -17,59 +17,143 @@ import (
 )
 
 // TestDistribution names a Linux system from its os-release: by its ID,
-// quoted or not, by the first of its ID_LIKE that a fix is known for,
+// quoted or not, with its release, by the first of its ID_LIKE that a
+// fix is known for, without the release, which is another system's,
 // and none for a system no fix is known for.
 func TestDistribution(t *testing.T) {
-	for release, want := range map[string]string{
-		"NAME=\"Debian GNU/Linux\"\nID=debian\n":             debian,
-		"ID=ubuntu\nID_LIKE=debian\n":                        ubuntu,
-		"ID=fedora\n":                                        fedora,
-		"ID=arch\n":                                          arch,
-		"ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n":          ubuntu,
-		"ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\n": fedora,
-		"ID=endeavouros\nID_LIKE=arch\n":                     arch,
-		"ID=alpine\n":                                        "",
-		"":                                                   "",
+	for release, want := range map[string][2]string{
+		"NAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nID=debian\n": {debian, "12"},
+		"ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\n":         {ubuntu, "22.04"},
+		"ID=fedora\n": {fedora, ""},
+		"ID=arch\n":   {arch, ""},
+		"ID=linuxmint\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"21.3\"\n":     {ubuntu, ""},
+		"ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=9.6\n": {fedora, ""},
+		"ID=endeavouros\nID_LIKE=arch\n":                                     {arch, ""},
+		"ID=alpine\nVERSION_ID=3.25.1\n":                                     {alpine, "3.25.1"},
+		"ID=nixos\n":                                                         {"", ""},
+		"":                                                                   {"", ""},
 	} {
-		if got := distribution(strings.NewReader(release)); got != want {
-			t.Errorf("distribution(%q) = %q, want %q", release, got, want)
+		if name, version := distribution(strings.NewReader(release)); name != want[0] || version != want[1] {
+			t.Errorf("distribution(%q) = %q, %q, want %q", release, name, version, want)
 		}
 	}
 }
 
-// TestGitInstall names the command that installs git on each system
-// the fixes name, and the package manager elsewhere.
+// TestGitInstall points at git's own page, on every system.
 func TestGitInstall(t *testing.T) {
-	for system, want := range map[string]string{
-		darwin:  "xcode-select --install",
-		windows: "winget install Git.Git",
-		debian:  "sudo apt install git",
-		ubuntu:  "sudo apt install git",
-		fedora:  "sudo dnf install git",
-		arch:    "sudo pacman -S git",
-		"":      "your system's package manager",
-	} {
-		if got := gitInstallFor(system); got != want {
-			t.Errorf("gitInstallFor(%q) = %q, want %q", system, got, want)
-		}
+	if got := GitInstall(); !strings.Contains(got, gitDownloads) {
+		t.Errorf("GitInstall() = %q, want git's page, %s", got, gitDownloads)
 	}
 }
 
 // TestInstallFor names the command that installs clang on each system a
-// fix is known for, and says what to do on any other.
+// fix is known for, the package of a newer clang on a release whose
+// package named clang is older than the oldest Snello reads, and says
+// what to do on any other.
 func TestInstallFor(t *testing.T) {
-	for system, want := range map[string]string{
-		darwin:  "xcode-select --install",
-		windows: "winget install LLVM.LLVM",
-		debian:  "sudo apt install clang",
-		ubuntu:  "sudo apt install clang",
-		fedora:  "sudo dnf install clang",
-		arch:    "sudo pacman -S clang",
-		"":      "your system's package manager, clang 15 or later",
+	for system, want := range map[[2]string]string{
+		{darwin, ""}:       "xcode-select --install",
+		{windows, ""}:      "winget install LLVM.LLVM",
+		{debian, "13"}:     "sudo apt install clang",
+		{debian, "12"}:     "sudo apt install clang-19",
+		{ubuntu, "24.04"}:  "sudo apt install clang",
+		{ubuntu, "22.04"}:  "sudo apt install clang-15",
+		{fedora, "43"}:     "sudo dnf install clang",
+		{arch, ""}:         "sudo pacman -S clang",
+		{alpine, "3.25.1"}: "sudo apk add clang gcc linux-headers",
+		{"", ""}:           "your system's package manager, clang 15 or later",
 	} {
-		if got := installFor(system); got != want {
+		if got := installFor(system[0], system[1]); got != want {
 			t.Errorf("installFor(%q) = %q, want %q", system, got, want)
 		}
+	}
+}
+
+// TestAfterInstallFor says what installing clang leaves undone: the Path
+// on Windows, CLANG and CC on a release whose clang is installed under
+// its version's name, and nothing elsewhere.
+func TestAfterInstallFor(t *testing.T) {
+	for system, want := range map[[2]string]string{
+		{windows, ""}:     llvmPathNote,
+		{debian, "12"}:    ", then set CLANG and CC to clang-19",
+		{ubuntu, "22.04"}: ", then set CLANG and CC to clang-15",
+		{debian, "13"}:    "",
+		{darwin, ""}:      "",
+	} {
+		if got := afterInstallFor(system[0], system[1]); got != want {
+			t.Errorf("afterInstallFor(%q) = %q, want %q", system, got, want)
+		}
+	}
+}
+
+// TestGlibc reads glibc's version from the macros a compiler's
+// preprocessor lists, refuses one older than the oldest supported in one
+// line, takes another C library, whose headers give no version, and
+// says why a compiler that cannot preprocess failed, which CheckGlibc
+// leaves to the compile it was asked for.
+func TestGlibc(t *testing.T) {
+	if runtime.GOOS == windows {
+		t.Skip("the fake compilers are shell scripts, which Windows does not run")
+	}
+
+	for macros, want := range map[string]string{
+		"#define __GLIBC__ 2\n#define __GLIBC_MINOR__ 31\n#define _STDIO_H 1\n": "glibc 2.31 is older than 2.34, the oldest Snello supports",
+		"#define __GLIBC_MINOR__ 34\n#define __GLIBC__ 2\n":                     "",
+		"#define __GLIBC__ 2\n#define __GLIBC_MINOR__ 43\n":                     "",
+		"#define _STDIO_H\n#define __DEFINED_FILE\n":                            "",
+	} {
+		cc := script(t, "cat >/dev/null; printf '"+strings.ReplaceAll(macros, "\n", "\\n")+"'")
+		err := CheckGlibc(cc, nil)
+		var old *OldGlibcError
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%q: %v", macros, err)
+		case want != "" && (!errors.As(err, &old) || err.Error() != want):
+			t.Errorf("%q: %v, want %q", macros, err, want)
+		}
+	}
+
+	if _, _, err := Glibc(script(t, "echo 'fatal error: stdio.h file not found' >&2; exit 1"), nil); err == nil || err.Error() != "fatal error: stdio.h file not found" {
+		t.Errorf("a compiler that cannot preprocess: %v", err)
+	}
+
+	if err := CheckGlibc(script(t, "exit 1"), nil); err != nil {
+		t.Errorf("a compiler that cannot preprocess, checked: %v", err)
+	}
+}
+
+// TestCheckCLibrary fails a glibc older than the oldest supported with
+// the distributions that have one new enough, and passes a supported
+// one and another C library, each named, read by any clang that runs,
+// as these fakes, which compile nothing, do; without one it is not
+// tried.
+func TestCheckCLibrary(t *testing.T) {
+	t.Setenv(ClangEnv, filepath.Join(t.TempDir(), "nosuch"))
+	if c := checkCLibrary(); c.OK || !c.Needed || c.Detail != "not tried without clang" {
+		t.Errorf("without clang: %+v", c)
+	}
+
+	if runtime.GOOS == windows {
+		t.Skip("the fake compilers are shell scripts, which Windows does not run")
+	}
+
+	glibc := func(minor string) string {
+		return script(t, "cat >/dev/null; printf '#define __GLIBC__ 2\\n#define __GLIBC_MINOR__ "+minor+"\\n'")
+	}
+
+	t.Setenv(ClangEnv, glibc("31"))
+	if c := checkCLibrary(); c.OK || c.Detail != "glibc 2.31 is older than 2.34, the oldest Snello supports" || !strings.Contains(c.Fix, "Ubuntu 22.04") {
+		t.Errorf("glibc 2.31: %+v", c)
+	}
+
+	t.Setenv(ClangEnv, glibc("35"))
+	if c := checkCLibrary(); !c.OK || c.Detail != "glibc 2.35" {
+		t.Errorf("glibc 2.35: %+v", c)
+	}
+
+	t.Setenv(ClangEnv, script(t, "if [ \"$1\" = -dumpmachine ]; then echo aarch64-alpine-linux-musl; else cat >/dev/null; fi"))
+	if c := checkCLibrary(); !c.OK || c.Detail != "not glibc, the C library of aarch64-alpine-linux-musl" {
+		t.Errorf("musl: %+v", c)
 	}
 }
 
@@ -159,8 +243,11 @@ func TestChecksMissing(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv(platform.Host().SysrootVariable(), "")
 	needed := []string{"clang", "link-time optimization", "C compiler"}
-	if runtime.GOOS == windows {
+	switch runtime.GOOS {
+	case windows:
 		needed = []string{"clang", buildToolsCheck, "link-time optimization", "C compiler"}
+	case linux:
+		needed = append(needed, libcCheck)
 	}
 
 	checks := Checks(filepath.Join(t.TempDir(), "snello"))
@@ -326,7 +413,7 @@ func TestRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := release([]string{etc, lib}); got != fedora {
+	if got, _ := release([]string{etc, lib}); got != fedora {
 		t.Errorf("only the second: %q", got)
 	}
 
@@ -334,12 +421,12 @@ func TestRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := release([]string{etc, lib}); got != arch {
+	if got, _ := release([]string{etc, lib}); got != arch {
 		t.Errorf("both: %q, want the first's", got)
 	}
 
-	if got := distribution(failingReader{}); got != "" {
-		t.Errorf("a reader that fails: %q", got)
+	if got, version := distribution(failingReader{}); got != "" || version != "" {
+		t.Errorf("a reader that fails: %q, %q", got, version)
 	}
 
 	if runtime.GOOS == windows {
@@ -350,7 +437,7 @@ func TestRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := release([]string{etc, lib}); got != "" && os.Getuid() != 0 {
+	if got, _ := release([]string{etc, lib}); got != "" && os.Getuid() != 0 {
 		t.Errorf("a first that does not read: %q, want none", got)
 	}
 }

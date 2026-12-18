@@ -15,7 +15,7 @@ var tlvRange = [2]uint64{0x10000c1b8, 0x10000c200}
 // decodeArm64 reads one macOS listing of functions.
 func decodeArm64(t *testing.T, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: arm64, os: darwin, functions: map[string]*function{}, cLibrary: map[string]bool{"_malloc": true}}
+	img := &Image{arch: arm64, os: darwin, functions: map[string]*function{}}
 	img.read([]byte(listing), tlvRange)
 	return img
 }
@@ -151,7 +151,7 @@ func TestArm64WholeLoop(t *testing.T) {
 }
 
 func TestArm64Linux(t *testing.T) {
-	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{}}
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400600 <run>:
   400600:	stp	x29, x30, [sp, #-48]!
   400604:	bl	400480 <malloc@plt>
@@ -295,7 +295,7 @@ func TestArm64Immediate(t *testing.T) {
 // is a call through a pointer, a size built of two instructions, and a
 // branch to the probe's call.
 func TestArm64Windows(t *testing.T) {
-	img := &Image{arch: arm64, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{}, slots: map[uint64]string{0x140068220: "CreateWaitableTimerExW", 0x140002060: "GetCurrentProcessId"}}
+	img := &Image{arch: arm64, os: windows, functions: map[string]*function{}, slots: map[uint64]string{0x140068220: "CreateWaitableTimerExW", 0x140002060: "GetCurrentProcessId"}}
 	img.read([]byte(`0000000140001000 <probed>:
 140001000:     	stp	x29, x30, [sp, #-0x10]!
 140001004:     	mov	x15, #0x4e2             // =1250

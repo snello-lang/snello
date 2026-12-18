@@ -13,7 +13,7 @@ import (
 // whose slots hold WakeByAddressSingle and GetAddrInfoW.
 func decodeWindows(t *testing.T, a arch, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: a, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{},
+	img := &Image{arch: a, os: windows, functions: map[string]*function{},
 		slots: map[uint64]string{0x140066560: "WakeByAddressSingle", 0x140066570: "GetAddrInfoW", 0x140002060: "WakeByAddressSingle", 0x140002068: "GetAddrInfoW"}}
 	img.read([]byte(listing), [2]uint64{})
 	return img

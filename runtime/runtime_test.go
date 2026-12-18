@@ -215,9 +215,14 @@ __attribute__((constructor)) static void probe_binary(void) {
 // loopback, its sends and its close. It follows internal.h, which
 // includes the system's headers first, so a probe that needs more of
 // them than POSIX's threads give, getaddrinfo's, defines the system's
-// feature macros, _GNU_SOURCE and _DARWIN_C_SOURCE, before both.
+// feature macros, _GNU_SOURCE and _DARWIN_C_SOURCE, before both. It
+// asks for them itself too, for a probe that includes it first: musl
+// declares POSIX's clock_gettime only to a file that asks.
 const probeHeader = `#ifndef PROBE_H
 #define PROBE_H
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -340,12 +345,13 @@ static inline int probe_recv(probe_socket s, char *p, int n) { return (int)recv(
 #endif
 `
 
-// The options of a probe's compile and link: POSIX's threads and the
-// mathematics library, or on Windows the C runtime's define, LLVM's
-// linker and CodeView, the debugging information cdb reads a hung
-// probe's threads by.
+// The options of a probe's compile and link: POSIX's threads, the C
+// library's fortified wrappers off, as a build compiles the runtime,
+// and the mathematics library, or on Windows the C runtime's define,
+// LLVM's linker and CodeView, the debugging information cdb reads a
+// hung probe's threads by.
 var (
-	posixProbeFlags   = []string{"-pthread"}
+	posixProbeFlags   = []string{"-pthread", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"}
 	posixProbeLibs    = []string{"-lm"}
 	windowsProbeFlags = []string{"-D_CRT_SECURE_NO_WARNINGS", "-fuse-ld=lld", "-g", "-gcodeview"}
 )
@@ -817,6 +823,363 @@ int main(int argc, char **argv) {
 	}
 }
 
+// TestMemoryFunctions holds the runtime's memcpy, memmove, memset,
+// memcmp and bcmp to a byte at a time, for every size up to past the
+// largest block and a few large ones, at every offset of the source and
+// the destination within a block, and for memmove every overlap either
+// way; each check also looks at the bytes on both sides of what was
+// written. The functions over a text that ends in a zero byte, strlen,
+// strchr, memchr and strcmp, are held to a byte at a time the same way,
+// for a byte found first, in the middle, last and not at all, and for
+// two texts that differ at each of those places or where one ends; on
+// Linux and macOS, also for a text whose zero byte is the last byte of
+// a page with no memory after it, which a read past the text's end
+// would stop the probe at. On macOS the fill of zeros the compiler
+// calls there is held to memset's.
+func TestMemoryFunctions(t *testing.T) {
+	dir := t.TempDir()
+	probe := `#if !defined(_WIN32)
+#define _DEFAULT_SOURCE // the flag of a mapping no file backs, under -std=c11
+#define _DARWIN_C_SOURCE
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+int bcmp(const void *a, const void *b, size_t n); // the runtime's, which no header of C11 declares
+#if defined(__APPLE__)
+void memset_pattern16(void *to, const void *pattern, size_t n); // the runtime's, as macOS declares it
+void bzero(void *to, size_t n);
+#if defined(__x86_64__)
+void __bzero(void *to, size_t n);
+#endif
+#endif
+
+enum { room = 70000, edge = 16, absent = 0x7f, page_end_sizes = 100 };
+static uint8_t source[room + 2 * edge], target[room + 2 * edge], expect[room + 2 * edge];
+static int bad;
+
+static void fill(volatile uint8_t *p, size_t n, unsigned seed) {
+    for (size_t i = 0; i < n; i++) {
+        p[i] = (uint8_t)(seed * 31 + i * 7 + (i >> 8));
+    }
+}
+
+// span is how many bytes from the start of the buffers a check of n
+// bytes can reach: its offsets, as far as a shift of half the size and
+// more, with the size itself and the margins either side, so that a
+// check fills and compares those alone.
+static size_t span(size_t n) {
+    size_t reach = 2 * n + 2 * edge + 160;
+    return reach < sizeof target ? reach : sizeof target;
+}
+
+static void same(const char *what, size_t n, size_t a, size_t b) {
+    volatile uint8_t *x = target, *y = expect;
+    for (size_t i = 0; i < span(n); i++) {
+        if (x[i] != y[i]) {
+            if (bad++ < 10) {
+                printf("%s of %zu bytes at offsets %zu and %zu: byte %zu differs\n", what, n, a, b, i);
+            }
+
+            return;
+        }
+    }
+}
+
+static void check_copy(size_t n, size_t a, size_t b, int moving) {
+    volatile uint8_t *e = expect;
+    fill(target, span(n), 1);
+    fill(expect, span(n), 1);
+    if (moving) { // within target: the expectation is made through a copy of the source first
+        fill(source, span(n), 2);
+        volatile uint8_t *t = target, *s = source;
+        for (size_t i = 0; i < n; i++) {
+            s[i] = t[edge + b + i];
+        }
+
+        for (size_t i = 0; i < n; i++) {
+            e[edge + a + i] = s[i];
+        }
+
+        if (memmove(target + edge + a, target + edge + b, n) != target + edge + a && bad++ < 10) {
+            printf("memmove of %zu bytes did not return its destination\n", n);
+        }
+
+        same("memmove", n, a, b);
+        return;
+    }
+
+    fill(source, span(n), 3);
+    volatile uint8_t *s = source;
+    for (size_t i = 0; i < n; i++) {
+        e[edge + a + i] = s[edge + b + i];
+    }
+
+    if (memcpy(target + edge + a, source + edge + b, n) != target + edge + a && bad++ < 10) {
+        printf("memcpy of %zu bytes did not return its destination\n", n);
+    }
+
+    same("memcpy", n, a, b);
+}
+
+static void check_set(size_t n, size_t a, int value) {
+    volatile uint8_t *e = expect;
+    fill(target, span(n), 4);
+    fill(expect, span(n), 4);
+    for (size_t i = 0; i < n; i++) {
+        e[edge + a + i] = (uint8_t)value;
+    }
+
+    if (memset(target + edge + a, value, n) != target + edge + a && bad++ < 10) {
+        printf("memset of %zu bytes did not return its destination\n", n);
+    }
+
+    same("memset", n, a, (size_t)value);
+#if defined(__APPLE__)
+    if (value == 0) {
+        fill(target, span(n), 4);
+        bzero(target + edge + a, n);
+        same("bzero", n, a, 0);
+#if defined(__x86_64__)
+        fill(target, span(n), 4);
+        __bzero(target + edge + a, n);
+        same("__bzero", n, a, 0);
+#endif
+    }
+
+    static const uint8_t pattern[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    fill(target, span(n), 4);
+    for (size_t i = 0; i < n; i++) {
+        e[edge + a + i] = pattern[i % 16];
+    }
+
+    memset_pattern16(target + edge + a, pattern, n);
+    same("memset_pattern16", n, a, 0);
+#endif
+}
+
+static int sign(int v) { return (v > 0) - (v < 0); }
+
+static void check_compare(size_t n, size_t a, size_t b) {
+    fill(source + edge + b, n, 5);
+    fill(target + edge + a, n, 5);
+    if (memcmp(target + edge + a, source + edge + b, n) != 0 || bcmp(target + edge + a, source + edge + b, n) != 0) {
+        if (bad++ < 10) {
+            printf("equal %zu bytes at offsets %zu and %zu compare unequal\n", n, a, b);
+        }
+    }
+
+    size_t at[] = { 0, n / 2, n - 1 };
+    for (int k = 0; k < 3 && n > 0; k++) {
+        for (int up = 0; up < 2; up++) {
+            fill(source + edge + b, n, 5);
+            fill(target + edge + a, n, 5);
+            target[edge + a + at[k]] = up ? 0xff : 0x00;
+            source[edge + b + at[k]] = 0x80;
+            int want = up ? 1 : -1;
+            if (sign(memcmp(target + edge + a, source + edge + b, n)) != want || bcmp(target + edge + a, source + edge + b, n) == 0) {
+                if (bad++ < 10) {
+                    printf("%zu bytes at offsets %zu and %zu differing at %zu compare wrongly\n", n, a, b, at[k]);
+                }
+            }
+        }
+    }
+}
+
+// The functions over a text, a byte at a time, each byte read through
+// a volatile pointer so that the compiler writes the loop as it stands.
+static size_t slow_strlen(const char *text) {
+    volatile const char *p = text;
+    size_t n = 0;
+    while (p[n] != 0) {
+        n++;
+    }
+
+    return n;
+}
+
+static const char *slow_strchr(const char *text, int value) {
+    volatile const char *p = text;
+    for (size_t i = 0;; i++) {
+        if (p[i] == (char)value) {
+            return text + i;
+        }
+
+        if (p[i] == 0) {
+            return NULL;
+        }
+    }
+}
+
+static const void *slow_memchr(const void *from, int value, size_t n) {
+    volatile const uint8_t *p = from;
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] == (uint8_t)value) {
+            return (const uint8_t *)from + i;
+        }
+    }
+
+    return NULL;
+}
+
+static int slow_strcmp(const char *a, const char *b) {
+    volatile const uint8_t *x = (const uint8_t *)a, *y = (const uint8_t *)b;
+    size_t i = 0;
+    while (x[i] != 0 && x[i] == y[i]) {
+        i++;
+    }
+
+    return sign((int)x[i] - (int)y[i]);
+}
+
+// write_text writes at p a text of n bytes, none of them zero nor the
+// byte absent, the zero byte that ends it, and after that a byte that
+// is not zero, which a read past the end would take for the text's.
+static void write_text(volatile uint8_t *p, size_t n, unsigned seed, int after) {
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b = (uint8_t)(seed * 31 + i * 7 + (i >> 8));
+        p[i] = b == 0 || b == absent ? 1 : b;
+    }
+
+    p[n] = 0;
+    if (after) {
+        p[n + 1] = absent;
+    }
+}
+
+static void wrong(const char *what, size_t n, size_t a, size_t b) {
+    if (bad++ < 10) {
+        printf("%s on a text of %zu bytes at offsets %zu and %zu differs from a byte at a time\n", what, n, a, b);
+    }
+}
+
+// check_search holds strlen, strchr and memchr on the text at t, of n
+// bytes, to a byte at a time, for each byte in looked.
+static void check_search(const char *what, char *t, size_t n, size_t a, size_t b) {
+    if (strlen(t) != slow_strlen(t)) {
+        wrong(what, n, a, b);
+    }
+
+    int looked[] = { (uint8_t)t[0], (uint8_t)t[n / 2], (uint8_t)t[n > 0 ? n - 1 : 0], absent, 0, 0x100 | absent };
+    for (int k = 0; k < 6; k++) {
+        if (strchr(t, looked[k]) != slow_strchr(t, looked[k])) {
+            wrong(what, n, a, b);
+        }
+
+        if (memchr(t, looked[k], n) != slow_memchr(t, looked[k], n) ||
+            memchr(t, looked[k], n + 1) != slow_memchr(t, looked[k], n + 1)) {
+            wrong(what, n, a, b);
+        }
+    }
+}
+
+// check_order holds strcmp on the texts at t and s to a byte at a time,
+// each way round.
+static void check_order(const char *what, const char *t, const char *s, size_t n, size_t a, size_t b) {
+    if (sign(strcmp(t, s)) != slow_strcmp(t, s) || sign(strcmp(s, t)) != slow_strcmp(s, t)) {
+        wrong(what, n, a, b);
+    }
+}
+
+static void check_text(size_t n, size_t a, size_t b) {
+    char *t = (char *)target + edge + a, *s = (char *)source + edge + b;
+    write_text((uint8_t *)t, n, 8, 1);
+    write_text((uint8_t *)s, n, 8, 1);
+    check_search("a search", t, n, a, b);
+    check_order("a comparison of equal texts", t, s, n, a, b);
+    size_t at[] = { 0, n / 2, n - 1 };
+    for (int k = 0; k < 3 && n > 0; k++) {
+        uint8_t kept = (uint8_t)s[at[k]];
+        s[at[k]] = (char)(kept == 0x80 ? 1 : kept ^ 0x80); // one of the two bytes above the half, so that the order is of unsigned bytes
+        check_order("a comparison of texts that differ", t, s, n, a, b);
+        s[at[k]] = 0; // one text ends where the other goes on
+        check_order("a comparison with a shorter text", t, s, n, a, b);
+        s[at[k]] = (char)kept;
+    }
+}
+
+#if !defined(_WIN32)
+// check_page_end holds the functions over a text to one that ends at
+// the last byte of a page with no memory after it.
+static void check_page_end(void) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *pages = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (pages == MAP_FAILED || mprotect(pages + page, page, PROT_NONE) != 0) {
+        bad++;
+        printf("no pages for the texts at a page's end\n");
+        return;
+    }
+
+    for (size_t n = 0; n < page_end_sizes; n++) {
+        char *t = (char *)pages + page - n - 1, *s = (char *)source + edge;
+        write_text((uint8_t *)t, n, 9, 0);
+        write_text((uint8_t *)s, n, 9, 1);
+        check_search("a search at a page's end", t, n, 0, 0);
+        check_order("a comparison at a page's end", t, s, n, 0, 0);
+    }
+
+    munmap(pages, 2 * page);
+}
+#endif
+
+int main(void) {
+    size_t large[] = { 255, 256, 257, 1000, 4096, 4097, 65536, 65537 };
+    size_t sizes[300 + 8];
+    size_t count = 0;
+    for (size_t n = 0; n < 300; n++) {
+        sizes[count++] = n;
+    }
+
+    for (int i = 0; i < 8; i++) {
+        sizes[count++] = large[i];
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        size_t n = sizes[i], offsets = n > 300 ? 3 : 16;
+        for (size_t a = 0; a < offsets; a++) {
+            for (size_t b = 0; b < offsets; b++) {
+                check_copy(n, a, b, 0);
+                check_compare(n, a, b);
+                check_text(n, a, b);
+            }
+
+            check_set(n, a, 0);
+            check_set(n, a, 0xa5);
+            check_set(n, a, 0x1a5); // a value past a byte, of which the low byte alone is stored
+        }
+
+        size_t shifts[] = { 1, 7, 16, 31, 33, 64, 65, n / 2 + 1 };
+        for (int k = 0; k < 8; k++) { // the destination after the source, and before it
+            size_t d = shifts[k];
+            if (n + d + 2 * edge <= sizeof target) {
+                check_copy(n, d, 0, 1);
+                check_copy(n, 0, d, 1);
+            }
+        }
+    }
+
+#if !defined(_WIN32)
+    check_page_end();
+#endif
+    printf("%s\n", bad ? "bad" : "ok");
+    return 0;
+}
+`
+	bin := buildProbe(t, filepath.Join(dir, "build"), probe)
+	out, err := runProbe(bin)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if string(out) != "ok\n" {
+		t.Fatalf("the memory functions differ from a byte at a time:\n%s", out)
+	}
+}
+
 func TestRemoveAllDeep(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "tree")
@@ -1072,6 +1435,9 @@ enum { anchors_at = 0, rows_at = 48, frames_at = 64, functions_at = 96, files_at
 enum { function_room = 512 };
 const sn_trace_table sn_trace = { (uintptr_t)&sn_trace, anchors_at, 2, rows_at, 2, frames_at, 2, functions_at, 2, files_at, 1, strings_at };
 uint8_t sn_trace_parts[parts_room] = { 0 }; // defined, not tentative, so that it replaces the runtime's own
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Winfinite-recursion" // gcc reads deep's recursion, which ends at zero, as endless
+#endif
 __attribute__((noinline)) static int deep(int n) {
     if (n > 0) {
         int r = deep(n - 1);
@@ -3372,6 +3738,9 @@ __attribute__((noinline)) static void ended(uint64_t from, registers *after) {
 // notes where, in a place its caller gives and not in the thread's own,
 // since a task that waited may go on on another thread.
 typedef struct { volatile uint8_t *low, *high; } stretch;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdangling-pointer" // the probe keeps where its frames were, to look there once they are gone
+#endif
 __attribute__((noinline)) static void fill(int depth, stretch *filled) {
     volatile uint8_t block[4096];
     for (size_t i = 0; i < sizeof block; i++) {
@@ -3500,6 +3869,9 @@ static _Atomic int64_t done, left, unwritten;
 typedef struct { uint64_t pattern; const volatile uint64_t *at; } written;
 
 // fill is the call: it writes the pattern and notes where.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdangling-pointer" // the probe keeps where its frame was, to look there once it is gone
+#endif
 static void *fill(void *arg) {
     written *w = arg;
     volatile uint64_t block[words];
@@ -4581,6 +4953,7 @@ int main(int argc, char **argv) {
 func TestLookupsOffTheWorkers(t *testing.T) {
 	probe := `#define _GNU_SOURCE
 #define _DARWIN_C_SOURCE
+#define SN_LIBC_OWN // the C library's own names, two of which this probe defines
 #include "internal.h"
 #include "probe.h"
 #include <stdio.h>

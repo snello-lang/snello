@@ -32,18 +32,21 @@ func TestHeader(t *testing.T) {
 }
 
 // TestAnnouncers writes the stubs of the bound example's package: each
-// includes the header, announces the call around it, keeps a result and
-// passes every argument, a function of none and one of no result among
-// them, and is written into no caller.
+// includes the header, announces the call around it, makes it off a
+// task's small stack through sn_foreign_call, keeps a result and passes
+// every argument, a function of none and one of no result among them,
+// and is written into no caller.
 func TestAnnouncers(t *testing.T) {
 	_, tally := boundBindings(t)
 	stubs := string(Announcers(tally))
 	for _, want := range []string{
 		"#include \"tally.snello.h\"",
-		"__attribute__((noinline)) sn_int sn_announced_snm_tally_add(sn_int a0, sn_int a1) {\n    sn_block_begin();\n    sn_int result = snm_tally_add(a0, a1);\n    sn_block_end();\n    return result;\n}",
+		"struct sn_announced_snm_tally_add_call {\n    sn_int a0;\n    sn_int a1;\n    sn_int result;\n};",
+		"static void *sn_announced_snm_tally_add_run(void *arg) {\n    struct sn_announced_snm_tally_add_call *call = arg;\n    call->result = snm_tally_add(call->a0, call->a1);\n    return 0;\n}",
+		"__attribute__((noinline)) sn_int sn_announced_snm_tally_add(sn_int a0, sn_int a1) {\n    struct sn_announced_snm_tally_add_call call;\n    call.a0 = a0;\n    call.a1 = a1;\n    sn_block_begin();\n    sn_foreign_call(sn_announced_snm_tally_add_run, &call);\n    sn_block_end();\n    return call.result;\n}",
 		"__attribute__((noinline)) sn_int sn_announced_snm_tally_Live(void) {",
-		"    sn_int result = snm_tally_Live();\n",
-		"__attribute__((noinline)) void sn_announced_snm_tally_release(sn_int a0) {\n    sn_block_begin();\n    snm_tally_release(a0);\n    sn_block_end();\n}",
+		"    call->result = snm_tally_Live();\n",
+		"__attribute__((noinline)) void sn_announced_snm_tally_release(sn_int a0) {\n    struct sn_announced_snm_tally_release_call call;\n    call.a0 = a0;\n    sn_block_begin();\n    sn_foreign_call(sn_announced_snm_tally_release_run, &call);\n    sn_block_end();\n}",
 		"bool sn_announced_snm_tally_Parse(sn_string a0, sn_int * a1) {",
 	} {
 		if !strings.Contains(stubs, want) {

@@ -5,61 +5,64 @@
 package stack
 
 import (
-	"bufio"
-	"bytes"
-	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/snello-lang/snello/compiler/platform"
-	"github.com/snello-lang/snello/internal/testproc"
+	"github.com/snello-lang/snello/compiler/toolchain"
+	snelloruntime "github.com/snello-lang/snello/runtime"
 )
 
-// libcTimeout bounds the measuring program's run, whose every case ends
-// in well under a second. The measuring programs are POSIX's and
-// Windows', each built with the system's compiler, clang on Windows,
-// which has no cc, and the options of its build, binding every import
-// as the program starts on Linux, and on Windows the C runtime's define
-// and LLVM's linker.
 const (
-	libcTimeout       = 2 * time.Minute
-	libcSource        = "libc.c"
-	libcWindowsSource = "libc_windows.c"
-	libcCC            = "cc"
-	libcWindowsCC     = "clang"
-	libcWindowsSuffix = ".exe"
+	// unreadSystem is a system whose binaries the analysis does not read.
+	unreadSystem = system("freebsd")
 
-	// unmeasuredSystem is a system none of the tables was measured on.
-	unmeasuredSystem = system("freebsd")
+	// runtimePrefix begins the name of every function of the runtime a
+	// program can call, and movedPrefix the name of each of the layer's
+	// calls of the C library made on the scheduler's stack, which the
+	// layer reaches through the move's pointer alone and no program calls.
+	runtimePrefix = "sn_"
+	movedPrefix   = "sn_moved_c_"
 
-	// roomFrames is what the runtime's own frames take between its look
-	// at a stack's room and a function of the C library called in place,
-	// and clockFrames the same for a clock's reading, which is made
-	// through one function more: an allowance of a frame or two on every
-	// processor and system, where arm64's macOS takes none and 48.
-	roomFrames  = 64
-	clockFrames = 128
+	// runtimeMain is the program the runtime's files are linked whole
+	// with, which calls none of them, runtimeMainFile its file and
+	// runtimeBinary the binary the link writes.
+	runtimeMain     = "int main(void) { return 0; }\n"
+	runtimeMainFile = "main.c"
+	runtimeBinary   = "whole"
+
+	// mathLibrary is the C library's mathematics, a library of its own
+	// on Linux.
+	mathLibrary = "-lm"
 )
 
+// runtimeFlags are the options a build compiles the runtime's files
+// with, as native.Flags lists them, which this package cannot import,
+// since native imports it: native's TestRuntimeImports holds the objects
+// of the build's own options to the same rule, on every system. And
+// runtimeLevels are the two levels a build compiles the runtime at, a
+// release build's, by clang, and a debug build's, by the C compiler.
 var (
-	libcFlags        = []string{"-O1", "-fno-builtin", "-pthread"}
-	libcLibs         = []string{"-lm"}
-	libcLinuxFlags   = []string{"-Wl,-z,now"}
-	libcWindowsFlags = []string{"-O1", "-fno-builtin", "-D_CRT_SECURE_NO_WARNINGS", "-fuse-ld=lld"}
+	runtimeFlags = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-stack-protector",
+		"-fno-jump-tables", "-pthread", "-fno-omit-frame-pointer", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
+		"-fno-math-errno", "-c"}
+	runtimeLevels = []struct {
+		name    string
+		release bool
+		flags   []string
+	}{{"release", true, []string{"-O2"}}, {"debug", false, []string{"-O1", "-DSN_DEBUG"}}}
 )
 
 // image builds an Image from a table of functions, for the bound's own
 // rules apart from any disassembler.
 func image(a arch, fs ...*function) *Image {
-	img := &Image{arch: a, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{"malloc": true}}
+	img := &Image{arch: a, os: linux, functions: map[string]*function{}}
 	for _, f := range fs {
 		img.functions[f.name] = f
 	}
@@ -110,47 +113,73 @@ func TestBoundAmd64ReturnAddresses(t *testing.T) {
 	}
 }
 
+// TestBoundLibrary leaves unbounded a task whose path calls into a
+// shared library, whatever the library and the function, and names the
+// call and the rule it breaks; the same call below a function the
+// runtime calls only off a small stack, or below a switch of stacks, is
+// on no task's stack, and the task is bounded at that function's frame.
 func TestBoundLibrary(t *testing.T) {
-	img := image(arm64, base(0), fn("run", 10, call{kind: library, target: "malloc"}))
-	malloc, _ := cLibraryStack("malloc")
-	if b := img.Bound("run", "base", 0, Options{}); b.Bytes != 10+malloc+redZone {
-		t.Fatalf("a call into the C library: got %+v", b)
+	for _, name := range []string{"malloc", "getaddrinfo", "sqlite3_step"} {
+		img := image(arm64, base(0), fn("run", 10, to("quiet"), call{kind: library, target: name}), fn("quiet", 8))
+		b := img.Bound("run", "base", 0, Options{})
+		if b.Known() || !strings.Contains(b.Reason, "a call of "+name+", a function of a shared library") || !strings.Contains(b.Reason, "no small stack runs the C library's code") || !strings.Contains(b.Reason, "sn_c_") {
+			t.Errorf("a call of %s: got %+v", name, b)
+		}
 	}
 
-	img = image(arm64, base(0), fn("run", 10, call{kind: threadLocal}))
-	local, _ := cLibraryStack(threadLocalKey)
-	if b := img.Bound("run", "base", 0, Options{}); b.Bytes != 10+local+redZone {
-		t.Fatalf("a thread-local's accessor: got %+v", b)
+	img := image(arm64,
+		base(0),
+		fn("run", 10, to("sn_in_place_malloc"), to("moved")),
+		fn("sn_in_place_malloc", 48, call{kind: library, target: "malloc"}),
+		fn("moved", 16, to("onstack")),
+		fn("onstack", 32, call{kind: library, target: "malloc"}),
+	)
+	opts := Options{Switches: []string{"onstack"}, InPlace: "sn_in_place_"}
+	if b := img.Bound("run", "base", 0, opts); !b.Known() || b.Bytes != 10+16+32+redZone {
+		t.Errorf("a call into the C library off the task's stack: got %+v", b)
 	}
 
-	img = image(arm64, base(0), fn("run", 10, call{kind: library, target: "getaddrinfo"}))
-	img.cLibrary["getaddrinfo"] = true
-	if b := img.Bound("run", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "not measured") {
-		t.Fatalf("a C library function not measured: got %+v", b)
-	}
-
-	img = image(arm64, base(0), fn("run", 10, call{kind: library, target: "sqlite3_step"}))
-	if b := img.Bound("run", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "other than the C library") {
-		t.Fatalf("a call into another library: got %+v", b)
+	if b := img.Bound("run", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "a call of malloc") {
+		t.Errorf("the same functions under no trusted name: got %+v", b)
 	}
 }
 
-// TestBoundUnmeasured leaves a task unbounded that calls into the C
-// library of a system its stacks were never measured on, FreeBSD, a
-// thread-local's accessor among the calls, and bounds the same calls on
-// macOS on arm64, where they were.
-func TestBoundUnmeasured(t *testing.T) {
-	for _, c := range []call{{kind: library, target: "malloc"}, {kind: threadLocal}} {
-		img := image(amd64, base(0), fn("run", 10, c))
-		img.os = unmeasuredSystem
-		if b := img.Bound("run", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "not measured on freebsd/amd64") {
-			t.Errorf("%+v on freebsd/amd64: got %+v", c, b)
-		}
+// TestBoundThreadLocal counts the accessor of a thread-local variable,
+// which macOS calls, as a call of no frame of its own: the task's own
+// frames and, on x86-64, the return address the call pushes.
+func TestBoundThreadLocal(t *testing.T) {
+	img := image(arm64, base(0), fn("run", 10, call{kind: threadLocal}))
+	img.os = darwin
+	b := img.Bound("run", "base", 0, Options{})
+	if !b.Known() || b.Bytes != 10+threadLocalFrame+redZone || strings.Join(b.Path, " ") != "base run "+threadLocalAccessor {
+		t.Errorf("a thread-local's accessor on arm64: got %+v", b)
+	}
 
-		img = image(arm64, base(0), fn("run", 10, c))
-		img.os = darwin
-		if b := img.Bound("run", "base", 0, Options{}); !b.Known() {
-			t.Errorf("%+v on darwin/arm64: got %+v", c, b)
+	img = image(amd64, base(0), fn("run", 10, call{kind: threadLocal}))
+	if b := img.Bound("run", "base", 0, Options{}); !b.Known() || b.Bytes != 10+threadLocalFrame+2*returnAddress+redZone {
+		t.Errorf("a thread-local's accessor on x86-64: got %+v", b)
+	}
+}
+
+// TestBoundUnreadPlatform leaves unbounded every task of a binary of a
+// platform the analysis does not read, FreeBSD, macOS on x86-64 and
+// Windows on arm64, a task of no call among them, and bounds the same
+// task on each platform it reads.
+func TestBoundUnreadPlatform(t *testing.T) {
+	for _, c := range []struct {
+		os   system
+		arch arch
+		read bool
+	}{{unreadSystem, amd64, false}, {darwin, amd64, false}, {windows, arm64, false}, {darwin, arm64, true}, {linux, amd64, true}, {linux, arm64, true}, {windows, amd64, true}} {
+		img := image(c.arch, base(0), fn("run", 10))
+		img.os = c.os
+		b := img.Bound("run", "base", 0, Options{})
+		platform := string(c.os) + "/" + string(c.arch)
+		switch {
+		case c.read && !b.Known():
+			t.Errorf("%s: got %+v, want a bound", platform, b)
+		case !c.read && (b.Known() || !strings.Contains(b.Reason, "does not read the binaries of "+platform)):
+			t.Errorf("%s: got %+v, want no bound", platform, b)
 		}
 	}
 }
@@ -202,20 +231,20 @@ func TestBoundOptions(t *testing.T) {
 }
 
 // TestBoundSharedName leaves unbounded a task that reaches a name the
-// analysis trusts to be the runtime's, a switch, a call made only where
-// the stack has room, or a function with pointer targets it is told,
+// analysis trusts to be the runtime's, a switch, a call made only off a
+// small stack, or a function with pointer targets it is told,
 // when two functions of the binary carry that name: one of them may be
 // a function of the program's, which a recursion in it shows, and
 // trusting the name would count it at a frame. An untrusted shared name
 // is the worst of both, as before.
 func TestBoundSharedName(t *testing.T) {
-	for _, name := range []string{"switch", "roomy", "drop"} {
+	for _, name := range []string{"switch", "placed", "drop"} {
 		img := image(arm64,
 			base(0),
 			fn("run", 8, to(name)),
 			&function{name: name, frame: 16, calls: []call{to(name)}, shared: true},
 		)
-		opts := Options{Targets: map[string][]string{"drop": nil}, Switches: []string{"switch"}, Roomed: "roomy"}
+		opts := Options{Targets: map[string][]string{"drop": nil}, Switches: []string{"switch"}, InPlace: "placed"}
 		if b := img.Bound("run", "base", 0, opts); b.Known() || !strings.Contains(b.Reason, "two functions are named "+name) {
 			t.Errorf("%s shared: got %+v", name, b)
 		}
@@ -306,19 +335,22 @@ func TestBoundCold(t *testing.T) {
 	}
 }
 
+// TestBoundUnderscore finds a function of a macOS binary by its name in
+// C, without the underscore the system adds, and names it so in a path
+// and in a reason; a Linux binary's names keep their underscores.
 func TestBoundUnderscore(t *testing.T) {
-	img := image(arm64, base(16, "_base"), fn("_run", 8, call{kind: library, target: "___error"}))
+	img := image(arm64, base(16, "_base"), fn("_run", 8, to("_leaf")), fn("_leaf", 24), fn("_calling", 8, call{kind: library, target: "___error"}))
 	img.os = darwin
-	img.cLibrary["___error"] = true
-	errno, _ := cLibraryStack("__error")
-	if b := img.Bound("run", "base", 0, Options{}); !b.Known() || b.Bytes != 16+8+errno+redZone {
+	if b := img.Bound("run", "base", 0, Options{}); !b.Known() || b.Bytes != 16+8+24+redZone || strings.Join(b.Path, " ") != "base run leaf" {
 		t.Fatalf("macOS's names: got %+v", b)
 	}
 
+	if b := img.Bound("calling", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "a call of __error, ") {
+		t.Fatalf("macOS's name of a library's function: got %+v", b)
+	}
+
 	img = image(arm64, base(16), fn("run", 8, call{kind: library, target: "__errno_location"}), fn("_only", 8))
-	img.cLibrary["__errno_location"] = true
-	errno, _ = cLibraryStack("__errno_location")
-	if b := img.Bound("run", "base", 0, Options{}); !b.Known() || b.Bytes != 16+8+errno+redZone {
+	if b := img.Bound("run", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "a call of __errno_location, ") {
 		t.Fatalf("Linux's names, which keep their underscores: got %+v", b)
 	}
 
@@ -337,195 +369,167 @@ func TestImageString(t *testing.T) {
 	}
 }
 
-// TestMeasured reports the platforms the C library's stacks are measured
-// on, and no other.
-func TestMeasured(t *testing.T) {
+// TestReadable reports the platforms whose binaries the analysis reads,
+// and no other.
+func TestReadable(t *testing.T) {
 	for _, c := range []struct {
 		goos, goarch string
 		want         bool
 	}{{platform.Linux, platform.AMD64, true}, {platform.Linux, platform.ARM64, true}, {platform.Darwin, platform.ARM64, true}, {platform.Darwin, platform.AMD64, false}, {platform.Windows, platform.AMD64, true}, {platform.Windows, platform.ARM64, false}, {"plan9", platform.AMD64, false}} {
-		if got := Measured(c.goos, c.goarch); got != c.want {
+		if got := Readable(c.goos, c.goarch); got != c.want {
 			t.Errorf("%s/%s: %v, want %v", c.goos, c.goarch, got, c.want)
 		}
 	}
 }
 
-// TestCLibraryStackAllowance counts each function of both tables at its
-// figure and the margin, aligned, an alias at its function's, a Windows
-// C runtime function's own code under the function overriding's name
-// at the function's, and getaddrinfo at none.
-func TestCLibraryStackAllowance(t *testing.T) {
-	for sys, table := range map[system]map[string]int64{linux: cLibraryStacks, windows: windowsLibraryStacks} {
-		for name, measured := range table {
-			n, ok := libraryStack(sys, name)
-			if !ok || n < measured+measured*cLibraryMargin/100 || n%stackAlign != 0 {
-				t.Errorf("%s on %s: measured %d, counted at %d", name, sys, measured, n)
-			}
-		}
+// TestRuntimeCallsMoved holds the runtime to the rule a task's bound
+// rests on, that no code of the C library runs on a small stack: it
+// compiles the runtime's files as a release build and as a debug build
+// do, links them whole, and walks from every function a program can
+// call, through the calls the analysis reads, to no call into a shared
+// library. A function the runtime calls only off a small stack, and a
+// switch of stacks, are not walked into: what they run is on another
+// stack. Each call found is listed with the functions that make it.
+func TestRuntimeCallsMoved(t *testing.T) {
+	if runtime.GOOS == platform.Windows {
+		t.Skip("the runtime's files are compiled here by the POSIX systems' compiler")
 	}
 
-	for alias, name := range cLibraryAliases {
-		a, aok := cLibraryStack(alias)
-		n, ok := cLibraryStack(name)
-		if !aok || !ok || a != n {
-			t.Errorf("%s is counted at %d, %s at %d", alias, a, name, n)
-		}
-	}
-
-	if _, ok := cLibraryStack("getaddrinfo"); ok {
-		t.Error("getaddrinfo has an allowance")
-	}
-
-	n, _ := libraryStack(windows, "memset")
-	if o, ok := libraryStack(windows, "memset"+overrideDefault); !ok || o != n {
-		t.Errorf("memset's own code under the function overriding's name is counted at %d, %v, memset at %d", o, ok, n)
-	}
-}
-
-// TestCLibraryStack builds the measuring program of the system the
-// tests run on with its compiler, testdata/libc.c on Linux and macOS,
-// linked to bind every function as it starts as a Snello program is,
-// and testdata/libc_windows.c on Windows, runs it, and holds what it
-// measures each function of the system's libraries and of the C
-// library to use to the function's allowance: a system whose libraries
-// go deeper than the table allows fails here, before any task can be
-// given a stack too small for it.
-func TestCLibraryStack(t *testing.T) {
-	if !Measured(runtime.GOOS, runtime.GOARCH) {
-		t.Skipf("no task is bounded by the libraries' stacks on %s/%s", runtime.GOOS, runtime.GOARCH)
+	if !Readable(runtime.GOOS, runtime.GOARCH) {
+		t.Skipf("the analysis does not read the binaries of %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 
 	cc := os.Getenv("CC")
 	if cc == "" {
-		cc = libcCC
-		if runtime.GOOS == platform.Windows {
-			cc = libcWindowsCC
+		cc = systemCC
+	}
+
+	clang := toolchain.Clang()
+	tool := objdump
+	if system(runtime.GOOS) == darwin {
+		tool = otool
+	}
+
+	for _, need := range []string{cc, clang, tool} {
+		if _, err := exec.LookPath(need); err != nil {
+			t.Skipf("no %s", need)
 		}
 	}
 
-	if _, err := exec.LookPath(cc); err != nil {
-		t.Skipf("no %s", cc)
-	}
-
-	bin := filepath.Join(t.TempDir(), "libc")
-	var args []string
-	switch system(runtime.GOOS) {
-	case windows:
-		bin += libcWindowsSuffix
-		args = slices.Concat(libcWindowsFlags, []string{"-o", bin, filepath.Join("testdata", libcWindowsSource)})
-	case linux:
-		args = slices.Concat(libcFlags, []string{"-o", bin, filepath.Join("testdata", libcSource)}, libcLibs, libcLinuxFlags)
-	default:
-		args = slices.Concat(libcFlags, []string{"-o", bin, filepath.Join("testdata", libcSource)}, libcLibs)
-	}
-
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), libcTimeout)
-	defer cancel()
-	var stdout bytes.Buffer
-	cmd := testproc.CommandContext(ctx, bin)
-	cmd.Stdout = &stdout // stderr has what __stack_chk_fail prints
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("%v\n%s", err, stdout.String())
-	}
-
-	table := "cLibraryStacks"
-	if system(runtime.GOOS) == windows {
-		table = "windowsLibraryStacks"
-	}
-
-	lines := 0
-	sc := bufio.NewScanner(&stdout)
-	for sc.Scan() {
-		name, figure, ok := strings.Cut(sc.Text(), " ")
-		measured, err := strconv.ParseInt(figure, 10, 64)
-		if !ok || err != nil {
-			t.Fatalf("a line that is no name and figure: %q", sc.Text())
-		}
-
-		lines++
-		allowed, known := libraryStack(system(runtime.GOOS), name)
-		switch {
-		case !known:
-			t.Errorf("%s uses %d bytes and has no entry in %s", name, measured, table)
-		case measured > allowed:
-			t.Errorf("%s uses %d bytes, more than its allowance of %d: raise its entry in %s", name, measured, allowed, table)
-		}
-	}
-
-	if lines == 0 {
-		t.Fatal("the program measured nothing")
-	}
-}
-
-// TestRoomFigures holds the room the runtime asks of a stack before it
-// calls one of the C library's functions with a large frame in place,
-// internal.h's SN_ROOM_ figures, to what the analysis counts the
-// function at on every system of the kind, and the frames between: a
-// figure below it would let the call write past a task's stack.
-func TestRoomFigures(t *testing.T) {
-	header, err := os.ReadFile(filepath.Join("..", "..", "runtime", "c", "internal.h"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	enums := regexp.MustCompile(`enum\s*\{\s*(SN_ROOM_MALLOC[^}]*)\}`).FindAllStringSubmatch(string(header), -1)
-	if len(enums) != 2 {
-		t.Fatalf("%d lists of the rooms in internal.h, want Windows' and the other systems'", len(enums))
-	}
-
-	calls := map[string][]string{
-		"SN_ROOM_MALLOC":   {"malloc"},
-		"SN_ROOM_CALLOC":   {"calloc"},
-		"SN_ROOM_REALLOC":  {"realloc"},
-		"SN_ROOM_FREE":     {"free"},
-		"SN_ROOM_STRERROR": {"strerror"},
-	}
-	clocks := map[system][]string{
-		windows: {"GetSystemTimePreciseAsFileTime", "QueryPerformanceCounter", "QueryPerformanceFrequency"},
-		linux:   {"clock_gettime", "clock_gettime_nsec_np"},
-	}
-
-	for i, sys := range []system{windows, linux} { // Windows' list is the first in the header; the other is every other system's
-		rooms := map[string]int64{}
-		for _, pair := range strings.Split(enums[i][1], ",") {
-			name, value, found := strings.Cut(strings.TrimSpace(pair), " = ")
-			if !found {
-				continue // what follows the last comma
+	for _, level := range runtimeLevels {
+		t.Run(level.name, func(t *testing.T) {
+			compiler, flags := cc, level.flags
+			if level.release {
+				compiler = clang
 			}
 
-			n, err := strconv.ParseInt(value, 10, 64)
+			if runtime.GOARCH == platform.AMD64 {
+				flags = append(slices.Clone(flags), platform.LevelFlag+platform.X86Level)
+			}
+
+			img, err := Load(linkRuntime(t, compiler, flags))
 			if err != nil {
-				t.Fatalf("%s: %v", pair, err)
+				t.Fatal(err)
 			}
 
-			rooms[name] = n
-		}
-
-		check := func(room string, frames int64, functions []string) {
-			got, ok := rooms[room]
-			if !ok {
-				t.Errorf("no %s for %s", room, sys)
+			callers := libraryCalls(img, img.runtimeOptions())
+			if len(callers) == 0 {
 				return
 			}
 
-			for _, f := range functions {
-				n, known := libraryStack(sys, f)
-				if !known {
-					t.Errorf("%s has no measured stack on %s", f, sys)
-				} else if got < n+frames {
-					t.Errorf("%s is %d on %s, below %s's %d and %d of frames", room, got, sys, f, n, frames)
+			var lines []string
+			for function, by := range callers {
+				lines = append(lines, fmt.Sprintf("%s, called by %s", function, strings.Join(by, ", ")))
+			}
+
+			slices.Sort(lines)
+			t.Errorf("%d functions of a shared library are called on a stack that may be a small one:\n%s", len(lines), strings.Join(lines, "\n"))
+		})
+	}
+}
+
+// linkRuntime writes the runtime's files, compiles each with cc at the
+// level's options, and links them whole with a program that calls none
+// of them, so that every function of the runtime is in the binary,
+// whose path it returns.
+func linkRuntime(t *testing.T, cc string, level []string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range snelloruntime.Files() {
+		if err := os.WriteFile(filepath.Join(dir, name), text, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	program := filepath.Join(dir, runtimeMainFile)
+	if err := os.WriteFile(program, []byte(runtimeMain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := filepath.Join(dir, runtimeBinary)
+	link := []string{"-pthread", "-o", bin}
+	for _, source := range append(snelloruntime.Paths(dir), program) {
+		object := strings.TrimSuffix(source, filepath.Ext(source)) + ".o"
+		if out, err := exec.Command(cc, slices.Concat(runtimeFlags, level, []string{"-o", object, source})...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", filepath.Base(source), err, out)
+		}
+
+		link = append(link, object)
+	}
+
+	if system(runtime.GOOS) == linux {
+		link = append(link, mathLibrary)
+	}
+
+	if out, err := exec.Command(cc, link...).CombinedOutput(); err != nil {
+		t.Fatalf("link: %v\n%s", err, out)
+	}
+
+	return bin
+}
+
+// libraryCalls returns the functions of a shared library the runtime's
+// functions of img reach on their callers' stack, each with the
+// functions that call it, sorted: those a walk from every function
+// named with runtimePrefix finds through the direct calls, never into a
+// function opts has the analysis count at its own frame.
+func libraryCalls(img *Image, opts Options) map[string][]string {
+	w := walker{img: img, opts: opts}
+	var work []*function
+	seen := map[string]bool{}
+	visit := func(f *function) {
+		if f != nil && !seen[f.name] && !w.isSwitch(f.name) {
+			seen[f.name] = true
+			work = append(work, f)
+		}
+	}
+
+	for _, name := range img.Functions() {
+		if strings.HasPrefix(name, runtimePrefix) && !strings.HasPrefix(name, movedPrefix) {
+			visit(img.function(name))
+		}
+	}
+
+	callers := map[string][]string{}
+	for len(work) > 0 {
+		f := work[len(work)-1]
+		work = work[:len(work)-1]
+		for _, c := range f.calls {
+			switch c.kind {
+			case direct:
+				visit(img.function(c.target))
+			case library:
+				function, by := img.plain(c.target), img.plain(f.name)
+				if !slices.Contains(callers[function], by) {
+					callers[function] = append(callers[function], by)
 				}
 			}
 		}
-
-		for room, functions := range calls {
-			check(room, roomFrames, functions)
-		}
-
-		check("SN_ROOM_CLOCK", clockFrames, clocks[sys])
 	}
+
+	for _, by := range callers {
+		slices.Sort(by)
+	}
+
+	return callers
 }

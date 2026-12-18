@@ -21,9 +21,6 @@
 // so no two threads share a key and the key a thread was handed is in
 // no memory but its own.
 
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <string.h>
@@ -154,7 +151,7 @@ SN_HELD_STATIC static bool system_key(uint64_t seed[4]) {
     bool got = sn_system_random(seed, 4 * sizeof seed[0]);
 #if !defined(_WIN32)
     if (!got) {
-        int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC, 0);
         if (fd >= 0) {
             got = read(fd, seed, 4 * sizeof seed[0]) == (ssize_t)(4 * sizeof seed[0]);
             close(fd);

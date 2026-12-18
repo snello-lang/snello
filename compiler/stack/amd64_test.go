@@ -12,7 +12,7 @@ import (
 // decodeAmd64 reads one listing of objdump's on x86-64.
 func decodeAmd64(t *testing.T, listing string) *Image {
 	t.Helper()
-	img := &Image{arch: amd64, os: linux, functions: map[string]*function{}, cLibrary: map[string]bool{"malloc": true, "free": true}}
+	img := &Image{arch: amd64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(listing), [2]uint64{})
 	return img
 }
@@ -77,7 +77,7 @@ func TestAmd64LLVM(t *testing.T) {
 // reaches a thread-local variable through the descriptor lea loads,
 // which is the system's accessor, not a call through a pointer.
 func TestAmd64Otool(t *testing.T) {
-	img := &Image{arch: amd64, os: darwin, functions: map[string]*function{}, cLibrary: map[string]bool{"_abort": true}, tlvNames: map[string]bool{"_current": true}}
+	img := &Image{arch: amd64, os: darwin, functions: map[string]*function{}, tlvNames: map[string]bool{"_current": true}}
 	img.read([]byte(`_run:
 0000000100005550	pushq	%rax
 0000000100005551	leaq	_current(%rip), %rdi
@@ -157,7 +157,7 @@ func TestAmd64Plain(t *testing.T) {
 // before they meet at the probe's call, and a size not put in eax just
 // before the call.
 func TestAmd64Windows(t *testing.T) {
-	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}, cLibrary: map[string]bool{"GetProcAddress": true}}
+	img := &Image{arch: amd64, os: windows, functions: map[string]*function{}}
 	img.read([]byte(`0000000140001000 <probed>:
 140001000:     	movl	$0x4e40, %eax           # imm = 0x4E40
 140001005:     	callq	0x140001060 <__chkstk>

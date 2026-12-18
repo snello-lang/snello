@@ -21,8 +21,8 @@
 # tag, publishing nothing: both run release/'s own scripts natively and
 # never in the image; make shell, the container
 # with the repository mounted; make distros, a developer's first five minutes
-# on each Linux distribution snello doctor names a fix for, in images
-# of its own, on the host's Docker.
+# and the runtime's calls into the C library on each supported Linux
+# distribution, in images of its own, on the host's Docker.
 # The Go suite and the benchmarks are go test's, run by CI through
 # build/run.sh.
 

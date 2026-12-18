@@ -116,7 +116,7 @@ Installing clang is all a build needs on Linux and macOS; it brings a C compiler
 | Arch | `sudo pacman -S clang` |
 | Windows | `winget install LLVM.LLVM`, then `C:\Program Files\LLVM\bin` added to your `Path` and a new window, since the installer adds it to no Path; and Visual Studio's Build Tools with the C++ workload |
 
-The doctor checks `git` too, which a build needs only to fetch a module required by version (chapter 35), so a missing `git` does not fail the doctor; it names the command that installs it: `xcode-select --install` on macOS, which brings it with clang, `sudo apt install git` on Debian and Ubuntu, `sudo dnf install git` on Fedora, `sudo pacman -S git` on Arch, and `winget install Git.Git` on Windows.
+The doctor checks `git` too, which a build needs only to fetch a module required by version (chapter 35), so a missing `git` does not fail the doctor; it points at git's own page of downloads, https://git-scm.com/downloads, which names the command for every system and distribution. On macOS the command-line tools that bring clang bring git too.
 
 On Windows the C compiler is clang as well, and the doctor checks the Build Tools after clang: it builds a program of C that uses the C library, its header and a function of it, as a build compiles against the SDK's headers and links against the C runtime, and a failure prints what clang said, a header or a library not found, with the Build Tools as its fix. A machine whose builds read the SDK and the C runtime from a sysroot, `SNELLO_SYSROOT_windows_amd64` or `_arm64` (Environment, below), needs no Build Tools, and the check says so. The link-time optimization check links with LLVM's `lld-link`, the linker a Windows build uses.
 

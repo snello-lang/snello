@@ -49,6 +49,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		return e.simdCall(x, strings.TrimPrefix(key, "simd."))
 	}
 
+	if op, ok := lower.FloatInstruction(key); ok {
+		return e.floatInstruction(x, op)
+	}
+
 	if width, toBits, ok := lower.FloatBits(key); ok { // a copy of the bits: a bitcast, which is a move or nothing
 		arg := e.operands(x.Args, e.paramTypes(x))[0]
 		float, integer := "double", "i64"
@@ -575,6 +579,17 @@ func (e *Emitter) wideOp(x *ast.CallExpr, op string) value {
 
 	out := e.insert(value{pair, "zeroinitializer"}, first, 0)
 	return e.insert(out, second, 1)
+}
+
+// floatInstruction writes a call of math's square root or of one of its
+// roundings to a whole number as LLVM's intrinsic for the operation on
+// a double, llvm.sqrt.f64 or llvm.floor.f64, which the code generator
+// writes as the processor's one instruction for it.
+func (e *Emitter) floatInstruction(x *ast.CallExpr, op string) value {
+	arg := e.operands(x.Args, e.paramTypes(x))[0]
+	name := "llvm." + op + ".f64"
+	e.declare(name, "declare double @"+name+"(double)")
+	return e.op("call double @"+name+"("+arg.typed()+")", "double")
 }
 
 // barrierCall writes crypto/subtle's barrier: an empty piece of assembly

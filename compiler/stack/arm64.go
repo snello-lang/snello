@@ -105,7 +105,7 @@ func (d *decoder) arm64() {
 	starts, succ := d.arm64Blocks()
 	held := d.arm64Held(starts, succ)
 	state := map[int]uint64{}  // registers known to hold an address
-	loaded := map[int]string{} // registers holding a function to call: the thread-local accessor, threadLocalKey, or an imported one
+	loaded := map[int]string{} // registers holding a function to call: the thread-local accessor, threadLocalAccessor, or an imported one
 	toProbe := int64(-1)       // the size the instruction before put in x15, or -1
 	probed := int64(-1)        // the size the instruction before, the stack probe's call, checked, or -1
 	var probeCall uint64       // the address of that call
@@ -173,7 +173,7 @@ func arm64CallThrough(in inst, loaded map[int]string) call {
 	switch name := loaded[r]; {
 	case !ok || name == "":
 		return call{kind: pointer}
-	case name == threadLocalKey:
+	case name == threadLocalAccessor:
 		return call{kind: threadLocal}
 	default:
 		return call{kind: library, target: name}
@@ -498,7 +498,7 @@ func (d *decoder) arm64Track(in inst, state map[int]uint64, loaded map[int]strin
 
 			if from >= d.tlv[0] && from < d.tlv[1] {
 				delete(state, dst)
-				loaded[dst] = threadLocalKey
+				loaded[dst] = threadLocalAccessor
 				return
 			}
 		}

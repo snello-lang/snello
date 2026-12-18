@@ -60,25 +60,10 @@ func TestParseTarget(t *testing.T) {
 	}
 }
 
-func TestIsCLibrary(t *testing.T) {
-	for lib, want := range map[string]bool{
-		"/usr/lib/libSystem.B.dylib": true,
-		"libc.so.6":                  true,
-		"libpthread.so.0":            true,
-		"ld-linux-aarch64.so.1":      true,
-		"libsqlite3.so.0":            false,
-		"/usr/lib/libz.1.dylib":      false,
-	} {
-		if got := isCLibrary(lib); got != want {
-			t.Errorf("%s: got %v", lib, got)
-		}
-	}
-}
-
 // TestRead splits a listing into functions, macOS's and Linux's, and
 // keeps the worse of two local functions of one name.
 func TestRead(t *testing.T) {
-	img := &Image{arch: arm64, functions: map[string]*function{}, cLibrary: map[string]bool{}}
+	img := &Image{arch: arm64, functions: map[string]*function{}}
 	img.read([]byte(`/tmp/a:
 (__TEXT,__text) section
 _run:
@@ -101,32 +86,28 @@ _leaf:
 	}
 }
 
-// loadSource is the program TestLoad and TestLoadLazy build: a frame of
-// a known size, a call into the C library, write, which no compiler may
-// drop, and a chain of calls.
-const loadSource = `#include <string.h>
-#include <unistd.h>
-__attribute__((noinline)) int leaf(int n) { volatile char buf[512]; memset((char *)buf, n, sizeof buf); return buf[n & 511]; }
-__attribute__((noinline)) int middle(int n) { write(1, "middle\n", 7); return leaf(n); }
+// loadSource is the program TestLoad builds: a frame of a known size, a
+// call into the C library, write, which no compiler may drop, and a
+// chain of calls.
+const loadSource = `#include <unistd.h>
+__attribute__((noinline)) int leaf(int n) { volatile char buf[512]; for (int i = 0; i < 512; i++) buf[i] = (char)n; return buf[n & 511]; }
+__attribute__((noinline)) int quiet(int n) { return leaf(n) + 1; }
+__attribute__((noinline)) int middle(int n) { write(1, "middle\n", 7); return quiet(n); }
 __attribute__((noinline)) int base(int n) { return middle(n) + 1; }
 int main(int argc, char **argv) { (void)argv; return base(argc); }
 `
 
-// The link options that have the system bind every import at its
-// first call, for TestLoadLazy: Linux's, and macOS's that turn off the
-// chained fixups that bind them all as the program starts.
-var lazyFlags = map[system][]string{linux: {"-Wl,-z,lazy"}, darwin: {"-Wl,-no_fixup_chains"}}
-
-// loadC builds loadSource with the system's compiler, optimized, with
-// the link options flags, and loads the binary.
-func loadC(t *testing.T, flags ...string) *Image {
+// loadC builds loadSource with the system's compiler, optimized and, as
+// a build compiles C, with no check of a function's own arrays, whose
+// failure is a call into the C library, and loads the binary.
+func loadC(t *testing.T) *Image {
 	t.Helper()
 	if runtime.GOOS == platform.Windows {
-		t.Skip("loadSource is POSIX C, its write and its lazy binding; TestLoadPE reads Windows' binaries")
+		t.Skip("loadSource is POSIX C, its write; TestLoadPE reads Windows' binaries")
 	}
 
-	if !Measured(runtime.GOOS, runtime.GOARCH) {
-		t.Skipf("the C library's stacks are not measured on %s/%s, so no call of it is bounded", runtime.GOOS, runtime.GOARCH)
+	if !Readable(runtime.GOOS, runtime.GOARCH) {
+		t.Skipf("the analysis does not read the binaries of %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 
 	cc := os.Getenv("CC")
@@ -152,7 +133,7 @@ func loadC(t *testing.T, flags ...string) *Image {
 	}
 
 	bin := filepath.Join(dir, "p")
-	if out, err := exec.Command(cc, append([]string{"-O2", "-o", bin, src}, flags...)...).CombinedOutput(); err != nil {
+	if out, err := exec.Command(cc, "-O2", "-fno-stack-protector", "-o", bin, src).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
@@ -164,36 +145,24 @@ func loadC(t *testing.T, flags ...string) *Image {
 	return img
 }
 
-// TestLoad bounds loadSource's functions, linked as a Snello program is.
+// TestLoad reads loadSource's functions from the binary the system's
+// compiler and linker make of it: the chain of its own code is bounded
+// at its frames, and the path that calls into the C library has no
+// bound, which names the call.
 func TestLoad(t *testing.T) {
-	var flags []string
-	if system(runtime.GOOS) == linux {
-		flags = []string{"-Wl,-z,now"}
-	}
-
-	img := loadC(t, flags...)
-	if img.lazy {
-		t.Fatalf("a binary that binds every import as it starts is read as lazy")
-	}
-
+	img := loadC(t)
 	leaf := img.function("leaf")
 	if leaf == nil || leaf.frame < 512 {
 		t.Fatalf("leaf's frame holds its 512 bytes: %+v\n%s", leaf, img)
 	}
 
-	b := img.Bound("middle", "base", 0, Options{})
-	write, _ := cLibraryStack("write")
-	if deepest := img.function("middle").frame + max(leaf.frame, write); !b.Known() || b.Bytes < deepest { // the worse of leaf and write, after middle's own frame
-		t.Fatalf("middle calls leaf and puts: got %+v\n%s", b, img)
+	b := img.Bound("leaf", "quiet", 0, Options{})
+	if deepest := img.function("quiet").frame + leaf.frame; !b.Known() || b.Bytes < deepest {
+		t.Fatalf("quiet calls leaf: got %+v, want at least %d\n%s", b, deepest, img)
 	}
-}
 
-// TestLoadLazy checks a binary that binds an import at its first call,
-// on the caller's stack, gives a call of it no bound.
-func TestLoadLazy(t *testing.T) {
-	img := loadC(t, lazyFlags[system(runtime.GOOS)]...)
-	if b := img.Bound("middle", "base", 0, Options{}); !img.lazy || b.Known() || !strings.Contains(b.Reason, "first call") {
-		t.Fatalf("got %+v, lazy %v", b, img.lazy)
+	if b := img.Bound("leaf", "base", 0, Options{}); b.Known() || !strings.Contains(b.Reason, "a call of write, a function of a shared library") {
+		t.Fatalf("middle calls write: got %+v\n%s", b, img)
 	}
 }
 

@@ -166,8 +166,17 @@ const (
 // Release or Debug. -fno-omit-frame-pointer with
 // -momit-leaf-frame-pointer keeps the frame pointer in every function
 // that calls another, which the trace of a panic walks, and frees it in
-// a leaf, which is never below another frame.
-var Flags = []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-Wno-overflow", "-Wno-integer-overflow", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-stack-protector", "-fno-jump-tables", "-pthread", "-fno-omit-frame-pointer", leafFramePointer}
+// a leaf, which is never below another frame. -U_FORTIFY_SOURCE and
+// -D_FORTIFY_SOURCE=0 turn off the C library's fortified wrappers,
+// which some systems' compilers turn on by default: fortified headers
+// replace calls such as snprintf and memcpy by __snprintf_chk and
+// __memcpy_chk, functions of the C library the runtime's layer over it
+// does not name, which would then run on a task's small stack, where no
+// code of the C library may (runtime/c/libc.h).
+// -fno-math-errno lets the processor's square root stand for C's, which
+// otherwise calls the C library to set errno for a negative argument:
+// no code of the runtime reads errno after a function of math.
+var Flags = []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-Wno-overflow", "-Wno-integer-overflow", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-stack-protector", "-fno-jump-tables", "-pthread", "-fno-omit-frame-pointer", leafFramePointer, "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-fno-math-errno"}
 
 // Release are the options of a release build: the standard
 // optimizations, beside which linkBaseFlags asks for link-time

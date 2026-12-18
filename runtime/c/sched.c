@@ -28,10 +28,6 @@
 // nothing per thread but what this file keeps per task: the guard
 // stack a panic unwinds, which lives in the task.
 
-#define _DEFAULT_SOURCE // glibc's mmap flags and clocks under -std=c11, as snello.c asks for its own
-#define _GNU_SOURCE     // glibc's sched_getaffinity, for the processors the program may run on
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>
@@ -158,7 +154,18 @@ static const size_t stack_size = guarded_bytes; // in the type its sizes are wor
 // and not a huge page across the stacks still to be taken, which a
 // block reserved writable was measured to do, at seven times the cost
 // of the touch.
+// A small stack's highest stack_words bytes are words of its own, above
+// its task's first frame: the task, written as the task takes the stack,
+// and the runner that runs it and where that runner's thread keeps
+// errno, written by the runner each time it switches to the task. A call
+// moved to the scheduler's stack, and a read of errno, find them from
+// the stack pointer alone, sn_small_top, with no read of a thread-local,
+// which on macOS is a call, and no call into the C library.
 enum {
+    stack_words = 32,
+    word_runner = 1, // the words by their place below the stack's top
+    word_task = 2,
+    word_errno = 3,
     small_least = 2 << 10,
     small_classes = 6, // 2 KB to 64 KB
     guarded = small_classes,
@@ -406,6 +413,45 @@ void *sn_on_stack(void *top, void *(*fn)(void *), void *arg);
 #endif
 
 // clang-format off
+// SN_ARM64_JUMP_REGS is the assembly of sn_setjmp_regs and
+// sn_longjmp_regs on arm64, the same on every system: the first saves
+// into the buffer at x0 the registers AAPCS64 has a callee keep, x19 to
+// x28, the frame and link registers, the stack pointer and d8 to d15,
+// and returns 0; the second puts them back and returns 1 where the first
+// returned.
+#define SN_ARM64_JUMP_REGS \
+    ".globl " SN_SYM(sn_setjmp_regs) "\n" SN_TYPE(sn_setjmp_regs) \
+    ".p2align 2\n" SN_SYM(sn_setjmp_regs) ":\n" \
+    "  stp x19, x20, [x0, #0]\n" \
+    "  stp x21, x22, [x0, #16]\n" \
+    "  stp x23, x24, [x0, #32]\n" \
+    "  stp x25, x26, [x0, #48]\n" \
+    "  stp x27, x28, [x0, #64]\n" \
+    "  stp x29, x30, [x0, #80]\n" \
+    "  mov x9, sp\n" \
+    "  str x9, [x0, #96]\n" \
+    "  stp d8, d9, [x0, #104]\n" \
+    "  stp d10, d11, [x0, #120]\n" \
+    "  stp d12, d13, [x0, #136]\n" \
+    "  stp d14, d15, [x0, #152]\n" \
+    "  mov x0, #0\n" \
+    "  ret\n" \
+    ".globl " SN_SYM(sn_longjmp_regs) "\n" SN_TYPE(sn_longjmp_regs) \
+    ".p2align 2\n" SN_SYM(sn_longjmp_regs) ":\n" \
+    "  ldp x19, x20, [x0, #0]\n" \
+    "  ldp x21, x22, [x0, #16]\n" \
+    "  ldp x23, x24, [x0, #32]\n" \
+    "  ldp x25, x26, [x0, #48]\n" \
+    "  ldp x27, x28, [x0, #64]\n" \
+    "  ldp x29, x30, [x0, #80]\n" \
+    "  ldr x9, [x0, #96]\n" \
+    "  mov sp, x9\n" \
+    "  ldp d8, d9, [x0, #104]\n" \
+    "  ldp d10, d11, [x0, #120]\n" \
+    "  ldp d12, d13, [x0, #136]\n" \
+    "  ldp d14, d15, [x0, #152]\n" \
+    "  mov x0, #1\n" \
+    "  ret\n"
 #if defined(_WIN32) && defined(__x86_64__)
 #define SN_FRAME 312 // the frame, the return address and a fresh frame's room above it: a slot and 32 bytes of home space
 #define SN_SAVED_FP 256 // rbp, pushed first, and the return address the call left above it
@@ -648,38 +694,7 @@ __asm__(
     "  str x10, [x18, #0x1478]\n"
     "  ldp x29, x30, [sp], #48\n"
     "  ret\n"
-    ".globl " SN_SYM(sn_setjmp_regs) "\n" SN_TYPE(sn_setjmp_regs)
-    ".p2align 2\n" SN_SYM(sn_setjmp_regs) ":\n"
-    "  stp x19, x20, [x0, #0]\n"
-    "  stp x21, x22, [x0, #16]\n"
-    "  stp x23, x24, [x0, #32]\n"
-    "  stp x25, x26, [x0, #48]\n"
-    "  stp x27, x28, [x0, #64]\n"
-    "  stp x29, x30, [x0, #80]\n"
-    "  mov x9, sp\n"
-    "  str x9, [x0, #96]\n"
-    "  stp d8, d9, [x0, #104]\n"
-    "  stp d10, d11, [x0, #120]\n"
-    "  stp d12, d13, [x0, #136]\n"
-    "  stp d14, d15, [x0, #152]\n"
-    "  mov x0, #0\n"
-    "  ret\n"
-    ".globl " SN_SYM(sn_longjmp_regs) "\n" SN_TYPE(sn_longjmp_regs)
-    ".p2align 2\n" SN_SYM(sn_longjmp_regs) ":\n"
-    "  ldp x19, x20, [x0, #0]\n"
-    "  ldp x21, x22, [x0, #16]\n"
-    "  ldp x23, x24, [x0, #32]\n"
-    "  ldp x25, x26, [x0, #48]\n"
-    "  ldp x27, x28, [x0, #64]\n"
-    "  ldp x29, x30, [x0, #80]\n"
-    "  ldr x9, [x0, #96]\n"
-    "  mov sp, x9\n"
-    "  ldp d8, d9, [x0, #104]\n"
-    "  ldp d10, d11, [x0, #120]\n"
-    "  ldp d12, d13, [x0, #136]\n"
-    "  ldp d14, d15, [x0, #152]\n"
-    "  mov x0, #1\n"
-    "  ret\n");
+    SN_ARM64_JUMP_REGS);
 #elif defined(__aarch64__)
 #define SN_FRAME 160
 #define SN_SAVED_FP 80 // x29 in the frame below, and x30, the return address, after it
@@ -724,7 +739,9 @@ __asm__(
     "  blr x1\n"
     "  mov sp, x29\n"
     "  ldp x29, x30, [sp], #16\n"
-    "  ret\n");
+    "  ret\n"
+    // sn_setjmp_regs and sn_longjmp_regs, as Windows' above.
+    SN_ARM64_JUMP_REGS);
 #elif defined(__x86_64__)
 #define SN_FRAME 64
 #define SN_SAVED_FP 40 // rbp, pushed first, and the return address the call left above it
@@ -756,7 +773,39 @@ __asm__(
     "  callq *%rsi\n"
     "  movq %rbp, %rsp\n"
     "  popq %rbp\n"
-    "  ret\n");
+    "  ret\n"
+    // sn_setjmp_regs saves the registers the System V convention has a
+    // callee keep into the buffer at rdi: rbx, rbp, r12 to r15, the
+    // stack pointer as the caller has it after the return, the return
+    // address, MXCSR and the x87 control word; sn_longjmp_regs puts them
+    // back and returns 1 to that address.
+    ".globl " SN_SYM(sn_setjmp_regs) "\n" SN_TYPE(sn_setjmp_regs) SN_SYM(sn_setjmp_regs) ":\n"
+    "  movq %rbx, 0(%rdi)\n"
+    "  movq %rbp, 8(%rdi)\n"
+    "  movq %r12, 32(%rdi)\n"
+    "  movq %r13, 40(%rdi)\n"
+    "  movq %r14, 48(%rdi)\n"
+    "  movq %r15, 56(%rdi)\n"
+    "  leaq 8(%rsp), %rdx\n"
+    "  movq %rdx, 64(%rdi)\n"
+    "  movq (%rsp), %rdx\n"
+    "  movq %rdx, 72(%rdi)\n"
+    "  stmxcsr 80(%rdi)\n"
+    "  fnstcw 84(%rdi)\n"
+    "  xorl %eax, %eax\n"
+    "  ret\n"
+    ".globl " SN_SYM(sn_longjmp_regs) "\n" SN_TYPE(sn_longjmp_regs) SN_SYM(sn_longjmp_regs) ":\n"
+    "  movq 0(%rdi), %rbx\n"
+    "  movq 8(%rdi), %rbp\n"
+    "  movq 32(%rdi), %r12\n"
+    "  movq 40(%rdi), %r13\n"
+    "  movq 48(%rdi), %r14\n"
+    "  movq 56(%rdi), %r15\n"
+    "  ldmxcsr 80(%rdi)\n"
+    "  fldcw 84(%rdi)\n"
+    "  movq 64(%rdi), %rsp\n"
+    "  movl $1, %eax\n"
+    "  jmpq *72(%rdi)\n");
 #else
 #error "the Snello runtime has no context switch for this processor"
 #endif
@@ -888,6 +937,7 @@ typedef struct sn_task task;
 // stack, the main thread's in main_runner.
 typedef struct runner {
     void *sched_sp;    // the scheduler's context, which a task switches to when it leaves the thread
+    int *errno_place;  // where the thread keeps errno, read once as the runner starts
     void *sched_stack; // the main thread's scheduler stack, taken at its first park; the others' is the thread's own
     task *last;        // the task that switched to the scheduler, to settle
     struct worker *worker;     // the worker it runs, NULL while it is a spare, under spare_mu then
@@ -1308,11 +1358,12 @@ SN_HELD_STATIC static void pool_give(void) { sn_qlock_give(&pool_mu); }
 SN_HELD_STATIC static size_t class_size(int c) { return c == guarded ? stack_size : (size_t)small_least << c; }
 
 // stack_class returns the class of a task whose stack sn_spawn was
-// given the bound of: the smallest small class that holds it, or the
-// guarded class for SN_UNBOUNDED or a bound past the small classes.
+// given the bound of: the smallest small class that holds it beside the
+// stack's own words, or the guarded class for SN_UNBOUNDED or a
+// bound past the small classes.
 SN_HELD_STATIC static int stack_class(uint32_t bound) {
     for (int c = 0; c < small_classes; c++) {
-        if (bound <= class_size(c)) {
+        if ((size_t)bound + stack_words <= class_size(c)) {
             return c;
         }
     }
@@ -2362,7 +2413,8 @@ SN_HELD_STATIC static void stack_check(task *t) {
         i++;
     }
 
-    if (size - i > t->bound) {
+    size_t depth = size - stack_words - i; // below the stack's own words, where the bound is counted from
+    if (i <= size - stack_words && depth > t->bound) {
         size_t written = i; // the run written at the deepest point, and its first bytes: what wrote there
         while (written < size && s[written] != stack_paint) {
             written++;
@@ -2372,7 +2424,7 @@ SN_HELD_STATIC static void stack_check(task *t) {
         fprintf(stderr,
                 "fatal error: a task's stack went %zu bytes deep, past the bound of %u bytes its analysis gave it: "
                 "%zu bytes written from there, beginning",
-                size - i, (unsigned)t->bound, written - i);
+                depth, (unsigned)t->bound, written - i);
         for (size_t j = i; j < i + 16 && j < size; j++) {
             fprintf(stderr, " %02x", s[j]);
         }
@@ -2403,7 +2455,7 @@ SN_HELD_STATIC static void stack_check(task *t) {
 static DWORD context_bytes; // the room a context takes, set below as the scheduler starts
 static sn_stack_bounds teb_bounds(uint8_t *teb);
 #endif
-static void *scheduler_top(sn_stack_bounds *on);
+static void *scheduler_top(runner *r, sn_stack_bounds *on);
 
 // secret_near is the part of a stack below the running frame that is
 // written over, the rest being erased page by page as the system can: as
@@ -2490,7 +2542,7 @@ SN_HELD_STATIC static void secret_left(runner *r) {
     uintptr_t from = sn_stack_pointer();
     if (secret_stained(r)) {
         sn_stack_bounds on = { 0 };
-        from = secret_sched_low((uintptr_t)scheduler_top(&on));
+        from = secret_sched_low((uintptr_t)scheduler_top(my_runner(), &on));
     }
 
     sn_crypto__secret_sweep(from);
@@ -2566,7 +2618,7 @@ SN_HELD void sn_crypto__secret_leave(void) {
     if (r != NULL && secret_stained(r)) {
         if (r->sched_sp != NULL) {
             sn_stack_bounds on = { 0 };
-            uintptr_t top = (uintptr_t)scheduler_top(&on), low = secret_sched_low(top);
+            uintptr_t top = (uintptr_t)scheduler_top(my_runner(), &on), low = secret_sched_low(top);
             memset((void *)low, 0, top - low);
         }
 
@@ -2693,7 +2745,13 @@ SN_HELD_STATIC static void settle(runner *r) {
 // task_context makes the context the task t begins in, at the top of
 // the stack it has: task_entry, which the first switch to it enters.
 SN_HELD_STATIC static void task_context(task *t) {
-    t->sp = make_context((uint8_t *)t->stack + class_size(t->stack_class), task_entry);
+    uint8_t *top = (uint8_t *)t->stack + class_size(t->stack_class);
+    if (t->stack_class != guarded) { // a small stack's own words, of which the task's is written here
+        ((task **)top)[-word_task] = t;
+        top -= stack_words;
+    }
+
+    t->sp = make_context(top, task_entry);
 #if defined(_WIN32)
     set_bounds(t->sp, (uint8_t *)t->stack + class_size(t->stack_class),
                (uint8_t *)t->stack + (t->stack_class == guarded ? sn_page_size() : 0), t->stack);
@@ -2800,6 +2858,12 @@ SN_HELD_STATIC static void run_task(runner *r, task *t) {
                           memory_order_relaxed); // its own thread alone writes it
     if (SN_UNLIKELY(r->steady != t->steady)) {
         steady_put(r, t->steady);
+    }
+
+    if (t->stack != NULL && t->stack_class != guarded) { // a small stack's words of the runner, for the calls it moves
+        void **words = (void **)((uint8_t *)t->stack + class_size(t->stack_class));
+        words[-word_runner] = r;
+        words[-word_errno] = r->errno_place;
     }
 
     sn_switch(&r->sched_sp, t->sp);
@@ -3430,7 +3494,7 @@ SN_HELD_STATIC static bool same_program(int fd, const ElfW(Ehdr) * header, const
 SN_HELD_STATIC static void preempt_text_init(void) {
     program_image image = { 0 };
     dl_iterate_phdr(preempt_image, &image);
-    int fd = open(program_file, O_RDONLY | O_CLOEXEC);
+    int fd = open(program_file, O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) {
         return;
     }
@@ -3490,9 +3554,10 @@ SN_HELD_STATIC static size_t fp_image_size(const void *fpregs) {
 // large for the frame's reserved room, as a very wide SVE or SME state
 // is, and marks with a record of context_extra_magic among the records
 // there: a copy of the frame would not carry it, so such a point is
-// left as it is.
+// left as it is. The reserved room is read as bytes, whatever elements
+// the C library's header declares it in.
 SN_HELD_STATIC static bool context_outside(const mcontext_t *mc) {
-    const uint8_t *p = mc->__reserved, *end = p + sizeof mc->__reserved;
+    const uint8_t *p = (const uint8_t *)mc->__reserved, *end = p + sizeof mc->__reserved;
     while (p + 2 * sizeof(uint32_t) <= end) {
         uint32_t magic, size;
         memcpy(&magic, p, sizeof magic);
@@ -3653,7 +3718,7 @@ SN_HELD_STATIC static void context_forget(ucontext_t *uc) {
     frame_clear(vector, (size_t)((uint8_t *)uc->uc_mcontext + uc->uc_mcsize - vector));
 #elif defined(__aarch64__)
     memset(uc->uc_mcontext.regs, 0, sizeof uc->uc_mcontext.regs);
-    uint8_t *p = uc->uc_mcontext.__reserved, *end = p + sizeof uc->uc_mcontext.__reserved;
+    uint8_t *p = (uint8_t *)uc->uc_mcontext.__reserved, *end = p + sizeof uc->uc_mcontext.__reserved;
     while (p + 2 * sizeof(uint32_t) <= end) { // the vector unit's records, each a head and what it holds
         uint32_t magic, size;
         memcpy(&magic, p, sizeof magic);
@@ -4701,6 +4766,7 @@ SN_HELD_STATIC static void sched_loop(runner *r) {
 
 SN_HELD_STATIC static void *worker_main(void *arg) {
     runner r = { .worker = NULL };
+    r.errno_place = sn_in_place_errno();
     sn_cond_init(&r.given);
     self_runner = &r;
     if (sn_cpu_timing_bit) {
@@ -4870,6 +4936,7 @@ SN_HELD_STATIC static void start(void) {
         if (my_worker() == NULL) {
             self_runner = &main_runner; // the main thread
             main_runner.main_thread = true;
+            main_runner.errno_place = sn_in_place_errno();
             sn_cond_init(&main_runner.given);
         }
 
@@ -5763,8 +5830,8 @@ SN_HELD const uintptr_t *sn_task_trace(int *n) {
 // below the frames of the scheduler that switched to the running task,
 // which is stopped until the task switches back, and the bounds of that
 // stack in on, which Windows keeps.
-SN_HELD_STATIC static void *scheduler_top(sn_stack_bounds *on) {
-    uintptr_t sched = (uintptr_t)my_runner()->sched_sp;
+SN_HELD_STATIC static void *scheduler_top(runner *r, sn_stack_bounds *on) {
+    uintptr_t sched = (uintptr_t)r->sched_sp;
 #if defined(_WIN32)
     *on = frame_bounds((void *)sched);
 #else
@@ -5804,99 +5871,107 @@ SN_HELD size_t sn_stack_room_scattered(uintptr_t sp) {
 #endif
 }
 
-// c_call is a call of the C library a sn_moved_ function makes on the
-// scheduler's stack: its operands.
-typedef struct {
-    void *block;
-    size_t count, size, align;
-    int code;
-} c_call;
-
-SN_HELD_STATIC static void *c_malloc(void *arg) {
-    c_call *c = arg;
-    return malloc(c->size);
+SN_HELD void *sn_in_place_call(void *(*fn)(void *), void *arg) {
+    SN_IN_PLACE_CHECK();
+    return fn(arg);
 }
 
-SN_HELD_STATIC static void *c_calloc(void *arg) {
-    c_call *c = arg;
-    return calloc(c->count, c->size);
-}
-
-SN_HELD_STATIC static void *c_realloc(void *arg) {
-    c_call *c = arg;
-    return realloc(c->block, c->size);
-}
-
-SN_HELD_STATIC static void *c_free(void *arg) {
-    c_call *c = arg;
-    free(c->block);
-    return NULL;
-}
-
-SN_HELD_STATIC static void *c_aligned_malloc(void *arg) {
-    c_call *c = arg;
-    return sn_aligned_alloc(c->align, c->size);
-}
-
-SN_HELD_STATIC static void *c_aligned_free(void *arg) {
-    c_call *c = arg;
-    sn_aligned_free(c->block);
-    return NULL;
-}
-
-SN_HELD_STATIC static void *c_strerror(void *arg) {
-    c_call *c = arg;
-    return (void *)strerror(c->code);
-}
-
-SN_HELD void *sn_with_room_call(void *(*fn)(void *), void *arg) { return fn(arg); }
-
-SN_HELD void *sn_with_room_malloc(size_t n) { return malloc(n); }
-
-SN_HELD void *sn_with_room_calloc(size_t count, size_t size) { return calloc(count, size); }
-
-SN_HELD void *sn_with_room_realloc(void *p, size_t n) { return realloc(p, n); }
-
-SN_HELD void sn_with_room_free(void *p) { free(p); }
-
-SN_HELD void *sn_with_room_aligned_malloc(size_t align, size_t n) { return sn_aligned_alloc(align, n); }
-
-SN_HELD void sn_with_room_aligned_free(void *p) { sn_aligned_free(p); }
-
-SN_HELD const char *sn_with_room_strerror(int code) { return strerror(code); }
-
-SN_HELD void *sn_moved_call(void *(*fn)(void *), void *arg) {
-    sn_stack_bounds on = { 0 };
-    void *top = scheduler_top(&on);
-    task *t = my_task();
-    if (t != NULL && SN_UNLIKELY(t->secret > 0)) {
-        my_runner()->stained = true; // by what the call saves of the task's registers
+// sn_errno_place returns where the running thread keeps errno: on a
+// small stack the word its runner wrote, and off one the runner's own
+// or, on a thread that runs no tasks, the C library's answer.
+SN_HELD int *sn_errno_place(void) {
+    uintptr_t top = sn_small_top();
+    if (top != 0) {
+        return ((int **)top)[-word_errno];
     }
 
+    runner *r = my_runner();
+    return r != NULL && r->errno_place != NULL ? r->errno_place : sn_in_place_errno();
+}
+
+#ifdef SN_DEBUG
+// words_mismatch ends the program, on the scheduler's stack, when the
+// words at a small stack's top are not its task and its runner.
+SN_HELD_STATIC static void *words_mismatch(void *arg) {
+    (void)arg;
+    fflush(stdout);
+    fputs("fatal error: the words of a small stack are not its task's and its runner's\n", stderr);
+    abort();
+}
+#endif
+
+// sn_foreign_call calls fn(arg), which runs code the build did not
+// compile, a package's bound C and the libraries it calls: on the
+// scheduler's stack from a task's small stack, and in place off one.
+// A program reaches it through the stubs of the functions a package
+// binds.
+SN_HELD void *sn_foreign_call(void *(*fn)(void *), void *arg) { return sn_on_scheduler_stack(fn, arg); }
+
+// sn_moved_call calls fn(arg) on the scheduler's stack, from a small
+// stack: the task and the runner are words at the stack's top,
+// found from the stack pointer, and for a small stack outside the
+// reservation the thread's own.
+// moved_on calls fn(arg) on the scheduler's stack of the runner r, for
+// its task t, marking the scheduler's stack for erasure when the task
+// holds a secret, by what the call saves of the task's registers.
+SN_HELD_STATIC static void *moved_on(runner *r, task *t, void *(*fn)(void *), void *arg) {
+    if (t != NULL && SN_UNLIKELY(t->secret > 0)) {
+        r->stained = true;
+    }
+
+    sn_stack_bounds on = { 0 };
+    void *top = scheduler_top(r, &on);
     return ON_STACK(top, &on, fn, arg);
 }
 
+SN_HELD void *sn_moved_call_at(uintptr_t place, void *(*fn)(void *), void *arg) {
+    if (SN_UNLIKELY(place <= 1)) { // a small stack outside the reservation, whose words are not where its top says
+        return moved_on(my_runner(), my_task(), fn, arg);
+    }
+
+    runner *r = ((runner **)place)[-word_runner];
+    task *t = ((task **)place)[-word_task];
+#ifdef SN_DEBUG
+    if (t != my_task() || r != my_runner()) { // every debug run holds the stack's words to the thread's own
+        sn_stack_bounds bounds = { 0 };
+        void *top = scheduler_top(my_runner(), &bounds);
+        (void)ON_STACK(top, &bounds, words_mismatch, NULL);
+    }
+#endif
+    return moved_on(r, t, fn, arg);
+}
+
+SN_HELD void *sn_moved_call(void *(*fn)(void *), void *arg) { return sn_moved_call_at(sn_small_place(), fn, arg); }
+
+SN_HELD bool sn_moved_if_small(void *(*fn)(void *), void *arg) {
+    uintptr_t place = sn_small_place();
+    if (place == 0) {
+        return false;
+    }
+
+    (void)sn_moved_call_at(place, fn, arg);
+    return true;
+}
+
+#ifdef SN_DEBUG
+// in_place_fault ends the program, on the scheduler's stack, when a
+// function trusted to run off a small stack was reached from one.
+SN_HELD_STATIC static void *in_place_fault(void *arg) {
+    (void)arg;
+    fflush(stdout);
+    fputs("fatal error: a call into the C library was made in place on a task's small stack\n", stderr);
+    abort();
+}
+
+SN_HELD void sn_in_place_check(void) {
+    uintptr_t place = sn_small_place();
+    if (place != 0) {
+        (void)sn_moved_call_at(place, in_place_fault, NULL);
+    }
+}
+#endif
+
 SN_HELD size_t sn_stack_room_read(void) { return sn_stack_room(); }
-
-SN_HELD void *sn_moved_malloc(size_t n) { return sn_moved_call(c_malloc, &(c_call){ .size = n }); }
-
-SN_HELD void *sn_moved_calloc(size_t count, size_t size) {
-    return sn_moved_call(c_calloc, &(c_call){ .count = count, .size = size });
-}
-
-SN_HELD void *sn_moved_realloc(void *p, size_t n) {
-    return sn_moved_call(c_realloc, &(c_call){ .block = p, .size = n });
-}
-
-SN_HELD void sn_moved_free(void *p) { (void)sn_moved_call(c_free, &(c_call){ .block = p }); }
-
-SN_HELD void *sn_moved_aligned_malloc(size_t align, size_t n) {
-    return sn_moved_call(c_aligned_malloc, &(c_call){ .align = align, .size = n });
-}
-
-SN_HELD void sn_moved_aligned_free(void *p) { (void)sn_moved_call(c_aligned_free, &(c_call){ .block = p }); }
-
-SN_HELD const char *sn_moved_strerror(int code) { return sn_moved_call(c_strerror, &(c_call){ .code = code }); }
 
 // panic_stack takes the guarded stack a panic on a task's small stack
 // runs on, called on the scheduler's stack, below the frames of the

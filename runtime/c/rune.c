@@ -11,9 +11,9 @@
 
 #include <string.h>
 
-// major is the first letter of r's general category: L, M, N, P, S, Z
-// or C.
-static char major(int32_t r) { return sn_category_name(sn_rune_category(r))[0]; }
+// rune_major is the first letter of r's general category: L, M, N, P,
+// S, Z or C.
+static char rune_major(int32_t r) { return sn_category_name(sn_rune_category(r))[0]; }
 
 bool sn_unicode_IsLetter(int32_t r) { return sn_rune_letter(r); }
 bool sn_unicode_IsDigit(int32_t r) { return sn_rune_digit(r); }
@@ -41,15 +41,15 @@ bool sn_unicode_numeric(int32_t r, int64_t *num, int64_t *den) {
     return true;
 }
 bool sn_unicode_IsTitle(int32_t r) { return sn_rune_category(r) == SN_GC_Lt; }
-bool sn_unicode_IsMark(int32_t r) { return major(r) == 'M'; }
-bool sn_unicode_IsNumber(int32_t r) { return major(r) == 'N'; }
-bool sn_unicode_IsPunct(int32_t r) { return major(r) == 'P'; }
-bool sn_unicode_IsSymbol(int32_t r) { return major(r) == 'S'; }
+bool sn_unicode_IsMark(int32_t r) { return rune_major(r) == 'M'; }
+bool sn_unicode_IsNumber(int32_t r) { return rune_major(r) == 'N'; }
+bool sn_unicode_IsPunct(int32_t r) { return rune_major(r) == 'P'; }
+bool sn_unicode_IsSymbol(int32_t r) { return rune_major(r) == 'S'; }
 bool sn_unicode_IsControl(int32_t r) { return sn_rune_category(r) == SN_GC_Cc; }
 bool sn_unicode_IsPrint(int32_t r) { return r >= 0 && r <= 0x10FFFF && sn_isprint(r); }
 
 bool sn_unicode_IsGraphic(int32_t r) {
-    char m = major(r);
+    char m = rune_major(r);
     return m == 'L' || m == 'M' || m == 'N' || m == 'P' || m == 'S' || sn_rune_category(r) == SN_GC_Zs;
 }
 

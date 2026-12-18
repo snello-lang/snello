@@ -184,18 +184,21 @@ func (e cacheError) Error() string { return "runtime cache: " + e.err.Error() }
 func (e cacheError) Unwrap() error { return e.err }
 
 // RuntimeObjects returns the objects of the runtime's files compiled by
-// cc with args, and the compiler's output when it ran: from the cache,
-// or made into it; with the cache off, the files are written into dir
-// and compiled there.
-func RuntimeObjects(dir, cc string, args []string) (objs []string, output []byte, err error) {
+// cc with args for the target t, and the compiler's output when it
+// ran: from the cache, or made into it; with the cache off, the files
+// are written into dir and compiled there. A runtime that is to be
+// compiled is first held to the C library it is compiled against, as
+// checkCLibrary says, so that a build the cache answers runs no
+// compiler for it.
+func RuntimeObjects(dir, cc string, t platform.Target, args []string) (objs []string, output []byte, err error) {
 	root, ok := cacheRoot()
 	if !ok {
-		return compileRuntime(dir, cc, args)
+		return compileRuntime(dir, cc, t, args)
 	}
 
 	key, err := runtimeKey(cc, args)
 	if err != nil {
-		return compileRuntime(dir, cc, args) // no such compiler: the build reports it as it always has
+		return compileRuntime(dir, cc, t, args) // no such compiler: the build reports it as it always has
 	}
 
 	entry := filepath.Join(root, key)
@@ -209,7 +212,7 @@ func RuntimeObjects(dir, cc string, args []string) (objs []string, output []byte
 		f = &runtimeFill{done: make(chan struct{})}
 		fills[key] = f
 		fillsMu.Unlock()
-		f.objs, f.output, f.err = fill(root, entry, cc, args)
+		f.objs, f.output, f.err = fill(root, entry, cc, t, args)
 		close(f.done)
 		fillsMu.Lock()
 		delete(fills, key)
@@ -221,20 +224,38 @@ func RuntimeObjects(dir, cc string, args []string) (objs []string, output []byte
 
 	var ce cacheError
 	if errors.As(f.err, &ce) {
-		return compileRuntime(dir, cc, args) // the cache cannot be used: the build goes on without it
+		return compileRuntime(dir, cc, t, args) // the cache cannot be used: the build goes on without it
 	}
 
 	return f.objs, f.output, f.err
 }
 
 // compileRuntime writes the runtime's files into dir and compiles them
-// there, as a build did before the cache.
-func compileRuntime(dir, cc string, args []string) ([]string, []byte, error) {
+// there for t, as a build did before the cache.
+func compileRuntime(dir, cc string, t platform.Target, args []string) ([]string, []byte, error) {
+	if err := checkCLibrary(cc, t); err != nil {
+		return nil, nil, err
+	}
+
 	if err := writeRuntime(dir); err != nil {
 		return nil, nil, err
 	}
 
 	return Objects(cc, args, runtime.Paths(dir))
+}
+
+// checkCLibrary returns a *toolchain.OldGlibcError when the runtime of
+// a build for t would be compiled by cc against a glibc older than the
+// oldest Snello supports, whose headers it may not compile against and
+// which no supported distribution has, and nil otherwise: on
+// Linux, the target's own, a sysroot's when t names one, as the
+// runtime's compile reads them.
+func checkCLibrary(cc string, t platform.Target) error {
+	if t.OS != platform.Linux {
+		return nil
+	}
+
+	return toolchain.CheckGlibc(cc, TargetFlags(cc, t))
 }
 
 // writeRuntime writes the runtime's sources and headers into dir.
@@ -652,13 +673,17 @@ func SetAside(entry string) {
 	}
 }
 
-// fill makes the entry: compiles the runtime in a directory of its own
-// under root, with the compiler writing the headers each file read,
-// records those in the manifest, and renames the directory into
+// fill makes the entry: compiles the runtime for t in a directory of
+// its own under root, with the compiler writing the headers each file
+// read, records those in the manifest, and renames the directory into
 // place.
-func fill(root, entry, cc string, args []string) ([]string, []byte, error) {
+func fill(root, entry, cc string, t platform.Target, args []string) ([]string, []byte, error) {
 	if objs, ok := lookup(entry); ok {
 		return objs, nil, nil // made by another build of this process since the first look
+	}
+
+	if err := checkCLibrary(cc, t); err != nil {
+		return nil, nil, err // the build's: it would fail without the cache too
 	}
 
 	if err := os.MkdirAll(root, 0o755); err != nil {

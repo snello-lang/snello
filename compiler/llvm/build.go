@@ -746,7 +746,7 @@ func build(dir, name string, module []byte, set *packageSet, t platform.Target, 
 		}
 	}()
 
-	rt, output, err := native.RuntimeObjects(dir, cc, rtargs)
+	rt, output, err := native.RuntimeObjects(dir, cc, t, rtargs)
 	var objs []string
 	if err == nil {
 		var boundOutput []byte
@@ -761,6 +761,11 @@ func build(dir, name string, module []byte, set *packageSet, t platform.Target, 
 
 	<-done
 	<-pkgDone
+	var oldGlibc *toolchain.OldGlibcError
+	if errors.As(err, &oldGlibc) {
+		return "", nil, err // the one line, before what the module's compile says, since no compiler fixes it
+	}
+
 	output = append(append(compiled, pkgCompiled...), output...)
 	if moduleErr != nil {
 		return "", output, moduleErr

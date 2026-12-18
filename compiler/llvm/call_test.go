@@ -153,7 +153,8 @@ func main() {
 }
 `,
 		"nap/nap.snello": "package nap\n\n// Sleep holds its thread in C for ms milliseconds.\nfunc Sleep(ms int)\n\n// Hurried returns how many times a call put the runtime's monitor into its quick looks.\nfunc Hurried() int\n",
-		"nap/nap.c": `#include "nap.snello.h"
+		"nap/nap.c": `#define _POSIX_C_SOURCE 200809L // nanosleep, which a C library declares to a file that asks for POSIX's calls
+#include "nap.snello.h"
 
 #if defined(_WIN32)
 #include <windows.h>

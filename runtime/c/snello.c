@@ -11,10 +11,6 @@
 // file of its own: slice.c, sort.c, string.c, map.c, os.c, print.c,
 // math.c, time.c, chan.c and sync.c.
 
-#define _POSIX_C_SOURCE 200809L
-#define _GNU_SOURCE     // glibc's syscall, for the futex the queue lock sleeps on
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>
@@ -298,8 +294,8 @@ void sn_init(int argc, char **argv) {
     // one is opened on /dev/null first; open takes the lowest free
     // descriptor, which is the closed one.
     for (int fd = 0; fd <= 2; fd++) {
-        if (fcntl(fd, F_GETFD) < 0 && errno == EBADF) {
-            (void)open("/dev/null", fd == 0 ? O_RDONLY : O_WRONLY);
+        if (fcntl(fd, F_GETFD, 0) < 0 && errno == EBADF) {
+            (void)open("/dev/null", fd == 0 ? O_RDONLY : O_WRONLY, 0);
         }
     }
 
@@ -501,10 +497,12 @@ SN_HELD void sn_word_wake(_Atomic uint32_t *w) {
 }
 #else
 SN_HELD void sn_word_wait(_Atomic uint32_t *w, uint32_t v) {
-    (void)syscall(SYS_futex, w, FUTEX_WAIT_PRIVATE, v, NULL, NULL, 0);
+    (void)syscall(SYS_futex, (long)(uintptr_t)w, FUTEX_WAIT_PRIVATE, (long)v, 0, 0, 0);
 }
 
-SN_HELD void sn_word_wake(_Atomic uint32_t *w) { (void)syscall(SYS_futex, w, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0); }
+SN_HELD void sn_word_wake(_Atomic uint32_t *w) {
+    (void)syscall(SYS_futex, (long)(uintptr_t)w, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0);
+}
 #endif
 
 // sn_qlock_contended takes a queue lock found held. It spins for the
@@ -518,7 +516,7 @@ SN_HELD void sn_word_wake(_Atomic uint32_t *w) { (void)syscall(SYS_futex, w, FUT
 // one processor has no holder running to spin for, and yields once.
 SN_HELD void sn_qlock_contended(sn_qlock *l) {
     int spins = sn_sched_workers() > 1 ? lock_spins : 0; // one worker: no holder runs to spin for
-    bool roomy = sn_stack_room() >= SN_ROOM_CLOCK;       // read once: the stack the spin reads the clock on is the same
+    bool in_place = !sn_on_small_stack();                // read once: the stack the spin reads the clock on is the same
                                                          // throughout
     uint32_t taken = SN_LOCK_HELD;                       // what the lock reads once taken: slept on, after a sleep
     for (;;) {
@@ -533,8 +531,8 @@ SN_HELD void sn_qlock_contended(sn_qlock *l) {
             }
 
             if (round < spins) {
-                int64_t until = sn_time_mono_on(roomy) + lock_round_ns;
-                for (unsigned i = 1; i % lock_clock_hints != 0 || sn_time_mono_on(roomy) < until; i++) {
+                int64_t until = sn_time_mono_on(in_place) + lock_round_ns;
+                for (unsigned i = 1; i % lock_clock_hints != 0 || sn_time_mono_on(in_place) < until; i++) {
                     sn_spin_hint();
                 }
             } else {
@@ -610,4 +608,99 @@ SN_HELD uint64_t sn_next_random(void) { // never inlined into sn_select, whose t
     rng ^= rng >> 7;
     rng ^= rng << 17;
     return rng;
+}
+
+SN_HELD const char *sn_errno_text(int code) {
+    switch (code) {
+    case ENOENT:
+        return "No such file or directory";
+    case EACCES:
+        return "Permission denied";
+    case EPERM:
+        return "Operation not permitted";
+    case EEXIST:
+        return "File exists";
+    case ENOTEMPTY:
+        return "Directory not empty";
+    case ENOTDIR:
+        return "Not a directory";
+    case EISDIR:
+        return "Is a directory";
+    case EINVAL:
+        return "Invalid argument";
+    case ENAMETOOLONG:
+        return "File name too long";
+    case ENOMEM:
+        return "Cannot allocate memory";
+    case EMFILE:
+        return "Too many open files";
+    case ENOSPC:
+        return "No space left on device";
+    case EXDEV:
+        return "Invalid cross-device link";
+    case EROFS:
+        return "Read-only file system";
+    case EPIPE:
+        return "Broken pipe";
+    case EIO:
+        return "Input/output error";
+    case EBADF:
+        return "Bad file descriptor";
+    case ELOOP:
+        return "Too many levels of symbolic links";
+    case ENOTSUP:
+#if EOPNOTSUPP != ENOTSUP // one number on Linux, two elsewhere
+    case EOPNOTSUPP:
+#endif
+        return "Operation not supported";
+    case EAGAIN:
+#if EWOULDBLOCK != EAGAIN // one number on Linux and macOS, two on Windows
+    case EWOULDBLOCK:
+#endif
+        return "Resource temporarily unavailable";
+    case EINTR:
+        return "Interrupted system call";
+    case EINPROGRESS:
+        return "Operation now in progress";
+    case EALREADY:
+        return "Operation already in progress";
+    case EISCONN:
+        return "Transport endpoint is already connected";
+    case ENOTCONN:
+        return "Transport endpoint is not connected";
+    case ECONNREFUSED:
+        return "Connection refused";
+    case ECONNRESET:
+        return "Connection reset by peer";
+    case ECONNABORTED:
+        return "Software caused connection abort";
+    case ETIMEDOUT:
+        return "Connection timed out";
+    case EADDRINUSE:
+        return "Address already in use";
+    case EADDRNOTAVAIL:
+        return "Cannot assign requested address";
+    case EAFNOSUPPORT:
+        return "Address family not supported by protocol";
+    case EPROTONOSUPPORT:
+        return "Protocol not supported";
+    case ENETUNREACH:
+        return "Network is unreachable";
+    case EHOSTUNREACH:
+        return "No route to host";
+    case ENETRESET:
+        return "Network dropped connection on reset";
+    case ENETDOWN:
+        return "Network is down";
+    case ENOBUFS:
+        return "No buffer space available";
+    case ENOTSOCK:
+        return "Socket operation on non-socket";
+    case EMSGSIZE:
+        return "Message too long";
+    case ENOPROTOOPT:
+        return "Protocol not available";
+    }
+
+    return NULL;
 }

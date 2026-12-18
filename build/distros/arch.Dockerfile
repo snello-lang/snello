@@ -15,6 +15,7 @@
 FROM archlinux:latest AS bare
 COPY snello /usr/local/bin/snello
 COPY check.sh /usr/local/bin/snello-check
+COPY tests /usr/local/lib/snello-tests
 
 FROM bare AS clang
 RUN sed -i 's/^\[options\]/[options]\nDisableSandbox/' /etc/pacman.conf \

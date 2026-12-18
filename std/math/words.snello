@@ -1,0 +1,124 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package math
+
+import "math/bits"
+
+// The layout of an f64's encoding: the fraction in the low 52 bits, the
+// exponent above it in 11 bits, biased by 1023, and the sign on top. An
+// exponent field of all ones is an infinity or a NaN, and one of zero a
+// zero or a subnormal number, whose exponent is that of the smallest
+// normal one, -1022.
+const fractionBits int = 52
+const exponentBias int = 1023
+const minNormalExponent int = -1022
+const exponentField u64 = 0x7FF
+const fractionMask u64 = 0x000FFFFFFFFFFFFF
+const implicitOne u64 = 0x0010000000000000
+const magnitudeMask u64 = 0x7FFFFFFFFFFFFFFF
+const wordBits u64 = 32
+
+// A subnormal number is scaled by 2^54, twoTo54, into the normal range
+// before its exponent is read.
+const subnormalScaleBits int = 54
+
+// The top 12 bits of an encoding, its sign and exponent, as topBits
+// reads them: exponentTop is the exponent field of an infinity or a
+// NaN, and the bit above it the sign. oneBits is the encoding of 1.
+const topShift u64 = 52
+const exponentTop u32 = 0x7FF
+const oneBits u64 = 0x3FF0000000000000
+
+// Multiplying by 2^32 + 1 and taking the product's difference from x
+// off the product splits x into its leading 21 bits, as many as its
+// high word holds, and the rest, Veltkamp's splitting, so that a
+// product of two such leading parts is exact.
+const splitTo21Bits f64 = 4294967297
+
+// What a finite, nonzero y is, which decides the sign of a negative
+// number raised to it: no whole number, an odd one or an even one.
+const notWhole int = 0
+const oddWhole int = 1
+const evenWhole int = 2
+
+// The same layout as the high word of the encoding holds it, the sign,
+// the exponent and the top 20 bits of the fraction: most of the
+// functions read the size of an argument from its high word alone, as
+// one comparison of integers. highInfinity is the high word of an
+// infinity, and of a NaN at least.
+const highExponentShift i32 = 20
+const highFractionMask i32 = 0x000FFFFF
+const highImplicitOne i32 = 0x00100000
+const highMagnitudeMask i32 = 0x7FFFFFFF
+const highInfinity i32 = 0x7FF00000
+const highSignBit u32 = 0x80000000
+
+// topBits returns the top 12 bits of x's encoding, its sign and its
+// exponent field.
+func topBits(x f64) u32 {
+	return u32(Float64bits(x) >> topShift)
+}
+
+// highWord returns the high 32 bits of x's encoding, its sign, exponent
+// and the top 20 bits of its fraction, as a signed word: negative for a
+// negative x, -0 included.
+func highWord(x f64) i32 {
+	return i32(u32(Float64bits(x) >> wordBits))
+}
+
+// lowWord returns the low 32 bits of x's encoding, the rest of its
+// fraction.
+func lowWord(x f64) u32 {
+	return u32(Float64bits(x))
+}
+
+// fromWords returns the f64 whose encoding has high and low as its high
+// and low words.
+func fromWords(high i32, low u32) f64 {
+	return Float64frombits(u64(u32(high))<<wordBits | u64(low))
+}
+
+// withHighWord returns x with its high word replaced by high.
+func withHighWord(x f64, high i32) f64 {
+	return fromWords(high, lowWord(x))
+}
+
+// withLowWord returns x with its low word replaced by low.
+func withLowWord(x f64, low u32) f64 {
+	return fromWords(highWord(x), low)
+}
+
+// withoutLowWord returns x with its low word cleared: x rounded toward
+// zero to 21 significant bits, a number whose products with another of
+// its kind are exact, which the functions split a value into.
+func withoutLowWord(x f64) f64 {
+	return Float64frombits(Float64bits(x) & highWordMask)
+}
+
+// leadingPart returns the leading bits of x that multiplying by factor,
+// splitTo21Bits, keeps, rounded to nearest: x less it is exact, and so
+// is a product of two such parts.
+func leadingPart(x f64, factor f64) f64 {
+	product := x * factor
+	return product - (product - x)
+}
+
+// isFinite reports whether x is neither an infinity nor a NaN.
+func isFinite(x f64) bool {
+	return Float64bits(x)&magnitudeMask < positiveInfinityBits
+}
+
+// exponentOf returns the exponent of a finite x that is not zero, the
+// whole e with 2^e <= |x| < 2^(e+1); a subnormal number's is read from
+// its highest bit set.
+func exponentOf(x f64) int {
+	encoding := Float64bits(x)
+	field := int(encoding >> u64(fractionBits) & exponentField)
+	if field == 0 {
+		return minNormalExponent - fractionBits - 1 + bits.Len64(encoding&fractionMask)
+	}
+
+	return field - exponentBias
+}

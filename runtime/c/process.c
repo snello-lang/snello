@@ -21,9 +21,6 @@
 // calls the os/signal and os/exec packages declare without bodies,
 // under the names the compiler gives them.
 
-#define _GNU_SOURCE
-#define _DARWIN_C_SOURCE
-
 #include "internal.h"
 
 #include <errno.h>
@@ -70,6 +67,13 @@ enum { control_c_exit = (int)0xC000013A };
 // handler runs within a moment, and the read goes on without it if it
 // does not.
 enum { handler_wait_ms = 1000 };
+#endif
+
+#if defined(__linux__)
+// wait_pidfd is the kernel's P_PIDFD, which waits on a process through
+// a descriptor of it: the C library's headers name it only from glibc
+// 2.36 on, and Snello runs on 2.34, so the runtime names it itself.
+enum { wait_pidfd = 3 };
 #endif
 
 // A notifier is a channel the program asked for signals on: the
@@ -471,7 +475,7 @@ SN_HELD_STATIC static bool reap(child *c) {
 #if defined(__linux__)
     siginfo_t info;
     memset(&info, 0, sizeof info);
-    if (waitid(P_PIDFD, (id_t)c->fd, &info, WEXITED | WNOHANG) != 0) {
+    if (waitid((idtype_t)wait_pidfd, (id_t)c->fd, &info, WEXITED | WNOHANG) != 0) {
         c->ended = c->lost = errno == ECHILD;
         return c->ended;
     }
@@ -678,17 +682,7 @@ SN_HELD_STATIC static int spawn_child(sn_string path, sn_slice args, sn_string d
     char *cdir = NULL;
     if (dir.len > 0) {
         cdir = cstring(dir);
-#if defined(__APPLE__)
-        // The call with the np suffix is the one macOS 14.4, the floor,
-        // has; the SDK of a later macOS marks it deprecated for the one
-        // without, which that floor lacks.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
         code = posix_spawn_file_actions_addchdir_np(actions, cdir);
-#if defined(__APPLE__)
-#pragma clang diagnostic pop
-#endif
     }
 
     if (code == 0) {
@@ -731,7 +725,7 @@ SN_HELD_STATIC static int watch_child(pid_t pid, child **out) {
     c->pid = pid;
     c->fd = -1;
 #if defined(__linux__)
-    c->fd = (int)syscall(SYS_pidfd_open, pid, 0);
+    c->fd = (int)syscall(SYS_pidfd_open, pid, 0, 0, 0, 0, 0);
     if (c->fd < 0) {
         int code = errno;
         sn_free(c);
@@ -863,7 +857,7 @@ SN_HELD int64_t sn_os__exec_signal(int64_t handle, int64_t sig) {
     }
 
 #if defined(__linux__)
-    if (syscall(SYS_pidfd_send_signal, c->fd, (int)sig, NULL, 0) != 0 && errno != ESRCH) {
+    if (syscall(SYS_pidfd_send_signal, c->fd, (int)sig, 0, 0, 0, 0) != 0 && errno != ESRCH) {
         return errno;
     }
 #else

@@ -31,7 +31,7 @@
 // once. The element's size is known at the call: the core is inlined
 // into a copy for each common size, so that moving an element is a load
 // and a store and not a call of memcpy.
-#include "snello.h"
+#include "internal.h"
 
 #include <string.h>
 

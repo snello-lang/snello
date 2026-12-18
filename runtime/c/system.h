@@ -31,6 +31,13 @@
 // is on macOS.
 enum { sn_ms_per_s = 1000, sn_ns_per_ms = 1000000, sn_ns_per_s = 1000000000, sn_yield_ns = 1000 };
 
+// sn_thread_stack is the stack of every thread the runtime starts, the
+// same on every system: a worker's is its scheduler's, where every call
+// a task makes into the C library runs, so its size is the runtime's to
+// set and not a system's default, which is 128 KB at the least. The
+// system backs only the pages a thread uses.
+enum { sn_thread_stack = 2 << 20 };
+
 // SN_SYSTEM_CALL marks a wrapper of a system call, which is always
 // written into its caller, so that a call of it compiles to the call
 // it wraps and nothing more, as if the caller had made it.
@@ -81,6 +88,23 @@ SN_SYSTEM_CALL bool sn_cond_wait_ms(sn_cond *c, sn_mutex *m, int64_t ms) {
 // draw. Two threads that look it up at once find the same function.
 typedef BOOL(WINAPI *sn_process_prng)(PBYTE, SIZE_T);
 
+// sn_prng_call is a call of ProcessPrng, made off a task's small stack
+// through sn_foreign_call, as every call into the system's libraries is:
+// the function is found through a pointer, so the runtime's layer of
+// those calls, which names each function, cannot name it.
+typedef struct {
+    sn_process_prng prng;
+    void *buf;
+    size_t n;
+    BOOL filled;
+} sn_prng_call;
+
+static inline void *sn_prng_run(void *arg) {
+    sn_prng_call *call = arg;
+    call->filled = call->prng(call->buf, call->n);
+    return NULL;
+}
+
 SN_SYSTEM_CALL bool sn_system_random(void *buf, size_t n) {
     static _Atomic(sn_process_prng) found;
     sn_process_prng prng = atomic_load_explicit(&found, memory_order_acquire);
@@ -94,7 +118,9 @@ SN_SYSTEM_CALL bool sn_system_random(void *buf, size_t n) {
         atomic_store_explicit(&found, prng, memory_order_release);
     }
 
-    return prng(buf, n);
+    sn_prng_call call = { prng, buf, n, FALSE };
+    sn_foreign_call(sn_prng_run, &call);
+    return call.filled;
 }
 
 // sn_yield gives the processor to another thread ready to run, if any.
@@ -146,26 +172,6 @@ SN_SYSTEM_CALL void sn_sleep_ns(int64_t ns) {
     Sleep((DWORD)((ns + sn_ns_per_ms - 1) / sn_ns_per_ms));
 }
 
-// A sn_jmp_buf is where a panic's mark keeps the context it jumps back
-// to: the runtime's own setjmp, a pair of functions of sched.c's that
-// save the registers the system's convention has a callee keep and
-// unwind nothing, where the C library's longjmp on Windows unwinds the
-// frames between by the system's exception handling, which the
-// runtime's own stacks and context switch are not built to be walked
-// by. On arm64 they are x19 to x28, the frame and link registers, the
-// stack pointer and d8 to d15; on x64 rbx, rbp, rdi, rsi, r12 to r15,
-// the stack pointer and the return address, MXCSR and the x87 control
-// word, and xmm6 to xmm15, at sixteen bytes each from byte 96.
-#if defined(__aarch64__)
-typedef uint64_t sn_jmp_buf[21];
-#else
-typedef uint64_t sn_jmp_buf[32];
-#endif
-int sn_setjmp_regs(sn_jmp_buf b) __attribute__((returns_twice));
-_Noreturn void sn_longjmp_regs(sn_jmp_buf b);
-#define sn_setjmp(b)  sn_setjmp_regs(b)
-#define sn_longjmp(b) sn_longjmp_regs(b)
-
 // sn_thread_entry is where a thread sn_thread_start starts begins;
 // snello.c's, defined once so that the program holds one function of its
 // name.
@@ -181,7 +187,7 @@ SN_SYSTEM_CALL bool sn_thread_start(void *(*main)(void *), void *arg) {
 
     a->main = main;
     a->arg = arg;
-    HANDLE h = CreateThread(NULL, 0, sn_thread_entry, a, 0, NULL);
+    HANDLE h = CreateThread(NULL, sn_thread_stack, sn_thread_entry, a, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (h == NULL) {
         HeapFree(GetProcessHeap(), 0, a);
         return false;
@@ -193,17 +199,10 @@ SN_SYSTEM_CALL bool sn_thread_start(void *(*main)(void *), void *arg) {
 
 #else
 
-#include <errno.h>
-#include <pthread.h>
-#include <sched.h>
-#include <setjmp.h>
-#include <stdlib.h>
-#include <time.h>
-#include <unistd.h>
-
-#if defined(__APPLE__)
-#include <sys/random.h>
-#endif
+// On Linux and macOS the system's headers are libc.h's, and each call
+// below is the runtime's function for it there, which makes the call
+// off a task's small stack.
+#include "libc.h"
 
 typedef pthread_mutex_t sn_mutex;
 typedef pthread_cond_t sn_cond;
@@ -222,27 +221,39 @@ SN_SYSTEM_CALL bool sn_thread_start(void *(*main)(void *), void *arg) {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, sn_thread_stack);
     pthread_t id;
     int code = pthread_create(&id, &attr, main, arg);
     pthread_attr_destroy(&attr);
     return code == 0;
 }
 
-// The calls ISO C does not have are macros on Linux and macOS, written
-// out where a file uses one, so that only a file that asks the C
-// library for the call's declaration, by the feature macros it defines
-// first, compiles it, as it compiled the call before.
+// The calls Windows has under other names are macros on Linux and
+// macOS, each written out where a file uses one.
 #define sn_system_random(buf, n)   (getentropy(buf, n) == 0)
 #define sn_aligned_alloc(align, n) aligned_alloc(align, n)
 #define sn_aligned_free(p)         free(p)
 #define sn_lock_file(f)            flockfile(f)
 #define sn_unlock_file(f)          funlockfile(f)
-#define sn_page_size()             ((size_t)sysconf(_SC_PAGESIZE))
 #define sn_sleep_ns(ns)                                                                                                \
     do {                                                                                                               \
         struct timespec sn_until_ = { (time_t)((ns) / sn_ns_per_s), (long)((ns) % sn_ns_per_s) };                      \
         nanosleep(&sn_until_, NULL);                                                                                   \
     } while (0)
+
+// sn_page_size is the size of the system's pages, asked of the system
+// once in each file that reads it and kept, so that a task that reads
+// it makes no call.
+SN_SYSTEM_CALL size_t sn_page_size(void) {
+    static _Atomic size_t page;
+    size_t size = atomic_load_explicit(&page, memory_order_relaxed);
+    if (size == 0) {
+        size = (size_t)sysconf(_SC_PAGESIZE);
+        atomic_store_explicit(&page, size, memory_order_relaxed);
+    }
+
+    return size;
+}
 
 // sn_yield gives the processor to another thread ready to run, if any.
 // On macOS sched_yield lowers the yielding thread's priority for a
@@ -255,9 +266,9 @@ SN_SYSTEM_CALL bool sn_thread_start(void *(*main)(void *), void *arg) {
 #define sn_yield() sched_yield()
 #endif
 
-// sn_cond_wait_ms is defined where the POSIX clocks it reads are, in a
-// file that asks for them.
-#if defined(CLOCK_REALTIME)
+// sn_cond_wait_ms waits on c, holding m, for at most ms milliseconds,
+// and reports whether it was woken before they passed; a wake may come
+// with no reason, as with every condition, so the caller looks again.
 SN_SYSTEM_CALL bool sn_cond_wait_ms(sn_cond *c, sn_mutex *m, int64_t ms) {
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until); // the clock the condition's wait reads
@@ -270,7 +281,6 @@ SN_SYSTEM_CALL bool sn_cond_wait_ms(sn_cond *c, sn_mutex *m, int64_t ms) {
 
     return pthread_cond_timedwait(c, m, &until) != ETIMEDOUT;
 }
-#endif
 
 // An sn_nap is a wait of nanoseconds that a wake from another thread
 // ends early, on the monotonic clock, which no change of the time of
@@ -283,17 +293,6 @@ typedef struct {
     bool woken;
 } sn_nap;
 
-// The calls the system's header declares only under a feature macro
-// that not every file of the runtime defines: macOS's relative wait,
-// under the Darwin macro, and glibc's choice of a condition's clock,
-// under POSIX 2001's.
-#if defined(__APPLE__)
-int pthread_cond_timedwait_relative_np(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *span);
-#else
-int pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock);
-#endif
-
-#if defined(CLOCK_MONOTONIC)
 SN_SYSTEM_CALL bool sn_nap_init(sn_nap *n) {
     n->woken = false;
     pthread_condattr_t attr;
@@ -339,12 +338,29 @@ SN_SYSTEM_CALL void sn_nap_wake(sn_nap *n) {
     pthread_cond_signal(&n->cond);
     pthread_mutex_unlock(&n->mu);
 }
-#endif
-
-typedef sigjmp_buf sn_jmp_buf;
-#define sn_setjmp(b)  sigsetjmp(b, 0)
-#define sn_longjmp(b) siglongjmp(b, 1)
 
 #endif
+
+// A sn_jmp_buf is where a panic's mark keeps the context it jumps back
+// to: the runtime's own setjmp, a pair of functions of sched.c's that
+// save the registers the system's convention has a callee keep and
+// unwind nothing, on every system: the C library's are code no task's
+// small stack runs, and on Windows its longjmp unwinds the frames
+// between by the system's exception handling, which the runtime's own
+// stacks and context switch are not built to be walked by. On arm64
+// they are x19 to x28, the frame and link registers, the stack pointer
+// and d8 to d15; on x86-64 rbx, rbp, r12 to r15, the stack pointer and
+// the return address, MXCSR and the x87 control word, and on Windows
+// rdi, rsi and xmm6 to xmm15 besides, at sixteen bytes each from byte
+// 96.
+#if defined(__aarch64__)
+typedef uint64_t sn_jmp_buf[21];
+#else
+typedef uint64_t sn_jmp_buf[32];
+#endif
+int sn_setjmp_regs(sn_jmp_buf b) __attribute__((returns_twice));
+_Noreturn void sn_longjmp_regs(sn_jmp_buf b);
+#define sn_setjmp(b)  sn_setjmp_regs(b)
+#define sn_longjmp(b) sn_longjmp_regs(b)
 
 #endif

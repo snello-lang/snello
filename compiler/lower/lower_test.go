@@ -187,8 +187,8 @@ func TestBitOp(t *testing.T) {
 	}
 }
 
-// TestKey gives a key to the functions the compiler writes, fmt's
-// and those of math/bits, and none to a function of the library's own
+// TestKey gives a key to the functions the compiler writes, fmt's,
+// those of math/bits and math's roundings, and none to a function of the library's own
 // or of the program's; HasSymbol holds for every function but the ones
 // with a key that the runtime does not define, so for those of
 // math/bits too.
@@ -228,7 +228,7 @@ func main() {
 		{"fmt.Fprint", false},
 		{"math/bits.Len8", true},
 		{"math/bits.RotateLeft", true},
-		{"", true},
+		{"math.Floor", true},
 		{"", true},
 	}
 	for i, s := range f.Decls[len(f.Decls)-1].(*ast.FuncDecl).Body.List {
@@ -254,6 +254,23 @@ func main() {
 
 		if got := HasSymbol(fn); got != tests[i].symbol {
 			t.Errorf("HasSymbol(%s) = %t, want %t", fn.Name(), got, tests[i].symbol)
+		}
+	}
+}
+
+// FloatInstruction names math's square root and its three roundings
+// to a whole number, each by its operation, and nothing else of math or
+// of another package.
+func TestFloatInstruction(t *testing.T) {
+	for key, want := range map[string]string{"math.Sqrt": "sqrt", "math.Floor": "floor", "math.Ceil": "ceil", "math.Trunc": "trunc"} {
+		if op, ok := FloatInstruction(key); !ok || op != want {
+			t.Errorf("FloatInstruction(%q) = %q, %t, want %q, true", key, op, ok, want)
+		}
+	}
+
+	for _, key := range []string{"math.Round", "math.Abs", "math.Exp", "math/bits.Len", "fmt.Floor", "x/math.Sqrt"} {
+		if op, ok := FloatInstruction(key); ok {
+			t.Errorf("FloatInstruction(%q) = %q, true, want none", key, op)
 		}
 	}
 }
