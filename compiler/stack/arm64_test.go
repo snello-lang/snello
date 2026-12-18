@@ -183,6 +183,34 @@ func TestArm64NeverReturns(t *testing.T) {
 	}
 }
 
+// TestArm64RunsOn has a function whose branch goes to the padding after
+// its end, and on into the function that follows, which returns: it has
+// a way back to its caller, so the room made before a call of it is on
+// a cycle.
+func TestArm64RunsOn(t *testing.T) {
+	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
+	img.read([]byte(`0000000000400600 <run>:
+  400600:	stp	x29, x30, [sp, #-48]!
+  400604:	cbz	x0, 400618 <run+0x18>
+  400608:	sub	sp, sp, #32
+  40060c:	bl	400700 <stop>
+  400610:	nop
+  400614:	b	400604 <run+0x4>
+  400618:	ret
+
+0000000000400700 <stop>:
+  400700:	cbz	x0, 400708 <stop+0x8>
+  400704:	b	400700 <stop>
+  400708:	nop
+
+000000000040070c <tail>:
+  40070c:	ret
+`), [2]uint64{})
+	if f := img.functions["run"]; f.unknown != "a stack decrement in a loop in run" {
+		t.Fatalf("got %q: stop runs on into tail, which returns", f.unknown)
+	}
+}
+
 func TestArm64Linux(t *testing.T) {
 	img := &Image{arch: arm64, os: linux, functions: map[string]*function{}}
 	img.read([]byte(`0000000000400600 <run>:

@@ -104,9 +104,9 @@ func TestDecodeSharedTail(t *testing.T) {
 // address. A call of any other goes on: one that returns, jumps out by
 // a name, an address, a library's function or a register, runs on past
 // its last instruction or ends in a call, branches into one of its
-// instructions, holds bytes the disassembler could not read, has no
-// instructions, shares its name with one that returns, or is called
-// into its middle. A function's answer does not change once a caller
+// instructions, past its last or into the padding after its end, holds
+// bytes either disassembler could not read, has no instructions, shares
+// its name with one that returns, or is called into its middle. A function's answer does not change once a caller
 // has read it, wherever the listing puts the two.
 func TestDecodeLoops(t *testing.T) {
 	cases := []struct {
@@ -332,7 +332,7 @@ func TestDecodeLoops(t *testing.T) {
   402002:	mov    $0xc3,%eax
   402007:	jmp    402000 <stop>
 `, 0, "a stack decrement in a loop in f"},
-		{"holds bytes the disassembler could not read", `0000000000401000 <f>:
+		{"holds bytes GNU's disassembler could not read", `0000000000401000 <f>:
   401000:	push   %rbx
   401001:	nop
   401002:	jne    401011 <f+0x11>
@@ -346,9 +346,82 @@ func TestDecodeLoops(t *testing.T) {
   40101b:	ret
 
 0000000000402000 <stop>:
-  402000:	(bad)
-  402001:	jmp    402001 <stop+0x1>
+  402000:	nop
+  402001:	(bad)
+  402002:	jmp    402002 <stop+0x2>
 `, 0, "a stack decrement in a loop in f"},
+		{"holds bytes LLVM's disassembler could not read", `0000000000401000 <f>:
+  401000:	push   %rbx
+  401001:	nop
+  401002:	jne    401011 <f+0x11>
+  401004:	je     40101a <f+0x1a>
+  401006:	sub    $0x20,%rsp
+  40100a:	call   402000 <stop>
+  40100f:	nop
+  401011:	nop
+  401012:	jmp    401001 <f+0x1>
+  40101a:	pop    %rbx
+  40101b:	ret
+
+0000000000402000 <stop>:
+  402000:	nop
+  402001:	<unknown>
+  402002:	jmp    402002 <stop+0x2>
+`, 0, "a stack decrement in a loop in f"},
+		{"branches past its last instruction", `0000000000401000 <f>:
+  401000:	push   %rbx
+  401001:	nop
+  401002:	jne    401011 <f+0x11>
+  401004:	je     40101a <f+0x1a>
+  401006:	sub    $0x20,%rsp
+  40100a:	call   402000 <stop>
+  40100f:	nop
+  401011:	nop
+  401012:	jmp    401001 <f+0x1>
+  40101a:	pop    %rbx
+  40101b:	ret
+
+0000000000402000 <stop>:
+  402000:	jne    402040 <stop+0x40>
+  402002:	jmp    402000 <stop>
+`, 0, "a stack decrement in a loop in f"},
+		{"branches into the padding after its end, and runs on", `0000000000401000 <f>:
+  401000:	push   %rbx
+  401001:	nop
+  401002:	jne    401011 <f+0x11>
+  401004:	je     40101a <f+0x1a>
+  401006:	sub    $0x20,%rsp
+  40100a:	call   402000 <stop>
+  40100f:	nop
+  401011:	nop
+  401012:	jmp    401001 <f+0x1>
+  40101a:	pop    %rbx
+  40101b:	ret
+
+0000000000402000 <stop>:
+  402000:	jne    402004 <stop+0x4>
+  402002:	jmp    402000 <stop>
+  402004:	nop
+
+0000000000402005 <tail>:
+  402005:	ret
+`, 0, "a stack decrement in a loop in f"},
+		{"never returns, called with a prefix", `0000000000401000 <f>:
+  401000:	push   %rbx
+  401001:	nop
+  401002:	jne    401011 <f+0x11>
+  401004:	je     40101a <f+0x1a>
+  401006:	sub    $0x20,%rsp
+  40100a:	addr32 call 402000 <stop>
+  40100f:	nop
+  401011:	nop
+  401012:	jmp    401001 <f+0x1>
+  40101a:	pop    %rbx
+  40101b:	ret
+
+0000000000402000 <stop>:
+  402000:	jmp    402000 <stop>
+`, 8 + 0x20, ""},
 		{"has no instructions", `0000000000401000 <f>:
   401000:	push   %rbx
   401001:	nop

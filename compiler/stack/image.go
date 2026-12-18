@@ -107,9 +107,19 @@ var noteSeparators = []string{" ; ", "\t; ", " // ", "\t// ", " ## ", "\t## ", "
 // instructions: otool's section line, objdump's file and section lines.
 var headings = []string{"(", "file", "Disassembly"}
 
-// unreadOps are what the disassemblers print in an instruction's place
-// for bytes they could not read as one, GNU objdump's and LLVM's.
-var unreadOps = []string{"(bad)", "<unknown>"}
+// What the disassemblers print in an instruction's place for bytes they
+// could not read as one. GNU objdump's is for bytes in a function's
+// code, which may be an instruction that moves the stack pointer: the
+// function has no bound. LLVM's objdump, which reads a PE binary, prints
+// its own also for the constants a function keeps after its code, which
+// no path runs and a PE binary does not mark as data: there it tells
+// only that the function may hold a way back to its caller that was not
+// read.
+const (
+	unreadOp  = "(bad)"
+	unsureOp  = "<unknown>"
+	unreadWhy = "an instruction the disassembler could not read in "
+)
 
 var (
 	otoolLabel   = regexp.MustCompile(`^(_\S+):$`)
@@ -380,7 +390,11 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 		}
 
 		if in, ok := parseInst(line); ok {
-			cur.insts = append(cur.insts, in)
+			if in.op == unsureOp {
+				cur.unsure = true
+			}
+
+			cur.insts = append(cur.insts, in) // what was not read keeps its place among the instructions, whose addresses a branch may name
 		} else if unreadInst(line) {
 			cur.unread = true
 		}
@@ -401,7 +415,7 @@ func (img *Image) read(text []byte, tlv [2]uint64) {
 	var loops []decoder                           // the functions whose flow is still to be read for a decrement on a cycle
 	returns := make(map[string]bool, len(bodies)) // whether a function of each name returns: any of them, where two share the name
 	for _, b := range bodies {
-		d := decoder{img: img, f: &function{name: b.name}, insts: b.insts, unread: b.unread, starts: starts, tlv: tlv}
+		d := decoder{img: img, f: &function{name: b.name}, insts: b.insts, unread: b.unread, unsure: b.unsure, starts: starts, tlv: tlv}
 		d.decode()
 		decoded = append(decoded, d.f)
 		returns[d.f.name] = returns[d.f.name] || d.f.returns
@@ -442,17 +456,15 @@ func merge(a, b *function) {
 	a.setsSP = a.setsSP || b.setsSP
 }
 
-// unreadInst reports whether a line of a listing is of bytes the
-// disassembler could not read as an instruction.
+// unreadInst reports whether a line of a listing is of bytes GNU
+// objdump could not read as an instruction.
 func unreadInst(line string) bool {
-	for _, op := range unreadOps {
-		if strings.Contains(line, op) { // looked for first, since nearly no line has one
-			m := instLine.FindStringSubmatch(line)
-			return m != nil && m[2] == op
-		}
+	if !strings.Contains(line, unreadOp) { // looked for first, since nearly no line has one
+		return false
 	}
 
-	return false
+	m := instLine.FindStringSubmatch(line)
+	return m != nil && m[2] == unreadOp
 }
 
 // parseInst reads one instruction line of otool's or objdump's: the

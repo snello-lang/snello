@@ -16,7 +16,8 @@ type decoder struct {
 	img    *Image
 	f      *function
 	insts  []inst
-	unread bool              // the disassembler printed bytes of it that it could not read as an instruction
+	unread bool              // GNU objdump printed bytes of it that it could not read as an instruction
+	unsure bool              // LLVM's objdump did, which may be an instruction or constants after the code
 	starts map[uint64]string // the first address of every function
 	tlv    [2]uint64         // macOS's thread-local descriptors
 
@@ -34,7 +35,11 @@ type decoder struct {
 // checkLoops reads once every function is decoded.
 func (d *decoder) decode() {
 	if d.unread {
-		d.unknown("an instruction the disassembler could not read in " + d.img.plain(d.f.name))
+		d.unknown(unreadWhy + d.img.plain(d.f.name))
+	}
+
+	if d.unsure {
+		d.leave() // what was not read may be a return
 	}
 
 	if len(d.insts) == 0 {
@@ -94,9 +99,11 @@ func (d *decoder) strayBranch() (uint64, bool) {
 // neither has code that ends in a call, which comes back to what
 // follows unless the function called never returns, and that only its
 // compiler knew. Its way back to its caller is that of what follows.
+// Padding a branch of the function goes to is no padding: it runs, and
+// on into what follows.
 func (d *decoder) runsOn() bool {
 	last := len(d.insts) - 1
-	for last > 0 && d.img.padding(d.insts[last]) {
+	for last > 0 && d.img.padding(d.insts[last]) && !d.targets[d.insts[last].addr] {
 		last--
 	}
 
@@ -116,8 +123,8 @@ func (d *decoder) loopsToCheck() bool {
 // whether it returns, and it changes no function's own answer to that:
 // a decrement on a cycle is no way back to a caller.
 func (d *decoder) checkLoops() {
-	if why := d.looped(); why != "" && d.f.unknown == "" {
-		d.f.unknown = why
+	if why := d.looped(); why != "" {
+		d.f.unknown = why // the first reason, since loopsToCheck found none before
 	}
 }
 
