@@ -6,130 +6,165 @@ This file is read by coding agents working in this repository. It says what the 
 
 Snello is a programming language: Go's syntax and concurrency, memory safety without a garbage collector, no lifetime annotations, and Scala-style traits. It is not Go and not a drop-in replacement for Go: it takes Go's syntax so that a Go developer reads it at once, and decides everything else, its semantics, its library and its implementation, on its own terms. The compiler in this repository builds the whole language to native binaries through LLVM, with tasks and channels on Snello's own scheduler and a standard library written in Snello. The compiler is written in Go, after the Go toolchain's own packages, and a Snello program runs on Snello's own runtime with nothing of Go inside it.
 
-## Read first, in this order
+## Sources of truth
 
-1. `_docs/spec/`: the Snello Programming Language Specification, what a program means, being written section by section; where it is written, it is the definition the compiler is held to, and `compiler/spec`'s tests check its examples and grammar.
-2. `_docs/design/01-language-design.md`: every decision and why.
-3. `_docs/design/00-syntax-conventions.md`: the syntax the examples use.
-4. `_docs/design/02-` to `04-`: the memory model notes; `10-borrow-checking.md`: how the checker decides where a borrow is live, along a function's paths; `16-ownership-on-a-lowered-form.md`: the form in evaluation order the move and borrow passes are to run on, and why.
-5. `_docs/design/05-standard-library.md`: what the language predeclares, where every other name comes from, and the signature rules.
-6. `_docs/design/06-tasks-and-channels.md`: the runtime interface the compiler emits for tasks and channels, and the scheduler behind it.
-7. `_docs/design/07-lowering.md`: the shape of every value and the point of every release, as the emitter writes them.
-8. `_docs/design/08-packages.md`: a directory as a package, the module file, and how an import path is found.
-9. `_docs/design/12-platforms.md`: the platforms Snello supports, their tiers, the oldest version of each system, and the Windows port.
-10. `_docs/design/13-documentation.md`: doc comments, `snello doc`, examples and the pages in a browser.
-11. `_docs/design/14-distribution.md`: versions, the release cadence and channels, what a release holds and how it is trusted, and how Snello is installed.
-12. `_docs/design/15-language-server.md`: the language server, `snello lsp`, the protocol it speaks, how it keeps documents and checks their packages, its diagnostics, hover and definition, symbols, references and rename.
-13. `_docs/design/17-runtime-probes.md`: the probes the runtime announces its tasks and allocations through, to the system's own tracers on each platform, in place of a profiler of Snello's own; proposed, not built. `_docs/design/18-fast-builds.md`: a release build's link under ThinLTO with the optimizer's cache, the library's code compiled once for what a program reaches, and the compiler's version and the trace's table kept, built; the standard library compiled and checked once per compiler, its export data and objects in the cache, which a build reads and links by what its code calls, built; the predeclared methods' move into `strings` and `slices`, proposed, the searches and splits moved into `std/builtin` instead. `_docs/design/19-formatting.md`: `snello fmt`, the formatter, its layout, the form of each construct, the groups of the imports and the check that it never changes a program; built: the command, the language server's formatting, and `make check` and `make fmt` over the repository's Snello files. `_docs/design/21-simd.md`: the `simd` package, its vectors and masks, how the backend writes them, the processor level every x86-64 build names, what a vector of 16 bytes may be held in, and the searches, UTF-8 validation, hex and base64 written over it; built. `_docs/design/22-crypto-subtle.md`: the `crypto/subtle` package, operations on a secret in constant time, the barrier that keeps the optimizer from undoing them, and the processor's own timing kept with a task; built. `_docs/design/23-crypto-secret.md`: the `crypto/secret` package, keys held in one place and wiped for certain, and the stack and registers erased after work on one; built. `_docs/design/24-error-messages.md`: what an error says, how a fix is proved before it is shown, and the rules of a text; built. `_docs/design/25-c-library-off-task-stacks.md`: why no code of the C library or of the system's libraries runs on a task's small stack, the layer every call of the runtime goes through, the stubs of bound C, the runtime's own memory functions, the sources the design stands on and what it costs; built.
-14. The book, at [snello-lang.org/book](https://snello-lang.org/book/), written in the [docsite](https://github.com/snello-lang/docsite) repository: the user-facing book and which chapters exist.
-15. `examples/README.md`: what each example shows, and where the feature programs and the refused programs live.
-16. `CODING_STANDARDS.md`: how code is written here.
-17. The [milestones](https://github.com/snello-lang/snello/milestones) and the issue of the current task: what is done, what is next, and the acceptance criteria for each task. See "Planning" below.
+Read only what governs the task; do not load the whole repository's documentation by default.
 
-Do not propose anything these documents already decided without saying which decision you are reopening and why.
+1. The current issue defines the task's scope, acceptance criteria and verification.
+2. `_docs/spec/` defines what a Snello program means where the specification is written. `compiler/spec` checks its examples and grammar.
+3. `_docs/design/` records the accepted decisions and their reasons. Read each note's status before treating proposed work as built.
+4. `CODING_STANDARDS.md` defines the code, test, comment, license and formatting rules.
+5. The code is the current implementation, not permission to override the specification or an accepted design silently.
+
+When these sources disagree, follow "Disagreements" at the end of this file. Do not reopen a decided question without naming the decision, the new evidence and the reason it should change.
+
+## What to read for a task
+
+Always read the current issue, the relevant specification section, the relevant design note and `CODING_STANDARDS.md`. Then use the route below.
+
+- **Syntax, parser or AST:** `_docs/design/00-syntax-conventions.md`, the relevant specification grammar, and `compiler/{token,scanner,ast,parser}/`.
+- **Types, ownership or borrowing:** `_docs/design/01-language-design.md` for the decisions; `04-borrows-ref-and-mut.md` for the rules of `ref` and `mut`; `10-borrow-checking.md` for why a borrow is live along paths and for the rule of a slice of borrows; `20-borrows-as-regions.md`, the authority on how the checker follows a borrow; `16-ownership-on-a-lowered-form.md` for the form the move and borrow passes run on. Data whose nodes refer to each other is `02-arenas-and-indices.md`. The rules the checker refuses have programs under `compiler/types/testdata/errors/`.
+- **Tasks and data-race freedom:** `_docs/design/03-ownership-across-tasks.md` and `_docs/design/06-tasks-and-channels.md`.
+- **Traits, generics or compile-time reflection:** specification section 9 and `_docs/design/11-reflection-at-compile-time.md`.
+- **Standard library or predeclared names:** `_docs/design/05-standard-library.md`, `_docs/design/09-testing.md` when tests are involved, and the package under `std/`.
+- **Lowering, LLVM or native builds:** `_docs/design/07-lowering.md`, `_docs/design/16-ownership-on-a-lowered-form.md`, `_docs/design/18-fast-builds.md` and the relevant packages under `compiler/{lower,llvm,native,stack,trace}/`.
+- **Runtime or C boundary:** `_docs/design/06-tasks-and-channels.md`, `_docs/design/07-lowering.md`, `_docs/spec/14-boundary-with-c.md` and `_docs/design/25-c-library-off-task-stacks.md`.
+- **Packages and dependencies:** `_docs/design/08-packages.md` and `compiler/importer/`.
+- **Documentation, diagnostics, formatting or the language server:** the applicable note under `_docs/design/`: `13-documentation.md`, `15-language-server.md`, `19-formatting.md` or `24-error-messages.md`.
+- **Platforms, distribution or release work:** `_docs/design/12-platforms.md` and `_docs/design/14-distribution.md`, then `release/README.md`.
+- **Specialized runtime or library work:** read the named note under `_docs/design/`: `17-runtime-probes.md`, `21-simd.md`, `22-crypto-subtle.md` or `23-crypto-secret.md`.
+- **Examples:** `examples/README.md` says what each program demonstrates and where the feature and refusal suites live.
+- **User-facing language documentation:** the book is at [snello-lang.org/book](https://snello-lang.org/book/) and its source is the [docsite](https://github.com/snello-lang/docsite) repository.
 
 ## How work is done
 
-- **One slice at a time.** Land one small, runnable, tested piece per turn, explain what it does and why it is shaped that way, and stop so the owner can read it. Do not deliver several packages at once.
-- **Snello's own reasons.** Every design choice is argued from what Snello needs: memory safety without a garbage collector, its ownership and borrow rules, simplicity a Go developer can read, and performance measured against the best implementation known. Another language, Go first among them, is a reference to compare with and learn from, named in the design notes, and never the reason: "as Go does" decides nothing, matching Go is not a goal, and a choice taken from another language is shown right for Snello first, with that language's known mistakes left behind. The compiler's packages are laid out after the Go toolchain's, `go/scanner`, `go/parser`, `go/types`, so that a reader finds their way, and each differs wherever Snello is better served. Explain a feature to a reader in terms a Go developer knows, never in Rust's vocabulary, OCaml's or type theory's.
-- **The standard library is Snello, the runtime is C.** Every decision, loop, retry, policy and error text of a package under `std/` is written in Snello. C is written for two things only: a native, a function a package declares without a body, that is one call of the system or of a system library and nothing more, each justified as such in review; and the runtime proper, the scheduler, the allocator, the channels, the timers, the poller, the signal thread and the panics, which own threads and memory no Snello code runs on. A method the language predeclares, as `Copy`, `Extend` or `Index`, is written by the backend into the code it emits, as an instruction, an intrinsic or a loop, or, when its work is a library's, as the searches and splits of a string are, by a function of `std/builtin` written in Snello, which the checker loads when a call needs it; never as a function added to the runtime. What the library needs and Snello cannot yet say is a language feature, proposed to the owner and designed before it is built, never a C helper: a library a Snello programmer could not have written proves nothing about the language. C written before the rule stays C, and no package logic is added to it: new C is the runtime proper or a native of one call, nothing else. `_docs/design/05-standard-library.md`, "How the library is built", states the rule and lists that C.
-- **Design before code.** A new construct goes into the syntax conventions and an example before it goes into the parser.
-- **Tests with every slice.** Table tests, error tests, and the examples sweep, using only the standard `testing` package.
-- **The book grows with the code.** The language book for users is written in the [docsite](https://github.com/snello-lang/docsite) repository and published at [snello-lang.org/book](https://snello-lang.org/book/). A slice that implements or decides a language feature writes or updates the chapter that owns it, in a docsite pull request opened beside its own, and keeps the chapter true to the code. The book's contents page lists the chapters.
-- **Do not commit or push.** The owner commits. Leave the working tree clean of temporary files.
-- **Conventional Commits.** A commit message and a pull request's title are `type(scope)!: subject`, the type one of `feat`, `fix`, `docs`, `test`, `ci`, `chore`, `refactor`, `perf` or `revert`, the scope optional, the subject in lower case with no period, the body after a blank line saying what changed and why. `.github/workflows/commitlint.yml` checks every commit and `pr-title-checker.yml` every title, as GoAkt's do, since a squash merge makes the title the commit on main.
-- **No AI authorship.** Do not credit an AI tool, model, or bot as an author anywhere in a contribution. This includes `Co-Authored-By` commit trailers (e.g. `Co-Authored-By: Claude ...`), "Generated with ..." footers in PR descriptions, and any other attribution to an AI tool in commits, PR descriptions, issues, code, or comments. If your tooling adds such lines by default, remove them before committing and before opening the PR. The human who submits the PR is its sole author and must be able to explain and defend every line of it in review. PRs that credit an AI tool as an author will not be reviewed until the attribution is removed.
+- **Stay inside the issue.** Implement its acceptance criteria and no adjacent cleanup. A defect found outside the issue is reported at handoff, with the program that shows it, and is not fixed silently or dropped. If there is no issue or its scope is unclear, ask the owner instead of inventing one.
+- **One reviewable slice at a time.** A slice is runnable, tested and visible through a command on a real file. For a large issue, implement one agreed slice and stop for review. Do not spread a slice across unrelated packages.
+- **Argue from Snello's needs.** Memory safety without a collector, ownership and borrowing, simplicity for a Go developer and measured performance are reasons. Another language is evidence or a comparison, never the deciding reason. User-facing explanations use terms a Go developer knows.
+- **Design before code.** A new language construct goes into the specification or syntax conventions, its design note and an example before it goes into the parser or checker.
+- **Tests travel with the change.** Use the standard `testing` package only. Add table tests, error tests and the relevant example or backend program. A checker change includes each program it must refuse, with its one-line message in the `// ERROR` comment; the text a person is shown, its marks, fixes and advice, is checked in `compiler/explain`, never in that comment.
+- **Documentation travels with behavior.** Update the specification and design notes when their statements change. A language feature also needs a companion change in the [docsite](https://github.com/snello-lang/docsite) repository; report that companion work at handoff if this checkout cannot contain it.
+- **Do not commit or push.** The owner commits and pushes. An agent commits, pushes, or opens or changes an issue or a pull request only when the owner asks for that step; a go-ahead for one step is not one for the next. Leave no temporary files.
+- **Hand off evidence.** State what changed, why it has this shape, which commands passed, what was not run and why, and any benchmark or documentation follow-up.
+
+### The library and the runtime
+
+The standard library is Snello; the runtime is C. Every decision, loop, retry, policy and error text under `std/` is written in Snello.
+
+New C is allowed only for:
+
+1. the runtime proper, which owns threads and memory that no Snello code runs on, such as the scheduler, allocator, channels, timers, poller, signal thread and panics; or
+2. a native declared without a Snello body that makes one call of the system or a system library and contains no package policy.
+
+A predeclared method such as `Copy`, `Extend` or `Index` is emitted by the backend or implemented in `std/builtin` in Snello; it is never added as a runtime convenience function. If the library cannot express what it needs, propose and design the missing language feature instead of adding a C helper. Existing C from before this rule may remain, but no package logic is added to it. `_docs/design/05-standard-library.md`, "How the library is built", is authoritative.
+
+### Contribution metadata
+
+- When the owner asks for a commit message or pull request title, use `type(scope)!: subject`. The type is `feat`, `fix`, `docs`, `test`, `ci`, `chore`, `refactor`, `perf` or `revert`; the scope is optional; the subject is lower case with no period. The body follows a blank line, says what changed and why, and keeps lines to 100 characters. CI checks every commit message and every pull request title, and a squash merge makes the title the commit on main.
+- Do not credit an AI tool, model or bot as an author in commits, pull requests, issues, code or comments. Do not add `Co-Authored-By` trailers or "Generated with" footers. The human who submits the work is its sole author and must be able to explain every line.
 
 ## Planning
 
-The work is planned on GitHub, not in the repository. A [milestone](https://github.com/snello-lang/snello/milestones) is a stage of the roadmap. The pinned [Roadmap](https://github.com/snello-lang/snello/issues/122) issue lists every open issue in the order it is to be done: the next task is its first unchecked one, and a new issue is added to it in its place. An issue is one task, the size of one pull request, written in one shape: a **Description**, the **Acceptance criteria** and the **Verification** as checklists, then the **Dependencies**, the **Files** and the **Scope** (S, M or L). Each issue carries one or more area labels: `compiler/runtime` for the compiler, its emitter, the C runtime and the toolchain, `corelibs` for the standard library under `std/`, and `x` for the project's libraries outside the standard library, imported under `x/`, `"x/http"`. Check a box only after running its verification step; a pull request closes its issue. A new task is a new issue in the same shape, in its milestone.
+Work is planned on GitHub. A [milestone](https://github.com/snello-lang/snello/milestones) is a roadmap stage, and the pinned [Roadmap](https://github.com/snello-lang/snello/issues/122) orders the open issues. The next planned task is its first unchecked issue.
 
-- **Vertical slices.** Every task ends with a command that does something visible on a real file, not with a layer that cannot be run.
-- **Negative tests are first-class.** A checker change comes with the programs it must refuse, each with its expected message, in the style of the Go compiler's errorcheck tests.
+One issue is one pull request, unless the owner asks for several on one branch, each then a commit of its own. It has a **Description**, checklists for **Acceptance criteria** and **Verification**, then **Dependencies**, **Files** and a **Scope** of S, M or L. Its area labels are `compiler/runtime`, `corelibs` or `x`. Before starting work intended for a pull request, confirm that the issue is not already claimed: it has no assignee and no open pull request that names it; if GitHub is unavailable or the agent is not authorized to comment, ask the owner to coordinate it. Check a box only after its verification step has run.
 
-### Definition of done, for every task
+### Definition of done
 
-- `gofmt -l .` prints nothing; `go vet ./...` and `go test ./...` are clean.
+- The issue's acceptance criteria are met and its verification steps have run.
+- Targeted tests cover the changed behavior and its failures.
+- `gofmt -l .` prints nothing; `go vet ./...` and `go test ./...` pass.
+- `make test` and `make check` pass when the change touches Snello code, the standard library, examples, the compiler's behavior or the runtime. Report a missing tool or unsupported platform instead of claiming the check passed.
 - Every new file of code or of the build carries the license header: `.go`, `.snello`, `.c`, `.h`, `.sh`, `.py`, `.js`, `.css`, `.html`, a `Dockerfile` and the `Makefile`.
-- A package that processes source has a benchmark over the examples, and the task's commit records the allocations-per-operation figure if it changed.
-- The design documents and the book are updated in the same change when the task changes what they describe.
-- The issue's own verification steps have been run.
+- A package that processes source has a benchmark over the examples. If allocations per operation change, record the before and after figures in the handoff and pull request.
+- The specification, design notes and repository documentation describe the result. User-facing language changes identify their companion docsite change.
+- No temporary file or generated artifact remains outside the task's intended output.
 
 ## Constraints that need a human to change
 
 - **Zero dependencies.** The compiler imports only the standard library.
 - **No garbage collector**, anywhere. Snello programs are native binaries: the code the compiler emits and its runtime own every allocation, and nothing may rely on a collector. Go is the language the compiler is written in, nothing more.
 - **Simplicity.** Snello is as simple as Go: as small a language, and every construct readable by a Go developer without a glossary. Go's simplicity is the bar; Go's approach is never the method: a construct earns its place by what Snello needs, and being in Go is no reason to add a feature, solve a problem Go's way, or keep a flaw. The list of things deliberately left out is in the design document under "What Snello leaves out"; do not add any of them back.
-- **The examples are the acceptance suite.** Every change keeps all twenty processing, and each one with an expected output running. Changing an example to make a change pass requires changing the design document in the same change.
+- **The examples are the acceptance suite.** Every program discovered by `examples/suite_test.go` keeps processing, and every program with expected output keeps producing it. The module examples continue to build and test through their owning suites. Changing an example to make a change pass requires changing the decision that the example records.
 - **License header** on every file of code or of the build, scripts, Dockerfiles and the Makefile included, in the forms shown in `CODING_STANDARDS.md`.
 - **Markdown is not hard-wrapped.** One line per paragraph; never reflow prose to a column width.
 - **Snello code in Markdown is fenced as `go`.** GitHub does not know Snello, and Go's highlighting fits its syntax.
 
 ## Commands
 
+Go tests that build Snello programs need `clang` and a C compiler. Make targets run in the development image by default and therefore need Docker; pass `NATIVE=1` to run them on the host.
+
+### Required verification
+
 ```
 go build ./...        # must be clean
 go vet ./...          # must be clean
 gofmt -l .            # must print nothing
 go test ./...         # must pass
-make fmt              # snello fmt over the Snello files, gofmt over the Go files, clang-format over the C and black over the Python, before every commit
+make test             # run the standard library's and examples' Snello tests
+make check            # check the examples and Snello formatting
+```
+
+### Formatting and documentation
+
+```
+make fmt              # format Snello, Go, C and Python files in place; review the resulting diff
 make doc              # what snello doc prints, each form and flag once, from build/doc.sh
 make doc-serve        # snello doc -http, the pages at http://localhost:6060/ until stopped; in the image, published on the host's loopback address alone
 make distros          # a developer's first five minutes on every supported Linux distribution, Alpine's musl among them, in images of their own: snello doctor, then new, run and test with clang, and the install line without it; needs Docker and Go on the host
+```
+
+`make distros` is platform verification, not part of every local loop. `make fmt` modifies files; inspect the working tree first and do not rewrite unrelated work.
+
+### Compiler commands
+
+```
 go run ./cmd/snello lex FILE     # print the token stream of a Snello file
 go run ./cmd/snello parse FILE   # print the syntax tree, with its comments
 go run ./cmd/snello check FILE   # report what the checker finds; silent when the file is correct
-go run ./cmd/snello fmt FILE|DIR # lay out Snello files in place; -l lists the files that would change, -d prints the diff
+go run ./cmd/snello fmt FILE_OR_DIR # lay out Snello files in place; -l lists changes, -d prints the diff
 go run ./cmd/snello env          # what a build reads here, each setting with its value and where it comes from
 go run ./cmd/snello build FILE   # build a native binary in the current directory through LLVM; needs clang on the PATH, or CLANG set, and for -debug cc, clang on Windows, or CC set
 go run ./cmd/snello build DIR    # the same for a program of every .snello file in a directory, named after it
 go run ./cmd/snello emit FILE    # print the IR module that build compiles
 go run ./cmd/snello lsp          # the language server, which an editor starts and talks to over standard input and output
-go run ./cmd/snello build -target linux/arm64 FILE   # build for another platform: lld and the target's system files, a sysroot SNELLO_SYSROOT_<system>_<processor> names, Linux's off Linux (build/sysroot.sh writes one) and Windows' off Windows (xwin splat writes one); the book's https://snello-lang.org/book/32-the-snello-command/07-environment/ lists the variables
+go run ./cmd/snello build -target linux/arm64 FILE # cross-build; needs lld and the target sysroot
 ```
+
+The book's [environment chapter](https://snello-lang.org/book/32-the-snello-command/07-environment/) lists the compiler, linker and sysroot variables.
 
 ## Layout
 
+This is the stable map, not an inventory of implementation files. Read a package's package comment and tests before changing it.
+
 | Path | Contents |
 |---|---|
-| `_docs/spec/` | The language specification, normative, a section a file; each example is checked by `compiler/spec` |
-| `_docs/design/` | Design documents, numbered |
-| `_docs/academics/` | The papers the design notes rest on: copies where the licence allows, links to the rest |
-| `examples/` | The programs a reader starts from, one folder each: `hello/`, the twenty design programs, with Go versions beside the first two in `tree/` and `pipeline/`, two programs of several packages, `packaged/` with a package's tests and `bound/` binding C, and `geometry/`, a library at the root of its module, which its module line names; each with what it prints beside it, `name.out`, and the files it reads in `name.files/`; `suite_test.go` builds and runs every one that has an `.out` and names the rest as pending |
-| `compiler/` | The compiler, written in Go, one package per pass; nothing under it ships inside a Snello program, which carries only `runtime/` and `std/` |
-| `compiler/token/` | Token kinds and positions, modeled on `go/token`; a `FileSet` gives every file of a load, the program's and its imports', distinct positions |
-| `compiler/scanner/` | The lexer, modeled on `go/scanner` |
-| `compiler/ast/` | The syntax tree, modeled on `go/ast`; `encode.go` writes a tree to bytes and `decode.go` reads it back, for the bodies a package's export data carries |
-| `compiler/parser/` | The parser, modeled on `go/parser` |
-| `compiler/spec/` | Reads the language specification under `_docs/spec`, its examples with the marker that says how each is checked and its grammar, and holds the compiler to it: every example compiles or is refused where it says, and the grammar names nothing it does not define |
-| `compiler/diff/` | The shortest edit script between two lists of lines, Myers' algorithm in linear space, for `snello fmt -d` and the language server's formatting |
-| `compiler/format/` | The formatter `snello fmt` runs: a printer over the syntax tree that walks the source's tokens beside it, placing each comment and keeping each line break the author wrote (`printer.go`, `nodes.go`), the imports grouped (`imports.go`), and the check that the formatted text parses back to the same tree and comments (`compare.go`) |
-| `compiler/types/` | Types, objects, scopes and the checker, modeled on `go/types`; `format.go` is the grammar of `fmt`'s formats, which the checker checks and the emitter lowers; `region.go` and the files named after it the borrow pass, which decides by a region in the type of every borrow; `export.go` and `exportread.go` a checked package written as export data and read back, which a build reads in place of a standard package's files; `init.go` how each package variable gets its value, which every module that names it reads alike; `methodbody.go` the predeclared methods whose bodies are Snello in `std/builtin`, and the loading of that package when a call needs one; `testdata/errors/` the programs the checker must refuse, one per rule with its message |
-| `compiler/toolchain/` | What a build needs from the system, each tried as a build uses it: clang reading the IR the emitter writes, a link with link-time optimization, the C compiler, the command on the path; the install command for the system it runs on; a build finds its compilers through it and `snello doctor` runs every check |
-| `compiler/platform/` | The systems and processors Snello builds for, `Target`, its triple and its sysroot's variable, `Parse` for `-target`, the processor level every x86-64 build is compiled for, `X86Level`, and the rule that reads a file's name for the platform it is for, `poll_linux.snello`, modeled on Go's `internal/platform` and go/build |
-| `compiler/version/` | The version of Snello this compiler is, `Current`, and the first release, `First`; reads and orders Semantic Versioning 2.0 versions, for the module file's `snello` line |
-| `compiler/importer/` | Loads the packages a program imports, modeled on `go/importer`: a standard package from the embedded library, or for a build from the export data kept of it (`exports.go`), a package of the program's own from the directory its path names under the root `snello.mod` marks, the root by the module's name, or under a `require` line (`mod.go`), a module required by version fetched by `git` into the module cache and hashed (`modcache.go`), one version of each repository selected and `snello.lock` written and checked (`versions.go`), the module file's require lines changed for the dependency commands (`requires.go`), the main package of a file or a directory for the driver and the tests (`program.go`), and a module's packages and every platform's files of one (`packages.go`); its tests check every standard package compiles and keep `std/builtin/` in step with the checker |
-| `compiler/lower/` | The rules the emitter writes by: what it takes in, the names of the symbols, the library functions the compiler writes |
-| `compiler/native/` | The native half of a build: the runtime's compile and its cache, ThinLTO's link, its cache and the optimizer's objects for each linker, the compiles of each module the build runs itself with LLVM's linkers (`linker.go`), the header a package that binds C is given, declaring each bound function, and that C's compile, the target's checks and flags, the link and the debug bundle |
-| `compiler/stack/` | The bound of each task's stack, read from the linked Mach-O, ELF or PE binary by the system's disassembler after the build links it, and written into the variable of the task's bound, beside the task's function and found by its name, for the runtime to give the task a small stack, a macOS binary's ad-hoc signature hashed again in Go after the patch (`sign.go`); a bound covers only code the build compiled, which the analysis reads: a task whose path reaches a call into a shared library, or on Windows a function of the C runtime linked in, has no bound, since no small stack runs the C library's code, and `TestRuntimeCallsMoved` holds the runtime to it, compiled as a release build and as a debug build compile it and linked whole, with no call into a shared library reached from a function a program can call but past a move to the scheduler's stack |
-| `compiler/natvis/` | The visualizers Windows' debuggers show a program's values by, written from a debug build's own types into the PDB |
-| `compiler/trace/` | The table of a panic's trace: read from the debugging information of the native code a program is linked from, or on Windows of a first link's image, written as a Mach-O, ELF or COFF object for the final link, and its anchors patched into the binary |
-| `compiler/llvm/` | The emitter: the checked program as LLVM IR over the C runtime, compiled by clang, the operations of `simd` as LLVM's vector instructions (`simd.go`), and the loops of `hash/crc32` over the processor's CRC instructions and carry-less multiplication, each a function compiled for its feature (`crc.go`): one module, or for a build the program's and one for each standard package, which `BuildProgram` compiles once for each compiler and keeps in the cache with its declarations and the packages it names, linking those the program's code calls; `StdExports` is where a build keeps the packages' export data |
-| `compiler/internal/backendtest/` | The programs the compiler's tests build and run, with what each must give; `testdata/` the programs of one file that exercise a feature each, with what each prints beside it |
-| `runtime/` | The C runtime every Snello program links against, under `c/`, one file a part: `snello.c` the core, a program's start and end, panics and what more than one file uses, which `internal.h` declares for the runtime alone; `slice.c`, `sort.c` (driftsort), `string.c`, `map.c`, `chan.c` and `sync.c` the values, channels and locks; `rune.c` the bindings of the unicode packages, the one-call lookups `unicode/norm` and `unicode/segment` read among them; `os.c`, `print.c`, `rand.c` and `testing.c` the runtime's half of those packages, `math.c` the square root and the roundings to a whole number, one instruction each, for a value of the function, with the bits of a float and `math/bits` under the library's names, `time.c` the clocks and `Sleep`; `alloc.c` the allocator, `unicode.c` the tables of Unicode's properties, case, categories, scripts, normalization and the break properties among them, that `mkunicode.go` writes from Unicode's data files under `resources/ucd`, with the names of the categories and scripts and the case-fold orbits that `unicode` reads in Snello written into `std/unicode/tables.snello`, beside `mkpow10.go`, `mkziggurat.go` and `mkcrc32.go`, which write the tables of `strconv`, `math/rand` and `hash/crc32` into the library, and `mktzdata.go`, which writes `time`'s copy of the time zone database for Windows from `resources/tzdata` and `resources/cldr`, `sched.c` the scheduler, its preemption included, `scope.c` the scopes cancellation and deadlines belong to, `timer.c` the timers, `net.c` the poller and sockets, `lookup.c` the addresses and the names they look up, on threads of its own, `process.c` the signals and the programs a program runs, with the Windows child in `process_windows.c`, `trace.c` the trace a panic prints and `tracetable.c` its tables for a program that carries none, `debug.c` the checking build, `cpu.c` the processor's features the library chooses its paths by, read once at start-up; `libc.c` and `libc.h` every call the runtime makes into the C library and, on Windows, the system's libraries, the one way the runtime reaches them, each made on the scheduler's stack from a task's small stack and in place off one; `memory.c` the runtime's own `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp` and string functions, which the compiler's code calls and which run on a small stack; `system.h` the system's threads, locks, conditions and one-time setup, inlined to the POSIX calls on Linux and macOS and to Windows' own primitives on Windows; `os_windows.c` the `os` package's calls on Windows, in place of `os.c`'s; embedded by the package, which `compiler/native` compiles, the files in parallel |
-| `resources/` | Data from upstream the library is built from, each pinned to a release and checked in: `ucd/` the Unicode Character Database, `tzdata/` the IANA time zone database compiled by its release's `zic`, `cldr/` CLDR's `windowsZones.xml`; `update.sh` fetches the time zone data's pinned releases and regenerates the library's copy; `README.md` names each source, release and update |
-| `release/` | The release's own tooling, apart from the development image and the Makefile, with `README.md`, the procedure step by step and why each step: `build.sh` builds the six platforms' archives and their checksums into `dist/`, the same bytes wherever it runs; `smoke.sh` runs a developer's first five minutes from an archive on the path, which the release workflow runs on each platform before publishing; `prepare.sh` writes a version, its changelog file under `changelogs/` from the commits since the last release through `changelog.sh`, and its line in the index `CHANGELOG.md`, for the pull request that prepares a release, `make release-prepare VERSION=X.Y.Z`; `dry-run.sh` builds the archives and smoke-tests this machine's, `make release-dry-run`; `archive/` is the Go program that writes an archive, the same bytes wherever it runs; `install.sh` and `install.ps1` are the one-line install a developer runs, served from main |
-| `build/sysroot.sh` | Writes a Linux target's system files, a sysroot, from Debian's image under Docker, for a build for Linux on another system |
-| `build/distros/` | The Dockerfile of each package manager the supported distributions use, `apt`, `dnf` and `apk`, and Arch's own, from which `build/distros.sh` makes an image of each distribution, bare and with clang, and `check.sh`, which `build/distros.sh` and `make distros` run in each |
-| `internal/measure/` | Runs a program for a test and reports how long it ran and its own peak memory, through a small C measurer that forks and execs it on Linux and macOS, since Linux folds a Go parent's peak into a child it starts, and on Windows through a handle opened as the program starts, read for its peak working set; the churn tests and the benchmarks read peaks through it |
-| `internal/testproc/` | Starts the programs a test runs so that none outlives the test binary, ended however it ends, a timeout, a crash or a kill: on Linux and macOS they join a process group a guard process leads, which kills the group once the binary is gone; on Windows the binary is in a job that kills its processes when it ends. Every test that runs a program starts it through `testproc.Command` |
-| `bench/` | The benchmark programs in Snello and Go behind the design document's performance table, each built as `snello build` builds it, timed by `SNELLO_BENCH=1 go test ./bench -run TestBenchmarks -v`; on Linux, `SNELLO_BENCH_MAPS=FILE go test ./bench -run TestMemoryMaps` reads the smallest programs' resident memory by mapping as each exits, which CI's benchmark job writes under its table |
-| `.github/workflows/` | `commitlint.yml` and `pr-title-checker.yml` hold commit messages and pull request titles to Conventional Commits; `release.yml` builds the six archives twice on a tag a maintainer pushes, holds them equal, smoke-tests each on its platform, signs, attests and publishes them with an SBOM for each attested to its archive, and started by hand is a dry run that publishes nothing; `../dependabot.yml` tells Dependabot how to keep the pinned actions, the image's base and Go current, and `../../commitlint.config.mjs` lets its commits' long lines of links through; `test.yml`, when code changed, which its first job decides from the files a change touched, checks gofmt and vet; runs `go test ./...`, `make test` and `make check` in the development image on the x86-64 and arm64 Linux runners, the three natively on the arm64 macOS runner and the x86-64 Windows runner, and, without blocking a change, on the Intel macOS runner and the arm64 Windows runner, with `make` under Git's Bash on Windows, and `make distros` on both Linux runners; the suite natively in Alpine's image, on musl, without blocking a change; and times the benchmarks on the two Linux runners into the job's summary, on every pull request and never on a push to main, which takes changes through a pull request held up to date with it; the README's badge is its status |
-| `std/` | The standard library, written in Snello, one directory per package, embedded in the compiler by `std.go`, the only Go in it; `builtin/` documents the predeclared names in `builtin.snello`, never compiled, and holds in its other files the Snello bodies of the predeclared methods the compiler calls; it is never imported |
-| `cmd/snello/` | The command-line driver; `deps.go` is the dependency commands, `add`, `remove`, `update`, `deps` and `fetch`, `lsp.go` the language server, `snello lsp`, and `heap.go` the heap a command starts with, so that a build, a process of a fraction of a second, does not spend it collecting |
-| `lsp/` | The language server: `jsonrpc/` the framing of the protocol's messages, `protocol/` the protocol's types the server uses, `server/` the documents, the checks through the compiler's own loader and checker, the diagnostics, hover and definition, symbols, references and rename, completion, the runnables, the formatting and the semantic tokens |
-| `_docs/brand/` | Logo and palette |
+| `_docs/spec/` | The normative language specification; `compiler/spec` checks its examples and grammar |
+| `_docs/design/` | Numbered design notes: decisions, alternatives, status and implementation constraints |
+| `_docs/academics/`, `_docs/brand/` | Research sources and the project's visual identity |
+| `examples/` | Reader-facing programs, expected output, fixtures and the acceptance suite |
+| `compiler/token/`, `scanner/`, `ast/`, `parser/` | Source positions, lexing and syntax, modeled on the corresponding Go packages |
+| `compiler/types/` | Types, checking, moves, ownership, borrow regions, traits, generics and export data |
+| `compiler/explain/`, `fix/` | Diagnostic explanations and proved fixes |
+| `compiler/format/`, `diff/`, `doc/`, `testrun/` | Formatting, documentation and test tooling |
+| `compiler/importer/` | Packages, modules, dependencies, the module cache and standard-library loading |
+| `compiler/lower/`, `llvm/`, `native/` | Lowered program rules, LLVM IR emission, native compilation, caching and linking |
+| `compiler/stack/`, `trace/`, `natvis/` | Stack bounds, panic trace tables and Windows debugger visualizers |
+| `compiler/platform/`, `toolchain/`, `version/` | Targets, host tools and compiler versions |
+| `compiler/internal/backendtest/` | Small programs that pin backend behavior and output |
+| `runtime/c/` | The C runtime linked into every Snello program |
+| `std/` | The standard library in Snello; `std/builtin` holds compiler-loaded method bodies |
+| `cmd/snello/` | The command-line driver |
+| `lsp/` | JSON-RPC protocol types and the language server |
+| `resources/` | Pinned Unicode, time-zone and CLDR data used to generate library tables |
+| `build/`, `release/` | Development images, checks, cross-build support and release tooling |
+| `internal/testproc/`, `internal/measure/` | Safe child-process lifetime and test measurements |
+| `bench/` | Snello and Go benchmark programs and memory measurements |
+| `.github/` | CI, release, dependency-update and contribution-policy configuration |
 
-## When the design and the code disagree
+## Disagreements
 
-The design document wins until the owner says otherwise. Report the disagreement; do not silently change either side.
+- If the specification and a design note disagree about language semantics, report the conflict and stop; do not choose one silently.
+- If an accepted design and the code disagree, the design remains the intended behavior until the owner decides otherwise. Report the disagreement; do not silently change either side.
+- If an issue intentionally changes a decided behavior, update the specification and design before or with the implementation.
+- If the book disagrees with the specification, the specification is right and the book is fixed through the companion docsite change.
