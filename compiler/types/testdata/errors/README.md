@@ -2,7 +2,7 @@
 
 Programs the checker must reject. Each breaks exactly one rule and carries exactly one `// ERROR "text"` comment on the line the error is reported at; the checker's message for that line must contain the text, and no other line may produce an error. This is the form the Go compiler's errorcheck tests use and the form `compiler/parser/testdata/errors/` already uses for syntax errors.
 
-Every file's header comment states the rule it breaks and the idiom that fixes it, so the file doubles as documentation of the message. The book chapters 5 and 6 (`../../../../_docs/book/`) explain the same rules in prose.
+Every file's header comment states the rule it breaks and the idiom that fixes it, so the file doubles as documentation of the message. The book's chapters [Ownership](https://snello-lang.org/book/05-ownership/) and [Borrows](https://snello-lang.org/book/06-borrows/) explain the same rules in prose.
 
 ## Rules and the programs that test them
 
