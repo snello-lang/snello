@@ -32,7 +32,7 @@ Not a vulnerability, and welcome as an ordinary issue: a bug that breaks no prom
 | Any older release | no |
 | A pre-release, such as `0.1.0-alpha.2` | no: the fix goes into the next pre-release or release |
 
-The latest two minor releases get fixes; [the distribution design note](_docs/design/14-distribution.md) says why, and [chapter 38](_docs/book/38-installing.md) has the whole support matrix.
+The latest two minor releases get fixes; [the distribution design note](_docs/design/14-distribution.md) says why, and [chapter 38](https://snello-lang.org/book/38-installing/) has the whole support matrix.
 
 ## How a fix is disclosed
 

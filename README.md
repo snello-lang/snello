@@ -39,15 +39,15 @@ cd hello
 snello run .
 ```
 
-[Chapter 2](_docs/book/02-getting-started.md) takes it from there, and [chapter 32](_docs/book/32-the-snello-command.md) has every command.
+[Chapter 2](https://snello-lang.org/book/02-getting-started/) takes it from there, and [chapter 32](https://snello-lang.org/book/32-the-snello-command/) has every command.
 
-Release archives and checksums are available on the [Releases page](https://github.com/snello-lang/snello/releases). To build the compiler from source, clone the repository and run `go build -o bin/snello ./cmd/snello` with Go 1.27.2 or later. [Chapter 38](_docs/book/38-installing.md) covers installation, upgrades, uninstallation, download verification and support policy.
+Release archives and checksums are available on the [Releases page](https://github.com/snello-lang/snello/releases). To build the compiler from source, clone the repository and run `go build -o bin/snello ./cmd/snello` with Go 1.27.2 or later. [Chapter 38](https://snello-lang.org/book/38-installing/) covers installation, upgrades, uninstallation, download verification and support policy.
 
 ## Features
 
 ### A small, familiar language
 
-Snello uses Go's syntax so that Go developers can read it immediately, but its semantics, library and implementation are its own. It is not a drop-in replacement for Go: code is ported, not copied. [Appendix B](_docs/book/B-snello-for-go-programmers.md) lists what carries over, and the [language design](_docs/design/01-language-design.md#what-snello-leaves-out) explains what Snello deliberately leaves out.
+Snello uses Go's syntax so that Go developers can read it immediately, but its semantics, library and implementation are its own. It is not a drop-in replacement for Go: code is ported, not copied. [Appendix B](https://snello-lang.org/book/b-snello-for-go-programmers/) lists what carries over, and the [language design](_docs/design/01-language-design.md#what-snello-leaves-out) explains what Snello deliberately leaves out.
 
 - **Go's syntax:** `func`, `:=`, slices, maps, `defer`, `range`, methods and multiple results.
 - **Enums with data and exhaustive `match`:** a `match` that misses a case does not compile.
@@ -67,14 +67,14 @@ The compiler enforces ownership, borrowing and task-boundary rules without a gar
 There is no `nil` or exception mechanism. An absent value is an `Option`, a recoverable failure is a `Result`, and the caller decides how to handle it.
 
 - **No callable `panic`:** the checker rejects calls to `panic`, and the standard library never panics.
-- **Useful panic reports:** a failed runtime check, such as an out-of-bounds index, stops the program and prints the task's stack with file and line information ([chapter 17](_docs/book/17-errors.md#what-a-panic-prints)).
+- **Useful panic reports:** a failed runtime check, such as an out-of-bounds index, stops the program and prints the task's stack with file and line information ([chapter 17](https://snello-lang.org/book/17-errors/06-what-a-panic-prints/)).
 
 ### Native builds and concurrency
 
 - **Native binaries through LLVM:** release builds optimize the program and Snello's C runtime together.
 - **Tasks and channels:** `spawn`, channels and `select` on Snello's own scheduler, one worker per core with work stealing and preemption. Task groups are cancelled together, and deadlines bound their work.
 - **Bounded task stacks:** a task whose stack bound the compiler can prove gets a stack of that size. C library and bound C calls run on the worker thread's stack.
-- **Six target platforms:** Linux, macOS and Windows on x86-64 and arm64. [Chapter 34](_docs/book/34-platforms.md) lists the guarantees and the supported Linux environments.
+- **Six target platforms:** Linux, macOS and Windows on x86-64 and arm64. [Chapter 34](https://snello-lang.org/book/34-platforms/) lists the guarantees and the supported Linux environments.
 
 ### The library is Snello
 
@@ -91,13 +91,13 @@ The standard library is written in Snello. C is limited to the runtime and nativ
 
 ### One command-line tool
 
-The `snello` command manages the full development workflow: `new`, `build`, `run`, `test`, `fmt`, `check`, `doc`, `debug`, `doctor`, and `add`, `remove` and `update` for dependencies. [Chapter 32](_docs/book/32-the-snello-command.md) has every command.
+The `snello` command manages the full development workflow: `new`, `build`, `run`, `test`, `fmt`, `check`, `doc`, `debug`, `doctor`, and `add`, `remove` and `update` for dependencies. [Chapter 32](https://snello-lang.org/book/32-the-snello-command/) has every command.
 
-`snello lsp` is the language server, part of the same command, so the editor and the compiler have the same version. It gives errors as you type, checked quick fixes, hover, go to definition, references, rename, completion and formatting. The [VS Code extension](https://github.com/snello-lang/vscode-extension) starts it for you, and [chapter 40](_docs/book/40-the-language-server.md) shows Neovim and Helix.
+`snello lsp` is the language server, part of the same command, so the editor and the compiler have the same version. It gives errors as you type, checked quick fixes, hover, go to definition, references, rename, completion and formatting. The [VS Code extension](https://github.com/snello-lang/vscode-extension) starts it for you, and [chapter 40](https://snello-lang.org/book/40-the-language-server/) shows Neovim and Helix.
 
 ## Documentation
 
-- [The book](_docs/book/): the language, one feature per chapter, from [the introduction](_docs/book/01-introduction.md).
+- [The book](https://snello-lang.org/book/): the language, one feature per chapter, from [the introduction](https://snello-lang.org/book/01-introduction/).
 - [The specification](_docs/spec/): the definition of the language, what a program means and what the compiler refuses; where it and the book differ, the specification is right.
 - [The design](_docs/design/): every decision behind the language and the reasoning for it.
 - [Examples](examples/): programs that build and run, and programs that break each rule with the message the compiler gives.

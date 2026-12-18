@@ -2,7 +2,7 @@
 
 Version 0.1.0 of the language, the version a module's `snello.mod` names in its `snello` line.
 
-This is the definition of the Snello programming language: what a program is, what the compiler refuses, and what a program the compiler accepts does when it runs. A program, a second implementation, a tool and a review are held to it. It states rules; the reasons for each, the alternatives weighed and the precedents are in the design notes under [`../design/`](../design/), which each section links. The [book](../book/) teaches the language; where the book and this specification differ, this specification is right and the book is fixed.
+This is the definition of the Snello programming language: what a program is, what the compiler refuses, and what a program the compiler accepts does when it runs. A program, a second implementation, a tool and a review are held to it. It states rules; the reasons for each, the alternatives weighed and the precedents are in the design notes under [`../design/`](../design/), which each section links. The [book](https://snello-lang.org/book/) teaches the language; where the book and this specification differ, this specification is right and the book is fixed.
 
 ## Conformance
 
