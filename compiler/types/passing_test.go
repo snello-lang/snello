@@ -124,8 +124,8 @@ func TestBindings(t *testing.T) {
 }
 
 // TestIterRefusals checks that every way an iterator over a borrow, or
-// an adapter over one, could outlive or race its source is refused:
-// the forms issue #168 lists, for each adapter where it asks.
+// an adapter over one, could outlive or race its source is refused, for
+// each adapter where the form applies.
 func TestIterRefusals(t *testing.T) {
 	adapters := []string{
 		"d.Iter().Map(twice)", "d.Iter().Filter(even)", "d.Iter().Take(1)", "d.Iter().Skip(0)",
