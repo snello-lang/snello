@@ -190,7 +190,7 @@ SN_HELD_STATIC static bool ring_push(sn_chan *c, const void *v) {
         if (stamp == (uint32_t)tail) { // the place is free for this lap
             if (atomic_compare_exchange_weak_explicit(&r->tail, &tail, next_position(c, tail), memory_order_seq_cst,
                                                       memory_order_relaxed)) {
-                memcpy(value_of(c, index), v, c->size);
+                sn_memcpy(value_of(c, index), v, c->size);
                 atomic_store_explicit(stamp_of(c, index), (uint32_t)(tail + 1), memory_order_release);
                 return true;
             }
@@ -224,7 +224,7 @@ SN_HELD_STATIC static bool ring_pop(sn_chan *c, void *out) {
         if (stamp == (uint32_t)(head + 1)) { // the place holds a value of this lap
             if (atomic_compare_exchange_weak_explicit(&r->head, &head, next_position(c, head), memory_order_seq_cst,
                                                       memory_order_relaxed)) {
-                memcpy(out, value_of(c, index), c->size);
+                sn_memcpy(out, value_of(c, index), c->size);
                 atomic_store_explicit(stamp_of(c, index), (uint32_t)(head + c->lap), memory_order_release);
                 return true;
             }
@@ -282,7 +282,7 @@ SN_HELD_STATIC static sn_chan *chan_init(sn_chan *c, size_t size, size_t align, 
     size_t alignment = align > sizeof(uint64_t) ? align : sizeof(uint64_t);
     size_t stamp_off = (size + stamp_bytes - 1) & ~(stamp_bytes - 1);
     size_t stride = (stamp_off + stamp_bytes + alignment - 1) / alignment * alignment;
-    memset(c, 0, sizeof *c);
+    sn_memset(c, 0, sizeof *c);
     c->cap = cap;
     if (cap > 0) {
         c->lap = lap_least;
@@ -683,7 +683,7 @@ SN_HELD_STATIC static bool meet_receiver(sn_chan *c, const void *v, sn_task **wo
         return false;
     }
 
-    memcpy(w->elem, v, c->size);
+    sn_memcpy(w->elem, v, c->size);
     *woken = sn_finish_wait(w, true);
     return true;
 }
@@ -695,7 +695,7 @@ SN_HELD_STATIC static bool meet_sender(sn_chan *c, void *out, sn_task **woken) {
         return false;
     }
 
-    memcpy(out, w->elem, c->size);
+    sn_memcpy(out, w->elem, c->size);
     *woken = sn_finish_wait(w, true);
     return true;
 }
@@ -996,7 +996,7 @@ SN_HELD_STATIC static int channels_of(const sn_case *cases, int n, sn_chan **cha
             continue;
         }
 
-        memmove(&chans[j + 1], &chans[j], (size_t)(m - j) * sizeof *chans);
+        sn_memmove(&chans[j + 1], &chans[j], (size_t)(m - j) * sizeof *chans);
         chans[j] = c;
         m++;
     }
@@ -1030,6 +1030,7 @@ SN_HELD_STATIC static bool try_case(sn_case *k, sn_task **woken, sn_waitq **noti
     sn_chan *c = k->chan;
     *woken = NULL;
     *notified = NULL;
+    *waits = NULL;
     *undelivered = false;
     if (k->send) {
         if (atomic_load_explicit(&c->receiverless, memory_order_seq_cst)) { // no one can ever take the value
@@ -1159,10 +1160,15 @@ SN_HELD_STATIC static __attribute__((noinline, cold)) int cancelled_case(sn_case
 // again.
 SN_HELD_STATIC static int select_in(sn_case *cases, int n, bool has_default, sn_chan **chans, int *order,
                                     sn_waiter *waiters) {
+    SN_ASSUME(n > 0 ||
+              (n == 0 && has_default)); // a count of cases is never negative, and sn_select waits on no case itself
     int m = channels_of(cases, n, chans);
-    for (int i = 0; i < n; i++) { // a uniform permutation, built from the front
+    for (int i = 0; i < n; i++) { // a uniform permutation, built from the front: place i is read only once written
         int j = (int)(sn_next_random() % (uint64_t)(i + 1));
-        order[i] = order[j];
+        if (j != i) {
+            order[i] = order[j];
+        }
+
         order[j] = i;
     }
 

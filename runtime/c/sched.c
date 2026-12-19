@@ -821,7 +821,7 @@ __asm__(
 // stack's bounds into the frame.
 SN_HELD_STATIC static void *make_context(void *top, void (*entry)(void)) {
     uint8_t *sp = (uint8_t *)top - SN_FRAME;
-    memset(sp, 0, SN_FRAME);
+    sn_memset(sp, 0, SN_FRAME);
     ((void **)sp)[SN_SAVED_PC / sizeof(void *)] = (void *)entry; // where the switch returns to
 #if defined(_WIN32) && defined(__x86_64__)
     *(uint32_t *)(sp + SN_SAVED_CSR) = SN_MXCSR_START;
@@ -2479,10 +2479,10 @@ SN_HELD_STATIC static void secret_ended(task *t) {
     }
 
     if (t->arg != t->args) {
-        memset(t->arg, 0, t->arg_size);
+        sn_memset(t->arg, 0, t->arg_size);
     }
 
-    memset(t->args, 0, sizeof t->args);
+    sn_memset(t->args, 0, sizeof t->args);
     __asm__ volatile("" ::"r"(t), "r"(t->arg)
                      : "memory"); // the zeros are written, though both blocks may be freed next
 }
@@ -2505,12 +2505,12 @@ SN_HELD_STATIC static bool secret_stained(const runner *r) {
 SN_HELD_STATIC static void secret_unstain(runner *r) {
 #if defined(_WIN32)
     if (r->worker != NULL && r->worker->stained) {
-        memset(r->worker->restoring_room, 0, context_bytes);
+        sn_memset(r->worker->restoring_room, 0, context_bytes);
         r->worker->stained = false;
     }
 #else
     if (r->signal_stack != NULL) { // the main thread has none before the scheduler starts
-        memset(r->signal_stack, 0, signal_stack_bytes);
+        sn_memset(r->signal_stack, 0, signal_stack_bytes);
     }
 #endif
     r->stained = false;
@@ -2619,7 +2619,7 @@ SN_HELD void sn_crypto__secret_leave(void) {
         if (r->sched_sp != NULL) {
             sn_stack_bounds on = { 0 };
             uintptr_t top = (uintptr_t)scheduler_top(my_runner(), &on), low = secret_sched_low(top);
-            memset((void *)low, 0, top - low);
+            sn_memset((void *)low, 0, top - low);
         }
 
         secret_unstain(r);
@@ -2776,7 +2776,7 @@ SN_HELD_STATIC static void task_start(worker *w, task *t) {
     }
 
 #ifdef SN_DEBUG
-    memset(t->stack, stack_paint, class_size(t->stack_class));
+    sn_memset(t->stack, stack_paint, class_size(t->stack_class));
 #endif
     task_context(t);
 }
@@ -3412,16 +3412,16 @@ SN_HELD_STATIC static void preempt_thread_end(runner *r) { CloseHandle(r->thread
 // information block, and teb_set_bounds writes them.
 SN_HELD_STATIC static sn_stack_bounds teb_bounds(uint8_t *teb) {
     sn_stack_bounds b;
-    memcpy(&b.base, teb + teb_stack_base, sizeof b.base);
-    memcpy(&b.limit, teb + teb_stack_limit, sizeof b.limit);
-    memcpy(&b.reservation, teb + teb_deallocation_stack, sizeof b.reservation);
+    sn_memcpy(&b.base, teb + teb_stack_base, sizeof b.base);
+    sn_memcpy(&b.limit, teb + teb_stack_limit, sizeof b.limit);
+    sn_memcpy(&b.reservation, teb + teb_deallocation_stack, sizeof b.reservation);
     return b;
 }
 
 SN_HELD_STATIC static void teb_set_bounds(uint8_t *teb, sn_stack_bounds b) {
-    memcpy(teb + teb_stack_base, &b.base, sizeof b.base);
-    memcpy(teb + teb_stack_limit, &b.limit, sizeof b.limit);
-    memcpy(teb + teb_deallocation_stack, &b.reservation, sizeof b.reservation);
+    sn_memcpy(teb + teb_stack_base, &b.base, sizeof b.base);
+    sn_memcpy(teb + teb_stack_limit, &b.limit, sizeof b.limit);
+    sn_memcpy(teb + teb_deallocation_stack, &b.reservation, sizeof b.reservation);
 }
 #else
 #if defined(__APPLE__)
@@ -3486,7 +3486,7 @@ SN_HELD_STATIC static bool same_program(int fd, const ElfW(Ehdr) * header, const
     size_t bytes = (size_t)image->count * sizeof *image->segments;
     ElfW(Phdr) *segments = malloc(bytes);
     bool same = segments != NULL && pread(fd, segments, bytes, (off_t)header->e_phoff) == (ssize_t)bytes &&
-                memcmp(segments, image->segments, bytes) == 0;
+                sn_memcmp(segments, image->segments, bytes) == 0;
     free(segments);
     return same;
 }
@@ -3503,7 +3503,7 @@ SN_HELD_STATIC static void preempt_text_init(void) {
     ElfW(Shdr) *sections = NULL;
     char *names = NULL;
     if (pread(fd, &header, sizeof header, 0) == (ssize_t)sizeof header &&
-        memcmp(header.e_ident, ELFMAG, SELFMAG) == 0 && header.e_shentsize == sizeof *sections &&
+        sn_memcmp(header.e_ident, ELFMAG, SELFMAG) == 0 && header.e_shentsize == sizeof *sections &&
         header.e_shstrndx < header.e_shnum && same_program(fd, &header, &image)) {
         size_t bytes = (size_t)header.e_shnum * sizeof *sections; // 65535 headers at most, by the field's width
         sections = malloc(bytes);
@@ -3542,8 +3542,8 @@ SN_HELD_STATIC static void preempt_text_init(void) {
 // FXSAVE's 512 bytes otherwise.
 SN_HELD_STATIC static size_t fp_image_size(const void *fpregs) {
     uint32_t magic, extended;
-    memcpy(&magic, (const uint8_t *)fpregs + fp_sw_reserved, sizeof magic);
-    memcpy(&extended, (const uint8_t *)fpregs + fp_sw_reserved + sizeof magic, sizeof extended);
+    sn_memcpy(&magic, (const uint8_t *)fpregs + fp_sw_reserved, sizeof magic);
+    sn_memcpy(&extended, (const uint8_t *)fpregs + fp_sw_reserved + sizeof magic, sizeof extended);
     return magic == fp_xstate_magic ? extended : fp_image_bytes;
 }
 #endif
@@ -3560,8 +3560,8 @@ SN_HELD_STATIC static bool context_outside(const mcontext_t *mc) {
     const uint8_t *p = (const uint8_t *)mc->__reserved, *end = p + sizeof mc->__reserved;
     while (p + 2 * sizeof(uint32_t) <= end) {
         uint32_t magic, size;
-        memcpy(&magic, p, sizeof magic);
-        memcpy(&size, p + sizeof magic, sizeof size);
+        sn_memcpy(&magic, p, sizeof magic);
+        sn_memcpy(&size, p + sizeof magic, sizeof size);
         if (magic == 0 || size < 2 * sizeof(uint32_t)) {
             return false;
         }
@@ -3660,9 +3660,9 @@ SN_HELD_STATIC static bool context_save(preempt_block *b, const ucontext_t *uc) 
         return false;
     }
 
-    memcpy(b->regs, uc->uc_mcontext.gregs, sizeof b->regs);
+    sn_memcpy(b->regs, uc->uc_mcontext.gregs, sizeof b->regs);
     b->fp_size = size;
-    memcpy(b->fp, uc->uc_mcontext.fpregs, size);
+    sn_memcpy(b->fp, uc->uc_mcontext.fpregs, size);
 #endif
     return true;
 }
@@ -3689,8 +3689,8 @@ SN_HELD_STATIC static void context_restore(const preempt_block *b, ucontext_t *u
 #elif defined(__aarch64__)
     uc->uc_mcontext = b->context;
 #else
-    memcpy(uc->uc_mcontext.gregs, b->regs, sizeof b->regs);
-    memcpy(uc->uc_mcontext.fpregs, b->fp, b->fp_size);
+    sn_memcpy(uc->uc_mcontext.gregs, b->regs, sizeof b->regs);
+    sn_memcpy(uc->uc_mcontext.fpregs, b->fp, b->fp_size);
 #endif
 }
 
@@ -3717,18 +3717,18 @@ SN_HELD_STATIC static void context_forget(ucontext_t *uc) {
     uint8_t *vector = (uint8_t *)&uc->uc_mcontext->__fs.__fpu_stmm0; // after the controls, to the context's end
     frame_clear(vector, (size_t)((uint8_t *)uc->uc_mcontext + uc->uc_mcsize - vector));
 #elif defined(__aarch64__)
-    memset(uc->uc_mcontext.regs, 0, sizeof uc->uc_mcontext.regs);
+    sn_memset(uc->uc_mcontext.regs, 0, sizeof uc->uc_mcontext.regs);
     uint8_t *p = (uint8_t *)uc->uc_mcontext.__reserved, *end = p + sizeof uc->uc_mcontext.__reserved;
     while (p + 2 * sizeof(uint32_t) <= end) { // the vector unit's records, each a head and what it holds
         uint32_t magic, size;
-        memcpy(&magic, p, sizeof magic);
-        memcpy(&size, p + sizeof magic, sizeof size);
+        sn_memcpy(&magic, p, sizeof magic);
+        sn_memcpy(&size, p + sizeof magic, sizeof size);
         if (magic == 0 || size < vector_head || size > (size_t)(end - p)) {
             break;
         }
 
         if (magic == context_fp_magic || magic == context_sve_magic) { // the head is the sizes and the controls
-            memset(p + vector_head, 0, size - vector_head);
+            sn_memset(p + vector_head, 0, size - vector_head);
         }
 
         p += size;
@@ -3742,12 +3742,12 @@ SN_HELD_STATIC static void context_forget(ucontext_t *uc) {
 
     uint8_t *fp = (uint8_t *)uc->uc_mcontext.fpregs;
     size_t size = fp_image_size(fp);
-    memset(fp + fp_controls, 0, fp_registers_end - fp_controls);
+    sn_memset(fp + fp_controls, 0, fp_registers_end - fp_controls);
     if (size > fp_image_bytes) {
         uint64_t parts;
-        memcpy(&parts, fp + fp_parts, sizeof parts);
+        sn_memcpy(&parts, fp + fp_parts, sizeof parts);
         parts &= fp_parts_kept;
-        memcpy(fp + fp_parts, &parts, sizeof parts);
+        sn_memcpy(fp + fp_parts, &parts, sizeof parts);
     }
 #endif
 }
@@ -3778,7 +3778,7 @@ SN_HELD_STATIC static void context_land(ucontext_t *uc, void (*fn)(task *), uint
     uc->uc_mcontext.regs[29] = 0;
     uc->uc_mcontext.regs[30] = 0;
 #else
-    memset(top - sizeof(void *), 0, sizeof(void *));
+    sn_memset(top - sizeof(void *), 0, sizeof(void *));
     uc->uc_mcontext.gregs[REG_RIP] = (greg_t)(uintptr_t)fn;
     uc->uc_mcontext.gregs[REG_RSP] = (greg_t)(uintptr_t)(top - sizeof(void *));
     uc->uc_mcontext.gregs[REG_RDI] = (greg_t)(uintptr_t)t;
@@ -3852,7 +3852,7 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
 SN_HELD_STATIC static void preempt_start(void) {
     preempt_text_init();
     struct sigaction action;
-    memset(&action, 0, sizeof action);
+    sn_memset(&action, 0, sizeof action);
     action.sa_sigaction = preempt_handler;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
     sigemptyset(&action.sa_mask);
@@ -3897,7 +3897,7 @@ SN_HELD_STATIC static bool preempt_spare(worker *w) {
         return false;
     }
 
-    memset(b, 0, offsetof(preempt_block, landing)); // the landing stack is written as it is used
+    sn_memset(b, 0, offsetof(preempt_block, landing)); // the landing stack is written as it is used
     preempt_block *none = NULL;
     if (!atomic_compare_exchange_strong(&w->spare, &none, b)) {
         sn_aligned_free(b);
@@ -3946,7 +3946,7 @@ SN_HELD_STATIC static _Noreturn void preempt_restore(task *t) {
     if (own != NULL && CopyContext(own, from->ContextFlags, from)) {
         own->ContextFlags = from->ContextFlags; // what was saved, and no more
         if (SN_UNLIKELY(t->secret > 0)) {
-            memset(b + 1, 0, context_bytes); // the block's copy, with the wider registers
+            sn_memset(b + 1, 0, context_bytes); // the block's copy, with the wider registers
             w->stained = true;
         }
 
@@ -4076,7 +4076,7 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
 #endif
         (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
         if (t != NULL && t->secret > 0) { // read while its thread is suspended, as its state is
-            memset(b + 1, 0, context_bytes);
+            sn_memset(b + 1, 0, context_bytes);
         }
 
         ResumeThread(thread);
@@ -4087,7 +4087,7 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
                                 CONTEXT_SERVICE_ACTIVE); // what the system said of the thread, no part of its registers
     b->context = c;
     b->bounds = teb_bounds(teb);
-    memcpy(&b->last_error, teb + teb_last_error, sizeof b->last_error);
+    sn_memcpy(&b->last_error, teb + teb_last_error, sizeof b->last_error);
     uint8_t *top = b->landing + landing_bytes;
     CONTEXT land = *c; // the fixed part, of which the thread is set where it goes on and with what: the rest of its
                        // state stays as it is
@@ -4097,8 +4097,8 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
 #if defined(__x86_64__)
         land.Rax = land.Rbx = land.Rdx = land.Rsi = land.Rdi = land.R8 = land.R9 = land.R10 = land.R11 = land.R12 =
             land.R13 = land.R14 = land.R15 = 0;
-        memset(land.FltSave.FloatRegisters, 0, sizeof land.FltSave.FloatRegisters);
-        memset(land.FltSave.XmmRegisters, 0, sizeof land.FltSave.XmmRegisters);
+        sn_memset(land.FltSave.FloatRegisters, 0, sizeof land.FltSave.FloatRegisters);
+        sn_memset(land.FltSave.XmmRegisters, 0, sizeof land.FltSave.XmmRegisters);
 #else
         for (int i = 0; i < 29; i++) {
             if (i != 18) { // the thread's information block
@@ -4106,12 +4106,12 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
             }
         }
 
-        memset(land.V, 0, sizeof land.V);
+        sn_memset(land.V, 0, sizeof land.V);
 #endif
     }
 
 #if defined(__x86_64__)
-    memset(top - 5 * sizeof(void *), 0, sizeof(void *)); // a return address of zero above the home space
+    sn_memset(top - 5 * sizeof(void *), 0, sizeof(void *)); // a return address of zero above the home space
     land.Rip = (DWORD64)(uintptr_t)preempt_land;
     land.Rsp = (DWORD64)(uintptr_t)(top - 5 * sizeof(void *));
     land.Rcx = (DWORD64)(uintptr_t)t;
@@ -5163,10 +5163,10 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
     task *t = dead_take(w, c);
     if (t != NULL) { // an ended task's record: cleared, but for the stack a guarded one keeps
         void *stack = t->stack;
-        memset(t, 0, sizeof *t);
+        sn_memset(t, 0, sizeof *t);
         t->stack = stack;
     } else if ((t = sn_heap_alloc(sizeof *t)) != NULL) {
-        memset(t, 0, sizeof *t);
+        sn_memset(t, 0, sizeof *t);
     }
 #endif
     if (t == NULL) {
@@ -5181,9 +5181,7 @@ SN_HELD_STATIC static void spawn(void (*run)(void *), const void *args, size_t s
         sn_panic(SN_STR("a task's arguments were not aligned", 35));
     }
 #endif
-    if (size > 0) {
-        memcpy(t->arg, args, size);
-    }
+    sn_memcpy(t->arg, args, size);
 
     t->stack_class = c;
     t->steady = self->steady; // a secret's work split among tasks is the secret's work still
@@ -5564,7 +5562,7 @@ SN_HELD __attribute__((cold)) task *sn_guard_room(void **self) {
     }
 
     if (t->guards == t->few) {
-        memcpy(more, t->few, sizeof t->few);
+        sn_memcpy(more, t->few, sizeof t->few);
     }
 
     t->guards = more;
@@ -5589,7 +5587,7 @@ SN_HELD __attribute__((cold)) void sn_unguard_search(void **self, void *p) {
                               // rules let no value declared above a mark be dropped under it
             }
 
-            memmove(&t->guards[i], &t->guards[i + 1], (size_t)(t->nguards - i - 1) * sizeof *t->guards);
+            sn_memmove(&t->guards[i], &t->guards[i + 1], (size_t)(t->nguards - i - 1) * sizeof *t->guards);
             t->nguards--;
             return;
         }
@@ -5650,9 +5648,11 @@ SN_HELD bool sn_catch(void (*fn)(void *), void *ctx, sn_string *msg, bool report
         fn(ctx);
         sn_self()->marks =
             m.prev; // the task asked for again: no local of this frame set before the mark is read after it
+        SN_ASSUME(t->marks == m.prev); // the running task is t, whatever thread it runs on now
         return false;
     }
 
+    SN_ASSUME(t->marks == m.prev);        // the panic took the mark off before it jumped here
     sn_self()->place_hold = m.place_hold; // the helpers the panic left, whose release never ran
     return true;                          // the panic took the mark off, unwound to it and wrote *msg
 }

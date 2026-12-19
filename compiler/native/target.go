@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/runtime"
 )
 
 const (
@@ -201,15 +202,17 @@ func TargetFlags(cc string, t platform.Target) []string {
 }
 
 // compileFlags are the options a compile for t adds to the target's, a
-// link taking none of them: on Windows, the define that quiets the
-// Universal CRT's headers, and the SDK's headers under the sysroot t
-// names, when it names one.
+// link taking none of them: the sanitizer in trap mode when the tests
+// ask for it, runtime.TrapEnv; and on Windows, the define that quiets
+// the Universal CRT's headers, and the SDK's headers under the sysroot
+// t names, when it names one.
 func compileFlags(t platform.Target) []string {
+	flags := runtime.TrapFlags()
 	if t.OS != platform.Windows {
-		return nil
+		return flags
 	}
 
-	flags := []string{noSecureWarnings}
+	flags = append(flags, noSecureWarnings)
 	if dir := t.Sysroot(); dir != "" {
 		for _, sub := range msvcIncludes {
 			flags = append(flags, includeFlag, filepath.Join(dir, filepath.FromSlash(sub)))

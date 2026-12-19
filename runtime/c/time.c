@@ -180,7 +180,7 @@ SN_HELD bool sn_time_windowsZoneKey(sn_slice_u8 *key) {
         return false;
     }
 
-    memcpy(key->ptr, info.TimeZoneKeyName, sizeof info.TimeZoneKeyName);
+    sn_memcpy(key->ptr, info.TimeZoneKeyName, sizeof info.TimeZoneKeyName);
     return true;
 }
 #endif

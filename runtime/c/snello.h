@@ -891,7 +891,8 @@ typedef struct {
 } sn_trace_anchor;
 
 // The table's parts are bytes after sn_trace_parts, which the compiler
-// writes as one object with no pointer in it, each part at an offset
+// writes as one object with no pointer in it, aligned to eight bytes
+// since the parts are read where they are, each part at an offset
 // the table gives: the anchors in order of address, the rows, the
 // frames, the functions, the files, each an int32_t offset of its name
 // in the strings, and the strings, each ending in a zero byte; a

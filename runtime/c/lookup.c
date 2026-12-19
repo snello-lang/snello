@@ -70,13 +70,13 @@ typedef struct addrinfo address_info;
 // "127.1", is a name, for which it returns 0.
 SN_HELD int sn_net_parse(sn_string host, int64_t port, struct sockaddr_storage *addr) {
     char text[address_text];
-    if (host.len <= 0 || host.len >= (int64_t)sizeof text || memchr(host.ptr, '\0', (size_t)host.len) != NULL) {
+    if (host.len <= 0 || host.len >= (int64_t)sizeof text || sn_memchr(host.ptr, '\0', (size_t)host.len) != NULL) {
         return 0;
     }
 
-    memcpy(text, host.ptr, (size_t)host.len);
+    sn_memcpy(text, host.ptr, (size_t)host.len);
     text[host.len] = '\0';
-    memset(addr, 0, sizeof *addr);
+    sn_memset(addr, 0, sizeof *addr);
     struct sockaddr_in *a4 = (struct sockaddr_in *)addr;
     if (inet_pton(AF_INET, text, &a4->sin_addr) == 1) {
         a4->sin_family = AF_INET;
@@ -354,7 +354,7 @@ SN_HELD_STATIC static int resolver_reason(int code, char why[reason_text]) {
     const char *text = gai_strerror(code);
     size_t n = strlen(text);
     n = n < reason_text ? n : reason_text;
-    memcpy(why, text, n);
+    sn_memcpy(why, text, n);
     return (int)n;
 #endif
 }
@@ -426,7 +426,7 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
         return SN_NET_NO_SUCH_HOST;
     }
 
-    if (memchr(host.ptr, '\0', (size_t)host.len) != NULL) {
+    if (sn_memchr(host.ptr, '\0', (size_t)host.len) != NULL) {
         return EINVAL;
     }
 
@@ -436,7 +436,7 @@ SN_HELD int64_t sn_net_lookup(sn_string host, int64_t timeout, void *out, sn_str
         sn_panic(SN_STR("out of memory", 13));
     }
 
-    memcpy(name, host.ptr, (size_t)host.len);
+    sn_memcpy(name, host.ptr, (size_t)host.len);
     name[host.len] = '\0';
     l->name = name;
     atomic_init(&l->refs, 2);
@@ -492,7 +492,7 @@ SN_HELD int64_t sn_net_interfaceIndex(sn_string name) {
         return 0;
     }
 
-    memcpy(text, name.ptr, (size_t)name.len);
+    sn_memcpy(text, name.ptr, (size_t)name.len);
     text[name.len] = '\0';
     return (int64_t)if_nametoindex(text);
 }

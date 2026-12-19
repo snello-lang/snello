@@ -110,7 +110,7 @@ static int64_t nlock_waits;
 
 SN_HELD_STATIC static sn_lock *new_lock(bool rw) {
     sn_lock *l = sn_alloc(sizeof *l);
-    memset(l, 0, sizeof *l);
+    sn_memset(l, 0, sizeof *l);
     l->rw = rw;
     sn_qlock_init(&l->mu);
     return l;

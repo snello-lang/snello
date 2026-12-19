@@ -119,9 +119,7 @@ void sn_slice_grow(sn_slice *s, int64_t need, size_t size) {
     }
 
     void *p = sn_alloc((size_t)cap * size);
-    if (s->len > 0) {
-        memcpy(p, s->ptr, (size_t)s->len * size);
-    }
+    sn_memcpy(p, s->ptr, (size_t)s->len * size);
 
     if (!framed) {
         sn_free(s->ptr);

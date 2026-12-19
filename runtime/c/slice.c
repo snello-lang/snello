@@ -88,9 +88,9 @@ void *sn_alloc_slots(int64_t n, size_t size, size_t align, int64_t words) {
     size_t header = (size_t)(words + 1) * sizeof(int64_t);
     size_t head = (header + alignment - 1) / alignment * alignment;
     char *block = sn_alloc(head + (size_t)n * size);
-    memset(block, 0, head);
+    sn_memset(block, 0, head);
     char *slots = block + head;
-    memcpy(slots - sizeof head, &head, sizeof head);
+    sn_memcpy(slots - sizeof head, &head, sizeof head);
 #ifdef SN_DEBUG
     if (((uintptr_t)slots & (align - 1)) != 0) {
         sn_panic(SN_STR("a block of slots was not aligned for its elements", 49));
@@ -105,7 +105,7 @@ void sn_free_slots(void *p) {
     }
 
     size_t head;
-    memcpy(&head, (char *)p - sizeof head, sizeof head);
+    sn_memcpy(&head, (char *)p - sizeof head, sizeof head);
     sn_free((char *)p - head);
 }
 
@@ -123,7 +123,7 @@ void sn_slice_make(sn_slice *out, int64_t len, int64_t cap, size_t size) {
     }
 
     out->ptr = sn_alloc((size_t)cap * size);
-    memset(out->ptr, 0, (size_t)cap * size);
+    sn_memset(out->ptr, 0, (size_t)cap * size);
     out->len = len;
     out->cap = cap;
 }
@@ -131,7 +131,7 @@ void sn_slice_make(sn_slice *out, int64_t len, int64_t cap, size_t size) {
 void sn_slice_push(sn_slice *s, const void *v, size_t size) {
     sn_slice_own(s, "Push");
     sn_slice_grow(s, s->len + 1, size);
-    memcpy((char *)s->ptr + (size_t)s->len * size, v, size);
+    sn_memcpy((char *)s->ptr + (size_t)s->len * size, v, size);
     s->len++;
 }
 
@@ -143,7 +143,7 @@ bool sn_slice_pop(sn_slice *s, void *out, size_t size) {
     }
 
     s->len--;
-    memcpy(out, (char *)s->ptr + (size_t)s->len * size, size);
+    sn_memcpy(out, (char *)s->ptr + (size_t)s->len * size, size);
     return true;
 }
 
@@ -156,8 +156,8 @@ void sn_slice_insert(sn_slice *s, int64_t i, const void *v, size_t size) {
 
     sn_slice_grow(s, s->len + 1, size);
     char *at = (char *)s->ptr + (size_t)i * size;
-    memmove(at + size, at, (size_t)(s->len - i) * size);
-    memcpy(at, v, size);
+    sn_memmove(at + size, at, (size_t)(s->len - i) * size);
+    sn_memcpy(at, v, size);
     s->len++;
 }
 
@@ -165,8 +165,8 @@ void sn_slice_remove(sn_slice *s, int64_t i, void *out, size_t size) {
     sn_slice_own(s, "Remove");
     sn_index(i, s->len);
     char *at = (char *)s->ptr + (size_t)i * size;
-    memcpy(out, at, size);
-    memmove(at, at + size, (size_t)(s->len - i - 1) * size);
+    sn_memcpy(out, at, size);
+    sn_memmove(at, at + size, (size_t)(s->len - i - 1) * size);
     s->len--;
 }
 
@@ -176,9 +176,9 @@ static void exchange(char *a, char *b, size_t size) {
     char tmp[256];
     for (size_t done = 0; done < size; done += sizeof tmp) {
         size_t n = size - done < sizeof tmp ? size - done : sizeof tmp;
-        memcpy(tmp, a + done, n);
-        memcpy(a + done, b + done, n);
-        memcpy(b + done, tmp, n);
+        sn_memcpy(tmp, a + done, n);
+        sn_memcpy(a + done, b + done, n);
+        sn_memcpy(b + done, tmp, n);
     }
 }
 
@@ -188,9 +188,9 @@ static inline __attribute__((always_inline)) void reverse_core(char *p, int64_t 
     char *lo = p, *hi = p + (size_t)(n - 1) * size;
     char tmp[size];
     for (; lo < hi; lo += size, hi -= size) {
-        memcpy(tmp, lo, size);
-        memcpy(lo, hi, size);
-        memcpy(hi, tmp, size);
+        sn_memcpy(tmp, lo, size);
+        sn_memcpy(lo, hi, size);
+        sn_memcpy(hi, tmp, size);
     }
 }
 
@@ -239,7 +239,7 @@ void sn_slice_reverse(sn_slice *s, size_t size) {
 void sn_slice_clone(const sn_slice *s, sn_slice *out, size_t size) {
     sn_check_slice(s);
     out->ptr = sn_alloc((size_t)s->len * size);
-    memcpy(out->ptr, s->ptr, (size_t)s->len * size);
+    sn_memcpy(out->ptr, s->ptr, (size_t)s->len * size);
     out->len = s->len;
     out->cap = s->len;
 }

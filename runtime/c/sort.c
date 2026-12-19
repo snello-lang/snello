@@ -59,13 +59,13 @@ INLINE void insert_tail(char *p, int64_t i, size_t size, less_fn less, void *ctx
         return;
     }
 
-    memcpy(one, AT(i), size);
+    sn_memcpy(one, AT(i), size);
     int64_t j = i;
     do {
-        memcpy(AT(j), AT(j - 1), size);
+        sn_memcpy(AT(j), AT(j - 1), size);
         j--;
     } while (j > 0 && less(ctx, one, AT(j - 1)));
-    memcpy(AT(j), one, size);
+    sn_memcpy(AT(j), one, size);
 }
 
 // insertion sorts p[0:n], of which p[0:sorted], at least one element,
@@ -78,9 +78,9 @@ INLINE void insertion(char *p, int64_t sorted, int64_t n, size_t size, less_fn l
 
 INLINE void reverse_run(char *p, int64_t n, size_t size, char *one) {
     for (int64_t i = 0, j = n - 1; i < j; i++, j--) {
-        memcpy(one, AT(i), size);
-        memcpy(AT(i), AT(j), size);
-        memcpy(AT(j), one, size);
+        sn_memcpy(one, AT(i), size);
+        sn_memcpy(AT(i), AT(j), size);
+        sn_memcpy(AT(j), one, size);
     }
 }
 
@@ -145,29 +145,29 @@ INLINE void merge_runs(char *p, int64_t na, int64_t nb, size_t size, less_fn les
     }
 
     if (na <= nb) { // the first run into the buffer, merged from the front
-        memcpy(buf, p, (size_t)na * size);
+        sn_memcpy(buf, p, (size_t)na * size);
         char *a = buf, *aend = buf + (size_t)na * size, *b = AT(na), *bend = AT(na + nb), *out = p;
         while (a < aend && b < bend) { // the second run's element only when it is less: stable
             bool second = less(ctx, b, a);
-            memcpy(out, second ? b : a, size);
+            sn_memcpy(out, second ? b : a, size);
             b += second ? size : 0;
             a += second ? 0 : size;
             out += size;
         }
 
-        memcpy(out, a, (size_t)(aend - a));
+        sn_memcpy(out, a, (size_t)(aend - a));
     } else { // the second run into the buffer, merged from the back
-        memcpy(buf, AT(na), (size_t)nb * size);
+        sn_memcpy(buf, AT(na), (size_t)nb * size);
         char *a = AT(na), *b = buf + (size_t)nb * size, *out = AT(na + nb);
         while (a > p && b > buf) { // the first run's element last only when it is greater: stable
             bool first = less(ctx, b - size, a - size);
             out -= size;
-            memcpy(out, first ? a - size : b - size, size);
+            sn_memcpy(out, first ? a - size : b - size, size);
             a -= first ? size : 0;
             b -= first ? 0 : size;
         }
 
-        memcpy(p, buf, (size_t)(b - buf));
+        sn_memcpy(p, buf, (size_t)(b - buf));
     }
 }
 
@@ -249,10 +249,10 @@ INLINE void sort4(const char *v, char *dst, size_t size, less_fn less, void *ctx
     const char *min = c3 ? c : a, *max = c4 ? b : d;
     const char *left = c3 ? a : (c4 ? c : b), *right = c4 ? d : (c3 ? b : c);
     bool c5 = less(ctx, right, left);
-    memcpy(dst, min, size);
-    memcpy(dst + size, c5 ? right : left, size);
-    memcpy(dst + 2 * size, c5 ? left : right, size);
-    memcpy(dst + 3 * size, max, size);
+    sn_memcpy(dst, min, size);
+    sn_memcpy(dst + size, c5 ? right : left, size);
+    sn_memcpy(dst + 2 * size, c5 ? left : right, size);
+    sn_memcpy(dst + 3 * size, max, size);
 }
 
 // merge_halves merges src[0:n/2] and src[n/2:n], each in order, into
@@ -265,12 +265,12 @@ INLINE bool merge_halves(const char *src, int64_t n, char *dst, size_t size, les
     char *out = dst, *outback = dst + (size_t)(n - 1) * size;
     for (int64_t k = 0; k < half; k++) {
         bool left = !less(ctx, src + (size_t)r * size, src + (size_t)l * size);
-        memcpy(out, src + (size_t)(left ? l : r) * size, size);
+        sn_memcpy(out, src + (size_t)(left ? l : r) * size, size);
         l += left;
         r += !left;
         out += size;
         bool leftback = less(ctx, src + (size_t)rback * size, src + (size_t)lback * size);
-        memcpy(outback, src + (size_t)(leftback ? lback : rback) * size, size);
+        sn_memcpy(outback, src + (size_t)(leftback ? lback : rback) * size, size);
         lback -= leftback;
         rback -= !leftback;
         outback -= size;
@@ -278,7 +278,7 @@ INLINE bool merge_halves(const char *src, int64_t n, char *dst, size_t size, les
 
     if (n % 2 != 0) {
         bool left = l <= lback;
-        memcpy(out, src + (size_t)(left ? l : r) * size, size);
+        sn_memcpy(out, src + (size_t)(left ? l : r) * size, size);
         l += left;
         r += !left;
     }
@@ -317,24 +317,24 @@ INLINE void small_sort(char *p, int64_t n, size_t size, less_fn less, void *ctx,
         sort4(AT(half), s + (size_t)half * size, size, less, ctx);
         sorted = 4;
     } else {
-        memcpy(s, AT(0), size);
-        memcpy(s + (size_t)half * size, AT(half), size);
+        sn_memcpy(s, AT(0), size);
+        sn_memcpy(s + (size_t)half * size, AT(half), size);
         sorted = 1;
     }
 
     for (int64_t i = sorted; i < half; i++) {
-        memcpy(s + (size_t)i * size, AT(i), size);
+        sn_memcpy(s + (size_t)i * size, AT(i), size);
         insert_tail(s, i, size, less, ctx, one);
     }
 
     char *s2 = s + (size_t)half * size;
     for (int64_t i = sorted; i < n - half; i++) {
-        memcpy(s2 + (size_t)i * size, AT(half + i), size);
+        sn_memcpy(s2 + (size_t)i * size, AT(half + i), size);
         insert_tail(s2, i, size, less, ctx, one);
     }
 
     if (!merge_halves(s, n, p, size, less, ctx)) {
-        memcpy(p, s, (size_t)n * size);
+        sn_memcpy(p, s, (size_t)n * size);
     }
 }
 
@@ -384,7 +384,7 @@ INLINE int64_t partition(char *p, int64_t n, size_t size, less_fn less, void *ct
         for (const char *stop = AT(end); e < stop; e += size) {
             bool l = le ? !less(ctx, pivot, e) : less(ctx, e, pivot);
             back -= size;
-            memcpy((l ? scratch : back) + (size_t)left * size, e, size);
+            sn_memcpy((l ? scratch : back) + (size_t)left * size, e, size);
             left += l;
         }
 
@@ -393,14 +393,14 @@ INLINE int64_t partition(char *p, int64_t n, size_t size, less_fn less, void *ct
         }
 
         back -= size;
-        memcpy((le ? scratch : back) + (size_t)left * size, e, size);
+        sn_memcpy((le ? scratch : back) + (size_t)left * size, e, size);
         left += le;
         e += size;
     }
 
-    memcpy(p, scratch, (size_t)left * size);
+    sn_memcpy(p, scratch, (size_t)left * size);
     for (int64_t i = 0; i < n - left; i++) {
-        memcpy(AT(left + i), scratch + (size_t)(n - 1 - i) * size, size);
+        sn_memcpy(AT(left + i), scratch + (size_t)(n - 1 - i) * size, size);
     }
 
     return left;
@@ -434,7 +434,7 @@ INLINE void quicksort(char *base, int64_t n, size_t size, less_fn less, void *ct
             limit--;
             int64_t pos = choose_pivot(p, len, size, less, ctx);
             char *pivot = pivots + (size_t)top * size;
-            memcpy(pivot, AT(pos), size);
+            sn_memcpy(pivot, AT(pos), size);
             bool equal = ancestor >= 0 && !less(ctx, pivots + (size_t)ancestor * size, pivot);
             int64_t left = 0;
             if (!equal) {

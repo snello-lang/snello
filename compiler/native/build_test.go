@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -20,6 +21,40 @@ import (
 	"github.com/snello-lang/snello/compiler/toolchain"
 	"github.com/snello-lang/snello/runtime"
 )
+
+// analyzerReport matches a report of clang's static analyzer in its
+// text output: the place, the message and the checker.
+var analyzerReport = regexp.MustCompile(`^(.+?:\d+):\d+: warning: (.*) \[(.+)\]$`)
+
+// TestRuntimeAnalyzer runs clang's static analyzer over each file of
+// the runtime, with the options a debug and a release build compile it
+// with for this platform, and fails on any report. A fact of the code
+// the analyzer cannot see is stated where it holds, with SN_ASSUME.
+func TestRuntimeAnalyzer(t *testing.T) {
+	cc := toolchain.Clang()
+	if _, err := exec.LookPath(cc); err != nil {
+		t.Skip("no clang, whose analyzer this is")
+	}
+
+	dir := t.TempDir()
+	if err := writeRuntime(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, debug := range []bool{false, true} {
+		args := append(BuildFlags(cc, platform.Host(), debug), "--analyze", "-Xanalyzer", "-analyzer-output=text", "-Xanalyzer", "-analyzer-config", "-Xanalyzer", "report-in-main-source-file=true", "-Wno-unused-command-line-argument") // a report through a header's function at the line of the file that calls it; and the analyzer compiles nothing, so the -c of Objects goes unused
+		_, out, err := Objects(cc, args, runtime.Paths(dir))
+		if err != nil {
+			t.Fatalf("debug=%v: the analyzer: %v\n%s", debug, err, out)
+		}
+
+		for _, line := range strings.Split(string(out), "\n") {
+			if m := analyzerReport.FindStringSubmatch(line); m != nil {
+				t.Errorf("debug=%v: %s: %s [%s]", debug, filepath.Base(m[1]), m[2], m[3])
+			}
+		}
+	}
+}
 
 // TestNativeObjects picks, for the final link of a release build, the
 // objects the optimizing link's own object does not hold: the runtime's

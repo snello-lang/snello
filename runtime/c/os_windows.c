@@ -125,7 +125,7 @@ SN_HELD_STATIC static int last_errno(void) { return errno = sn_errno_of(GetLastE
 SN_HELD_STATIC static wchar_t *copy_path(const wchar_t *w) {
     size_t n = wcslen(w) + 1;
     wchar_t *out = sn_alloc(n * sizeof *out);
-    memcpy(out, w, n * sizeof *out);
+    sn_memcpy(out, w, n * sizeof *out);
     return out;
 }
 
@@ -159,8 +159,8 @@ SN_HELD_STATIC static wchar_t *verbatim(const wchar_t *w) {
     size_t prefix = share ? verbatim_share_len : verbatim_len;
     size_t len = wcslen(rest);
     wchar_t *out = sn_alloc((prefix + len + 1) * sizeof *out);
-    memcpy(out, share ? VERBATIM_SHARE : VERBATIM, prefix * sizeof *out);
-    memcpy(out + prefix, rest, (len + 1) * sizeof *out);
+    sn_memcpy(out, share ? VERBATIM_SHARE : VERBATIM, prefix * sizeof *out);
+    sn_memcpy(out + prefix, rest, (len + 1) * sizeof *out);
     sn_free(full);
     return out;
 }
@@ -171,7 +171,7 @@ SN_HELD_STATIC static wchar_t *verbatim(const wchar_t *w) {
 // argument.
 SN_HELD wchar_t *sn_os_wide(sn_string s) {
     sn_check_string(s);
-    if (memchr(s.ptr, 0, (size_t)s.len) != NULL || s.len > INT32_MAX) {
+    if (sn_memchr(s.ptr, 0, (size_t)s.len) != NULL || s.len > INT32_MAX) {
         errno = EINVAL;
         return NULL;
     }
@@ -384,13 +384,13 @@ SN_HELD int64_t sn_console_write(int fd, const uint8_t *p, int64_t len) {
     sn_mutex_lock(&c->mu);
     while (done < len) {
         int n = c->tail_len;
-        memcpy(bytes, c->tail, (size_t)n);
+        sn_memcpy(bytes, c->tail, (size_t)n);
         int take = len - done < console_chunk ? (int)(len - done) : console_chunk;
-        memcpy(bytes + n, p + done, (size_t)take);
+        sn_memcpy(bytes + n, p + done, (size_t)take);
         n += take;
         int whole = whole_len(bytes, n);
         c->tail_len = n - whole;
-        memcpy(c->tail, bytes + whole, (size_t)c->tail_len);
+        sn_memcpy(c->tail, bytes + whole, (size_t)c->tail_len);
         int units = whole == 0 ? 0
                                : MultiByteToWideChar(CP_UTF8, 0, (const char *)bytes, whole, text,
                                                      (int)(sizeof text / sizeof text[0]));
@@ -475,7 +475,7 @@ SN_HELD_STATIC static int console_read(int fd, void *p, size_t len) {
     }
 
     size_t n = (size_t)(c->left_len - c->left_at) < len ? (size_t)(c->left_len - c->left_at) : len;
-    memcpy(p, c->left + c->left_at, n);
+    sn_memcpy(p, c->left + c->left_at, n);
     c->left_at += (int)n;
     sn_mutex_unlock(&c->mu);
     return (int)n;
@@ -858,7 +858,7 @@ typedef struct {
 // push_level pushes the directory at path, length n, a copy of it.
 SN_HELD_STATIC static void push_level(sn_slice *levels, const wchar_t *path, size_t n) {
     wchar_t *copy = sn_alloc((n + 1) * sizeof *copy);
-    memcpy(copy, path, n * sizeof *copy);
+    sn_memcpy(copy, path, n * sizeof *copy);
     copy[n] = L'\0';
     level l = { copy };
     sn_slice_push(levels, &l, sizeof l);
@@ -868,9 +868,9 @@ SN_HELD_STATIC static void push_level(sn_slice *levels, const wchar_t *path, siz
 SN_HELD_STATIC static wchar_t *join_name(const wchar_t *dir, const wchar_t *name) {
     size_t d = wcslen(dir), n = wcslen(name);
     wchar_t *p = sn_alloc((d + n + 2) * sizeof *p);
-    memcpy(p, dir, d * sizeof *p);
+    sn_memcpy(p, dir, d * sizeof *p);
     p[d] = L'\\';
-    memcpy(p + d + 1, name, (n + 1) * sizeof *p);
+    sn_memcpy(p + d + 1, name, (n + 1) * sizeof *p);
     return p;
 }
 
@@ -1211,7 +1211,7 @@ SN_HELD int64_t sn_os_readDir(sn_string path, sn_slice_u8 *out, sn_string *op) {
         at[1] = (uint8_t)(type >> 8);
         at[2] = (uint8_t)(type >> 16);
         at[3] = (uint8_t)(type >> 24);
-        memcpy(at + 4, name.ptr, (size_t)name.len);
+        sn_memcpy(at + 4, name.ptr, (size_t)name.len);
         at[4 + name.len] = '\0';
         buf->len += name.len + 5;
         sn_string_free(name);

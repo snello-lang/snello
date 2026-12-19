@@ -32,7 +32,23 @@ package runtime
 
 import (
 	"embed"
+	"os"
 	"path/filepath"
+)
+
+// TrapEnv names the variable that, set to TrapOn, has the runtime's C,
+// and a package's C beside it, compiled with the undefined-behaviour
+// sanitizer in trap mode: an operation C leaves undefined, a copy from
+// a null pointer, a read out of alignment, a shift past a word's width,
+// stops the program at a trap instruction, where a debugger finds it.
+// The mode needs no library of the sanitizer's. A run of the tests by
+// hand sets it; a user's build never does. trapCheck and trapMode are
+// the options it adds.
+const (
+	TrapEnv   = "SNELLO_TRAP_UB"
+	TrapOn    = "1"
+	trapCheck = "-fsanitize=undefined"
+	trapMode  = "-fsanitize-trap=undefined"
 )
 
 //go:embed c/snello.h c/internal.h c/system.h c/libc.h c/libc.c c/snello.c c/slice.c c/sort.c c/string.c c/map.c c/os.c c/os_windows.c c/print.c c/math.c c/rand.c c/time.c c/chan.c c/sync.c c/alloc.c c/unicode.c c/rune.c c/sched.c c/scope.c c/timer.c c/net.c c/lookup.c c/process.c c/process_windows.c c/debug.c c/testing.c c/trace.c c/tracetable.c c/cpu.c c/secret.c c/memory.c
@@ -43,6 +59,16 @@ var sources = []string{
 	"snello.c", "slice.c", "sort.c", "string.c", "map.c",
 	"os.c", "os_windows.c", "print.c", "math.c", "rand.c", "time.c", "chan.c", "sync.c", "alloc.c", "unicode.c", "rune.c",
 	"sched.c", "scope.c", "timer.c", "net.c", "lookup.c", "process.c", "process_windows.c", "debug.c", "testing.c", "trace.c", "tracetable.c", "cpu.c", "secret.c", "memory.c", "libc.c",
+}
+
+// TrapFlags returns the options that compile C with the sanitizer in
+// trap mode when TrapEnv asks for it, and none otherwise.
+func TrapFlags() []string {
+	if os.Getenv(TrapEnv) != TrapOn {
+		return nil
+	}
+
+	return []string{trapCheck, trapMode}
 }
 
 // Native names the runtime's files a build compiles to native code

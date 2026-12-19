@@ -39,7 +39,7 @@ static void erase_held(uintptr_t low, uintptr_t high) {
         bool told = mincore((void *)low, n * page, held) == 0;
         for (size_t i = 0; i < n; i++) {
             if (!told || held[i] != 0) { // any flag: in memory, or on macOS moved out of it
-                memset((void *)(low + i * page), 0, page);
+                sn_memset((void *)(low + i * page), 0, page);
             }
         }
 
@@ -65,17 +65,17 @@ void sn_secret_erase(uintptr_t low, uintptr_t high) {
     }
 
 #if defined(_WIN32)
-    memset((void *)low, 0, high - low);
+    sn_memset((void *)low, 0, high - low);
 #else
     size_t page = sn_page_size();
     uintptr_t first = (low + page - 1) & ~(uintptr_t)(page - 1), last = high & ~(uintptr_t)(page - 1);
     if (first >= last) {
-        memset((void *)low, 0, high - low);
+        sn_memset((void *)low, 0, high - low);
         return;
     }
 
-    memset((void *)low, 0, first - low);
-    memset((void *)last, 0, high - last);
+    sn_memset((void *)low, 0, first - low);
+    sn_memset((void *)last, 0, high - last);
 #if defined(__linux__)
     (void)madvise((void *)first, last - first, MADV_DONTNEED);
 #endif

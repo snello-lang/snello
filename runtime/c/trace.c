@@ -196,7 +196,7 @@ SN_HELD int sn_trace_unwind(const uint64_t *regs) {
 #endif
 
 SN_HELD int sn_trace_copy(uintptr_t *into) {
-    memcpy(into, frames, (size_t)nframes * sizeof frames[0]);
+    sn_memcpy(into, frames, (size_t)nframes * sizeof frames[0]);
     return nframes;
 }
 
