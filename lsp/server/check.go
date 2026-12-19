@@ -15,7 +15,6 @@ import (
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/explain"
-	"github.com/snello-lang/snello/compiler/fix"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
@@ -451,7 +450,8 @@ func (s *Server) reportOf(err error, srcs map[string][]byte, others []string) re
 			continue
 		}
 
-		d := protocol.Diagnostic{Range: s.wordAt(e.Pos, srcs), Message: e.Msg}
+		_, shown := s.shownAt(e, srcs)
+		d := protocol.Diagnostic{Range: shown, Message: e.Msg}
 		if s.related { // a client that shows no other place is told the whole in the message
 			s.relate(&d, e, srcs)
 		}
@@ -468,7 +468,6 @@ func (s *Server) reportOf(err error, srcs map[string][]byte, others []string) re
 // are proved.
 func (s *Server) relate(d *protocol.Diagnostic, e *scanner.Error, srcs map[string][]byte) {
 	told := explain.Tell(e)
-	_, d.Range = s.shownAt(e, srcs)
 	d.Message = told.Head
 	if told.Why != "" {
 		d.Message += "\n" + whyLabel + told.Why
@@ -484,10 +483,8 @@ func (s *Server) relate(d *protocol.Diagnostic, e *scanner.Error, srcs map[strin
 
 	places := told.Marks
 	if told.Label != "" {
-		own := scanner.Mark{Pos: e.Pos, Of: told.Of, Text: told.Label}
-		if told.At != nil {
-			own.Pos = *told.At
-		}
+		own := scanner.Mark{Text: told.Label}
+		own.Pos, own.Of = explain.Shown(e)
 
 		places = append([]scanner.Mark{own}, places...)
 	}
@@ -500,43 +497,29 @@ func (s *Server) relate(d *protocol.Diagnostic, e *scanner.Error, srcs map[strin
 	}
 }
 
-// shownAt returns the file and the range at which the editor shows e.
+// shownAt returns the file and the range at which the editor shows e:
+// the place snello check shows it at and what it underlines there.
 func (s *Server) shownAt(e *scanner.Error, srcs map[string][]byte) (string, protocol.Range) {
-	told := explain.Tell(e)
-	pos := e.Pos
-	if told.At != nil {
-		pos = *told.At
-	}
-
-	return filepath.Clean(pos.Filename), s.markAt(pos, told.Of, srcs)
+	pos, of := explain.Shown(e)
+	return filepath.Clean(pos.Filename), s.markAt(pos, of, srcs)
 }
 
-// markAt returns the range of the source text of at pos, or of the word at
-// pos when the text is not there.
+// markAt returns the range a mark at pos of the text of underlines, as
+// snello check underlines it, in the source the check read: a point at
+// pos when that source has no such line.
 func (s *Server) markAt(pos token.Position, of string, srcs map[string][]byte) protocol.Range {
-	if of != "" {
-		src, ok := srcs[pos.Filename]
-		if !ok {
-			src, _ = os.ReadFile(pos.Filename)
-		}
-
-		if at, ok := fix.Extent(src, pos.Offset, of); ok {
-			return protocol.Range{Start: positionOf(src, at.From, s.encoding), End: positionOf(src, at.To, s.encoding)}
-		}
-	}
-
-	return s.wordAt(pos, srcs)
-}
-
-// wordAt is the range of the word at pos, in the source the check read.
-func (s *Server) wordAt(pos token.Position, srcs map[string][]byte) protocol.Range {
 	src, ok := srcs[pos.Filename]
 	if !ok {
 		src, _ = os.ReadFile(pos.Filename) // a file the check read through no reader of the server's: what it holds now
 	}
 
-	start := min(pos.Offset, len(src))
-	return protocol.Range{Start: positionOf(src, start, s.encoding), End: positionOf(src, wordEnd(src, start), s.encoding)}
+	from, to, ok := explain.Span(src, pos, of)
+	if !ok {
+		at := positionOf(src, pos.Offset, s.encoding)
+		return protocol.Range{Start: at, End: at}
+	}
+
+	return protocol.Range{Start: positionOf(src, from, s.encoding), End: positionOf(src, to, s.encoding)}
 }
 
 // add adds d to the diagnostics of path, as an error with its source,

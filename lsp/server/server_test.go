@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/explain"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/lsp/jsonrpc"
@@ -416,8 +417,8 @@ func (c *session) wait() int {
 }
 
 // expect checks diagnostics against the compiler's errors for the same
-// text: the same messages, each starting where the compiler's position
-// falls in the text, in enc.
+// text: the same messages, each starting where snello check shows the
+// error in the text, its character counted in enc.
 func expect(t *testing.T, got []protocol.Diagnostic, text string, want scanner.ErrorList, enc string) {
 	t.Helper()
 	if len(want) == 0 || len(got) != len(want) {
@@ -425,7 +426,13 @@ func expect(t *testing.T, got []protocol.Diagnostic, text string, want scanner.E
 	}
 
 	for i, e := range want {
-		start := positionOf([]byte(text), e.Pos.Offset, enc)
+		place, of := explain.Shown(e)
+		from, _, ok := explain.Span([]byte(text), place, of)
+		if !ok {
+			t.Fatalf("%v: snello check shows no line of the text", e)
+		}
+
+		start := positionOf([]byte(text), from, enc)
 		if got[i].Message != e.Msg || got[i].Range.Start != start || got[i].Severity != protocol.SeverityError || got[i].Source != diagnosticSource {
 			t.Errorf("diagnostic %d: %+v, want %q at %v", i, got[i], e.Msg, start)
 		}

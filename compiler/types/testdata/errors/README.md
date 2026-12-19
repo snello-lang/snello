@@ -10,7 +10,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 
 | Rule | Program |
 |---|---|
-| A moved value is dead | use-after-move, move-in-branch, closure-moves, use-after-close |
+| A moved value is dead | use-after-move, use-after-move-unicode, move-in-branch, closure-moves, use-after-close |
 | A move inside a loop happens every iteration | move-in-loop |
 | A closure that may run more than once, held or passed, moves nothing it captures; one spawned, deferred or called where it is written runs once and may | closure-moves-twice |
 | A spawned task holds no borrow: a printing function, which lends what it is given, is spawned through a closure | spawn-lends |
@@ -20,7 +20,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | `??`, a match, an `if` that binds and `?` take the value they unwrap out of the place: out of an element, which an index only lends, that is a move, refused; through a borrow they lend, and `?` on a borrow of a `Result` refuses to give up an error that is not Copy | coalesce-out-of-element, match-out-of-element, if-binds-out-of-element, try-out-of-element, try-error-through-borrow |
 | A partial move ends the whole | partial-move |
 | No part leaves a value whose type implements `Drop`, whose `Drop` reads it when the value goes: no move, return or pattern binding by value takes a field or a variant's part out | move-out-of-drop |
-| 4. Any number of `ref`, or exactly one `mut` | mut-while-ref, two-mut, two-slots |
+| 4. Any number of `ref`, or exactly one `mut` | mut-while-ref, two-mut, two-mut-unicode, two-slots |
 | 4. The owner is frozen while borrowed, assigned alone or as one of several values | assign-while-borrowed, move-while-borrowed |
 | An array is sliced only where a place holds it | array-slice-temporary |
 | A constant bound of a slice of an array is within its length | array-slice-bounds |

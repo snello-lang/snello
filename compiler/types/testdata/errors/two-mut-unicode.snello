@@ -1,0 +1,18 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: exactly one mut borrow at a time, whatever letters the names
+// are written in. The borrow refused comes after a name outside ASCII,
+// and what is underlined, mut größe, holds letters of two bytes.
+
+package p
+
+func bump(a mut int, b mut int) { *a += 1; *b += 1 }
+
+func main() {
+	größe := 0
+	ä := mut größe
+	ö := mut größe // ERROR "cannot borrow größe as mut: größe is already borrowed as mut by ä"
+	bump(ä, ö)
+}
