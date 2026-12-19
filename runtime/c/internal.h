@@ -1243,8 +1243,12 @@ void *sn_cold_call(void *(*fn)(void *), void *arg);
 
 // sn_on_guarded_stack reports whether the caller runs on the running
 // task's guarded stack, where a cold call would begin again at the top,
-// over the frames below it (sched.c).
+// over the frames below it, and sn_guarded_stack_take takes that stack
+// for the task when it has none, in place: for a caller on no small
+// stack, a fault's landing, from which a cold call's own taking, a move
+// to the scheduler's stack, would begin over the caller (sched.c).
 bool sn_on_guarded_stack(void);
+void sn_guarded_stack_take(void);
 
 // SN_SYM is a symbol's name as the assembler spells it, and SN_TYPE
 // marks one a function, which the ELF symbol table records and the

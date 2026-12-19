@@ -6128,12 +6128,15 @@ SN_HELD_STATIC static void *panic_stack(void *arg) {
 }
 
 // large_stack takes the running task's guarded stack, the one a panic
-// on its small stack runs on and a cold call moves to: on the
-// scheduler's stack as panic_stack asks, from the small stack, and in
-// place from any other, the scheduler's own among them, where a fault's
-// landing runs and a move to the scheduler's stack would begin over it.
-SN_HELD_STATIC static void *large_stack(void) {
-    return sn_small_place() == 0 ? panic_stack(NULL) : sn_moved_call(panic_stack, NULL);
+// on its small stack runs on and a cold call moves to, on the
+// scheduler's stack as panic_stack asks: called on the small stack.
+SN_HELD_STATIC static void *large_stack(void) { return sn_moved_call(panic_stack, NULL); }
+
+SN_HELD void sn_guarded_stack_take(void) {
+    task *t = my_task();
+    if (t != NULL && t->large == NULL) {
+        t->large = panic_stack(NULL);
+    }
 }
 
 // sn_cold_call runs fn(arg) on the running task's guarded stack, taken

@@ -1884,42 +1884,68 @@ SN_HELD int64_t sn_os_openDirectory(sn_string dir, int64_t *handle) {
 // written.
 enum { change_names = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE };
 
-// sn_os_readChanges is ReadDirectoryChangesW of the directory handle,
-// its records written to buf and how many bytes stored in n, the task
-// parked in the port until they come. A buffer the system overflowed,
-// whose changes it dropped, stores 0; a wait the task's scope ended is
-// cancelled, its completion waited for since the system holds buf until
-// it comes, and returns its code.
-SN_HELD int64_t sn_os_readChanges(int64_t handle, sn_slice_u8 *buf, int64_t *n) {
+// sn_os_requestChanges is ReadDirectoryChangesW of the directory handle
+// into buf, overlapped, and stores the pending read's record in op for
+// sn_os_awaitChanges. The system records a directory's changes from a
+// handle's first read on, those between two reads included, so the
+// first is made before os.Watch returns. A read the system refused at
+// once posts no completion, and leaves no record.
+SN_HELD int64_t sn_os_requestChanges(int64_t handle, sn_slice_u8 *buf, int64_t *op) {
     sn_check_slice((sn_slice *)buf);
-    *n = 0;
-    HANDLE h = (HANDLE)(intptr_t)handle;
-    void *op = sn_net_pipe_op();
-    int64_t code = 0;
+    void *pending = sn_net_pipe_op();
     DWORD size = buf->len < (int64_t)MAXDWORD ? (DWORD)buf->len : MAXDWORD;
-    if (!ReadDirectoryChangesW(h, buf->ptr, size, FALSE, change_names, NULL, sn_net_pipe_overlapped(op), NULL)) {
-        code = last_errno(); // a call that failed at once posts no completion
-    } else {
-        int cut = sn_net_wait_op(op);
-        if (cut != 0) {
-            CancelIoEx(h, sn_net_pipe_overlapped(op));
-            sn_net_wait_op_done(op);
-        }
-
-        DWORD moved = 0;
-        if (GetOverlappedResult(h, sn_net_pipe_overlapped(op), &moved, FALSE)) {
-            *n = moved;
-            code = cut;
-        } else {
-            DWORD failure = GetLastError(); // an overflowed buffer reads as none; a cancelled read as the cancel
-            bool overflowed = failure == ERROR_NOTIFY_ENUM_DIR;
-            bool cancelled = cut != 0 && failure == ERROR_OPERATION_ABORTED;
-            code = overflowed || cancelled ? cut : sn_errno_of(failure);
-        }
+    if (!ReadDirectoryChangesW((HANDLE)(intptr_t)handle, buf->ptr, size, FALSE, change_names, NULL,
+                               sn_net_pipe_overlapped(pending), NULL)) {
+        int64_t code = last_errno();
+        sn_net_pipe_op_free(pending);
+        return code;
     }
 
-    sn_net_pipe_op_free(op);
+    *op = (int64_t)(intptr_t)pending;
+    return 0;
+}
+
+// sn_os_awaitChanges waits for the read op of the directory handle to
+// complete and stores how many bytes of records it wrote in n, the task
+// parked in the port meanwhile, and frees the read's record. A buffer
+// the system overflowed, whose changes it dropped, stores 0; a wait the
+// task's scope ended is cancelled, its completion waited for since the
+// system holds the buffer until it comes, and returns its code.
+SN_HELD int64_t sn_os_awaitChanges(int64_t handle, int64_t op, int64_t *n) {
+    *n = 0;
+    HANDLE h = (HANDLE)(intptr_t)handle;
+    void *pending = (void *)(intptr_t)op;
+    int64_t code = 0;
+    int cut = sn_net_wait_op(pending);
+    if (cut != 0) {
+        CancelIoEx(h, sn_net_pipe_overlapped(pending));
+        sn_net_wait_op_done(pending);
+    }
+
+    DWORD moved = 0;
+    if (GetOverlappedResult(h, sn_net_pipe_overlapped(pending), &moved, FALSE)) {
+        *n = moved;
+        code = cut;
+    } else {
+        DWORD failure = GetLastError(); // an overflowed buffer reads as none; a cancelled read as the cancel
+        bool overflowed = failure == ERROR_NOTIFY_ENUM_DIR;
+        bool cancelled = cut != 0 && failure == ERROR_OPERATION_ABORTED;
+        code = overflowed || cancelled ? cut : sn_errno_of(failure);
+    }
+
+    sn_net_pipe_op_free(pending);
     return code;
+}
+
+// sn_os_cancelChanges cancels the pending read op of the directory
+// handle, waits for its completion, since the system holds the buffer
+// until it comes, and frees the read's record.
+SN_HELD int64_t sn_os_cancelChanges(int64_t handle, int64_t op) {
+    void *pending = (void *)(intptr_t)op;
+    CancelIoEx((HANDLE)(intptr_t)handle, sn_net_pipe_overlapped(pending));
+    sn_net_wait_op_done(pending);
+    sn_net_pipe_op_free(pending);
+    return 0;
 }
 
 // sn_os_closeDirectory closes the directory handle, ending the watch.

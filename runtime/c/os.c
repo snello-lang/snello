@@ -167,6 +167,7 @@ SN_HELD _Noreturn void sn_mapping_fault(uintptr_t at, uintptr_t pc, uintptr_t fp
         (void)mapping_end(&f);
     }
 
+    sn_guarded_stack_take(); // here, where the landing is, so that the cold call finds it
     (void)sn_cold_call(mapping_end, &f);
     __builtin_unreachable(); // mapping_end panics
 }

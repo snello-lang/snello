@@ -744,7 +744,9 @@ int64_t sn_os_kqueueOpen(int64_t *kq);                                          
 int64_t sn_os_openEvents(sn_string path, int64_t *fd);                           // macOS alone
 int64_t sn_os_watchVnode(int64_t kq, int64_t fd, uint32_t flags);                // macOS alone
 int64_t sn_os_openDirectory(sn_string dir, int64_t *handle);                     // Windows alone
-int64_t sn_os_readChanges(int64_t handle, sn_slice_u8 *buf, int64_t *n);         // Windows alone
+int64_t sn_os_requestChanges(int64_t handle, sn_slice_u8 *buf, int64_t *op);     // Windows alone
+int64_t sn_os_awaitChanges(int64_t handle, int64_t op, int64_t *n);              // Windows alone
+int64_t sn_os_cancelChanges(int64_t handle, int64_t op);                         // Windows alone
 int64_t sn_os_closeDirectory(int64_t handle);                                    // Windows alone
 int64_t sn_os_watchClose(int64_t fd);                                            // Unix alone
 int64_t sn_os_mkdir(sn_string path, uint32_t perm);

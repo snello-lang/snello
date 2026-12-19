@@ -33,18 +33,32 @@ const changeHeader = 12
 // which the system holds for a directory on a network share at most.
 const changesBuffer = 1 << 16
 
-// A watchState is the handle of one watched directory, closed when it
-// is dropped.
+// noRead stands for no read pending.
+const noRead = 0
+
+// A watchState is the handle of one watched directory, the buffer its
+// reads write their records into, and the read pending, noRead for none;
+// dropped, it cancels a read still pending and closes the handle.
 struct watchState impl Drop {
 	handle int
+	buf    []byte
+	op     int
 }
 
-// Drop closes the directory's handle.
+// Drop cancels the pending read, waiting for its end, since the system
+// holds the buffer until then, and closes the directory's handle.
 func (s mut watchState) Drop() {
+	if s.op != noRead {
+		cancelChanges(s.handle, s.op)
+	}
+
 	closeDirectory(s.handle)
 }
 
-// openWatch opens the directory dir for the reads of its changes.
+// openWatch opens the directory dir for the reads of its changes, and
+// makes the first: the system records a directory's changes from a
+// handle's first read on, so the watch sees every change from when
+// Watch returns.
 func openWatch(dir ref string) Result<watchState, io.Error> {
 	if !Stat(dir)?.IsDir() {
 		return Err(io.Errno("watch", dir, enotdir))
@@ -56,48 +70,64 @@ func openWatch(dir ref string) Result<watchState, io.Error> {
 		return Err(io.Errno("watch", dir, code))
 	}
 
-	return Ok(watchState{handle: handle})
+	state := watchState{handle: handle, buf: make([]byte, changesBuffer), op: noRead}
+	code = requestChanges(handle, mut state.buf, mut state.op)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	return Ok(state)
 }
 
-// watching reads the directory's change records until the watch ends,
-// or is cancelled, and sends an Event for each; a read the system
-// overflowed is a Rescan, and a directory no longer there ends the watch
-// with its own Removed.
+// watching waits for each read of the directory's change records until
+// the watch ends, or is cancelled, sends an Event for each record, and
+// makes the next read; the system keeps the changes that come between
+// two reads for the next. A read the system overflowed is a Rescan, and
+// a directory no longer there ends the watch with its own Removed.
 func watching(state watchState, out sender) {
-	buf := make([]byte, changesBuffer)
 	for {
 		n := 0
-		if readChanges(state.handle, mut buf, mut n) != 0 {
+		code := awaitChanges(state.handle, state.op, mut n)
+		state.op = noRead
+		if code == 0 && !state.deliverAll(mut out, n) {
+			return
+		}
+
+		if code == 0 {
+			code = requestChanges(state.handle, mut state.buf, mut state.op)
+		}
+
+		if code != 0 {
 			if !task.Cancelled() && Stat(ref out.dir).IsErr() {
 				out.send(Removed, "")
 			}
 
 			return
 		}
+	}
+}
 
-		if n == 0 {
-			if !out.send(Rescan, "") {
-				return
-			}
+// deliverAll sends the events of the n bytes of records a read wrote,
+// a Rescan for none, and reports whether the watch goes on.
+func (s ref watchState) deliverAll(out mut sender, n int) bool {
+	if n == 0 {
+		return out.send(Rescan, "")
+	}
 
-			continue
+	at := 0
+	for {
+		length := int(wordAt(ref s.buf, at+nameBytesAt))
+		name := utf16.DecodeBytes(ref s.buf[at+changeHeader:at+changeHeader+length], utf16.LittleEndian)
+		if !deliver(mut out, wordAt(ref s.buf, at+actionAt), ref name) {
+			return false
 		}
 
-		at := 0
-		for {
-			length := int(wordAt(ref buf, at+nameBytesAt))
-			name := utf16.DecodeBytes(ref buf[at+changeHeader:at+changeHeader+length], utf16.LittleEndian)
-			if !deliver(mut out, wordAt(ref buf, at+actionAt), ref name) {
-				return
-			}
-
-			next := int(wordAt(ref buf, at+nextAt))
-			if next == 0 || at+next+changeHeader > n {
-				break
-			}
-
-			at += next
+		next := int(wordAt(ref s.buf, at+nextAt))
+		if next == 0 || at+next+changeHeader > n {
+			return true
 		}
+
+		at += next
 	}
 }
 
@@ -118,10 +148,18 @@ func deliver(out mut sender, action u32, name ref string) bool {
 // function below.
 func openDirectory(dir ref string, handle mut int) int
 
-// readChanges reads the directory's change records into buf, storing
-// how many bytes in n, 0 for changes the system dropped, parking the task
-// until they come.
-func readChanges(handle int, buf mut []byte, n mut int) int
+// requestChanges makes a read of the directory's change records into
+// buf, completed later, and stores its record in op.
+func requestChanges(handle int, buf mut []byte, op mut int) int
+
+// awaitChanges waits for the read op to complete, parking the task, and
+// stores how many bytes of records it wrote in n, 0 for changes the
+// system dropped; the read's record is freed.
+func awaitChanges(handle int, op int, n mut int) int
+
+// cancelChanges cancels the read op, waits for its end, and frees its
+// record.
+func cancelChanges(handle int, op int) int
 
 // closeDirectory closes the directory's handle.
 func closeDirectory(handle int) int
