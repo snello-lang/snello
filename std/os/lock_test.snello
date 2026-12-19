@@ -1,0 +1,76 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package os_test
+
+import (
+	"expect"
+	"os"
+	"testing"
+	"time"
+)
+
+// How long a Lock is given to show that it waits, before the lock it
+// waits for is given back.
+const lockWait time.Duration = 50 * time.Millisecond
+
+// TestLockExcludes checks that two Files of one file take turns as two
+// programs would: an exclusive lock keeps out every other, shared locks
+// keep out only an exclusive one, and closing the File that holds one
+// lets the other in.
+func TestLockExcludes() {
+	dir := testing.TempDir()
+	path := dir.Join("lock")
+	first := expect.IsOk(os.OpenFile(ref path, os.O_RDWR|os.O_CREATE, 0o644))
+	second := expect.IsOk(os.OpenFile(ref path, os.O_RDWR, 0))
+	expect.IsOk(first.Lock())
+	expect.False(expect.IsOk(second.TryLock()))
+	expect.False(expect.IsOk(second.TryLockShared()))
+	expect.IsOk(first.Close())
+	expect.True(expect.IsOk(second.TryLockShared()))
+	third := expect.IsOk(os.OpenFile(ref path, os.O_RDWR, 0))
+	expect.True(expect.IsOk(third.TryLockShared()))
+	fourth := expect.IsOk(os.OpenFile(ref path, os.O_RDWR, 0))
+	expect.False(expect.IsOk(fourth.TryLock()))
+}
+
+// TestLockOnce checks that a File holds one lock at a time: a second
+// Lock fails rather than wait on the File's own.
+func TestLockOnce() {
+	dir := testing.TempDir()
+	path := dir.Join("lock")
+	f := expect.IsOk(os.OpenFile(ref path, os.O_RDWR|os.O_CREATE, 0o644))
+	expect.IsOk(f.LockShared())
+	e := expect.IsErr(f.Lock())
+	expect.Equal(ref e.Error(), ref ("lock " + path + ": the file holds a lock already"))
+	expect.IsErr(f.TryLockShared())
+}
+
+// TestLockWaits checks that Lock waits while another holds the lock,
+// and takes it once the other's File is closed.
+func TestLockWaits() {
+	dir := testing.TempDir()
+	path := dir.Join("lock")
+	holder := expect.IsOk(os.OpenFile(ref path, os.O_RDWR|os.O_CREATE, 0o644))
+	expect.IsOk(holder.LockShared())
+	taken := make(chan bool)
+	spawn lockAndSay(path.Clone(), taken.Clone())
+	time.Sleep(lockWait)
+	select {
+	case <-taken:
+		expect.Fail("Lock did not wait for the shared lock")
+	default:
+	}
+
+	expect.IsOk(holder.Close())
+	expect.True(<-taken ?? false)
+}
+
+// lockAndSay opens the file at path, takes its exclusive lock, and says
+// so on taken.
+func lockAndSay(path string, taken chan<- bool) {
+	f := expect.IsOk(os.OpenFile(ref path, os.O_RDWR, 0))
+	expect.IsOk(f.Lock())
+	taken <- true
+}

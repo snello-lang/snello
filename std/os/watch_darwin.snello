@@ -1,0 +1,288 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Watching a directory on macOS, by kqueue: the directory says that its
+// names changed and not which, so the Watcher lists it and compares the
+// listing with the last one, and each file says that it was written, on
+// a descriptor of its own.
+package os
+
+import (
+	"io"
+	"path/filepath"
+)
+
+// The events of a file kqueue reports, EVFILT_VNODE's: removed,
+// written, grown, and renamed.
+const noteDelete u32 = 0x1
+const noteWrite u32 = 0x2
+const noteExtend u32 = 0x4
+const noteRename u32 = 0x20
+
+// A kevent record is 32 bytes: the descriptor it is of, a word of eight
+// bytes, then its filter and flags, then the events, at fflagsAt.
+const keventSize = 32
+const fflagsAt = 12
+
+// keventsRead is how many records one read takes.
+const keventsRead = 64
+
+// noDescriptor stands for a name the Watcher holds no descriptor of: a
+// directory, a link, or a file the system would not open.
+const noDescriptor = -1
+
+// A watched is a name in the directory: the file's number, which tells a
+// rename from a removal, and the descriptor its writes are reported on.
+struct watched {
+	ino u64
+	fd  int
+}
+
+// A watchState is the queue of one directory's watch, the directory's
+// descriptor, and its names as last listed, each with its descriptor;
+// dropped, it closes them all.
+struct watchState impl Drop {
+	kq    int
+	dirFD int
+	names map[string]watched
+}
+
+// Drop closes the files' descriptors, the directory's and the queue.
+func (s mut watchState) Drop() {
+	for _, w := range ref s.names {
+		forgetFile(w.fd)
+	}
+
+	forgetFile(s.dirFD)
+	watchClose(s.kq)
+}
+
+// openWatch makes the queue of the directory dir, watches the directory
+// for its names and each file in it for its writes.
+func openWatch(dir ref string) Result<watchState, io.Error> {
+	if !Stat(dir)?.IsDir() {
+		return Err(io.Errno("watch", dir, enotdir))
+	}
+
+	kq := 0
+	code := kqueueOpen(mut kq)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	state := watchState{kq: kq, dirFD: noDescriptor, names: map[string]watched{}}
+	code = openEvents(dir, mut state.dirFD)
+	if code == 0 {
+		code = watchVnode(kq, state.dirFD, noteWrite|noteDelete|noteRename)
+	}
+
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	listed := list(dir)?
+	for i := 0; i < len(listed); i++ {
+		state.names.Insert(listed[i].name.Clone(), watched{ino: listed[i].ino, fd: state.fileEvents(dir, ref listed[i])})
+	}
+
+	return Ok(state)
+}
+
+// A listing is a name as a listing of the directory found it.
+struct listing {
+	name    string
+	ino     u64
+	regular bool
+}
+
+// list lists the directory dir, each name with its file's number; a
+// name removed as it is listed is left out.
+func list(dir ref string) Result<[]listing, io.Error> {
+	entries := ReadDir(dir)?
+	out := make([]listing, 0, len(entries))
+	for i := 0; i < len(entries); i++ {
+		name := entries[i].Name()
+		match Lstat(ref filepath.Join(dir, name)) {
+			Ok(info) => out.Push(listing{name: name.Clone(), ino: info.ino, regular: info.Mode().IsRegular()}),
+			Err(_) => {},
+		}
+	}
+
+	return Ok(out)
+}
+
+// fileEvents opens the regular file of the listing's entry for its
+// writes and returns its descriptor, noDescriptor for any other kind of
+// file and for one the system will not open.
+func (s ref watchState) fileEvents(dir ref string, entry ref listing) int {
+	if !entry.regular {
+		return noDescriptor
+	}
+
+	fd := noDescriptor
+	if openEvents(ref filepath.Join(dir, ref entry.name), mut fd) != 0 {
+		return noDescriptor
+	}
+
+	if watchVnode(s.kq, fd, noteWrite|noteExtend) != 0 {
+		forgetFile(fd)
+		return noDescriptor
+	}
+
+	return fd
+}
+
+// watching reads the queue's records until the watch ends, or is
+// cancelled, and sends the Events they mean.
+func watching(state watchState, out sender) {
+	buf := make([]byte, keventSize*keventsRead)
+	for {
+		n := 0
+		if watchRead(state.kq, mut buf, mut n) != 0 {
+			return // cancelled, or the queue failed
+		}
+
+		// The files' records first, then the directory's: a comparison
+		// closes the descriptors of names gone, and one opened after it
+		// may take a number a record of this read was of.
+		directory := false
+		var directoryFlags u32 = 0
+		for at := 0; at+keventSize <= n; at += keventSize {
+			fd := int(wordAt(ref buf, at))
+			flags := wordAt(ref buf, at+fflagsAt)
+			match {
+				fd == state.dirFD => {
+					directory = true
+					directoryFlags = flags
+				},
+				!state.fileChanged(mut out, fd, flags) => return,
+				_ => {},
+			}
+		}
+
+		if directory && !state.directoryChanged(mut out, directoryFlags) {
+			return
+		}
+	}
+}
+
+// directoryChanged sends what a record of the directory with the
+// events flags means, and reports whether the watch goes on: not once it
+// is cancelled, nor once the directory is gone.
+func (s mut watchState) directoryChanged(out mut sender, flags u32) bool {
+	if flags&(noteDelete|noteRename) != 0 {
+		out.send(Removed, "")
+		return false
+	}
+
+	return s.compare(out)
+}
+
+// fileChanged sends Changed for the file of the descriptor fd when the
+// events flags say it was written, and reports whether the watch goes
+// on: not once it is cancelled.
+func (s ref watchState) fileChanged(out mut sender, fd int, flags u32) bool {
+	if flags&(noteWrite|noteExtend) == 0 {
+		return true
+	}
+
+	for name, w := range ref s.names {
+		if w.fd == fd {
+			return out.send(Changed, name)
+		}
+	}
+
+	return true
+}
+
+// compare lists the directory again and sends what differs from the
+// last listing: a name gone whose file is under a new name is Renamed,
+// any other name gone Removed, and a name come Created, a file come
+// under a name another had keeping its descriptor. It reports whether
+// the watch goes on.
+func (s mut watchState) compare(out mut sender) bool {
+	listed := match list(ref out.dir) {
+		Ok(listed) => listed,
+		Err(_) => return out.send(Rescan, ""), // the directory could not be read now: the program lists it
+	}
+
+	now := map[string]u64{}
+	present := map[u64]bool{} // the numbers of the files listed now, under any name
+	moved := map[u64]int{}    // a file's number to its descriptor, for those renamed
+	for i := 0; i < len(listed); i++ {
+		now.Insert(listed[i].name.Clone(), listed[i].ino)
+		present.Insert(listed[i].ino, true)
+	}
+
+	gone := []string{}
+	for name, w := range ref s.names {
+		if now.Get(name) != Some(ref w.ino) {
+			gone.Push(name.Clone())
+		}
+	}
+
+	for i := 0; i < len(gone); i++ {
+		w := s.names.Remove(ref gone[i]) ?? continue
+		if present.Contains(ref w.ino) {
+			if twin := moved.Remove(ref w.ino) {
+				forgetFile(twin) // a second link to the file, renamed too: one descriptor reports its writes
+			}
+
+			moved.Insert(w.ino, w.fd)
+			if !out.send(Renamed, ref gone[i]) {
+				return false
+			}
+		} else {
+			forgetFile(w.fd)
+			if !out.send(Removed, ref gone[i]) {
+				return false
+			}
+		}
+	}
+
+	for i := 0; i < len(listed); i++ {
+		entry := ref listed[i]
+		if s.names.Contains(ref entry.name) {
+			continue
+		}
+
+		fd := moved.Remove(ref entry.ino) ?? s.fileEvents(ref out.dir, entry)
+		s.names.Insert(entry.name.Clone(), watched{ino: entry.ino, fd: fd})
+		if !out.send(Created, ref entry.name) {
+			return false
+		}
+	}
+
+	for _, fd := range ref moved {
+		forgetFile(*fd) // a second link to a file the Watcher holds under its other name
+	}
+
+	return true
+}
+
+// forgetFile closes the descriptor fd, of a file or the directory, which
+// takes it out of the queue; noDescriptor is no descriptor.
+func forgetFile(fd int) {
+	if fd != noDescriptor {
+		closeFile(fd)
+	}
+}
+
+// kqueueOpen makes a queue registered with the poller and stores its
+// descriptor. The runtime provides it, as it does every function below.
+func kqueueOpen(kq mut int) int
+
+// openEvents opens the file or directory at path for its events alone
+// and stores its descriptor.
+func openEvents(path ref string, fd mut int) int
+
+// watchVnode adds the events of flags on the file fd to the queue kq.
+func watchVnode(kq int, fd int, flags u32) int
+
+// watchRead reads the queue's records into buf, storing how many bytes
+// in n, parking the task while there are none.
+func watchRead(kq int, buf mut []byte, n mut int) int
+
+// watchClose takes the queue off the poller and closes it.
+func watchClose(kq int) int

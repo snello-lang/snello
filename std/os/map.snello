@@ -1,0 +1,95 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A file mapped into memory and read as a slice: a search index, a log,
+// a database's file, read with no read loop and no copy, its pages
+// brought in by the system as they are touched.
+package os
+
+import "io"
+
+// eisdir is the error number of a directory where a file was wanted,
+// which MapFile reports of its own accord: the same on every system.
+const eisdir int = 21
+
+// A MappedFile is a file mapped into the program's memory for reading,
+// made by MapFile: Bytes lends its bytes as a slice, read as any slice
+// is. It owns the mapping, and implements Drop: the mapping is undone
+// when the MappedFile goes out of scope, and since Bytes is a borrow of
+// it, no slice of its bytes outlives it. It is not Copy, and it may be
+// sent to another task, which reads it there.
+//
+// Its length is the file's when it was mapped, and every index into
+// Bytes is checked against it. A page another program writes shows
+// what it wrote, to the bytes the program reads after: the bytes are
+// read where the system keeps the file, and nothing of them is held
+// back in the program. A file another program cuts short while it is
+// mapped has no bytes past its new end: those in the page the new end
+// is in read as zero, and a read of a page wholly past it is a fault,
+// which no Result can carry. It ends the program, as an index past a
+// slice's end does, with the trace and a message naming the file by its
+// absolute path, as the current directory gave it when it was mapped, "the file /data/app.db was cut short while mapped: byte
+// 8192 is past its end". A program that shares its file with one that
+// cuts it short reads it with ReadAt instead. Windows refuses to cut
+// short a mapped file.
+struct MappedFile impl Drop {
+	data []byte // a view of the mapping, never freed as a buffer: Drop empties it as it unmaps it
+}
+
+// MapFile maps the file path names into memory for reading, the whole
+// of it, and returns the MappedFile that owns the mapping. The file is
+// opened only for the call: the mapping keeps what it needs of it.
+//
+//	m := os.MapFile(ref path)?
+//	index := m.Bytes()       // ref []byte, the whole file
+//	fmt.Println(index[:16])
+//
+// An empty file gives an empty slice, with nothing mapped, since the
+// systems map no file of no bytes. A directory is refused, "map /tmp:
+// is a directory", and a path that names nothing as Open's is.
+func MapFile(path ref string) Result<MappedFile, io.Error> {
+	f := Open(path)?
+	info := f.Stat()?
+	if info.IsDir() {
+		return Err(io.Errno("map", path, eisdir))
+	}
+
+	data := []byte{}
+	if info.Size() > 0 {
+		named := Abs(path).Ok() ?? path.Clone() // a fault's message names it, whatever the current directory is then
+		code := mapInto(ref f, info.Size(), ref named, mut data)
+		if code != 0 {
+			return Err(io.Errno("map", path, code))
+		}
+	}
+
+	return Ok(MappedFile{data: data})
+}
+
+// Bytes lends the file's bytes, as many as it had when it was mapped,
+// for as long as the MappedFile is lent. They are read, never written:
+// the mapping is for reading alone.
+//
+//	if m.Bytes().HasPrefix(magic) { ... }
+func (m ref MappedFile) Bytes() ref []byte {
+	return ref m.data
+}
+
+// Len returns how many bytes the file had when it was mapped, the length
+// of Bytes.
+func (m ref MappedFile) Len() int {
+	return len(m.data)
+}
+
+// Drop undoes the mapping when the MappedFile goes out of scope. A
+// failure to is lost, as a File's failure to close is in its Drop.
+func (m mut MappedFile) Drop() {
+	if len(m.data) > 0 {
+		unmapFile(mut m.data)
+	}
+}
+
+// unmapFile undoes the mapping data views and empties data, which then
+// holds nothing for its own drop to free. The runtime provides it.
+func unmapFile(data mut []byte) int

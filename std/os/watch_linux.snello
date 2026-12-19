@@ -1,0 +1,136 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Watching a directory on Linux, by inotify: the system names each
+// event and the name it is of, which the Watcher reads in records and
+// sends as Events.
+package os
+
+import "io"
+
+// The events of inotify(7) a watch asks for and reads: a name made, a
+// file written and a file written and closed, a name removed, renamed
+// away and renamed to, the directory itself removed or renamed, the
+// watch ended, and the queue overflowed.
+const inModify u32 = 0x2
+const inCloseWrite u32 = 0x8
+const inMovedFrom u32 = 0x40
+const inMovedTo u32 = 0x80
+const inCreate u32 = 0x100
+const inDelete u32 = 0x200
+const inDeleteSelf u32 = 0x400
+const inMoveSelf u32 = 0x800
+const inQueueOverflow u32 = 0x4000
+const inIgnored u32 = 0x8000
+const watchMask u32 = inModify | inCloseWrite | inMovedFrom | inMovedTo | inCreate | inDelete | inDeleteSelf | inMoveSelf
+
+// An inotify record is its header, the watch's number, the mask, the
+// cookie that pairs a rename's two halves and the length of the name
+// after it, four words of four bytes, then the name, ended by a zero
+// byte and padded with more.
+const recordHeader = 16
+const maskAt = 4
+const nameLengthAt = 12
+
+// watchBuffer is how many bytes of records one read takes, room for a
+// few hundred.
+const watchBuffer = 1 << 16
+
+// A watchState is the inotify watch of one directory, closed when it is
+// dropped.
+struct watchState impl Drop {
+	fd int
+}
+
+// Drop closes the watch.
+func (s mut watchState) Drop() {
+	watchClose(s.fd)
+}
+
+// openWatch makes the inotify watch of the directory dir.
+func openWatch(dir ref string) Result<watchState, io.Error> {
+	if !Stat(dir)?.IsDir() {
+		return Err(io.Errno("watch", dir, enotdir))
+	}
+
+	fd := 0
+	code := inotifyOpen(mut fd)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	state := watchState{fd: fd}
+	wd := 0
+	code = inotifyAdd(fd, dir, watchMask, mut wd)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	return Ok(state)
+}
+
+// watching reads the watch's records until the watch ends, or is
+// cancelled, and sends an Event for each.
+func watching(state watchState, out sender) {
+	buf := make([]byte, watchBuffer)
+	for {
+		n := 0
+		if watchRead(state.fd, mut buf, mut n) != 0 {
+			return // cancelled, or the watch failed
+		}
+
+		at := 0
+		for at+recordHeader <= n {
+			mask := wordAt(ref buf, at+maskAt)
+			length := int(wordAt(ref buf, at+nameLengthAt))
+			name := zeroEnded(ref buf[at+recordHeader : at+recordHeader+length])
+			at += recordHeader + length
+			if !deliver(mut out, mask, name) {
+				return
+			}
+		}
+	}
+}
+
+// deliver sends the event a record's mask says of name, and reports
+// whether the watch goes on: not once it is cancelled, nor once the
+// directory is gone.
+func deliver(out mut sender, mask u32, name ref string) bool {
+	return match {
+		mask&inQueueOverflow != 0 => out.send(Rescan, ""),
+		mask&(inDeleteSelf|inMoveSelf) != 0 => {
+			out.send(Removed, "")
+			false
+		},
+		mask&inIgnored != 0 => false,
+		mask&(inCreate|inMovedTo) != 0 => out.send(Created, name),
+		mask&(inModify|inCloseWrite) != 0 => out.send(Changed, name),
+		mask&inDelete != 0 => out.send(Removed, name),
+		mask&inMovedFrom != 0 => out.send(Renamed, name),
+		_ => true,
+	}
+}
+
+// zeroEnded returns the text of b before its first zero byte.
+func zeroEnded(b ref []byte) string {
+	text := b.Text()
+	end := text.IndexByte(0) ?? text.Len()
+	return text[:end].Clone()
+}
+
+// inotifyOpen makes an inotify watch registered with the poller and
+// stores its descriptor. The runtime provides it, as it does every
+// function below.
+func inotifyOpen(fd mut int) int
+
+// inotifyAdd adds the directory dir to the watch fd for the events of
+// mask, storing the watch's number in wd.
+func inotifyAdd(fd int, dir ref string, mask u32, wd mut int) int
+
+// watchRead reads the watch's records into buf, storing how many bytes
+// in n, parking the task while there are none.
+func watchRead(fd int, buf mut []byte, n mut int) int
+
+// watchClose takes the watch off the poller and closes it.
+func watchClose(fd int) int

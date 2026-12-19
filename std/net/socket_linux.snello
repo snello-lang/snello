@@ -28,6 +28,10 @@ const ipDropMembership = 36
 const ipv6JoinGroup = 20
 const ipv6LeaveGroup = 21
 const ipv6V6Only = 26
+const soReuseAddr = 2
+const soReusePort = 15
+const soRcvBuf = 8
+const soSndBuf = 7
 const errWouldBlock = 11
 const errConnecting = 115
 const errAlready = 114
@@ -37,6 +41,15 @@ const errConnAborted = 103
 const errNoFamily = 97
 const errNoProtocol = 93
 const errNoAddress = 99
+
+// reuseAddresses says whether a listener takes SO_REUSEADDR, so that a
+// server started again binds its port while connections of the last one
+// wait out their close.
+const reuseAddresses = true
+
+// sharedPorts says whether the system lets listeners share a port with
+// SO_REUSEPORT.
+const sharedPorts = true
 
 // abstractNames says whether a Unix socket's path that begins with @
 // is a name in the abstract namespace, which no file holds, as on

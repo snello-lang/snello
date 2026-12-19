@@ -67,7 +67,7 @@ const statusUsage = 2
 // The help's parts: the headings, the indent of each line, the gap
 // between a line's name and its text, and what stands where a short
 // flag is not.
-const usagePrefix = "Usage: "
+const usageHeading = "Usage:"
 const commandsHeading = "Commands:"
 const argumentsHeading = "Arguments:"
 const optionsHeading = "Options:"
@@ -75,6 +75,21 @@ const lineIndent = "  "
 const columnGap = 2
 const noShort = "    "
 const helpLine = "print this help"
+
+// How wide the help and the messages are: at most maxWidth columns, the
+// width they take where the stream is no terminal too. A line's text
+// that does not fit beside its name goes on the lines below it, indented
+// by nextLineIndent, when the names take more than nameShareTenths
+// tenths of the width; under them otherwise.
+const maxWidth = 100
+const nextLineIndent = 10
+const nameShareTenths = 4
+
+// The escapes that colour a terminal's text: bold for the headings, red
+// for the program's name before a mistake, and the end of either.
+const boldEscape = "\x1b[1m"
+const errorEscape = "\x1b[1;31m"
+const plainEscape = "\x1b[0m"
 
 // A name is suggested for an unknown one when it is at most
 // suggestDistance edits away.
@@ -147,6 +162,7 @@ struct Error impl Error, Clone {
 	kind    Kind
 	message string
 	command string // the program's name and the subcommands read, for the hint
+	help    page   // for HelpRequested, the help, which Exit lays out for its stream
 }
 
 // The roles a field takes on the command line.
@@ -203,9 +219,18 @@ struct note {
 	choices string
 }
 
+// A page is the help, laid out for a stream when it is written: the
+// line that heads it, the usage line after its heading, and the lines
+// under the headings.
+struct page impl Clone {
+	about string
+	usage string // the command, its options and its operands
+	lines []line
+}
+
 // A line is one line of the help: its heading, empty to go on under the
 // one before, the name on its left and the text on its right.
-struct line {
+struct line impl Clone {
 	heading string
 	left    string
 	right   string
@@ -228,7 +253,7 @@ func Parse<T>(args ref []string) Result<T, Error> {
 // Usage returns the help of T, as --help gives it, for the program
 // name.
 func Usage<T>(name ref string) string {
-	return help<T>(name, "")
+	return render(ref help<T>(name, ""), maxWidth, false)
 }
 
 // Kind says what the Error is.
@@ -247,29 +272,61 @@ func (e ref Error) Error() string {
 // after the program's name, with a line saying how to ask for the help,
 // with status 2. A Declaration error, which the help would give again,
 // goes without that line.
+//
+// What it writes is wrapped to the terminal's width, at most 100
+// columns, and to 100 where the stream is no terminal. Where the stream
+// shows colours, as os.File.HasColors says, the help's headings are
+// bold and the program's name before a mistake red; anywhere else, a
+// file, a pipe, or a terminal under NO_COLOR, the text is plain.
 func (e ref Error) Exit() {
 	match e.kind {
 		HelpRequested => {
-			os.Stdout().WriteString(ref e.message)
+			out := os.Stdout()
+			out.WriteString(ref render(ref e.help, widthOf(ref out), out.HasColors()))
 			os.Exit(statusHelp)
 		},
 		_ => {
 			err := os.Stderr()
+			width := widthOf(ref err)
+			var text strings.Builder
+			at := 0
 			if e.command != "" {
-				err.WriteString(ref e.command)
-				err.WriteString(": ")
+				colours := err.HasColors()
+				if colours {
+					text.WriteString(errorEscape)
+				}
+
+				text.WriteString(ref e.command)
+				text.WriteString(":")
+				if colours {
+					text.WriteString(plainEscape)
+				}
+
+				text.WriteString(" ")
+				at = utf8.RuneCountInString(ref e.command) + 2
 			}
 
-			err.WriteString(ref e.message)
-			err.WriteString("\n")
+			wrap(mut text, ref e.message, at, 0, width)
+			text.WriteString("\n")
 			if e.kind != Declaration && e.command != "" {
-				err.WriteString("Run '")
-				err.WriteString(ref e.command)
-				err.WriteString(" --help' for usage.\n")
+				text.WriteString("Run '")
+				text.WriteString(ref e.command)
+				text.WriteString(" --help' for usage.\n")
 			}
 
+			err.WriteString(ref text.String())
 			os.Exit(statusUsage)
 		},
+	}
+}
+
+// widthOf returns the width the help and the messages take on the
+// stream f: its terminal's, at most maxWidth, and maxWidth for a
+// stream that is no terminal.
+func widthOf(f ref os.File) int {
+	return match f.TerminalSize() {
+		Some((columns, _)) => min(columns, maxWidth),
+		None => maxWidth,
 	}
 }
 
@@ -282,7 +339,8 @@ func parseCommand<T>(args ref []string, start int, command ref string, about ref
 		Ok(r) => r,
 		Err(e) => {
 			if e.kind == HelpRequested {
-				e.message = help<T>(command, about)
+				e.help = help<T>(command, about)
+				e.message = render(ref e.help, maxWidth, false)
 			}
 
 			return Err(e)
@@ -1430,7 +1488,8 @@ func subcommandValue<E>(args ref []string, at int, command ref string) Result<E,
 							Ok(_) => {},
 							Err(e) => {
 								if e.kind == HelpRequested {
-									e.message = render(ref []line{line{heading: optionsHeading, left: lineIndent + shortDash + string(helpShort) + ", " + longDash + helpLong, right: helpLine}}, ref path, ref about, "")
+									e.help = helpText(ref none, ref []note{}, ref []choice{}, ref path, ref about)
+									e.message = render(ref e.help, maxWidth, false)
 								}
 
 								return Err(e)
@@ -1496,7 +1555,7 @@ func choices<V>() string {
 // about, or by T's own line when about is empty. What a field's type
 // and attributes give is gathered here, a literal of constants a field;
 // helpText writes the lines.
-func help<T>(command ref string, about ref string) string {
+func help<T>(command ref string, about ref string) page {
 	specs := table<T>()
 	notes := make([]note, 0, len(specs))
 	commands := []choice{}
@@ -1552,12 +1611,14 @@ func helpOf(help Help?) string {
 // helpText writes the help of a command whose fields specs gives, each
 // with its note, and whose subcommands commands gives: its subcommands,
 // its operands, then its flags, each line's text in one column.
-func helpText(specs ref []spec, notes ref []note, commands ref []choice, command ref string, about ref string) string {
+func helpText(specs ref []spec, notes ref []note, commands ref []choice, command ref string, about ref string) page {
 	lines := []line{}
-	var operandsLine strings.Builder
+	var usageLine strings.Builder
+	usageLine.WriteString(command)
+	usageLine.WriteString(" [OPTIONS]")
 	for i := 0; i < len(specs); i++ {
 		if specs[i].role == subcommand {
-			operandsLine.WriteString(if specs[i].required { " <COMMAND>" } else { " [COMMAND]" })
+			usageLine.WriteString(if specs[i].required { " <COMMAND>" } else { " [COMMAND]" })
 		}
 	}
 
@@ -1573,7 +1634,7 @@ func helpText(specs ref []spec, notes ref []note, commands ref []choice, command
 
 		name := placeholderOf(s)
 		list := if s.role == operands { "..." } else { "" }
-		operandsLine.WriteString(if s.required { " <" + name + ">" + list } else { " [" + name + "]" + list })
+		usageLine.WriteString(if s.required { " <" + name + ">" + list } else { " [" + name + "]" + list })
 		n := ref notes[i]
 		lines.Push(line{heading: argumentsHeading, left: lineIndent + "<" + name + ">" + list, right: described(ref n.help, ref n.shown, ref n.choices, false)})
 	}
@@ -1616,7 +1677,7 @@ func helpText(specs ref []spec, notes ref []note, commands ref []choice, command
 	}
 
 	lines.Push(line{heading: optionsHeading, left: lineIndent + shortDash + string(helpShort) + ", " + longDash + helpLong, right: helpLine})
-	return render(ref lines, command, about, ref operandsLine.String())
+	return page{about: about.Clone(), usage: usageLine.String(), lines: lines}
 }
 
 // valueChoices returns the names an enum value takes, through an
@@ -1720,49 +1781,118 @@ func described(help ref string, shownDefault ref string, names ref string, requi
 	return text.String()
 }
 
-// render writes the help: the line that heads it, the usage line with
-// the operands after the options, then the lines under their headings,
-// the texts in one column.
-func render(lines ref []line, command ref string, about ref string, operands ref string) string {
-	var usageLine strings.Builder
-	usageLine.WriteString(usagePrefix)
-	usageLine.WriteString(command)
-	usageLine.WriteString(" [OPTIONS]")
-	usageLine.WriteString(operands)
-	width := 0
-	for i := 0; i < len(lines); i++ {
-		width = max(width, utf8.RuneCountInString(ref lines[i].left))
-	}
-
+// render writes the help in width columns, with colours when colours
+// says so: the line that heads it, the usage line with the operands
+// after the options, then the lines under their headings, the texts in
+// one column, each wrapped to the width.
+func render(help ref page, width int, colours bool) string {
 	var text strings.Builder
-	if about != "" {
-		text.WriteString(about)
+	if help.about != "" {
+		wrap(mut text, ref help.about, 0, 0, width)
 		text.WriteString("\n\n")
 	}
 
-	text.WriteString(ref usageLine.String())
+	heading(mut text, usageHeading, colours)
+	text.WriteString(" ")
+	indent := utf8.RuneCountInString(usageHeading) + 1
+	wrap(mut text, ref help.usage, indent, indent, width)
 	text.WriteString("\n")
+	names := 0
+	for i := 0; i < len(help.lines); i++ {
+		names = max(names, utf8.RuneCountInString(ref help.lines[i].left))
+	}
+
+	column := names + columnGap
 	previous := ""
-	for i := 0; i < len(lines); i++ {
-		l := ref lines[i]
+	for i := 0; i < len(help.lines); i++ {
+		l := ref help.lines[i]
 		if l.heading != previous {
 			text.WriteString("\n")
-			text.WriteString(ref l.heading)
+			heading(mut text, ref l.heading, colours)
 			text.WriteString("\n")
 			previous = l.heading.Clone()
 		}
 
 		text.WriteString(ref l.left)
 		if l.right != "" {
-			for pad := utf8.RuneCountInString(ref l.left); pad < width+columnGap; pad++ {
-				text.WriteByte(' ')
+			fits := column+utf8.RuneCountInString(ref l.right) <= width
+			if !fits && column*10 > width*nameShareTenths {
+				text.WriteString("\n")
+				pad(mut text, nextLineIndent)
+				wrap(mut text, ref l.right, nextLineIndent, nextLineIndent, width)
+			} else {
+				pad(mut text, column-utf8.RuneCountInString(ref l.left))
+				wrap(mut text, ref l.right, column, column, width)
 			}
-
-			text.WriteString(ref l.right)
 		}
 
 		text.WriteString("\n")
 	}
 
 	return text.String()
+}
+
+// heading writes a heading of the help, bold when colours says so.
+func heading(text mut strings.Builder, title ref string, colours bool) {
+	if colours {
+		text.WriteString(boldEscape)
+		text.WriteString(title)
+		text.WriteString(plainEscape)
+	} else {
+		text.WriteString(title)
+	}
+}
+
+// wrap writes the words of words to text, the line it starts on from
+// the column at, a word that would end past width columns going on a
+// new line indented by indent; a line break in words starts a new line
+// so indented too. A word longer than a line goes on a line of its own
+// whole, and the words of a line are one space apart.
+func wrap(text mut strings.Builder, words ref string, at int, indent int, width int) {
+	column := at
+	started := false // a word is on the line already
+	start := 0
+	for start <= words.Len() {
+		end := start
+		for end < words.Len() && words[end] != ' ' && words[end] != '\n' {
+			end++
+		}
+
+		word := ref words[start:end]
+		if word != "" {
+			length := utf8.RuneCountInString(word)
+			match {
+				started && column+1+length > width => {
+					text.WriteString("\n")
+					pad(mut text, indent)
+					column = indent
+				},
+				started => {
+					text.WriteByte(' ')
+					column++
+				},
+				_ => {},
+			}
+
+			text.WriteString(word)
+			column += length
+			started = true
+		}
+
+		if end < words.Len() && words[end] == '\n' {
+			text.WriteString("\n")
+			pad(mut text, indent)
+			column = indent
+			started = false
+		}
+
+		start = end + 1
+	}
+}
+
+// pad writes n spaces to text.
+func pad(text mut strings.Builder, n int) {
+	for i := 0; i < n; i++ {
+		text.WriteByte(' ')
+	}
 }

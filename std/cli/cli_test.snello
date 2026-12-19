@@ -386,6 +386,29 @@ func TestHelp() {
 	expect.Equal(ref cli.Usage<Empty>("empty"), ref "Usage: empty [OPTIONS]\n\nOptions:\n  -h, --help  print this help\n")
 }
 
+// The help of Search and of Hidden, wrapped at 100 columns: a long text
+// under itself beside its name, and under the name when the names take
+// more than four tenths of the width.
+const searchHelp = "Look through every file under a directory for the lines that match a pattern, and print each with\nits file and line number.\n\nUsage: find [OPTIONS] [ROOT]\n\nArguments:\n  <ROOT>\n\nOptions:\n      --depth <DEPTH>  how many directories down to look, counting the one given as the first; zero\n                       looks in that one alone, and none looks everywhere\n  -h, --help           print this help\n"
+const hiddenHelp = "Usage: list [OPTIONS]\n\nOptions:\n      --skip-every-directory-whose-name-starts-with-a-dot\n          leave out the hidden directories, as a listing does unless it is asked for all\n  -h, --help                                               print this help\n"
+
+struct Search @cli.Help("Look through every file under a directory for the lines that match a pattern, and print each with its file and line number.") {
+	Depth int    @cli.Help("how many directories down to look, counting the one given as the first; zero looks in that one alone, and none looks everywhere")
+	Root  string @cli.Positional
+}
+
+struct Hidden {
+	SkipEveryDirectoryWhoseNameStartsWithADot bool @cli.Help("leave out the hidden directories, as a listing does unless it is asked for all")
+}
+
+// TestHelpWraps checks that the help is wrapped at 100 columns, where
+// no terminal says otherwise.
+func TestHelpWraps() {
+	expect.Equal(ref cli.Usage<Search>("find"), ref searchHelp)
+	expect.Equal(ref cli.Usage<Hidden>("list"), ref hiddenHelp)
+	expect.Equal(ref expect.IsErr(cli.Parse<Search>(ref []string{"find".Clone(), "--help".Clone()})).Error(), ref searchHelp)
+}
+
 // A subcommand: the flags before its name the tool's, those after it
 // the subcommand's, each with its help.
 func TestSubcommands() {

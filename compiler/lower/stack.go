@@ -26,6 +26,20 @@ const (
 	// write over, not a zero the loader makes.
 	Unbounded = 0xFFFFFFFF
 
+	// MapsFilesMark is the variable a program's module for Windows
+	// defines when a package of the program uses os.MapFile, UsesMapFile
+	// says, which the analysis of the linked program reads. On Windows a
+	// read of a page of a mapped file the device fails to give is an
+	// exception, whose frames the system builds on the stack the read was
+	// on before any handler runs, a size no binary holds to read: every
+	// task of such a program keeps a guarded stack.
+	MapsFilesMark = "sn_program_maps_files"
+
+	// mapFilePackage and mapFileName name os.MapFile, the one function
+	// that maps a file.
+	mapFilePackage = "os"
+	mapFileName    = "MapFile"
+
 	// ElemDropPrefix starts the name of the function a backend gives
 	// the runtime to drop a key or a value of a map with, which a map's
 	// remove, clear or overwrite calls, and no other function's. The
@@ -110,6 +124,22 @@ func LazyInit(name string) string {
 // spawned closure lifted to a function, and the entry.
 func SpawnTask(stem string) string {
 	return spawnPrefix + stem
+}
+
+// UsesMapFile reports whether a package the checker recorded uses
+// os.MapFile: calls it or names it as a value, in code the program
+// reaches or not, which errs on the guarded stack's side alone. The
+// checker records every package of the program, the standard library's
+// among them, so a library that maps a file is seen however it is
+// compiled.
+func UsesMapFile(info *types.Info) bool {
+	for _, obj := range info.Uses {
+		if fn, ok := obj.(*types.Func); ok && fn.Name() == mapFileName && fn.Pkg() != nil && fn.Pkg().Path() == mapFilePackage {
+			return true
+		}
+	}
+
+	return false
 }
 
 // SpawnEntry returns the name of the function the task of the spawn of

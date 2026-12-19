@@ -1,0 +1,17 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A file mapped into memory on Linux and macOS, by one call of mmap.
+package os
+
+// mapInto maps size bytes of the open file f, from its start, into out,
+// and returns the system's error number, 0 for none; path names the
+// file in the message of a fault on it.
+func mapInto(f ref File, size i64, path ref string, out mut []byte) int {
+	return mapFile(f.fd, int(size), path, out)
+}
+
+// mapFile maps size bytes of the file fd for reading into out, recorded
+// by name for a fault on it. The runtime provides it.
+func mapFile(fd int, size int, name ref string, out mut []byte) int

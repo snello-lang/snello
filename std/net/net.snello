@@ -57,10 +57,10 @@ import (
 )
 
 // What the runtime's calls return besides the system's error numbers:
-// listen and dial are given a host that is not an IP address but a
-// name to look up, a deadline or a timeout passed, lookup finds a name
-// with no address, or the resolver fails for a reason of its own,
-// which it stores, and the task's work was cancelled while it waited.
+// dial is given a host that is not an IP address but a name to look
+// up, a deadline or a timeout passed, lookup finds a name with no
+// address, or the resolver fails for a reason of its own, which it
+// stores, and the task's work was cancelled while it waited.
 const notAddress = -1
 const timedOut = -2
 const noSuchHost = -3
@@ -140,27 +140,60 @@ struct Conn impl Drop, io.Reader, io.Writer {
 // taken already, "listen tcp 127.0.0.1:8080: bind: address already in
 // use".
 func Listen(host ref string, port int) Result<Listener, io.Error> {
+	return ListenOptions{}.Listen(host, port)
+}
+
+// ListenOptions says how Listen and ListenUDP open a socket: what can
+// be set only before the socket is bound or listens, each a field a
+// literal names, the rest taking their defaults, as os.OpenOptions does
+// for a file. A field left at zero leaves the system's default.
+//
+//	l := net.ListenOptions{ReusePort: true, ReadBuffer: 1 << 20}.Listen("0.0.0.0", 8080)?
+//
+// ReusePort lets several sockets be bound to one port at once, each
+// opened with ReusePort, so that each worker of a server accepts on a
+// listener of its own. The systems differ in what they do with it:
+// Linux spreads the connections that come, and the datagrams, over the
+// sockets, since Linux 3.9; macOS lets them share the port and does not
+// spread them, every connection of a test going to one listener;
+// Windows has no such option, and a Listen with ReusePort there fails
+// with an Error of Kind io.Unsupported.
+//
+// ReadBuffer and WriteBuffer size the socket's buffers, as a Conn's
+// SetReadBuffer and SetWriteBuffer do, before it listens, which is when
+// they must be set on Linux to take effect on its connections. Backlog
+// is how many connections the system keeps waiting for Accept, the
+// largest the system allows when it is zero; every system limits a
+// larger one to its own, silently; ListenUDP, which accepts nothing,
+// reads no backlog. A size or a backlog below zero, or past 2^31 - 1,
+// is an invalid argument.
+struct ListenOptions {
+	ReusePort   bool // share the port with other sockets that set it
+	ReadBuffer  int  // the receive buffer's size in bytes, 0 for the system's
+	WriteBuffer int  // the send buffer's size in bytes, 0 for the system's
+	Backlog     int  // connections kept for Accept, 0 for the system's largest; TCP alone
+}
+
+// Listen opens a TCP socket listening on host at port, as net.Listen
+// does, the way the options say.
+func (options ref ListenOptions) Listen(host ref string, port int) Result<Listener, io.Error> {
 	checkPort("listen", "tcp", port)?
-	fd := 0
-	got := 0
-	call := ""
-	code := listen(host, port, mut fd, mut got, mut call)
-	if code == notAddress {
-		ip := resolve("listen", "tcp", host, true)?.String()
-		code = listen(ref ip, port, mut fd, mut got, mut call)
-		if code != 0 {
-			return Err(opError("listen", "tcp "+joinHostPort(ref ip, port), ref call, code))
-		}
+	if options.Backlog < 0 || options.Backlog > maxOptionInt {
+		return Err(addressError("listen", "tcp", "backlog "+strconv.Itoa(options.Backlog)+": invalid argument"))
 	}
 
-	if code != 0 {
-		return Err(opError("listen", "tcp "+joinHostPort(host, port), ref call, code))
+	code := 0
+	if host.Len() > 0 {
+		ip := resolve("listen", "tcp", host, true)?
+		return options.listenTCP(AddrPortFrom(ip, u16(port)), ip.Is6() && ip.IsUnspecified(), mut code)
 	}
 
-	local := ""
-	remote := ""
-	addrs(fd, mut local, mut remote)
-	return Ok(Listener{fd: fd, port: got, addr: local})
+	every := options.listenTCP(AddrPortFrom(IPv6Unspecified(), u16(port)), true, mut code)
+	if code == errNoFamily || code == errNoProtocol || code == errNoAddress { // a system without IPv6: every IPv4 address
+		return options.listenTCP(AddrPortFrom(IPv4Unspecified(), u16(port)), false, mut code)
+	}
+
+	return every
 }
 
 // Port returns the port the Listener listens on: the one Listen was
@@ -593,16 +626,11 @@ func addressError(op string, network string, msg string) io.Error {
 	return e
 }
 
-// listen opens a socket listening on the IP address host at port,
-// storing its descriptor in fd, the port it got in got, and the name
-// of the system call that failed in call; it returns notAddress for a
-// host that is not an IP address. The runtime provides it, as it does
-// every function below: each returns the system's error number, zero
-// on success, and stores its results through its last parameters.
-func listen(host ref string, port int, fd mut int, got mut int, call mut string) int
-
 // accept waits for a connection on the listening socket fd and stores
 // its descriptor in out, or returns timedOut once the deadline passes.
+// The runtime provides it, as it does every function below: each
+// returns the system's error number, zero on success, and stores its
+// results through its last parameters.
 func accept(fd int, out mut int) int
 
 // dial connects to the IP address host at port within timeout, none

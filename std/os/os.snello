@@ -152,6 +152,7 @@ struct File impl Drop, io.Reader, io.Writer, io.Seeker, io.ReaderAt, io.WriterAt
 	name      string
 	stream    bool   // one of the three standard streams, which stay open for the program's life
 	appending bool   // opened with O_APPEND: every write goes to the end, so no write takes an offset
+	locked    bool   // holds a lock on the file, from Lock or its kin, which closing gives back
 }
 
 // A FileMode is a file's kind and its permissions: the permissions in
@@ -1450,7 +1451,8 @@ func (f mut File) Truncate(size i64) Result<(), io.Error> {
 	return Ok(())
 }
 
-// Close takes the file, closes it, and reports a failure to: on some
+// Close takes the file, gives back the lock it holds, from Lock or
+// its kin, closes it, and reports a failure to close: on some
 // file systems a write's failure shows only then. A closed file cannot
 // be used again: the compiler refuses a use after Close as a use of a
 // moved value. A program that does not care for the failure lets the
@@ -1458,6 +1460,7 @@ func (f mut File) Truncate(size i64) Result<(), io.Error> {
 //
 //	f.Close()?
 func (f File) Close() Result<(), io.Error> {
+	f.release()
 	code := closeFile(f.fd)
 	f.fd = closedFD
 	if code != 0 {
@@ -1469,9 +1472,10 @@ func (f File) Close() Result<(), io.Error> {
 
 // Drop closes the descriptor when the File goes out of scope, unless
 // it is a standard stream, which stays open for the program's life, or
-// Close already closed it. A failure to close is lost; a program that
-// cares calls Close.
+// Close already closed it, giving back the lock it holds first. A
+// failure to close is lost; a program that cares calls Close.
 func (f mut File) Drop() {
+	f.release()
 	if !f.stream && f.fd >= 0 {
 		closeFile(f.fd)
 	}

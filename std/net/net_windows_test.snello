@@ -1,0 +1,22 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import (
+	"expect"
+	"io"
+	"net"
+)
+
+// TestReusePort checks that ReusePort, which Windows has no option for,
+// is refused as unsupported, before any socket is opened.
+func TestReusePort() {
+	shared := net.ListenOptions{ReusePort: true}
+	e := expect.IsErr(shared.Listen("127.0.0.1", 0))
+	expect.True(e.Kind() == io.Unsupported)
+	expect.Equal(ref e.Error(), "listen tcp 127.0.0.1:0: ReusePort: no shared ports on this system")
+	u := expect.IsErr(shared.ListenUDP("127.0.0.1", 0))
+	expect.True(u.Kind() == io.Unsupported)
+}

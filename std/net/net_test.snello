@@ -348,3 +348,21 @@ func readOnce(c net.Conn, out chan<- io.Kind) {
 func acceptCancelled(l net.Listener, out chan<- io.Kind) {
 	out <- expect.IsErr(l.Accept()).Kind()
 }
+
+// TestListenOptions listens with buffers and a backlog set before the
+// socket listens, accepts on it, and refuses a size or a backlog no
+// socket has.
+func TestListenOptions() {
+	options := net.ListenOptions{ReadBuffer: 1 << 20, WriteBuffer: 1 << 20, Backlog: 16}
+	l := expect.IsOk(options.Listen("127.0.0.1", 0))
+	c := expect.IsOk(net.Dial("127.0.0.1", l.Port()))
+	a := expect.IsOk(l.Accept())
+	expect.Equal(a.RemoteAddr(), c.LocalAddr())
+	u := expect.IsOk(options.ListenUDP("127.0.0.1", 0))
+	expect.True(u.LocalAddr().Port() > 0)
+	backlog := expect.IsErr(net.ListenOptions{Backlog: -1}.Listen("127.0.0.1", 0))
+	expect.Equal(ref backlog.Error(), "listen tcp: backlog -1: invalid argument")
+	size := expect.IsErr(net.ListenOptions{ReadBuffer: -1}.Listen("127.0.0.1", 0))
+	expect.True(size.Error().HasSuffix("setsockopt: invalid argument"))
+	expect.IsErr(net.ListenOptions{WriteBuffer: -1}.ListenUDP("127.0.0.1", 0))
+}

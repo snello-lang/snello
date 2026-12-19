@@ -1297,90 +1297,6 @@ SN_HELD_STATIC static int64_t fail(int s, const char *name, sn_string *call) {
     return code;
 }
 
-// port_of returns the port of a socket address of either family.
-SN_HELD_STATIC static int64_t port_of(const struct sockaddr_storage *a) {
-    return ntohs(a->ss_family == AF_INET6 ? ((const struct sockaddr_in6 *)a)->sin6_port
-                                          : ((const struct sockaddr_in *)a)->sin_port);
-}
-
-// listen_on opens a socket listening on addr and stores its descriptor;
-// dual makes a socket on the IPv6 address :: take IPv4 connections too,
-// their addresses mapped into IPv6: the runtime makes every listener on
-// a wildcard address take both, which some systems do not by default. A
-// failure returns the error number and stores the call that failed.
-SN_HELD_STATIC static int64_t listen_on(const struct sockaddr_storage *addr, socklen_t len, bool dual, int64_t *fd,
-                                        sn_string *call) {
-    int s = NEW_SOCKET(addr->ss_family, SOCK_STREAM);
-    if (s < 0) {
-        return fail(s, "socket", call);
-    }
-
-#if !defined(_WIN32) // where a second socket may bind the address a first one holds, which is no listener's wish
-    int yes = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-#endif
-    int no = 0;
-    if (dual && setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const void *)&no, sizeof no) != 0) {
-        return fail(s, "setsockopt", call);
-    }
-
-    if (bind(s, (const struct sockaddr *)addr, len) != 0) {
-        return fail(s, "bind", call);
-    }
-
-    if (listen(s, backlog()) != 0) {
-        return fail(s, "listen", call);
-    }
-
-    const char *failed = prepare(s);
-    if (failed == NULL) {
-        failed = watch(s, SN_WATCH_READ | SN_WATCH_WRITE);
-    }
-
-    if (failed != NULL) {
-        return fail(s, failed, call);
-    }
-
-    *fd = s;
-    return 0;
-}
-
-// sn_net_listen opens a TCP socket listening on the IP address host at
-// the port, 0 for one the system picks, and stores the descriptor and
-// the port it listens on; a failure stores the call that failed. A
-// wildcard address listens on every address of the machine: "0.0.0.0"
-// on IPv4's, "::" on both families', and an empty host on both where
-// the system has IPv6 and on IPv4's where it has not. A host that is
-// not an IP address is SN_NET_NOT_ADDRESS, a name the library looks
-// up; the port is in range.
-SN_HELD int64_t sn_net_listen(sn_string host, int64_t port, int64_t *fd, int64_t *got, sn_string *call) {
-    bool every = host.len == 0;
-    struct sockaddr_storage addr;
-    socklen_t len = (socklen_t)sn_net_parse(every ? SN_STR("::", 2) : host, port, &addr);
-    if (len == 0) {
-        return SN_NET_NOT_ADDRESS;
-    }
-
-    bool dual = addr.ss_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6 *)&addr)->sin6_addr);
-    int64_t code = listen_on(&addr, len, dual, fd, call);
-    if (every && (code == EAFNOSUPPORT || code == EPROTONOSUPPORT || code == EADDRNOTAVAIL)) { // a system without IPv6
-        len = (socklen_t)sn_net_parse(SN_STR("0.0.0.0", 7), port, &addr);
-        code = listen_on(&addr, len, false, fd, call);
-    }
-
-    if (code != 0) {
-        return code;
-    }
-
-    len = sizeof addr;
-    if (getsockname((int)*fd, (struct sockaddr *)&addr, &len) != 0) {
-        return fail((int)*fd, "getsockname", call);
-    }
-
-    *got = port_of(&addr);
-    return 0;
-}
-
 // sn_net_accept waits for a connection on the listening socket and
 // stores its descriptor. A connection its client reset before it was
 // accepted is skipped for the next one: on Darwin it is accepted and
@@ -1675,9 +1591,13 @@ SN_HELD int64_t sn_net_bindTo(int64_t fd, sn_slice_u8 addr) {
     return bind((int)fd, (const struct sockaddr *)addr.ptr, (socklen_t)addr.len) == 0 ? 0 : last_error();
 }
 
-// sn_net_listenOn has the socket listen, keeping the system's largest
-// backlog of connections for its accepts.
-SN_HELD int64_t sn_net_listenOn(int64_t fd) { return listen((int)fd, backlog()) == 0 ? 0 : last_error(); }
+// sn_net_listenOn has the socket listen, keeping n connections waiting
+// for its accepts, and the system's largest for n of zero; the system
+// takes a larger n as its largest.
+SN_HELD int64_t sn_net_listenOn(int64_t fd, int64_t n) {
+    int keep = n > 0 && n < INT_MAX ? (int)n : n == 0 ? backlog() : INT_MAX;
+    return listen((int)fd, keep) == 0 ? 0 : last_error();
+}
 
 // sn_net_connectTo starts the socket's connection to the address; a
 // connection still being made is the system's EINPROGRESS, or Windows'

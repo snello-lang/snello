@@ -324,6 +324,12 @@ enum {
 enum { flag_direction = 0x400 };
 #endif
 
+// red_zone is the room below the stack's pointer a function that calls
+// nothing may keep its locals in, on x86-64 and on macOS's ARM alike,
+// and Windows' x64 the home space a call's callee writes above its
+// return address: a fault's landing steps over it on every system.
+enum { red_zone = 128 };
+
 #if defined(__linux__)
 // Where a Linux program reads the place of its code section from: its
 // own file, as the system names it for any process, the section by its
@@ -3787,6 +3793,97 @@ SN_HELD_STATIC static void context_land(ucontext_t *uc, void (*fn)(task *), uint
 #endif
 }
 
+// context_sp is the stack pointer of the live context.
+SN_HELD_STATIC static uintptr_t context_sp(const ucontext_t *uc) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    return (uintptr_t)uc->uc_mcontext->__ss.__sp;
+#elif defined(__APPLE__)
+    return (uintptr_t)uc->uc_mcontext->__ss.__rsp;
+#elif defined(__aarch64__)
+    return (uintptr_t)uc->uc_mcontext.sp;
+#else
+    return (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+#endif
+}
+
+// context_fp is the frame pointer of the live context.
+SN_HELD_STATIC static uintptr_t context_fp(const ucontext_t *uc) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    return (uintptr_t)uc->uc_mcontext->__ss.__fp;
+#elif defined(__APPLE__)
+    return (uintptr_t)uc->uc_mcontext->__ss.__rbp;
+#elif defined(__aarch64__)
+    return (uintptr_t)uc->uc_mcontext.regs[29];
+#else
+    return (uintptr_t)uc->uc_mcontext.gregs[REG_RBP];
+#endif
+}
+
+// context_call makes the live context call fn(arg, pc, fp) where it
+// stopped, pc and fp where it stopped, the call's frame below top. It
+// writes nothing to any stack, since the handler's own frame and the
+// system's for the signal may lie there: fn never returns, so no return
+// address is pushed, and on x86-64 the stack pointer is only set where a
+// pushed one would leave it, for the call's alignment.
+SN_HELD_STATIC static void context_call(ucontext_t *uc, sn_fault_landing fn, uintptr_t arg, uintptr_t top) {
+    uintptr_t pc = context_pc(uc), fp = context_fp(uc);
+    top &= ~(uintptr_t)(stack_align - 1);
+#if defined(__APPLE__) && defined(__aarch64__)
+    uc->uc_mcontext->__ss.__sp = (uint64_t)top;
+    uc->uc_mcontext->__ss.__lr = (uint64_t)pc;
+    uc->uc_mcontext->__ss.__pc = (uint64_t)(uintptr_t)fn;
+    uc->uc_mcontext->__ss.__x[0] = (uint64_t)arg;
+    uc->uc_mcontext->__ss.__x[1] = (uint64_t)pc;
+    uc->uc_mcontext->__ss.__x[2] = (uint64_t)fp;
+#elif defined(__APPLE__)
+    uc->uc_mcontext->__ss.__rsp = (uint64_t)top - sizeof(uint64_t);
+    uc->uc_mcontext->__ss.__rip = (uint64_t)(uintptr_t)fn;
+    uc->uc_mcontext->__ss.__rdi = (uint64_t)arg;
+    uc->uc_mcontext->__ss.__rsi = (uint64_t)pc;
+    uc->uc_mcontext->__ss.__rdx = (uint64_t)fp;
+    uc->uc_mcontext->__ss.__rflags &= ~(uint64_t)flag_direction;
+#elif defined(__aarch64__)
+    uc->uc_mcontext.sp = (uint64_t)top;
+    uc->uc_mcontext.regs[30] = (uint64_t)pc;
+    uc->uc_mcontext.pc = (uint64_t)(uintptr_t)fn;
+    uc->uc_mcontext.regs[0] = (uint64_t)arg;
+    uc->uc_mcontext.regs[1] = (uint64_t)pc;
+    uc->uc_mcontext.regs[2] = (uint64_t)fp;
+#else
+    uc->uc_mcontext.gregs[REG_RSP] = (greg_t)top - (greg_t)sizeof(greg_t);
+    uc->uc_mcontext.gregs[REG_RIP] = (greg_t)(uintptr_t)fn;
+    uc->uc_mcontext.gregs[REG_RDI] = (greg_t)arg;
+    uc->uc_mcontext.gregs[REG_RSI] = (greg_t)pc;
+    uc->uc_mcontext.gregs[REG_RDX] = (greg_t)fp;
+    uc->uc_mcontext.gregs[REG_EFL] &= ~(greg_t)flag_direction;
+#endif
+}
+
+static bool on_small_stack(const task *t, uintptr_t sp);
+
+SN_HELD bool sn_fault_call(void *context, sn_fault_landing fn, uintptr_t arg) {
+    ucontext_t *uc = context;
+    uintptr_t sp = context_sp(uc);
+    task *t = current;
+    runner *r = self_runner;
+    if (t != NULL && r != NULL && SN_UNLIKELY(t->secret > 0)) {
+        r->stained = true; // the landing's frames take the task's registers, as a moved call's do
+    }
+
+    if (!on_small_stack(t, sp)) {
+        context_call(uc, fn, arg, sp - red_zone);
+        return true;
+    }
+
+    if (r == NULL || r->sched_sp == NULL) {
+        return false;
+    }
+
+    sn_stack_bounds on = { 0 };
+    context_call(uc, fn, arg, (uintptr_t)scheduler_top(r, &on));
+    return true;
+}
+
 static void preempt_release(worker *w, task *t, preempt_block *b);
 
 // preempt_handler is the signal's handler, on the worker's signal
@@ -4135,6 +4232,38 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
     }
 
     ResumeThread(thread);
+}
+
+// The landing is set in the CONTEXT alone and writes nothing to the
+// stack, where the dispatcher keeps the exception's record and the
+// processor's state below the faulting stack pointer while the handler
+// runs: fn never returns, so no return address is pushed, and on x64 the
+// stack pointer is only set where a pushed one would leave it, below the
+// home space a call leaves its callee, for the call's alignment.
+enum { home_space = 32 };
+
+SN_HELD bool sn_fault_call(void *context, sn_fault_landing fn, uintptr_t arg) {
+    CONTEXT *c = context;
+#if defined(__x86_64__)
+    DWORD64 pc = c->Rip;
+    uint64_t *regs = sn_trace_fault_regs(
+        c); // the thread's, which the trace is unwound from, a frame pointer being anywhere in a frame
+    c->Rsp = ((c->Rsp - red_zone) & ~(DWORD64)15) - home_space - sizeof(DWORD64);
+    c->Rip = (DWORD64)(uintptr_t)fn;
+    c->Rcx = (DWORD64)arg;
+    c->Rdx = pc;
+    c->R8 = (DWORD64)(uintptr_t)regs;
+    c->EFlags &= ~(DWORD)flag_direction;
+#else
+    DWORD64 pc = c->Pc, fp = c->Fp;
+    c->Sp = (c->Sp - red_zone) & ~(DWORD64)15;
+    c->Lr = pc;
+    c->Pc = (DWORD64)(uintptr_t)fn;
+    c->X0 = (DWORD64)arg;
+    c->X1 = pc;
+    c->X2 = fp;
+#endif
+    return true;
 }
 #else
 // preempt_worker asks the worker's thread to leave its task: a block is
@@ -5765,6 +5894,7 @@ typedef struct {
         };
     };
     bool numbers; // the format writes the numbers, not the text
+    uintptr_t pc; // where a fault stopped, the trace's first frame, or 0
     void *fp;
 #if defined(_WIN32) && defined(__x86_64__)
     const uint64_t *regs;
@@ -5799,7 +5929,9 @@ SN_HELD_STATIC static bool on_small_stack(const task *t, uintptr_t sp) {
 SN_HELD_STATIC static void trace_fill(const panic_args *a) {
     task *t = a->t;
 #if defined(_WIN32) && defined(__x86_64__)
-    sn_trace_unwind(a->regs); // from sn_panic's registers, through the image's unwind data, here on the panic's stack
+    sn_trace_unwind(
+        a->regs,
+        a->pc); // from sn_panic's registers, or a fault's, through the image's unwind data, here on the panic's stack
 #else
     sn_stack_region regions[2] = { 0 }; // at most two: the task's stack and the guarded one
     int n = 0;
@@ -5810,7 +5942,7 @@ SN_HELD_STATIC static void trace_fill(const panic_args *a) {
         }
     }
 
-    sn_trace_fill(a->fp, regions, n);
+    sn_trace_fill(a->pc, a->fp, regions, n);
 #endif
     if (t != NULL && t->trace != NULL) {
         t->ntrace = sn_trace_copy(t->trace);
@@ -5996,9 +6128,13 @@ SN_HELD_STATIC static void *panic_stack(void *arg) {
 }
 
 // large_stack takes the running task's guarded stack, the one a panic
-// on its small stack runs on and a cold call moves to, on the
-// scheduler's stack as panic_stack asks: called on the small stack.
-SN_HELD_STATIC static void *large_stack(void) { return sn_moved_call(panic_stack, NULL); }
+// on its small stack runs on and a cold call moves to: on the
+// scheduler's stack as panic_stack asks, from the small stack, and in
+// place from any other, the scheduler's own among them, where a fault's
+// landing runs and a move to the scheduler's stack would begin over it.
+SN_HELD_STATIC static void *large_stack(void) {
+    return sn_small_place() == 0 ? panic_stack(NULL) : sn_moved_call(panic_stack, NULL);
+}
 
 // sn_cold_call runs fn(arg) on the running task's guarded stack, taken
 // the first time and kept until the task ends, as a panic on the small
@@ -6008,6 +6144,11 @@ SN_HELD_STATIC static void *large_stack(void) { return sn_moved_call(panic_stack
 // calls it for a call made in building a failure where the small stack
 // has not the room the call needs; from any other stack the call is
 // made in place, the room being no small stack's.
+SN_HELD bool sn_on_guarded_stack(void) {
+    task *t = my_task();
+    return t != NULL && t->large != NULL && sn_stack_pointer() - (uintptr_t)t->large < stack_size;
+}
+
 SN_HELD void *sn_cold_call(void *(*fn)(void *), void *arg) {
     task *t = my_task();
     if (t->large == NULL) {
@@ -6137,6 +6278,14 @@ static inline __attribute__((always_inline)) _Noreturn void panic_with(panic_arg
 SN_HELD _Noreturn void sn_panic(sn_string msg) {
     panic_args a = { .t = my_task(), .msg = msg, .fp = __builtin_frame_address(0) };
     PANIC_REGS(a);
+    panic_with(&a);
+}
+
+SN_HELD _Noreturn void sn_panic_at(sn_string msg, uintptr_t pc, void *fp) {
+    panic_args a = { .t = my_task(), .msg = msg, .pc = pc, .fp = fp };
+#if defined(_WIN32) && defined(__x86_64__)
+    a.regs = fp; // the fault's registers, sn_fault_call's, which the unwinder starts from
+#endif
     panic_with(&a);
 }
 

@@ -1,0 +1,60 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package os_test
+
+import (
+	"expect"
+	"io"
+	"os"
+	"testing"
+)
+
+// TestMapFile maps a file and reads it as a slice: its bytes, its
+// length, and a second mapping after the first is undone.
+func TestMapFile() {
+	dir := testing.TempDir()
+	path := dir.Join("data")
+	expect.IsOk(os.WriteString(ref path, "mapped bytes"))
+	{
+		m := expect.IsOk(os.MapFile(ref path))
+		expect.Equal(ref m.Len(), ref 12)
+		expect.Equal(m.Bytes().Text(), "mapped bytes")
+		expect.Equal(ref m.Bytes()[7], ref byte('b'))
+	}
+
+	again := expect.IsOk(os.MapFile(ref path))
+	expect.Equal(again.Bytes()[:6].Text(), "mapped")
+}
+
+// TestMapFileSent reads a mapping in the task it was sent to.
+func TestMapFileSent() {
+	dir := testing.TempDir()
+	path := dir.Join("data")
+	expect.IsOk(os.WriteString(ref path, "sent"))
+	m := expect.IsOk(os.MapFile(ref path))
+	lengths := make(chan int)
+	spawn measure(m, lengths.Clone())
+	expect.Equal(ref (<-lengths ?? 0), ref 4)
+}
+
+// measure says on lengths how long the mapping it was sent is.
+func measure(m os.MappedFile, lengths chan<- int) {
+	lengths <- len(m.Bytes())
+}
+
+// TestMapFileRefused checks what is not mapped: an empty file, which
+// gives an empty slice, a directory, and a path naming nothing.
+func TestMapFileRefused() {
+	dir := testing.TempDir()
+	empty := dir.Join("empty")
+	expect.IsOk(os.WriteString(ref empty, ""))
+	m := expect.IsOk(os.MapFile(ref empty))
+	expect.Equal(ref m.Len(), ref 0)
+	expect.Equal(ref len(m.Bytes()), ref 0)
+	e := expect.IsErr(os.MapFile(dir.Path()))
+	expect.Equal(ref e.Error(), ref ("map " + dir.Path() + ": is a directory"))
+	missing := expect.IsErr(os.MapFile(ref dir.Join("none")))
+	expect.True(missing.Kind() == io.NotExist)
+}

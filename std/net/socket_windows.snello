@@ -28,6 +28,10 @@ const ipDropMembership = 13
 const ipv6JoinGroup = 12
 const ipv6LeaveGroup = 13
 const ipv6V6Only = 27
+const soReuseAddr = 4
+const soReusePort = 0 // none: Windows has no shared ports, as sharedPorts says
+const soRcvBuf = 0x1002
+const soSndBuf = 0x1001
 const errWouldBlock = 140
 const errConnecting = 140
 const errAlready = 103
@@ -37,6 +41,16 @@ const errConnAborted = 106
 const errNoFamily = 102
 const errNoProtocol = 135
 const errNoAddress = 101
+
+// reuseAddresses says whether a listener takes SO_REUSEADDR, so that a
+// server started again binds its port while connections of the last one
+// wait out their close: not on Windows, where it would let another
+// program take the port.
+const reuseAddresses = false
+
+// sharedPorts says whether the system lets listeners share a port with
+// SO_REUSEPORT: Windows has no such option.
+const sharedPorts = false
 
 // abstractNames says whether a Unix socket's path that begins with @
 // is a name in the abstract namespace, which no file holds, as on
