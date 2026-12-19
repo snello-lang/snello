@@ -28,6 +28,150 @@
 // count the scheduler starts a worker per.
 SN_HELD int64_t sn_os_Cores(void) { return sn_cores(); }
 
+// A mapping is one of the files os.MapFile mapped and has not unmapped,
+// which a fault on a mapped page is looked up in: where it is, how long,
+// and the path it was mapped by. The records are a list each of which is
+// made once and never freed, base zero while it is free for the next
+// mapping, so that a fault's handler walks the list with no lock and
+// never meets a record freed under it. name is read and changed under
+// mappings_lock alone, away from the handler.
+typedef struct mapping {
+    _Atomic uintptr_t base;
+    _Atomic size_t len;
+    sn_string name;
+    struct mapping *next; // set before the record is published, and never changed after
+} mapping;
+
+static mapping *_Atomic mappings;
+static sn_mutex mappings_lock = SN_MUTEX_INIT;
+
+SN_HELD void sn_mappings_lock(void) { sn_mutex_lock(&mappings_lock); }
+
+SN_HELD void sn_mappings_unlock(void) { sn_mutex_unlock(&mappings_lock); }
+
+SN_HELD void sn_mapping_add(uintptr_t base, size_t len, sn_string name) {
+    sn_mutex_lock(&mappings_lock);
+    mapping *m = atomic_load(&mappings);
+    while (m != NULL && atomic_load(&m->base) != 0) {
+        m = m->next;
+    }
+
+    if (m == NULL) {
+        m = sn_c_calloc(1, sizeof *m); // kept for the program's life, as the handler may read it: the C library's,
+                                       // which no check at the end counts
+        if (m == NULL) {
+            sn_panic(SN_STR("out of memory", 13));
+        }
+
+        m->next = atomic_load(&mappings);
+        atomic_store(&mappings, m);
+    }
+
+    m->name = sn_string_clone(name);
+    atomic_store(&m->len, len);
+    atomic_store(&m->base, base); // last: the handler takes the record as a mapping from here
+    sn_mutex_unlock(&mappings_lock);
+}
+
+SN_HELD void sn_mapping_remove(uintptr_t base) {
+    sn_mutex_lock(&mappings_lock);
+    for (mapping *m = atomic_load(&mappings); m != NULL; m = m->next) {
+        if (atomic_load(&m->base) == base) {
+            atomic_store(&m->base, 0);
+            sn_string_drop(&m->name);
+            break;
+        }
+    }
+
+    sn_mutex_unlock(&mappings_lock);
+}
+
+SN_HELD bool sn_mapping_has(uintptr_t at) {
+    for (mapping *m = atomic_load(&mappings); m != NULL; m = m->next) {
+        uintptr_t base = atomic_load(&m->base);
+        if (base != 0 && at >= base && at - base < atomic_load(&m->len)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// A fault is where a read of a mapped page faulted, at, and where the
+// reading instruction stopped, pc in the frame fp.
+typedef struct {
+    uintptr_t at, pc, fp;
+} fault;
+
+// mapping_end ends the program for the fault *arg, on the task's
+// guarded stack, as an index past a slice's end does: with the trace
+// from the function that read, and a message naming the file and the
+// byte. A file cut short by another program after it was mapped
+// has no byte there any more, which no Result can report and the
+// program's view of it promised; a byte the system could not read from
+// its device is the other cause, told apart by the file's size now.
+SN_HELD_STATIC static void *mapping_end(void *arg) {
+    const fault *f = arg;
+    uintptr_t at = f->at;
+    sn_string name = SN_STR("", 0);
+    uint64_t byte = 0;
+    sn_mutex_lock(&mappings_lock);
+    for (mapping *m = atomic_load(&mappings); m != NULL; m = m->next) {
+        uintptr_t base = atomic_load(&m->base);
+        if (base != 0 && at >= base && at - base < atomic_load(&m->len)) {
+            name = sn_string_clone(m->name);
+            byte = at - base;
+            break;
+        }
+    }
+
+    sn_mutex_unlock(&mappings_lock);
+    static const char file[] = "the file ";
+    static const char cut[] = " was cut short while mapped: byte ";
+    static const char past[] = " is past its end";
+    static const char unread[] = " could not be read while mapped: byte ";
+    bool cut_short = sn_mapping_past_end(name, byte);
+    char digits[24];
+    char *end = digits + sizeof digits, *number = sn_format_uint(byte, end);
+    size_t middle = cut_short ? sizeof cut - 1 : sizeof unread - 1;
+    size_t size =
+        sizeof file - 1 + (size_t)name.len + middle + (size_t)(end - number) + (cut_short ? sizeof past - 1 : 0);
+    uint8_t *text = sn_alloc(size), *p = text;
+    sn_memcpy(p, file, sizeof file - 1);
+    p += sizeof file - 1;
+    sn_memcpy(p, name.ptr, (size_t)name.len);
+    p += name.len;
+    sn_memcpy(p, cut_short ? cut : unread, middle);
+    p += middle;
+    sn_memcpy(p, number, (size_t)(end - number));
+    p += end - number;
+    if (cut_short) {
+        sn_memcpy(p, past, sizeof past - 1);
+    }
+
+    sn_string_drop(&name);
+    sn_panic_at(SN_OWNED(text, (int64_t)size), f->pc, (void *)f->fp);
+}
+
+// sn_mapping_fault is where a fault on a mapped page lands, called as
+// its handler has the faulting thread call it, on a stack with the room
+// for this frame, sn_fault_call's. The panic and the work before it run
+// on the task's guarded stack, which is the task's own for as long as it
+// runs, as a cold call's, so that a drop the panic runs may park the
+// task and nothing of them counts against a stack whose bound the
+// compiler proved: moved there, or in place where the fault was on it
+// already, in a cold region, whose frames a move would begin over.
+SN_HELD _Noreturn void sn_mapping_fault(uintptr_t at, uintptr_t pc, uintptr_t fp) {
+    fault f = { at, pc, fp };
+    if (sn_on_guarded_stack()) {
+        (void)mapping_end(&f);
+    }
+
+    sn_guarded_stack_take(); // here, where the landing is, so that the cold call finds it
+    (void)sn_cold_call(mapping_end, &f);
+    __builtin_unreachable(); // mapping_end panics
+}
+
 #if !defined(_WIN32) // the paths, the opens and the reads of Linux and macOS; os_windows.c has Windows'
 // cpath copies a Snello string into a C string for the system calls. A
 // string holding a zero byte cannot be a path: the system would stop
@@ -97,8 +241,9 @@ SN_HELD sn_string sn_io_reason(int64_t code) {
 // sn_io_kindOf sorts an error number as io.Kind does: 1 for a missing
 // file, 2 for a permission refused, 3 for a file that exists, 4 for a
 // connection refused, 5 for one reset, 6 for one timed out, 7 for a
-// pipe whose reader is gone, 8 for a call the task's cancel ended, 0
-// for the rest.
+// pipe whose reader is gone, 8 for a call the task's cancel ended, 9
+// for a call or an operation the system does not have, 0 for the
+// rest.
 SN_HELD int64_t sn_io_kindOf(int64_t code) {
     switch ((int)code) {
     case ENOENT:
@@ -119,6 +264,12 @@ SN_HELD int64_t sn_io_kindOf(int64_t code) {
         return 7;
     case ECANCELED:
         return 8;
+    case ENOSYS:
+    case ENOTSUP:
+#if EOPNOTSUPP != ENOTSUP // one number on Linux, two on macOS and Windows
+    case EOPNOTSUPP:
+#endif
+        return 9;
     }
 
     return 0;
@@ -1510,4 +1661,305 @@ SN_HELD int64_t sn_os_pwrite(int64_t fd, sn_slice_u8 buf, uint64_t off, int64_t 
 
     return 0;
 }
+// sn_os_isatty is File.IsTerminal on Linux and macOS: whether the
+// descriptor fd is a terminal, as isatty says.
+SN_HELD bool sn_os_isatty(int64_t fd) { return isatty((int)fd) == 1; }
+
+// sn_os_terminalSize is File.TerminalSize: the terminal's columns and
+// rows, as TIOCGWINSZ gives them, and whether fd is a terminal that
+// knows its size.
+SN_HELD bool sn_os_terminalSize(int64_t fd, int64_t *columns, int64_t *rows) {
+    struct winsize size;
+    if (ioctl((int)fd, TIOCGWINSZ, &size) != 0) {
+        return false;
+    }
+
+    *columns = size.ws_col;
+    *rows = size.ws_row;
+    return true;
+}
+// sn_os_lock is File.Lock and its kin: flock of the whole file, an
+// exclusive lock or a shared one, waiting for it or not, which stores
+// in held whether the lock was taken; a lock another holds, when not
+// waiting, is held false and no failure.
+SN_HELD int64_t sn_os_lock(int64_t fd, bool exclusive, bool wait, bool *held) {
+    SN_BLOCKING;
+    int operation = (exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB);
+    int r;
+    do {
+        r = flock((int)fd, operation);
+    } while (r != 0 && errno == EINTR);
+    *held = r == 0;
+    return r == 0 || (!wait && errno == EWOULDBLOCK) ? 0 : errno;
+}
+
+// sn_os_unlock gives back the file's lock, flock's, as the File that
+// holds it is closed.
+SN_HELD int64_t sn_os_unlock(int64_t fd) {
+    SN_BLOCKING;
+    return flock((int)fd, LOCK_UN) == 0 ? 0 : errno;
+}
+
+// mapped_before is what handled SIGBUS before the first mapping, which
+// a fault at an address of no mapping goes back to: the system's
+// default, which ends the program, unless the program set another.
+static struct sigaction mapped_before;
+static bool mapped_handling; // under mappings_lock
+
+// mapped_bus is SIGBUS's handler once a file is mapped, on the
+// thread's signal stack: a read of a mapped page the file no longer
+// holds, a fault the system made at an address of a live mapping, is
+// made to call sn_mapping_fault. Any other SIGBUS goes where it went
+// before the first mapping: to the program's handler of it, when it set
+// one, and otherwise to the system's default, which ends the program,
+// raised again to reach it. A fault the program had ignored ends it
+// too, as the system ends a program that ignores a fault it takes,
+// rather than faulting again for ever; a signal sent by another stays
+// ignored. A fault is told from a signal sent by its code: on Linux a
+// code the kernel made is above zero and a sent one's is not, and on
+// macOS a sent one's begins at SI_USER, a positive number.
+SN_HELD_STATIC static void mapped_bus(int sig, siginfo_t *info, void *context) {
+#if defined(__APPLE__)
+    bool fault = info->si_code > 0 && info->si_code < SI_USER; // a sent signal's codes begin at SI_USER, 0x10001
+#else
+    bool fault = info->si_code > 0; // the kernel's codes; a sent signal's are zero or below
+#endif
+    if (fault && sn_mapping_has((uintptr_t)info->si_addr) &&
+        sn_fault_call(context, sn_mapping_fault, (uintptr_t)info->si_addr)) {
+        return;
+    }
+
+    if ((mapped_before.sa_flags & SA_SIGINFO) != 0) {
+        mapped_before.sa_sigaction(sig, info, context);
+        return;
+    }
+
+    if (mapped_before.sa_handler == SIG_IGN && !fault) {
+        return;
+    }
+
+    if (mapped_before.sa_handler != SIG_DFL && mapped_before.sa_handler != SIG_IGN) {
+        mapped_before.sa_handler(sig);
+        return;
+    }
+
+    struct sigaction end;
+    sn_memset(&end, 0, sizeof end);
+    end.sa_handler = SIG_DFL;
+    sigemptyset(&end.sa_mask);
+    sigaction(SIGBUS, &end, NULL);
+    raise(SIGBUS); // delivered to the default as this returns, before a fault's instruction runs again
+}
+
+SN_HELD bool sn_mapping_past_end(sn_string name, uint64_t byte) {
+    char *p = cpath(name);
+    if (p == NULL) {
+        return false;
+    }
+
+    struct stat st;
+    bool past = stat(p, &st) == 0 && (uint64_t)st.st_size <= byte;
+    sn_free(p);
+    return past;
+}
+
+// sn_os_mapFile is os.MapFile: mmap of the open file fd, its size bytes
+// from its start, for reading, recorded among the mappings by its name
+// and stored in out as a view, which the program reads and never frees.
+// The first mapping sets SIGBUS's handler. The mapping is shared, which
+// for one that is only read means it shows the file as it is: on macOS a
+// private one keeps the bytes it was made with, another program's later
+// writes and a cut short alike, where Linux shows both, so only a shared
+// one reads alike on both.
+SN_HELD int64_t sn_os_mapFile(int64_t fd, int64_t size, sn_string name, sn_slice_u8 *out) {
+    SN_BLOCKING;
+    sn_mutex_lock(&mappings_lock);
+    if (!mapped_handling) {
+        struct sigaction action;
+        sn_memset(&action, 0, sizeof action);
+        action.sa_sigaction = mapped_bus;
+        action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&action.sa_mask);
+        mapped_handling = sigaction(SIGBUS, &action, &mapped_before) == 0;
+    }
+
+    bool handling = mapped_handling;
+    sn_mutex_unlock(&mappings_lock);
+    if (!handling) {
+        return errno;
+    }
+
+    void *p = mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, (int)fd, 0);
+    if (p == MAP_FAILED) {
+        return errno;
+    }
+
+    sn_mapping_add((uintptr_t)p, (size_t)size, name);
+    out->ptr = p;
+    out->len = size;
+    out->cap = SN_VIEW;
+    return 0;
+}
+
+// sn_os_unmapFile is MappedFile.Drop: munmap of the mapping data views,
+// its record freed first, and data emptied, so that the slice's own drop
+// after finds no buffer to free.
+SN_HELD int64_t sn_os_unmapFile(sn_slice_u8 *data) {
+    SN_BLOCKING;
+    sn_mapping_remove((uintptr_t)data->ptr);
+    int64_t code = munmap(data->ptr, (size_t)data->len) == 0 ? 0 : errno;
+    *data = (sn_slice_u8){ 0 };
+    return code;
+}
+#if defined(__linux__)
+// sn_os_inotifyOpen is the first step of os.Watch on Linux:
+// inotify_init1 of a watch that does not block, registered with the
+// poller for its reads, whose descriptor it stores in fd.
+SN_HELD int64_t sn_os_inotifyOpen(int64_t *fd) {
+    int w = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (w < 0) {
+        return errno;
+    }
+
+    int code = sn_net_watch(w, SN_WATCH_READ);
+    if (code != 0) {
+        close(w);
+        return code;
+    }
+
+    *fd = w;
+    return 0;
+}
+
+// sn_os_inotifyAdd is inotify_add_watch of the directory dir for the
+// events of mask on the watch fd, which stores its number in wd.
+SN_HELD int64_t sn_os_inotifyAdd(int64_t fd, sn_string dir, uint32_t mask, int64_t *wd) {
+    SN_BLOCKING;
+    char *p = cpath(dir);
+    if (p == NULL) {
+        return errno;
+    }
+
+    int w = inotify_add_watch((int)fd, p, mask);
+    int code = w < 0 ? errno : 0;
+    sn_free(p);
+    *wd = w;
+    return code;
+}
+#endif
+
+#if defined(__APPLE__)
+_Static_assert(sizeof(struct kevent) == 32, "a kevent is not the 32 bytes watch_darwin.snello reads");
+
+// sn_os_kqueueOpen is the first step of os.Watch on macOS: kqueue of a
+// queue of its own, registered with the poller for its reads, whose
+// descriptor it stores in kq.
+SN_HELD int64_t sn_os_kqueueOpen(int64_t *kq) {
+    int q = kqueue();
+    if (q < 0) {
+        return errno;
+    }
+
+    int code = sn_net_watch(q, SN_WATCH_READ);
+    if (code != 0) {
+        close(q);
+        return code;
+    }
+
+    *kq = q;
+    return 0;
+}
+
+// sn_os_openEvents opens the file or directory at path for its events
+// alone, O_EVTONLY, which keeps no volume from being unmounted, and
+// stores its descriptor in fd.
+SN_HELD int64_t sn_os_openEvents(sn_string path, int64_t *fd) {
+    SN_BLOCKING;
+    char *p = cpath(path);
+    if (p == NULL) {
+        return errno;
+    }
+
+    int f = open(p, O_EVTONLY | O_CLOEXEC, 0);
+    int code = f < 0 ? errno : 0;
+    sn_free(p);
+    *fd = f;
+    return code;
+}
+
+// sn_os_watchVnode is kevent adding the events of flags on the file fd,
+// EVFILT_VNODE, to the queue kq, each reported once however often it
+// happened before it is read.
+SN_HELD int64_t sn_os_watchVnode(int64_t kq, int64_t fd, uint32_t flags) {
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, flags, 0, NULL);
+    return kevent((int)kq, &ev, 1, NULL, 0, NULL) == 0 ? 0 : errno;
+}
+
+// sn_os_watchRead reads the events the queue kq holds into buf, as the
+// records kevent writes, and stores how many bytes in n; a queue with
+// none parks the task in the poller until it has, and a wait the task's
+// scope ended returns its code.
+SN_HELD int64_t sn_os_watchRead(int64_t kq, sn_slice_u8 *buf, int64_t *n) {
+    sn_check_slice((sn_slice *)buf);
+    *n = 0;
+    struct timespec none = { 0, 0 };
+    for (;;) {
+        int got = kevent((int)kq, NULL, 0, (struct kevent *)(void *)buf->ptr,
+                         (int)(buf->len / (int64_t)sizeof(struct kevent)), &none);
+        if (got > 0) {
+            *n = (int64_t)got * (int64_t)sizeof(struct kevent);
+            return 0;
+        }
+
+        if (got < 0 && errno != EINTR) {
+            return errno;
+        }
+
+        if (got == 0) {
+            int cut = sn_net_wait_fd((int)kq, false);
+            if (cut != 0) {
+                return cut;
+            }
+        }
+    }
+}
+#endif
+
+// sn_os_watchClose takes the watch fd off the poller and closes it.
+SN_HELD int64_t sn_os_watchClose(int64_t fd) {
+    sn_net_unwatch((int)fd);
+    return close((int)fd) == 0 ? 0 : errno;
+}
+
+#if defined(__linux__)
+// sn_os_watchRead reads what the inotify watch fd holds into buf and
+// stores how many bytes in n; a watch with nothing to read parks the task
+// in the poller until it has, and a wait the task's scope ended returns
+// its code.
+SN_HELD int64_t sn_os_watchRead(int64_t fd, sn_slice_u8 *buf, int64_t *n) {
+    sn_check_slice((sn_slice *)buf);
+    *n = 0;
+    for (;;) {
+        ssize_t got = read((int)fd, buf->ptr, (size_t)buf->len);
+        if (got >= 0) {
+            *n = got;
+            return 0;
+        }
+
+        if (errno == EINTR) {
+            continue;
+        }
+
+        if (errno != EAGAIN) {
+            return errno;
+        }
+
+        int cut = sn_net_wait_fd((int)fd, false);
+        if (cut != 0) {
+            return cut;
+        }
+    }
+}
+#endif
 #endif

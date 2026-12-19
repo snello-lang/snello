@@ -723,8 +723,32 @@ int64_t sn_os_symlink(sn_string target, sn_string link);
 int64_t sn_os_readlink(sn_string path, sn_string *out);
 int64_t sn_os_executable(sn_string *out);
 int64_t sn_os_Getppid(void);
-int64_t sn_os_getuid(void); // Unix alone
-int64_t sn_os_getgid(void); // Unix alone
+int64_t sn_os_getuid(void);    // Unix alone
+int64_t sn_os_getgid(void);    // Unix alone
+bool sn_os_isatty(int64_t fd); // Unix alone
+bool sn_os_terminalSize(int64_t fd, int64_t *columns, int64_t *rows);
+bool sn_os_consoleMode(int64_t fd, uint32_t *mode); // Windows alone
+bool sn_os_isPipe(int64_t fd);                      // Windows alone
+bool sn_os_fileName(int64_t fd, sn_string *name);   // Windows alone
+int64_t sn_os_lock(int64_t fd, bool exclusive, bool wait, bool *held);
+int64_t sn_os_unlock(int64_t fd);
+int64_t sn_os_mapFile(int64_t fd, int64_t size, sn_string name, sn_slice_u8 *out);     // Unix alone
+int64_t sn_os_createMapping(int64_t fd, int64_t *handle);                              // Windows alone
+int64_t sn_os_mapView(int64_t handle, int64_t size, sn_string name, sn_slice_u8 *out); // Windows alone
+int64_t sn_os_closeMapping(int64_t handle);                                            // Windows alone
+int64_t sn_os_unmapFile(sn_slice_u8 *data);
+int64_t sn_os_inotifyOpen(int64_t *fd);                                          // Linux alone
+int64_t sn_os_inotifyAdd(int64_t fd, sn_string dir, uint32_t mask, int64_t *wd); // Linux alone
+int64_t sn_os_watchRead(int64_t fd, sn_slice_u8 *buf, int64_t *n);               // Unix alone
+int64_t sn_os_kqueueOpen(int64_t *kq);                                           // macOS alone
+int64_t sn_os_openEvents(sn_string path, int64_t *fd);                           // macOS alone
+int64_t sn_os_watchVnode(int64_t kq, int64_t fd, uint32_t flags);                // macOS alone
+int64_t sn_os_openDirectory(sn_string dir, int64_t *handle);                     // Windows alone
+int64_t sn_os_requestChanges(int64_t handle, sn_slice_u8 *buf, int64_t *op);     // Windows alone
+int64_t sn_os_awaitChanges(int64_t handle, int64_t op, int64_t *n);              // Windows alone
+int64_t sn_os_cancelChanges(int64_t handle, int64_t op);                         // Windows alone
+int64_t sn_os_closeDirectory(int64_t handle);                                    // Windows alone
+int64_t sn_os_watchClose(int64_t fd);                                            // Unix alone
 int64_t sn_os_mkdir(sn_string path, uint32_t perm);
 int64_t sn_os_rename(sn_string from, sn_string to);
 int64_t sn_os_chdir(sn_string path);
@@ -779,9 +803,7 @@ int64_t sn_sync_worker(void); // the calling thread's worker, a hint for sync.Sh
 int64_t sn_sync_cores(void);
 void sn_sync_lockAt(const void *p); // the lock of the slot an Atomic's address selects; see sync.c
 void sn_sync_unlockAt(const void *p);
-int64_t sn_net_listen(sn_string host, int64_t port, int64_t *fd, int64_t *got,
-                      sn_string *call); // the net package's, in net.c
-int64_t sn_net_accept(int64_t fd, int64_t *out);
+int64_t sn_net_accept(int64_t fd, int64_t *out); // the net package's, in net.c
 int64_t sn_net_dial(sn_string host, int64_t port, int64_t timeout, int64_t *fd, sn_string *call);
 int64_t sn_net_setDeadline(int64_t fd, int64_t write, int64_t d, int64_t set);
 int64_t sn_net_addrs(int64_t fd, sn_string *local, sn_string *remote);
@@ -790,7 +812,7 @@ int64_t sn_net_write(int64_t fd, sn_slice_u8 buf, int64_t *n);
 int64_t sn_net_closeConn(int64_t fd);
 int64_t sn_net_socketOpen(int64_t family, int64_t kind, int64_t *fd);
 int64_t sn_net_bindTo(int64_t fd, sn_slice_u8 addr);
-int64_t sn_net_listenOn(int64_t fd);
+int64_t sn_net_listenOn(int64_t fd, int64_t n);
 int64_t sn_net_connectTo(int64_t fd, sn_slice_u8 addr);
 int64_t sn_net_acceptFrom(int64_t fd, int64_t *out);
 int64_t sn_net_receiveFrom(int64_t fd, sn_slice_u8 *buf, sn_slice_u8 *from, int64_t *n, int64_t *fromLen);

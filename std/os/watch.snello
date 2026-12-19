@@ -1,0 +1,149 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Watching a directory: the names made in it, changed, removed and
+// renamed, as events on a channel, for a build tool, a reloader or a
+// test runner.
+package os
+
+import (
+	"io"
+	"path/filepath"
+	"task"
+)
+
+// eventsBuffer is how many events a Watcher holds that the program has
+// not received yet; past it, the watching waits for the program, and
+// the system holds the rest, or drops them and says so with a Rescan.
+const eventsBuffer = 64
+
+// An EventKind says what happened to a name in a watched directory.
+enum EventKind impl Copy, Eq {
+	// Created: the name was made, a file, a directory or a link, or a
+	// file was renamed to it.
+	Created
+
+	// Changed: the file's bytes were written.
+	Changed
+
+	// Removed: the name was removed. The watched directory itself
+	// removed ends the watch, its own path the last event.
+	Removed
+
+	// Renamed: the name was renamed, and is no more; the new name comes
+	// as Created, when it is in the directory.
+	Renamed
+
+	// Rescan: the system dropped events, under load, and the program
+	// lists the directory again for what it missed. Its Path is the
+	// directory's.
+	Rescan
+}
+
+// An Event is one thing that happened in a watched directory: what, and
+// to which path, the directory's path joined with the name.
+struct Event impl Eq {
+	Kind EventKind
+	Path string
+}
+
+// A Watcher watches one directory, made by Watch, and reports what
+// happens in it on the channel Events gives. It implements Drop: the
+// watch ends when the Watcher goes out of scope, and its channel ends
+// after the events already sent.
+struct Watcher impl Drop {
+	group  task.Group   // the task that watches, alone in it
+	events <-chan Event
+}
+
+// Watch watches the directory dir, the names in it and not in its
+// directories, and returns the Watcher that reports on it. A task of the
+// Watcher's waits on the system for what happens there, holding no
+// thread, and sends each event on the channel Events gives.
+//
+//	w := os.Watch(ref dir)?
+//	for e := range w.Events() {
+//		match e.Kind {
+//			os.Created | os.Changed => rebuild(ref e.Path),
+//			os.Removed | os.Renamed => forget(ref e.Path),
+//			os.Rescan => rescan(ref dir),
+//		}
+//	}
+//
+// A watch is a hint and a listing is the truth: the system joins events
+// that come close together, a write in pieces is one Changed or a few,
+// and it may drop events under load, which a Rescan says. Identical
+// events in a row are joined into one. A recursive watch is a Watch of
+// each directory, made as each comes. The watch ends with the Watcher,
+// with a cancel of the scope Watch was called in, and with the
+// directory itself removed.
+//
+// On Linux it is inotify's, whose queue holds 16,384 events by default
+// before it drops them. On macOS it is kqueue's: the directory says
+// that it changed and not how, so the Watcher lists it and compares it
+// with the last listing, and it holds a descriptor open for each file in
+// the directory, for its changes, so a directory of many files holds as
+// many descriptors; a file's writes are reported from when the Watcher
+// met it, so one written as it is made may show as Created alone. On
+// Windows it is ReadDirectoryChangesW's, whose
+// buffer of 64 KiB, filled before the Watcher reads it, drops what comes
+// after.
+func Watch(dir ref string) Result<Watcher, io.Error> {
+	state := openWatch(dir)?
+	events := make(chan Event, eventsBuffer)
+	group := task.NewGroup()
+	group.Add(spawn watching(state, newSender(dir.Clone(), events.Clone())))
+	return Ok(Watcher{group: group, events: events})
+}
+
+// Events returns the channel the Watcher sends its events on, a handle
+// of its own for the receiver: it ends once the watch has ended and the
+// events sent are taken.
+func (w ref Watcher) Events() <-chan Event {
+	return w.events.Clone()
+}
+
+// Drop ends the watch: the task that watches is cancelled, closes what
+// it held of the system, and ends the channel.
+func (w mut Watcher) Drop() {
+	w.group.Cancel()
+}
+
+// A sender sends a watch's events on its channel, joining each to the
+// one before it when the two are the same.
+struct sender {
+	events   chan<- Event
+	dir      string
+	sent     bool         // an event was sent, lastKind of lastPath
+	lastKind EventKind
+	lastPath string
+}
+
+// newSender returns the sender of the events of the directory dir on
+// events.
+func newSender(dir string, events chan<- Event) sender {
+	return sender{events: events, dir: dir, sent: false, lastKind: Rescan, lastPath: ""}
+}
+
+// send sends the event kind of the name in the watched directory, or of
+// the directory itself for an empty name, unless it is the event sent
+// last, and reports whether the watch goes on: false once it is
+// cancelled.
+func (s mut sender) send(kind EventKind, name ref string) bool {
+	path := if name == "" { s.dir.Clone() } else { filepath.Join(ref s.dir, name) }
+	if !s.sent || s.lastKind != kind || s.lastPath != path {
+		s.sent = true
+		s.lastKind = kind
+		s.lastPath = path.Clone()
+		s.events <- Event{Kind: kind, Path: path}
+	}
+
+	return !task.Cancelled()
+}
+
+// wordAt reads the word of four bytes at b's offset at, in the
+// processor's order, little endian on every system Snello runs on.
+func wordAt(b ref []byte, at int) u32 {
+	return u32(b[at]) | u32(b[at+1])<<8 | u32(b[at+2])<<16 | u32(b[at+3])<<24
+}

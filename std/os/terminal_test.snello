@@ -1,0 +1,21 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package os_test
+
+import (
+	"expect"
+	"os"
+	"testing"
+)
+
+// TestFileIsNoTerminal checks that a file on a disk is no terminal: it
+// has no size and shows no colours, whatever the environment says.
+func TestFileIsNoTerminal() {
+	dir := testing.TempDir()
+	f := expect.IsOk(os.CreateTemp(dir.Path(), "plain-*"))
+	expect.False(f.IsTerminal())
+	expect.IsNone(f.TerminalSize())
+	expect.False(f.HasColors())
+}

@@ -841,6 +841,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 
 	out.Write(e.globalDefs.Bytes())
 	e.keptNames(&out)
+	e.mapsFilesMark(&out)
 	out.Write(e.helpers.Bytes())
 	out.Write(e.funcs.Bytes())
 	e.lineTables(&out)
@@ -861,6 +862,22 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	}
 
 	return quoteNames(out.Bytes()), 0, made, taken, nil
+}
+
+// mapsFilesMark writes, into the program's module for Windows, the
+// variable lower.MapsFilesMark when a package of the program uses
+// os.MapFile, listed in llvm.used, which the linker keeps where
+// llvm.compiler.used is the optimizer's alone: the analysis of the
+// linked program finds it by its name and gives the program's tasks
+// guarded stacks.
+func (e *Emitter) mapsFilesMark(out *bytes.Buffer) {
+	forWindows := e.cfg.OS == windows || e.cfg.OS == "" && runtime.GOOS == windows
+	if e.part == packagePart || !forWindows || !lower.UsesMapFile(e.info) {
+		return
+	}
+
+	put(out, "@", lower.MapsFilesMark, " = global i8 1\n")
+	put(out, "@llvm.used = appending global [1 x ptr] [ptr @", lower.MapsFilesMark, "], section \"llvm.metadata\"\n\n")
 }
 
 // keptNames writes the module's list of the variables the compiler may

@@ -1,0 +1,165 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Watching a directory on Windows, by ReadDirectoryChangesW: the system
+// names each change and the name it is of, in records the Watcher reads
+// and sends as Events.
+package os
+
+import (
+	"io"
+	"task"
+	"unicode/utf16"
+)
+
+// The actions of a FILE_NOTIFY_INFORMATION record: a name made, removed,
+// written, renamed away, and renamed to.
+const fileActionAdded u32 = 1
+const fileActionRemoved u32 = 2
+const fileActionModified u32 = 3
+const fileActionRenamedOld u32 = 4
+const fileActionRenamedNew u32 = 5
+
+// A FILE_NOTIFY_INFORMATION record is the offset of the next one, zero
+// for the last, the action and the name's length in bytes, three words of
+// four bytes, then the name in UTF-16.
+const nextAt = 0
+const actionAt = 4
+const nameBytesAt = 8
+const changeHeader = 12
+
+// changesBuffer is how many bytes of records one read takes: 64 KiB,
+// which the system holds for a directory on a network share at most.
+const changesBuffer = 1 << 16
+
+// noRead stands for no read pending.
+const noRead = 0
+
+// A watchState is the handle of one watched directory, the buffer its
+// reads write their records into, and the read pending, noRead for none;
+// dropped, it cancels a read still pending and closes the handle.
+struct watchState impl Drop {
+	handle int
+	buf    []byte
+	op     int
+}
+
+// Drop cancels the pending read, waiting for its end, since the system
+// holds the buffer until then, and closes the directory's handle.
+func (s mut watchState) Drop() {
+	if s.op != noRead {
+		cancelChanges(s.handle, s.op)
+	}
+
+	closeDirectory(s.handle)
+}
+
+// openWatch opens the directory dir for the reads of its changes, and
+// makes the first: the system records a directory's changes from a
+// handle's first read on, so the watch sees every change from when
+// Watch returns.
+func openWatch(dir ref string) Result<watchState, io.Error> {
+	if !Stat(dir)?.IsDir() {
+		return Err(io.Errno("watch", dir, enotdir))
+	}
+
+	handle := 0
+	code := openDirectory(dir, mut handle)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	state := watchState{handle: handle, buf: make([]byte, changesBuffer), op: noRead}
+	code = requestChanges(handle, mut state.buf, mut state.op)
+	if code != 0 {
+		return Err(io.Errno("watch", dir, code))
+	}
+
+	return Ok(state)
+}
+
+// watching waits for each read of the directory's change records until
+// the watch ends, or is cancelled, sends an Event for each record, and
+// makes the next read; the system keeps the changes that come between
+// two reads for the next. A read the system overflowed is a Rescan, and
+// a directory no longer there ends the watch with its own Removed.
+func watching(state watchState, out sender) {
+	for {
+		n := 0
+		code := awaitChanges(state.handle, state.op, mut n)
+		state.op = noRead
+		if code == 0 && !state.deliverAll(mut out, n) {
+			return
+		}
+
+		if code == 0 {
+			code = requestChanges(state.handle, mut state.buf, mut state.op)
+		}
+
+		if code != 0 {
+			if !task.Cancelled() && Stat(ref out.dir).IsErr() {
+				out.send(Removed, "")
+			}
+
+			return
+		}
+	}
+}
+
+// deliverAll sends the events of the n bytes of records a read wrote,
+// a Rescan for none, and reports whether the watch goes on.
+func (s ref watchState) deliverAll(out mut sender, n int) bool {
+	if n == 0 {
+		return out.send(Rescan, "")
+	}
+
+	at := 0
+	for {
+		length := int(wordAt(ref s.buf, at+nameBytesAt))
+		name := utf16.DecodeBytes(ref s.buf[at+changeHeader:at+changeHeader+length], utf16.LittleEndian)
+		if !deliver(mut out, wordAt(ref s.buf, at+actionAt), ref name) {
+			return false
+		}
+
+		next := int(wordAt(ref s.buf, at+nextAt))
+		if next == 0 || at+next+changeHeader > n {
+			return true
+		}
+
+		at += next
+	}
+}
+
+// deliver sends the event a record's action says of name, and reports
+// whether the watch goes on: not once it is cancelled.
+func deliver(out mut sender, action u32, name ref string) bool {
+	return match {
+		action == fileActionAdded || action == fileActionRenamedNew => out.send(Created, name),
+		action == fileActionModified => out.send(Changed, name),
+		action == fileActionRemoved => out.send(Removed, name),
+		action == fileActionRenamedOld => out.send(Renamed, name),
+		_ => true,
+	}
+}
+
+// openDirectory opens the directory dir for the reads of its changes
+// and stores its handle. The runtime provides it, as it does every
+// function below.
+func openDirectory(dir ref string, handle mut int) int
+
+// requestChanges makes a read of the directory's change records into
+// buf, completed later, and stores its record in op.
+func requestChanges(handle int, buf mut []byte, op mut int) int
+
+// awaitChanges waits for the read op to complete, parking the task, and
+// stores how many bytes of records it wrote in n, 0 for changes the
+// system dropped; the read's record is freed.
+func awaitChanges(handle int, op int, n mut int) int
+
+// cancelChanges cancels the read op, waits for its end, and frees its
+// record.
+func cancelChanges(handle int, op int) int
+
+// closeDirectory closes the directory's handle.
+func closeDirectory(handle int) int

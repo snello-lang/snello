@@ -49,6 +49,10 @@ const ipv6MreqLen = 20
 // namespace, which no file holds: "@name".
 const abstractSign byte = '@'
 
+// maxOptionInt is the largest value an option of an int takes, the
+// largest int of 32 bits, which the option holds.
+const maxOptionInt = 0x7fffffff
+
 // A UDPConn is a UDP socket, made by ListenUDP, bound to an address, or
 // by DialUDP, also connected to one peer. ReadFrom and WriteTo take and
 // give datagrams of any peer; Read and Write those of the connected
@@ -92,15 +96,21 @@ struct UnixListener impl Drop {
 //
 //	c := net.ListenUDP("", 5353)?
 func ListenUDP(host ref string, port int) Result<UDPConn, io.Error> {
+	return ListenOptions{}.ListenUDP(host, port)
+}
+
+// ListenUDP opens a UDP socket bound to host at port, as net.ListenUDP
+// does, the way the options say.
+func (options ref ListenOptions) ListenUDP(host ref string, port int) Result<UDPConn, io.Error> {
 	checkPort("listen", "udp", port)?
 	code := 0
 	if host.Len() > 0 {
-		return bindUDP(AddrPortFrom(resolve("listen", "udp", host, true)?, u16(port)), false, mut code)
+		return options.bindUDP(AddrPortFrom(resolve("listen", "udp", host, true)?, u16(port)), false, mut code)
 	}
 
-	every := bindUDP(AddrPortFrom(IPv6Unspecified(), u16(port)), true, mut code)
+	every := options.bindUDP(AddrPortFrom(IPv6Unspecified(), u16(port)), true, mut code)
 	if code == errNoFamily || code == errNoProtocol || code == errNoAddress { // a system without IPv6: every IPv4 address
-		return bindUDP(AddrPortFrom(IPv4Unspecified(), u16(port)), false, mut code)
+		return options.bindUDP(AddrPortFrom(IPv4Unspecified(), u16(port)), false, mut code)
 	}
 
 	return every
@@ -244,6 +254,19 @@ func (c mut UDPConn) SetMulticastLoopback(on bool) Result<(), io.Error> {
 	return c.familyOption("set multicast loopback", ipMulticastLoop, ipv6MulticastLoop, if on { 1 } else { 0 })
 }
 
+// SetReadBuffer sets how many bytes of datagrams that came and are not
+// read yet the system holds for the socket, beyond which it drops
+// them, as Conn's SetReadBuffer says.
+func (c mut UDPConn) SetReadBuffer(bytes int) Result<(), io.Error> {
+	return c.option("set read buffer", solSocket, soRcvBuf, bytes)
+}
+
+// SetWriteBuffer sets how many bytes of datagrams written and not sent
+// yet the system holds for the socket, as Conn's SetWriteBuffer says.
+func (c mut UDPConn) SetWriteBuffer(bytes int) Result<(), io.Error> {
+	return c.option("set write buffer", solSocket, soSndBuf, bytes)
+}
+
 // JoinGroup makes the socket a member of the multicast group, so that it
 // reads the group's datagrams, on the interface named iface, or on the
 // one the system picks for an empty name. The group is an address of
@@ -312,7 +335,7 @@ func ListenUnix(path ref string) Result<UnixListener, io.Error> {
 		return Err(opError("listen", ref unixPath(path), "bind", code))
 	}
 
-	code = listenOn(fd)
+	code = listenOn(fd, 0)
 	if code != 0 {
 		return Err(opError("listen", ref unixPath(path), "listen", code))
 	}
@@ -441,6 +464,26 @@ func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
 	return setNoDelay(c.fd, on, ref c.names)
 }
 
+// SetReadBuffer sets how many bytes the system holds of what has come
+// on the connection and is not read yet, and SetWriteBuffer how many of
+// what is written and not sent yet: a larger one for a connection that
+// moves large payloads, a smaller one to hold less memory a connection.
+// Linux doubles the size for its own bookkeeping and keeps a minimum. A
+// size below zero or past 2^31 - 1 is an invalid argument. A listener's
+// connections take the sizes its ListenOptions give, which on Linux
+// take effect only when set before the socket listens.
+//
+//	c.SetReadBuffer(1 << 20)?
+func (c mut Conn) SetReadBuffer(bytes int) Result<(), io.Error> {
+	return c.option("set read buffer", solSocket, soRcvBuf, bytes)
+}
+
+// SetWriteBuffer sets how many bytes the system holds of what is written
+// on the connection and not sent yet, as SetReadBuffer says.
+func (c mut Conn) SetWriteBuffer(bytes int) Result<(), io.Error> {
+	return c.option("set write buffer", solSocket, soSndBuf, bytes)
+}
+
 // SetKeepAlive sets the probes the system sends on an idle connection,
 // so that a peer gone without a word is found: Some(d) sends the first
 // after d idle and one every d after, a whole number of seconds, at
@@ -459,11 +502,103 @@ func (c mut Conn) SetKeepAlive(idle time.Duration?) Result<(), io.Error> {
 	return c.option("set keep alive", ipprotoTCP, tcpKeepInterval, seconds)
 }
 
+// listenTCP opens a TCP socket listening on at, taking IPv4's
+// connections as well when dual is true, the way the options say, and
+// stores the system's error number of a failure in code, so that a
+// listener on every address can tell a system without IPv6.
+func (options ref ListenOptions) listenTCP(at AddrPort, dual bool, code mut int) Result<Listener, io.Error> {
+	options.checkShared("tcp", at)?
+	path := "tcp " + at.String()
+	family := familyOf(at.Addr())
+	fd := 0
+	*code = socketOpen(family, sockStream, mut fd)
+	if *code != 0 {
+		return Err(opError("listen", ref path, "socket", *code))
+	}
+
+	l := Listener{fd: fd, port: 0, addr: ""} // closed by its Drop on a failure below
+	if reuseAddresses {
+		_ = setOptionInt(fd, solSocket, soReuseAddr, 1) // a port whose last connections wait out their close: not worth failing for
+	}
+
+	*code = options.apply(fd)
+	if *code != 0 {
+		return Err(opError("listen", ref path, "setsockopt", *code))
+	}
+
+	if dual {
+		*code = setOptionInt(fd, ipprotoIPv6, ipv6V6Only, 0) // every address of both families: IPv4's mapped into IPv6
+		if *code != 0 {
+			return Err(opError("listen", ref path, "setsockopt", *code))
+		}
+	}
+
+	space := [sockaddrRoom]byte{}
+	n := sockaddrOf(at, family, mut space[:]) ?? return Err(addressError("listen", "tcp", unreachable(at, family)))
+	*code = bindTo(fd, ref space[:n])
+	if *code != 0 {
+		return Err(opError("listen", ref path, "bind", *code))
+	}
+
+	*code = listenOn(fd, options.Backlog)
+	if *code != 0 {
+		return Err(opError("listen", ref path, "listen", *code))
+	}
+
+	got := 0
+	*code = sockName(fd, mut space[:], mut got)
+	if *code != 0 {
+		return Err(opError("listen", ref path, "getsockname", *code))
+	}
+
+	local := sockaddrAddrPort(ref space[:got]) ?? at
+	l.port = int(local.Port())
+	l.addr = local.String()
+	return Ok(l)
+}
+
+// apply sets the options on the socket fd before it is bound: the
+// shared port, which must be set then, and the buffers' sizes, which on
+// Linux take effect on its connections only when set before it listens.
+// It returns the system's error number, 0 for none.
+func (options ref ListenOptions) apply(fd int) int {
+	if options.ReusePort {
+		code := setOptionInt(fd, solSocket, soReusePort, 1)
+		if code != 0 {
+			return code
+		}
+	}
+
+	if options.ReadBuffer != 0 {
+		code := setOptionInt(fd, solSocket, soRcvBuf, options.ReadBuffer)
+		if code != 0 {
+			return code
+		}
+	}
+
+	if options.WriteBuffer != 0 {
+		return setOptionInt(fd, solSocket, soSndBuf, options.WriteBuffer)
+	}
+
+	return 0
+}
+
+// checkShared refuses ReusePort on a system that has no shared ports,
+// for a socket of the network on at.
+func (options ref ListenOptions) checkShared(network string, at AddrPort) Result<(), io.Error> {
+	if options.ReusePort && !sharedPorts {
+		return Err(io.NewError("listen", network+" "+at.String(), "ReusePort: no shared ports on this system", io.Unsupported))
+	}
+
+	return Ok(())
+}
+
 // bindUDP opens a UDP socket bound to at, taking IPv4's addresses as
-// well when dual is true, and stores the system's error number of a
+// well when dual is true, the way the options say, and stores the system's error number of a
 // failure in code, so that a listener on every address can tell a
 // system without IPv6.
-func bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
+func (options ref ListenOptions) bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
+	options.checkShared("udp", at)?
 	family := familyOf(at.Addr())
 	fd := 0
 	*code = socketOpen(family, sockDgram, mut fd)
@@ -472,6 +607,11 @@ func bindUDP(at AddrPort, dual bool, code mut int) Result<UDPConn, io.Error> {
 	}
 
 	c := UDPConn{fd: fd, family: family, local: at, remote: None}
+	*code = options.apply(fd)
+	if *code != 0 {
+		return Err(opError("listen", ref ("udp " + at.String()), "setsockopt", *code))
+	}
+
 	if dual {
 		_ = c.option("listen", ipprotoIPv6, ipv6V6Only, 0) // every address of both families: IPv4's mapped into IPv6
 	}
@@ -689,8 +829,14 @@ func shutSocket(fd int, op string, how int, names ref endpoint) Result<(), io.Er
 
 // setOptionInt sets the option of the socket fd, named by level and
 // name, to the int v, and returns the system's error number, 0 for
-// none: the caller makes the Error, and its path, of a failure alone.
+// none: the caller makes the Error, and its path, of a failure alone. A
+// value below zero or past what the option's 32 bits hold is an invalid
+// argument, which the system is not asked about.
 func setOptionInt(fd int, level int, name int, v int) int {
+	if v < 0 || v > maxOptionInt {
+		return einval
+	}
+
 	value := [4]byte{}
 	putU32(mut value[:], 0, u32(v))
 	return setOption(fd, level, name, ref value[:])
@@ -889,8 +1035,9 @@ func socketOpen(family int, kind int, fd mut int) int
 // bindTo binds the socket fd to the sockaddr addr.
 func bindTo(fd int, addr ref []byte) int
 
-// listenOn has the socket fd listen, with the system's largest backlog.
-func listenOn(fd int) int
+// listenOn has the socket fd listen, keeping n connections waiting for
+// its accepts, the system's largest for n of zero.
+func listenOn(fd int, n int) int
 
 // connectTo starts the connection of the socket fd to the sockaddr
 // addr; errConnecting says it is being made.

@@ -204,3 +204,19 @@ func TestCloseRead() {
 	expect.Equal(ref expect.IsOk(c.Read(mut buf)), ref 0)
 	_ = l
 }
+
+// TestBufferSizes sets the buffers of a connection and of a UDP socket,
+// and refuses a size no buffer has.
+func TestBufferSizes() {
+	l := expect.IsOk(net.Listen("127.0.0.1", 0))
+	c := expect.IsOk(net.Dial("127.0.0.1", l.Port()))
+	expect.IsOk(c.SetReadBuffer(1 << 20))
+	expect.IsOk(c.SetWriteBuffer(1 << 20))
+	e := expect.IsErr(c.SetReadBuffer(-1))
+	expect.True(e.Error().HasSuffix("setsockopt: invalid argument"))
+	expect.IsErr(c.SetWriteBuffer(1 << 31))
+	u := expect.IsOk(net.ListenUDP("127.0.0.1", 0))
+	expect.IsOk(u.SetReadBuffer(1 << 16))
+	expect.IsOk(u.SetWriteBuffer(1 << 16))
+	expect.IsErr(u.SetReadBuffer(-1))
+}

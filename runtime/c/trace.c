@@ -41,6 +41,31 @@ enum {
     saved_rip = 9,
 };
 
+#if defined(_WIN32) && defined(__x86_64__)
+_Static_assert(saved_rip + 1 == SN_TRACE_REGS, "the words a fault's registers are kept in are not sn_setjmp_regs'");
+
+// fault_regs are the registers of the thread's last fault, as
+// sn_setjmp_regs keeps a thread's, which the fault's trace is unwound
+// from: the thread's own, so that the handler writes nothing to the
+// stack the fault was on.
+static _Thread_local uint64_t fault_regs[SN_TRACE_REGS];
+
+SN_HELD uint64_t *sn_trace_fault_regs(const CONTEXT *c) {
+    uint64_t *regs = fault_regs;
+    regs[saved_rbx] = c->Rbx;
+    regs[saved_rbp] = c->Rbp;
+    regs[saved_rdi] = c->Rdi;
+    regs[saved_rsi] = c->Rsi;
+    regs[saved_r12] = c->R12;
+    regs[saved_r13] = c->R13;
+    regs[saved_r14] = c->R14;
+    regs[saved_r15] = c->R15;
+    regs[saved_rsp] = c->Rsp;
+    regs[saved_rip] = c->Rip;
+    return regs;
+}
+#endif
+
 static _Thread_local uintptr_t frames[SN_TRACE_FRAMES]; // the return addresses, innermost first
 static _Thread_local int nframes;
 
@@ -117,9 +142,17 @@ SN_HELD_STATIC static int within(uintptr_t f, const sn_stack_region *regions, in
 // A zero frame pointer ends it too: a task's first frame has one, and
 // the main thread's chain ends in one where the C library keeps frame
 // pointers. A task's regions are its own stack and the guarded one a
-// panic moved it to, whose frames link across.
-SN_HELD int sn_trace_fill(void *fp, const sn_stack_region *regions, int n) {
+// panic moved it to, whose frames link across. A pc other than zero is
+// where a fault stopped, the first frame, kept when it is inside the
+// object, before the walk from the frame the fault stopped in.
+SN_HELD int sn_trace_fill(uintptr_t pc, void *fp, const sn_stack_region *regions, int n) {
     nframes = 0;
+    const sn_trace_anchor *anchor;
+    int64_t at;
+    if (pc != 0 && covered(pc, &anchor, &at)) {
+        frames[nframes++] = pc;
+    }
+
     uintptr_t last = 0;
     int region = no_region;
     for (uintptr_t f = (uintptr_t)fp; f != 0 && nframes < SN_TRACE_FRAMES; f = ((uintptr_t *)f)[0]) {
@@ -158,7 +191,7 @@ SN_HELD int sn_trace_fill(void *fp, const sn_stack_region *regions, int n) {
 }
 
 #if defined(_WIN32) && defined(__x86_64__)
-SN_HELD int sn_trace_unwind(const uint64_t *regs) {
+SN_HELD int sn_trace_unwind(const uint64_t *regs, uintptr_t pc) {
     CONTEXT c = { .ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER };
     c.Rbx = regs[saved_rbx];
     c.Rbp = regs[saved_rbp];
@@ -169,18 +202,31 @@ SN_HELD int sn_trace_unwind(const uint64_t *regs) {
     c.R14 = regs[saved_r14];
     c.R15 = regs[saved_r15];
     c.Rsp = regs[saved_rsp];
-    c.Rip = regs[saved_rip]; // in one of sn_panic's forms, whose own frame the first step leaves
+    c.Rip =
+        regs[saved_rip]; // in one of sn_panic's forms, or where a fault stopped, whose own frame the first step leaves
     nframes = 0;
+    const sn_trace_anchor *at;
+    int64_t into;
+    if (pc != 0 && covered(pc, &at, &into)) { // the faulting function, which no step gives as a return address
+        frames[nframes++] = pc;
+    }
+
+    bool leaf = pc != 0; // a fault may stop in a function that keeps no frame, which has no unwind data
     while (nframes < SN_TRACE_FRAMES) {
         DWORD64 base = 0;
         RUNTIME_FUNCTION *fn = RtlLookupFunctionEntry(c.Rip, &base, NULL);
-        if (fn == NULL) { // code with no unwind data, which no function of the program's is: the walk ends
+        if (fn == NULL && leaf) { // x64's rule for a function with none: its return address is at the stack pointer
+            sn_memcpy(&c.Rip, (const void *)(uintptr_t)c.Rsp, sizeof c.Rip);
+            c.Rsp += sizeof c.Rip;
+        } else if (fn == NULL) { // code with no unwind data, which no function of the program's is: the walk ends
             break;
+        } else {
+            void *handler = NULL;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler, &frame, NULL);
         }
 
-        void *handler = NULL;
-        DWORD64 frame = 0;
-        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler, &frame, NULL);
+        leaf = false;
         uintptr_t ret = (uintptr_t)c.Rip;
         const sn_trace_anchor *a;
         int64_t offset;

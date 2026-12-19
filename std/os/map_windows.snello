@@ -1,0 +1,35 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A file mapped into memory on Windows: a mapping of the file made, a
+// view of it mapped, and the mapping's handle closed, which the view
+// keeps alive on its own.
+package os
+
+// mapInto maps size bytes of the open file f, from its start, into out,
+// and returns the system's error number, 0 for none; path names the
+// file in the message of a fault on it.
+func mapInto(f ref File, size i64, path ref string, out mut []byte) int {
+	handle := 0
+	code := createMapping(f.fd, mut handle)
+	if code != 0 {
+		return code
+	}
+
+	code = mapView(handle, int(size), path, out)
+	closeMapping(handle)
+	return code
+}
+
+// createMapping makes a mapping of the whole file fd for reading and
+// stores its handle. The runtime provides it, as it does the functions
+// below.
+func createMapping(fd int, handle mut int) int
+
+// mapView maps a view of size bytes of the mapping handle for reading
+// into out, recorded by name for a fault on it.
+func mapView(handle int, size int, name ref string, out mut []byte) int
+
+// closeMapping closes the mapping's handle.
+func closeMapping(handle int) int

@@ -244,6 +244,26 @@ func (img *Image) Bound(entry, base string, top int64, opts Options) Bound {
 	return Bound{Bytes: top + r.bytes + redZone, Path: r.path}
 }
 
+// exceptionsOnStacks says why no task of a program for the system os
+// has a small stack, or nothing when its tasks may; marked says the
+// program's module defines lower.MapsFilesMark, a package of the
+// program using os.MapFile, which the compiler decides from what the
+// checker recorded, whatever code the linker keeps. On Windows such a
+// program may take an exception on a task's stack, a read of a page of
+// the mapping the device fails to give, and Windows builds the
+// exception's frames there before any handler runs, the CONTEXT, which
+// holds as much of the processor's state as the machine has, and the
+// dispatcher's own frames, a size no binary holds to read: every task of
+// such a program keeps a guarded stack, which holds them and faults at
+// its guard rather than below it. Only a program that maps a file pays.
+func exceptionsOnStacks(os system, marked bool) string {
+	if os != windows || !marked {
+		return ""
+	}
+
+	return "the program maps a file, a read of which may take an exception on Windows, whose frames the system builds on the task's stack"
+}
+
 // function returns the named function, by its name in the binary or,
 // in one of macOS, by its name in C, without the leading underscore.
 func (img *Image) function(name string) *function {

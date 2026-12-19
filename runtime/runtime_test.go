@@ -98,6 +98,18 @@ var (
 	kitProcessors       = map[string]string{"amd64": "x64", "arm64": "arm64"}
 )
 
+// textConstants are the sections of macOS's __TEXT segment that hold
+// constants and no code: a function's static strings and numbers are
+// named after it there, as its code would be.
+var textConstants = map[string]bool{
+	"(__TEXT,__const)":     true,
+	"(__TEXT,__cstring)":   true,
+	"(__TEXT,__literal4)":  true,
+	"(__TEXT,__literal8)":  true,
+	"(__TEXT,__literal16)": true,
+	"(__TEXT,__ustring)":   true,
+}
+
 // probeOpen opens a probe's code to preemption, as a backend opens a
 // program's, and spinners is a probe's program after its includes: a
 // task computing without a wait on every core, and the main task
@@ -339,6 +351,35 @@ static inline probe_socket probe_connect_loopback(int64_t port) {
     }
 
     return s;
+}
+// probe_listen_loopback opens a socket of the runtime's listening on the
+// loopback at a port the system picks, through the natives net.Listen
+// opens one with, and stores its descriptor and the port; it reports
+// whether it could.
+static inline bool probe_listen_loopback(int64_t *fd, int64_t *port) {
+    struct sockaddr_in at = {.sin_family = AF_INET};
+#if defined(__APPLE__)
+    at.sin_len = sizeof at;
+#endif
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (sn_net_socketOpen(AF_INET, SOCK_STREAM, fd) != 0) {
+        return false;
+    }
+
+    sn_slice_u8 addr = {(uint8_t *)&at, sizeof at, sizeof at};
+    if (sn_net_bindTo(*fd, addr) != 0 || sn_net_listenOn(*fd, 0) != 0) {
+        return false;
+    }
+
+    struct sockaddr_in got;
+    sn_slice_u8 out = {(uint8_t *)&got, sizeof got, sizeof got};
+    int64_t n = 0;
+    if (sn_net_sockName(*fd, &out, &n) != 0) {
+        return false;
+    }
+
+    *port = ntohs(got.sin_port);
+    return true;
 }
 static inline int probe_send(probe_socket s, const char *p, int n) { return (int)send(s, p, n, 0); }
 static inline int probe_recv(probe_socket s, char *p, int n) { return (int)recv(s, p, n, 0); }
@@ -2523,11 +2564,12 @@ int main(int argc, char **argv) {
 }
 
 // codeSection reports whether a section of nm's listing holds code:
-// macOS's sections of the __TEXT segment but its constants, and any
-// section on Linux, where symbolLine names only functions.
+// macOS's sections of the __TEXT segment but its constants, the C
+// strings and the literals a function's static data is put in among
+// them, and any section on Linux, where symbolLine names only functions.
 func codeSection(section string) bool {
 	if strings.HasPrefix(section, "(__TEXT,") {
-		return section != "(__TEXT,__const)"
+		return !textConstants[section]
 	}
 
 	return section != "" && !strings.HasPrefix(section, "(")
@@ -4762,8 +4804,7 @@ static void *client(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }
@@ -4822,8 +4863,7 @@ static void serve(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }
@@ -4916,8 +4956,7 @@ static void wait_timer(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }

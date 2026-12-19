@@ -341,6 +341,45 @@ static inline void sn_copy_piece(uint8_t *dst, const uint8_t *src, size_t n) {
 // where they begin.
 char *sn_format_uint(uint64_t u, char *end);
 
+// sn_fault_call makes the context a fault's handler was given, a
+// ucontext_t on Linux and macOS and a CONTEXT on Windows, call
+// fn(arg, pc, fp) when it goes on, pc and fp where the fault stopped,
+// for a trace from there. On Linux and macOS the call is on the
+// scheduler's stack where the fault is on a task's small stack, whose
+// bound the compiler proved for the task's own code alone, as a call
+// into the C library is moved there, and in place below the red zone
+// anywhere else; it reports false, the context left as it was, when
+// there is no scheduler's stack to land on. On Windows the call is in
+// place, every task of a program that maps a file having a guarded
+// stack, and on x64 fp is the fault's registers as sn_setjmp_regs keeps
+// a thread's, which its trace is unwound from (sched.c).
+typedef void (*sn_fault_landing)(uintptr_t arg, uintptr_t pc, uintptr_t fp);
+bool sn_fault_call(void *context, sn_fault_landing fn, uintptr_t arg);
+
+// The files os.MapFile mapped and has not unmapped, which a fault on a
+// mapped page is looked up in (os.c). sn_mapping_add records the
+// mapping of len bytes at base of the file at name, and
+// sn_mapping_remove frees the record of the one at base before it is
+// unmapped. sn_mapping_has reports whether at is a byte of a live
+// mapping: a fault's handler calls it, and it takes no lock and calls
+// nothing. sn_mappings_lock and sn_mappings_unlock hold the lock the
+// records' names are read under, which a system's file takes to set
+// its handler of a fault once.
+void sn_mapping_add(uintptr_t base, size_t len, sn_string name);
+void sn_mapping_remove(uintptr_t base);
+bool sn_mapping_has(uintptr_t at);
+void sn_mappings_lock(void);
+void sn_mappings_unlock(void);
+
+// sn_mapping_past_end reports whether the file at name holds byte no
+// more, by its size now: whether it was cut short (each system's file).
+bool sn_mapping_past_end(sn_string name, uint64_t byte);
+
+// sn_mapping_fault ends the program where a read of a mapped page of a
+// file faulted, at, with the trace from pc and fp, as sn_fault_call has
+// the faulting thread call it (os.c).
+_Noreturn void sn_mapping_fault(uintptr_t at, uintptr_t pc, uintptr_t fp);
+
 // sn_write_fd writes every byte of p to fd and returns how many it
 // wrote, all of len or fewer with errno saying why.
 int64_t sn_write_fd(int fd, const uint8_t *p, int64_t len);
@@ -538,7 +577,8 @@ void sn_handoff_wait(sn_handoff *h);
 // longer one cut. A region of stack is [low, high). sn_trace_fill
 // walks the frame pointers from fp, within the regions when any are
 // given, into the thread's own buffer and reports how many frames it
-// kept; sn_trace_write writes them to the standard error stream, a
+// kept, after the pc where a fault stopped when pc is not zero;
+// sn_trace_write writes them to the standard error stream, a
 // line a frame, under the lock the caller holds, and empties the
 // buffer; sn_trace_copy copies the buffer's frames into into, which
 // holds SN_TRACE_FRAMES, and reports how many, for a task that keeps
@@ -550,7 +590,7 @@ typedef struct {
     const void *low, *high;
 } sn_stack_region;
 
-int sn_trace_fill(void *fp, const sn_stack_region *regions, int n);
+int sn_trace_fill(uintptr_t pc, void *fp, const sn_stack_region *regions, int n);
 
 #if defined(_WIN32) && defined(__x86_64__)
 // sn_trace_unwind fills the thread's buffer with the frames above the
@@ -559,9 +599,18 @@ int sn_trace_fill(void *fp, const sn_stack_region *regions, int n);
 // kept: Windows' x64 convention puts a function's frame pointer
 // anywhere in its frame, so the chain of saved frame pointers
 // sn_trace_fill follows is not there, and the image's unwind data says
-// where each frame's return address is. It runs on the panic's stack,
-// which has room for the unwinder, where a task's small stack has not.
-int sn_trace_unwind(const uint64_t *regs);
+// where each frame's return address is. A pc other than zero is where a
+// fault stopped, kept first, regs then being the fault's. It runs on the
+// panic's stack, which has room for the unwinder, where a task's small
+// stack has not.
+int sn_trace_unwind(const uint64_t *regs, uintptr_t pc);
+
+// SN_TRACE_REGS is how many words sn_setjmp_regs keeps, and
+// sn_trace_fault_regs keeps those of the context c, a fault's, in the
+// thread's own words and returns them, for sn_trace_unwind to start
+// from where the fault stopped.
+enum { SN_TRACE_REGS = 10 };
+uint64_t *sn_trace_fault_regs(const CONTEXT *c);
 #endif
 void sn_trace_write(void);
 int sn_trace_copy(uintptr_t *into);
@@ -1192,6 +1241,15 @@ void *sn_moved_call(void *(*fn)(void *), void *arg);
 size_t sn_stack_room_read(void);
 void *sn_cold_call(void *(*fn)(void *), void *arg);
 
+// sn_on_guarded_stack reports whether the caller runs on the running
+// task's guarded stack, where a cold call would begin again at the top,
+// over the frames below it, and sn_guarded_stack_take takes that stack
+// for the task when it has none, in place: for a caller on no small
+// stack, a fault's landing, from which a cold call's own taking, a move
+// to the scheduler's stack, would begin over the caller (sched.c).
+bool sn_on_guarded_stack(void);
+void sn_guarded_stack_take(void);
+
 // SN_SYM is a symbol's name as the assembler spells it, and SN_TYPE
 // marks one a function, which the ELF symbol table records and the
 // Mach-O one does not: the trace of a panic reads the functions by
@@ -1263,6 +1321,10 @@ static inline int64_t sn_time_mono_on(bool in_place) { return in_place ? sn_in_p
 // stack holds the C library's formatting.
 _Noreturn void sn_panic_text(const char *format, const char *text) __attribute__((format(printf, 1, 0)));
 _Noreturn void sn_panic_numbers(const char *format, int64_t first, int64_t second);
+
+// sn_panic_at panics as sn_panic does, with the trace from pc and the
+// frame fp, where a fault stopped, rather than from its own frame.
+_Noreturn void sn_panic_at(sn_string msg, uintptr_t pc, void *fp);
 
 // The flags of os.OpenFile, which are Snello's own numbers, the same on
 // every system, where the system's own differ from one system to the

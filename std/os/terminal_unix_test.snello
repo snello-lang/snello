@@ -1,0 +1,42 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package os_test
+
+import (
+	"expect"
+	"os"
+)
+
+// TestDeviceIsNoTerminal checks that a device that is no terminal,
+// /dev/null, is not taken for one.
+func TestDeviceIsNoTerminal() {
+	f := expect.IsOk(os.OpenFile("/dev/null", os.O_RDWR, 0))
+	expect.False(f.IsTerminal())
+	expect.IsNone(f.TerminalSize())
+	expect.False(f.HasColors())
+}
+
+// TestPseudoTerminal checks that a new pseudo-terminal is a terminal,
+// one whose size nobody has set, which is no size, and that NO_COLOR
+// and TERM=dumb take its colours away.
+func TestPseudoTerminal() {
+	f := expect.IsOk(os.OpenFile("/dev/ptmx", os.O_RDWR, 0))
+	expect.True(f.IsTerminal())
+	expect.IsNone(f.TerminalSize())
+	term := os.LookupEnv("TERM")
+	noColor := os.LookupEnv("NO_COLOR")
+	expect.IsOk(os.Setenv("TERM", "xterm"))
+	os.Unsetenv("NO_COLOR")
+	expect.True(f.HasColors())
+	expect.IsOk(os.Setenv("NO_COLOR", ""))
+	expect.True(f.HasColors()) // empty is as unset
+	expect.IsOk(os.Setenv("NO_COLOR", "1"))
+	expect.False(f.HasColors())
+	os.Unsetenv("NO_COLOR")
+	expect.IsOk(os.Setenv("TERM", "dumb"))
+	expect.False(f.HasColors())
+	restore("TERM", term)
+	restore("NO_COLOR", noColor)
+}

@@ -1,0 +1,66 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// What a File says of the terminal it writes to: whether it is one, its
+// size, and whether it shows colours, so that a command-line program
+// colours its output and wraps its text only where a person reads it.
+package os
+
+// noColorKey is the variable that turns colours off wherever it is set
+// and not empty, as no-color.org writes it; termKey names the kind of
+// terminal, and dumbTerminal is the kind that shows no escapes.
+const noColorKey = "NO_COLOR"
+const termKey = "TERM"
+const dumbTerminal = "dumb"
+
+// IsTerminal reports whether the file is a terminal: a console, a
+// terminal window or a pseudo-terminal, and on Windows the terminal of
+// MSYS2 and Cygwin as well, which is a pipe the system names for it. A
+// file on a disk, a pipe and a socket are not.
+//
+//	if os.Stdout().IsTerminal() { showProgress() }
+func (f ref File) IsTerminal() bool {
+	return isTerminal(f.fd)
+}
+
+// TerminalSize returns the terminal's columns and rows, or None when
+// the file is no terminal, or one that does not know its size: a
+// serial line, or on Windows the terminal of MSYS2 and Cygwin. The size
+// is asked of the system at each call, so a program that wraps its text
+// asks again after the window is resized.
+//
+//	columns := match os.Stdout().TerminalSize() {
+//		Some((c, _)) => c,
+//		None => 80,
+//	}
+func (f ref File) TerminalSize() (int, int)? {
+	columns := 0
+	rows := 0
+	if !terminalSize(f.fd, mut columns, mut rows) || columns <= 0 || rows <= 0 {
+		return None
+	}
+
+	return Some((columns, rows))
+}
+
+// HasColors reports whether text written to the file may carry the
+// escapes that colour it: the file is a terminal, NO_COLOR is unset or
+// empty, TERM is not dumb, and on Windows the console already shows
+// escapes, which Windows Terminal and the console of Windows 10 and
+// later do. The library never changes a console's mode to make it so.
+//
+//	bold := if os.Stderr().HasColors() { "\x1b[1m" } else { "" }
+func (f ref File) HasColors() bool {
+	if !f.IsTerminal() {
+		return false
+	}
+
+	if noColor := LookupEnv(noColorKey) {
+		if noColor != "" {
+			return false
+		}
+	}
+
+	return Getenv(termKey) != dumbTerminal && showsEscapes(f.fd)
+}

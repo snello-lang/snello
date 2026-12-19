@@ -105,6 +105,24 @@ func TestBoundDeepestPath(t *testing.T) {
 	}
 }
 
+// TestExceptionsOnStacks checks which programs' tasks keep a guarded
+// stack for the system's exceptions: on Windows a program its compiler
+// marked as mapping a file, and none on Linux, nor on Windows one not
+// marked.
+func TestExceptionsOnStacks(t *testing.T) {
+	if why := exceptionsOnStacks(linux, true); why != "" {
+		t.Fatalf("Linux: %q", why)
+	}
+
+	if why := exceptionsOnStacks(windows, true); why == "" {
+		t.Fatal("Windows, mapping a file: no reason")
+	}
+
+	if why := exceptionsOnStacks(windows, false); why != "" {
+		t.Fatalf("Windows, no mapping: %q", why)
+	}
+}
+
 func TestBoundAmd64ReturnAddresses(t *testing.T) {
 	img := image(amd64, base(8), fn("run", 16, to("a")), fn("a", 24))
 	b := img.Bound("run", "base", 64, Options{})

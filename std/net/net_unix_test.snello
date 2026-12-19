@@ -1,0 +1,27 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package net_test
+
+import (
+	"expect"
+	"net"
+)
+
+// TestReusePort checks that sockets opened with ReusePort share a port,
+// TCP's listeners and UDP's sockets alike, where a listener opened
+// without it is refused the port.
+func TestReusePort() {
+	shared := net.ListenOptions{ReusePort: true}
+	first := expect.IsOk(shared.Listen("127.0.0.1", 0))
+	second := expect.IsOk(shared.Listen("127.0.0.1", first.Port()))
+	expect.Equal(ref second.Port(), ref first.Port())
+	alone := expect.IsErr(net.Listen("127.0.0.1", first.Port()))
+	expect.True(alone.Error().Contains("bind: address already in use"))
+	c := expect.IsOk(net.Dial("127.0.0.1", first.Port()))
+	one := expect.IsOk(shared.ListenUDP("127.0.0.1", 0))
+	port := int(one.LocalAddr().Port())
+	other := expect.IsOk(shared.ListenUDP("127.0.0.1", port))
+	expect.Equal(ref int(other.LocalAddr().Port()), ref port)
+}

@@ -1,0 +1,103 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A lock on a file, by which programs that open one file take turns
+// with it: a tool's lock file, a database guarding its directory. The
+// File holds the lock it took, and gives it back when it is closed, by
+// Close or by Drop, as it gives back its descriptor.
+package os
+
+import "io"
+
+// Lock takes an exclusive lock on the whole file, waiting while another
+// holds a lock on it, exclusive or shared. The File holds the lock until
+// it is closed, by Close or when it goes out of scope, and a program
+// that ends gives back every lock it holds.
+//
+//	f := os.OpenFile(ref lockPath, os.O_RDWR | os.O_CREATE, 0o644)?
+//	f.Lock()?
+//	// the only holder until f is closed
+//
+// The lock is advisory: it keeps out only those that ask for one, and a
+// program that reads or writes without asking is not stopped. It is the
+// File's: a second File of the same file, opened in the same program,
+// waits for it as another program would. A File holds one lock at a
+// time: a Lock or a TryLock on a File that holds one already fails,
+// "lock /run/app.lock: the file holds a lock already", rather than wait
+// on itself. The wait holds the task's thread, as a read of a file does,
+// and a cancel of the task's scope does not end it; a program that must
+// not wait calls TryLock.
+//
+// On Linux and macOS it is flock's lock. On Windows it is LockFileEx's,
+// which is not advisory: an exclusive lock refuses every read and write
+// of the file through any other File, of another program or of this
+// one, os.ReadFile among them, and a shared lock refuses every write,
+// through the File that holds it too.
+func (f mut File) Lock() Result<(), io.Error> {
+	f.take(true, true)?
+	return Ok(())
+}
+
+// LockShared takes a shared lock on the whole file, which other shared
+// locks may hold beside it and an exclusive one may not, waiting while
+// another holds an exclusive lock; the File holds it as it holds Lock's.
+// Readers take it, and a writer takes Lock.
+func (f mut File) LockShared() Result<(), io.Error> {
+	f.take(false, true)?
+	return Ok(())
+}
+
+// TryLock takes an exclusive lock on the whole file, as Lock does, but
+// does not wait: it returns true when the File holds the lock, and
+// false when another holds a lock on the file.
+//
+//	if !f.TryLock()? {
+//		return Err(io.NewError("start", path, "another copy is running", io.Other))
+//	}
+func (f mut File) TryLock() Result<bool, io.Error> {
+	return f.take(true, false)
+}
+
+// TryLockShared takes a shared lock on the whole file, as LockShared
+// does, but does not wait: it returns true when the File holds the
+// lock, and false when another holds an exclusive lock on the file.
+func (f mut File) TryLockShared() Result<bool, io.Error> {
+	return f.take(false, false)
+}
+
+// take takes a lock on the whole file, exclusive or shared, waiting for
+// it when wait says so, and reports whether the File holds it: always
+// when it waits, and not when it does not wait and another holds the
+// file.
+func (f mut File) take(exclusive bool, wait bool) Result<bool, io.Error> {
+	if f.locked {
+		return Err(io.NewError("lock", f.name.Clone(), "the file holds a lock already", io.Other))
+	}
+
+	code := lock(f.fd, exclusive, wait, mut f.locked)
+	if code != 0 {
+		return Err(io.Errno("lock", ref f.name, code))
+	}
+
+	return Ok(f.locked)
+}
+
+// release gives back the lock the File holds, before its descriptor is
+// closed: on Windows the system gives back the lock of a closed handle
+// only when it gets to it, and another program waiting for it waits
+// meanwhile.
+func (f mut File) release() {
+	if f.locked {
+		unlock(f.fd)
+		f.locked = false
+	}
+}
+
+// lock takes a lock on the whole file fd, exclusive or shared, waiting
+// for it when wait says so, and stores in held whether it was taken. The
+// runtime provides it, as it does unlock.
+func lock(fd int, exclusive bool, wait bool, held mut bool) int
+
+// unlock gives back the lock taken on the file fd.
+func unlock(fd int) int

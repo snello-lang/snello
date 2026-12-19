@@ -75,3 +75,22 @@ func TestCallbackNames(t *testing.T) {
 		t.Errorf("LazyInit(sn__x) = %q", LazyInit("sn__x"))
 	}
 }
+
+// TestUsesMapFile checks that a program calling os.MapFile, or naming it
+// as a value, is seen to map a file, and one that uses os otherwise is
+// not.
+func TestUsesMapFile(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		want      bool
+	}{
+		{"called", "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os.MapFile(\"f\")\n}\n", true},
+		{"named", "package main\n\nimport \"os\"\n\nfunc main() {\n\tmapper := os.MapFile\n\t_ = mapper\n}\n", true},
+		{"none", "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os.ReadFile(\"f\")\n}\n", false},
+	} {
+		_, info := checkSource(t, c.src)
+		if got := UsesMapFile(info); got != c.want {
+			t.Errorf("%s: UsesMapFile = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
