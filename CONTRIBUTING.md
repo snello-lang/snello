@@ -4,7 +4,7 @@ Thank you for helping build Snello. This page says how to find work, how to set 
 
 ## Finding work
 
-The work is planned on GitHub. The pinned [Roadmap](https://github.com/snello-lang/snello/issues/122) lists every open issue in the order it is to be done, and each [milestone](https://github.com/snello-lang/snello/milestones) is a stage of it. An issue is one task, the size of one pull request: a description, the acceptance criteria and the verification steps as checklists, then the issues it depends on, the files it touches and its scope (S, M or L). Its label says where it lives:
+The work is planned on GitHub. Each release has a roadmap, a pinned issue named *Roadmap to X.Y.Z* ([the open one](https://github.com/snello-lang/snello/issues?q=is%3Aissue%20is%3Aopen%20%22Roadmap%20to%22%20in%3Atitle)), which lists that release's issues in the order they are to be done, and each [milestone](https://github.com/snello-lang/snello/milestones) is a stage of the work. An issue is one task, the size of one pull request: a description, the acceptance criteria and the verification steps as checklists, then the issues it depends on, the files it touches and its scope (S, M or L). Its label says where it lives:
 
 | Label | Where |
 |---|---|
