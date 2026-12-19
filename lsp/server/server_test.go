@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/lsp/jsonrpc"
 	"github.com/snello-lang/snello/lsp/protocol"
@@ -41,6 +42,11 @@ const (
 	libBroken     = "package lib\n\n// Name is a name.\nfunc Name() string {\n\treturn 1\n}\n"
 	savedBroken   = "package main\n\nfunc saved() int {\n\treturn \"no\"\n}\n"
 )
+
+func TestMain(m *testing.M) {
+	os.Setenv(llvm.VerifyEnv, llvm.VerifyOn) // every module the tests build checked by LLVM's verifier, in this process and in the commands it runs
+	os.Exit(m.Run())
+}
 
 // A session is a test's side of a server over pipes: it writes the
 // editor's messages, and reads the server's on a goroutine of its own,
