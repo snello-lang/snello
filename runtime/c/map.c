@@ -39,13 +39,13 @@ static inline uint64_t wymix(uint64_t a, uint64_t b) {
 
 static inline uint64_t wyr8(const uint8_t *p) {
     uint64_t v;
-    memcpy(&v, p, 8);
+    sn_memcpy(&v, p, 8);
     return v;
 }
 
 static inline uint64_t wyr4(const uint8_t *p) {
     uint32_t v;
-    memcpy(&v, p, 4);
+    sn_memcpy(&v, p, 4);
     return v;
 }
 
@@ -159,7 +159,7 @@ static uint32_t *slot_entries(const sn_map *m) { return (uint32_t *)(m->ctrl + m
 
 static inline uint64_t group_at(const sn_map *m, uint64_t g) {
     uint64_t w;
-    memcpy(&w, m->ctrl + g * 8, 8); // little-endian: byte j of the group is bits 8j to 8j+7
+    sn_memcpy(&w, m->ctrl + g * 8, 8); // little-endian: byte j of the group is bits 8j to 8j+7
     return w;
 }
 
@@ -262,7 +262,7 @@ static void rebuild(sn_map *m, const sn_map_type *t, int64_t need) {
     }
 
     n.ctrl = sn_alloc((size_t)n.slots * (1 + sizeof(uint32_t)));
-    memset(n.ctrl, ctrl_empty, (size_t)n.slots);
+    sn_memset(n.ctrl, ctrl_empty, (size_t)n.slots);
     uint32_t *entries = slot_entries(&n);
     for (int64_t i = 0; i < m->len; i++) {
         uint64_t h = m->hashes[i];
@@ -271,8 +271,8 @@ static void rebuild(sn_map *m, const sn_map_type *t, int64_t need) {
         }
 
         int64_t e = n.len++;
-        memcpy(key_at(&n, t, e), key_at(m, t, i), t->ksize);
-        memcpy(val_at(&n, t, e), val_at(m, t, i), t->vsize);
+        sn_memcpy(key_at(&n, t, e), key_at(m, t, i), t->ksize);
+        sn_memcpy(val_at(&n, t, e), val_at(m, t, i), t->vsize);
         n.hashes[e] = h;
         uint64_t s = free_slot(&n, h);
         n.ctrl[s] = tag(h);
@@ -316,8 +316,8 @@ void *sn_map_slot(sn_map *m, const sn_map_type *t, const void *key, void **added
     }
 
     int64_t e = m->len++;
-    memcpy(key_at(m, t, e), key, t->ksize);
-    memset(val_at(m, t, e), 0, t->vsize);
+    sn_memcpy(key_at(m, t, e), key, t->ksize);
+    sn_memset(val_at(m, t, e), 0, t->vsize);
     m->hashes[e] = h;
     m->count++;
     uint64_t s = free_slot(m, h);
@@ -351,7 +351,7 @@ static void unlink_entry(sn_map *m, const sn_map_type *t, int64_t s, uint32_t e)
     m->count--;
     if (m->count == 0) { // nothing live: the entries and the index start again
         m->len = 0;
-        memset(m->ctrl, ctrl_empty, (size_t)m->slots);
+        sn_memset(m->ctrl, ctrl_empty, (size_t)m->slots);
         return;
     }
 
@@ -373,8 +373,8 @@ bool sn_map_remove(sn_map *m, const sn_map_type *t, const void *key, void *out) 
     }
 
     uint32_t e = slot_entries(m)[s];
-    memcpy(out, val_at(m, t, e), t->vsize);
-    memset(val_at(m, t, e), 0, t->vsize); // the value moved out
+    sn_memcpy(out, val_at(m, t, e), t->vsize);
+    sn_memset(val_at(m, t, e), 0, t->vsize); // the value moved out
     unlink_entry(m, t, s, e);
     return true;
 }
@@ -420,7 +420,7 @@ void sn_map_release(sn_map *m) {
     sn_check_map(m);
     sn_free(m->keys);
     sn_free(m->ctrl);
-    memset(m, 0, sizeof *m);
+    sn_memset(m, 0, sizeof *m);
     SN_POISON(*m);
 }
 
@@ -435,8 +435,8 @@ void sn_map_clone(const sn_map *m, const sn_map_type *t, sn_map *out) {
         uint32_t *entries = slot_entries(&n);
         for (int64_t i = sn_map_next(m, 0); i >= 0; i = sn_map_next(m, i + 1)) {
             int64_t e = n.len++;
-            memcpy(key_at(&n, t, e), key_at(m, t, i), t->ksize);
-            memcpy(val_at(&n, t, e), val_at(m, t, i), t->vsize);
+            sn_memcpy(key_at(&n, t, e), key_at(m, t, i), t->ksize);
+            sn_memcpy(val_at(&n, t, e), val_at(m, t, i), t->vsize);
             n.hashes[e] = m->hashes[i];
             uint64_t s = free_slot(&n, n.hashes[e]);
             n.ctrl[s] = tag(n.hashes[e]);

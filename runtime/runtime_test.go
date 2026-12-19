@@ -360,6 +360,49 @@ var (
 // written from, checked in so that the tests read it offline.
 var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
+// TestTrapFlags gives the sanitizer's options in trap mode when TrapEnv
+// says TrapOn, and none when it is unset or says anything else, as a
+// user's build leaves it.
+func TestTrapFlags(t *testing.T) {
+	for value, want := range map[string][]string{"": nil, "0": nil, "yes": nil, TrapOn: {trapCheck, trapMode}} {
+		t.Setenv(TrapEnv, value)
+		if got := TrapFlags(); !slices.Equal(got, want) {
+			t.Errorf("%s=%q: %v, want %v", TrapEnv, value, got, want)
+		}
+	}
+}
+
+// bareMemoryCall matches a call of one of the C library's functions
+// over memory by its own name, and memoryForm the line that opens one of
+// internal.h's forms of them, whose call is on that line or the next.
+var (
+	bareMemoryCall = regexp.MustCompile(`\bmem(cpy|move|cmp|set|chr)\(`)
+	memoryForm     = regexp.MustCompile(`^static inline .*\bsn_mem(cpy|move|cmp|set|chr)\(`)
+)
+
+// TestMemoryThroughForms holds the runtime's files to calling memcpy,
+// memmove, memset, memcmp and memchr through internal.h's sn_ forms,
+// which do nothing for no bytes: C11 asks the pointers of those calls to
+// be valid even for a length of zero, and the pointer of an empty string
+// or slice is NULL. Left out are memory.c, which defines the functions,
+// the forms themselves, and snello.h, which a package's C includes and
+// whose copies are of a fixed size between places that are there.
+func TestMemoryThroughForms(t *testing.T) {
+	for name, data := range Files() {
+		if name == "memory.c" || name == "snello.h" {
+			continue
+		}
+
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
+			inForm := memoryForm.MatchString(line) || i > 0 && memoryForm.MatchString(lines[i-1])
+			if bareMemoryCall.MatchString(line) && !inForm {
+				t.Errorf("%s:%d: %s: call it through internal.h's sn_ form", name, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
 // TestTzdataTables checks that std/time/tzdata_windows.snello, the
 // library's copy of the time zone database for Windows, is what
 // mktzdata.go writes from the releases under ../resources, so that a
@@ -1434,7 +1477,7 @@ func TestPanicTrace(t *testing.T) {
 enum { anchors_at = 0, rows_at = 48, frames_at = 64, functions_at = 96, files_at = 112, strings_at = 116, parts_room = 160 };
 enum { function_room = 512 };
 const sn_trace_table sn_trace = { (uintptr_t)&sn_trace, anchors_at, 2, rows_at, 2, frames_at, 2, functions_at, 2, files_at, 1, strings_at };
-uint8_t sn_trace_parts[parts_room] = { 0 }; // defined, not tentative, so that it replaces the runtime's own
+_Alignas(8) uint8_t sn_trace_parts[parts_room] = { 0 }; // defined, not tentative, so that it replaces the runtime's own; aligned as the compiler writes it
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Winfinite-recursion" // gcc reads deep's recursion, which ends at zero, as endless
 #endif
@@ -5129,7 +5172,7 @@ func buildProbeAs(t *testing.T, dir, src string, mode ...string) string {
 
 	bin := probePath(dir)
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off"}
-	args = append(append(args, systemProbeFlags()...), mode...)
+	args = append(append(append(args, systemProbeFlags()...), mode...), TrapFlags()...)
 	args = append(args, "-o", bin, filepath.Join(dir, "probe.c"))
 	args = append(append(args, Paths(dir)...), systemProbeSources(t, dir)...)
 	if runtime.GOOS != windowsOS {
@@ -5490,10 +5533,10 @@ int main(void) {
         sn_string p = {piece, n, 0};
         sn_strings_appendString(&built, p);
         sn_string_append(&joined, &p);
-        memcpy(want + total, piece, (size_t)n);
+        sn_memcpy(want + total, piece, (size_t)n);
         total += n;
-        if (built.len != total || memcmp(built.ptr, want, (size_t)total) != 0) { printf("builder after %lld\n", (long long)n); bad++; }
-        if (joined.len != total || memcmp(joined.ptr, want, (size_t)total) != 0) { printf("string after %lld\n", (long long)n); bad++; }
+        if (built.len != total || sn_memcmp(built.ptr, want, (size_t)total) != 0) { printf("builder after %lld\n", (long long)n); bad++; }
+        if (joined.len != total || sn_memcmp(joined.ptr, want, (size_t)total) != 0) { printf("string after %lld\n", (long long)n); bad++; }
     }
     sn_slice_free((sn_slice *)&built);
     sn_string_drop(&joined);

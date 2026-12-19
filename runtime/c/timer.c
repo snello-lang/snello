@@ -95,7 +95,7 @@ static _Atomic bool stopping; // the program is ending: no timer fires again
 
 // wheel_init makes the wheel i empty, before it is counted in use.
 SN_HELD_STATIC static void wheel_init(int i) {
-    memset(&wheels_of.at[i], 0, sizeof *wheels_of.at);
+    sn_memset(&wheels_of.at[i], 0, sizeof *wheels_of.at);
     atomic_store(&wheels_of.at[i].next, INT64_MAX);
 }
 

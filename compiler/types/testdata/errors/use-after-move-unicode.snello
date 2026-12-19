@@ -1,0 +1,20 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: assigning an owned value moves it; the old name is dead, in
+// whatever letters it is written. Before the use refused, the line has
+// a comment and a string outside ASCII, two of whose characters are
+// outside the basic plane and count twice in UTF-16.
+// Fix: naïve.Clone() if both names are needed, or use 名前 from here on.
+
+package p
+
+import "fmt"
+
+func main() {
+	naïve := "café"
+	名前 := naïve
+	/* ½ é 😀 */ fmt.Println("😀 𝄞 ½", naïve) // ERROR "use of moved value naïve"
+	fmt.Println(名前)
+}

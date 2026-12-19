@@ -14,6 +14,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
+	"github.com/snello-lang/snello/runtime"
 )
 
 // otherLinux is the Linux target that is not the host: the other
@@ -281,6 +282,7 @@ func TestTargetLevel(t *testing.T) {
 // layout xwin writes; and its link LLVM's COFF linker and the SDK's
 // libraries of the target's processor.
 func TestWindowsFlags(t *testing.T) {
+	t.Setenv(runtime.TrapEnv, "") // as a user's build compiles
 	sysroot := filepath.Join(t.TempDir(), "xwin")
 	for _, arch := range []string{platform.AMD64, platform.ARM64} {
 		target := platform.Target{OS: platform.Windows, Arch: arch}
@@ -308,6 +310,23 @@ func TestWindowsFlags(t *testing.T) {
 
 	if got := compileFlags(otherLinux()); got != nil {
 		t.Errorf("Linux's compile flags: %v, want none", got)
+	}
+}
+
+// TestTrapCompileFlags checks that a run of the tests that asks for the
+// sanitizer in trap mode compiles C with it for every target, before a
+// Windows build's own options, and that BuildFlags carries it.
+func TestTrapCompileFlags(t *testing.T) {
+	t.Setenv(runtime.TrapEnv, runtime.TrapOn)
+	trap := runtime.TrapFlags()
+	for _, target := range []platform.Target{otherLinux(), {OS: platform.Windows, Arch: platform.AMD64}} {
+		if got := compileFlags(target); len(got) < len(trap) || !slices.Equal(got[:len(trap)], trap) {
+			t.Errorf("%s: compile flags %v, want %v first", target, got, trap)
+		}
+
+		if got := BuildFlags("clang", target, true); !slices.Contains(got, trap[0]) || !slices.Contains(got, trap[1]) {
+			t.Errorf("%s: build flags %v, want %v among them", target, got, trap)
+		}
 	}
 }
 

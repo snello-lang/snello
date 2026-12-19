@@ -50,38 +50,6 @@ func positionOf(text []byte, offset int, enc string) protocol.Position {
 	return protocol.Position{Line: uint32(line), Character: units(text[start:offset], enc)}
 }
 
-// wordEnd returns the end of the word that starts at offset in text: an
-// identifier, a keyword or a number runs to its last letter, digit or
-// underscore; any other character is a word of its own; a line's end
-// and the text's end are words of none, so that a diagnostic there is
-// a point.
-func wordEnd(text []byte, offset int) int {
-	if offset < 0 || offset >= len(text) {
-		return min(max(offset, 0), len(text))
-	}
-
-	r, size := utf8.DecodeRune(text[offset:])
-	if r == newline || r == carriageReturn {
-		return offset
-	}
-
-	if !isWordRune(r) {
-		return offset + size
-	}
-
-	end := offset
-	for end < len(text) {
-		r, size := utf8.DecodeRune(text[end:])
-		if !isWordRune(r) {
-			break
-		}
-
-		end += size
-	}
-
-	return end
-}
-
 // lineEnd returns the offset in text where the line starting at start
 // ends: its newline, and the carriage return before it, are not of the
 // line.

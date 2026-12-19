@@ -474,7 +474,7 @@ SN_HELD_STATIC static bool reap(child *c) {
 
 #if defined(__linux__)
     siginfo_t info;
-    memset(&info, 0, sizeof info);
+    sn_memset(&info, 0, sizeof info);
     if (waitid((idtype_t)wait_pidfd, (id_t)c->fd, &info, WEXITED | WNOHANG) != 0) {
         c->ended = c->lost = errno == ECHILD;
         return c->ended;
@@ -569,7 +569,7 @@ SN_HELD_STATIC static char *cstring(sn_string s) {
         sn_panic(SN_STR("out of memory", 13));
     }
 
-    memcpy(p, s.ptr, (size_t)s.len);
+    sn_memcpy(p, s.ptr, (size_t)s.len);
     p[s.len] = 0;
     return p;
 }
@@ -721,7 +721,7 @@ SN_HELD_STATIC static int spawn_child(sn_string path, sn_slice args, sn_string d
 // returns the system's error number.
 SN_HELD_STATIC static int watch_child(pid_t pid, child **out) {
     child *c = sn_alloc(sizeof *c);
-    memset(c, 0, sizeof *c);
+    sn_memset(c, 0, sizeof *c);
     c->pid = pid;
     c->fd = -1;
 #if defined(__linux__)

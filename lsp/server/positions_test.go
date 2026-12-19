@@ -69,28 +69,6 @@ func TestPositions(t *testing.T) {
 	}
 }
 
-// TestWordEnd covers the word at an offset: an identifier with a letter
-// past ASCII, a number, an operator, and a line's and the text's end.
-func TestWordEnd(t *testing.T) {
-	const text = "x := naïve_1 + 42\nz"
-	tests := []struct{ offset, want int }{
-		{0, 1},                 // x
-		{2, 3},                 // :
-		{5, 13},                // naïve_1, ï of two bytes
-		{14, 15},               // +
-		{16, 18},               // 42
-		{18, 18},               // the newline: a point
-		{len(text), len(text)}, // the text's end: a point
-		{len(text) + 5, len(text)},
-	}
-
-	for _, tt := range tests {
-		if got := wordEnd([]byte(text), tt.offset); got != tt.want {
-			t.Errorf("wordEnd(%d) = %d, want %d", tt.offset, got, tt.want)
-		}
-	}
-}
-
 func pos(line, char uint32) protocol.Position {
 	return protocol.Position{Line: line, Character: char}
 }

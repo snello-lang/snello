@@ -859,6 +859,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
+	os.Setenv(llvm.VerifyEnv, llvm.VerifyOn) // every module the tests build checked by LLVM's verifier, in this process and in the commands it runs
 	os.Exit(m.Run())
 }
 

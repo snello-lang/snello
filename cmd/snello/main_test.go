@@ -32,6 +32,11 @@ import (
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
+func TestMain(m *testing.M) {
+	os.Setenv(llvm.VerifyEnv, llvm.VerifyOn) // every module the tests build checked by LLVM's verifier, in this process and in the commands it runs
+	os.Exit(m.Run())
+}
+
 // crossExample is an example TestCrossBuild builds: by name, for a
 // debugger when debug says so, its tasks' bounds checked when it spawns.
 type crossExample struct {

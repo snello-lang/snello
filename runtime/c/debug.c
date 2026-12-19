@@ -121,7 +121,7 @@ SN_HELD void sn_free(void *p) {
 
     live_blocks--;
     live_bytes -= (int64_t)b->size;
-    memset(p, 0xDD, b->size);
+    sn_memset(p, 0xDD, b->size);
     evict(next); // the slot b takes held the oldest block
     held[next] = b;
     held_bytes += b->size;

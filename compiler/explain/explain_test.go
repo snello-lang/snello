@@ -90,7 +90,8 @@ func TestTold(t *testing.T) {
 // TestEveryRefusal checks the programs that the checker's own tests
 // refuse. Every error must say what to do, in words or as the code to
 // write: a fix is shown only once it is proved, so it cannot be all an
-// error has.
+// error has. And Span, which an editor shows an error by, must give the
+// bytes the terminal underlines.
 func TestEveryRefusal(t *testing.T) {
 	names, err := filepath.Glob("../types/testdata/errors/*.snello")
 	if err != nil || len(names) == 0 {
@@ -105,10 +106,24 @@ func TestEveryRefusal(t *testing.T) {
 			continue
 		}
 
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		lines := strings.Split(string(src), newline)
 		for _, e := range list {
 			d := Tell(e)
 			if !d.Told && d.Advice == "" && d.Write == "" {
 				t.Errorf("%v: what to do is not said", e)
+			}
+
+			place, of := Shown(e)
+			from, to, ok := Span(src, place, of)
+			m := markAt(lines, place, of, mainMark, "")
+			lineStart := len(strings.Join(lines[:place.Line-1], newline)) + min(place.Line-1, 1)
+			if !ok || from != lineStart+m.from || to != lineStart+m.to {
+				t.Errorf("%v: Span gives %d to %d, the terminal underlines %d to %d", e, from, to, lineStart+m.from, lineStart+m.to)
 			}
 		}
 	}
@@ -129,6 +144,65 @@ func TestTell(t *testing.T) {
 		got := Tell(&scanner.Error{Msg: msg})
 		if got.Head != want.Head || got.Why != want.Why || got.Advice != want.Advice {
 			t.Errorf("%q: %q, %q, %q, want %q, %q, %q", msg, got.Head, got.Why, got.Advice, want.Head, want.Why, want.Advice)
+		}
+	}
+}
+
+// TestShown shows an error at the place its Detail names, and at its
+// own position when the Detail names none or there is no Detail, with
+// the text the Detail says is there.
+func TestShown(t *testing.T) {
+	own := token.Position{Filename: program, Offset: 30, Line: 3, Column: 9}
+	named := token.Position{Filename: program, Offset: 12, Line: 2, Column: 3}
+	for _, tt := range []struct {
+		e     *scanner.Error
+		place token.Position
+		of    string
+	}{
+		{&scanner.Error{Pos: own, Msg: "m"}, own, ""},
+		{&scanner.Error{Pos: own, Msg: "m", Detail: &scanner.Detail{Why: "w", Of: "a.b"}}, own, "a.b"},
+		{&scanner.Error{Pos: own, Msg: "m", Detail: &scanner.Detail{At: &named}}, named, ""},
+	} {
+		if place, of := Shown(tt.e); place != tt.place || of != tt.of {
+			t.Errorf("%+v: shown at %v of %q, want %v of %q", tt.e.Detail, place, of, tt.place, tt.of)
+		}
+	}
+}
+
+// TestSpan underlines in source what a mark at a line and column of it
+// names: a name with its fields, ref and the name after it, a letter of
+// two bytes, a single character that is no name, the text a mark gives
+// when it is written there and the word when it is not, and no line when
+// the place is not in the source.
+func TestSpan(t *testing.T) {
+	lines := strings.SplitAfter(source, "\n")
+	for _, tt := range []struct {
+		line, column int
+		of, want     string
+	}{
+		{5, 3, "", "words.Push"},
+		{3, 39, "", "ref string"},
+		{9, 5, "", "é"},
+		{3, 9, "", "("},
+		{5, 3, "words.Push(name)", "words.Push(name)"},
+		{5, 3, "words.Pop()", "words.Push"},
+		{10, 5, "", "日本"},
+	} {
+		start := len(strings.Join(lines[:tt.line-1], ""))
+		pos := token.Position{Filename: program, Offset: start + tt.column - 1, Line: tt.line, Column: tt.column}
+		from, to, ok := Span([]byte(source), pos, tt.of)
+		if !ok || from != pos.Offset || source[from:to] != tt.want {
+			t.Errorf("%d:%d of %q: %d, %d, %v, %q, want %q from %d", tt.line, tt.column, tt.of, from, to, ok, source[from:max(from, to)], tt.want, pos.Offset)
+		}
+	}
+
+	if from, to, ok := Span([]byte(source), token.Position{Filename: program, Offset: 1, Line: 5, Column: 3}, ""); !ok || source[from:to] != "words.Push" {
+		t.Errorf("a place whose offset is not of its line: %d, %d, %v, want words.Push by its line and column", from, to, ok)
+	}
+
+	for _, pos := range []token.Position{{}, {Filename: program, Line: 99, Column: 1}} {
+		if _, _, ok := Span([]byte(source), pos, ""); ok {
+			t.Errorf("%v: a span, want none for a place the source does not have", pos)
 		}
 	}
 }

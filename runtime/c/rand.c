@@ -104,7 +104,7 @@ SN_HELD_STATIC static void block(const uint64_t seed[4], uint64_t buf[chunk], ui
 }
 
 SN_HELD_STATIC static void init(chacha8 *s, const uint64_t seed[4]) {
-    memcpy(s->seed, seed, sizeof s->seed);
+    sn_memcpy(s->seed, seed, sizeof s->seed);
     block(s->seed, s->buf, 0);
     s->c = 0;
     s->i = 0;
@@ -117,7 +117,7 @@ SN_HELD_STATIC static void init(chacha8 *s, const uint64_t seed[4]) {
 SN_HELD_STATIC static void rand_refill(chacha8 *s) {
     s->c += counter_step;
     if (s->c == counter_max) {
-        memcpy(s->seed, s->buf + chunk - rekey, sizeof s->seed);
+        sn_memcpy(s->seed, s->buf + chunk - rekey, sizeof s->seed);
         s->c = 0;
     }
 

@@ -35,13 +35,13 @@ SN_HELD int64_t sn_os_Cores(void) { return sn_cores(); }
 // is refused as an invalid argument.
 SN_HELD_STATIC static char *cpath(sn_string s) {
     sn_check_string(s);
-    if (memchr(s.ptr, 0, (size_t)s.len) != NULL) {
+    if (sn_memchr(s.ptr, 0, (size_t)s.len) != NULL) {
         errno = EINVAL;
         return NULL;
     }
 
     char *p = sn_alloc((size_t)s.len + 1);
-    memcpy(p, s.ptr, (size_t)s.len);
+    sn_memcpy(p, s.ptr, (size_t)s.len);
     p[s.len] = '\0';
     return p;
 }
@@ -86,7 +86,7 @@ SN_HELD sn_string sn_io_reason(int64_t code) {
     }
     sn_string r = SN_STR(reason, (int64_t)strlen(reason));
     uint8_t *p = sn_alloc((size_t)r.len);
-    memcpy(p, r.ptr, (size_t)r.len);
+    sn_memcpy(p, r.ptr, (size_t)r.len);
     if (r.len > 0 && p[0] >= 'A' && p[0] <= 'Z') {
         p[0] = (uint8_t)(p[0] + ('a' - 'A'));
     }
@@ -785,7 +785,7 @@ SN_HELD int64_t sn_os_readDir(sn_string path, sn_slice_u8 *out, sn_string *op) {
         at[1] = (uint8_t)(type >> 8);
         at[2] = (uint8_t)(type >> 16);
         at[3] = (uint8_t)(type >> 24);
-        memcpy(at + 4, name, (size_t)n + 1);
+        sn_memcpy(at + 4, name, (size_t)n + 1);
         buf->len += n + 5;
     }
 
@@ -1093,12 +1093,14 @@ SN_HELD_STATIC static bool env_same_key(const uint8_t *a, const uint8_t *b, int6
 // On Linux and macOS a variable's name is its bytes.
 static inline uint64_t env_hash(const uint8_t *key, int64_t n) { return sn_hash_bytes(key, (size_t)n); }
 
-static inline bool env_same_key(const uint8_t *a, const uint8_t *b, int64_t n) { return memcmp(a, b, (size_t)n) == 0; }
+static inline bool env_same_key(const uint8_t *a, const uint8_t *b, int64_t n) {
+    return sn_memcmp(a, b, (size_t)n) == 0;
+}
 #endif
 
 // env_key_len is the length of the key of KEY=VALUE, or -1 without an =.
 SN_HELD_STATIC static int64_t env_key_len(sn_string kv) {
-    const uint8_t *eq = memchr(kv.ptr, '=', (size_t)kv.len);
+    const uint8_t *eq = sn_memchr(kv.ptr, '=', (size_t)kv.len);
     return eq == NULL ? -1 : (int64_t)(eq - kv.ptr);
 }
 
@@ -1146,7 +1148,7 @@ SN_HELD_STATIC static void env_rebuild(void) {
     if (live * 2 > env.cap) {
         env.cap *= 2;
         sn_string *more = sn_alloc((size_t)env.cap * sizeof *more);
-        memcpy(more, env.entries, (size_t)env.len * sizeof *more);
+        sn_memcpy(more, env.entries, (size_t)env.len * sizeof *more);
         sn_free(env.entries);
         env.entries = more;
     }
@@ -1158,7 +1160,7 @@ SN_HELD_STATIC static void env_rebuild(void) {
 
     sn_free(env.slots);
     env.slots = sn_alloc((size_t)n * sizeof *env.slots);
-    memset(env.slots, 0, (size_t)n * sizeof *env.slots);
+    sn_memset(env.slots, 0, (size_t)n * sizeof *env.slots);
     env.nslots = n;
     for (int64_t i = 0; i < env.len; i++) {
         bool found;
@@ -1195,7 +1197,8 @@ SN_HELD static void env_copy(void) {
     for (int64_t i = 0; i < n; i++) {
         sn_string kv = SN_STR(vars[i], (int64_t)strlen(vars[i]));
         if (env_key_len(kv) > 0) {
-            memcpy(at, kv.ptr, (size_t)kv.len);
+            SN_ASSUME(at != NULL); // a variable with a key has bytes, so the block that holds them all is there
+            sn_memcpy(at, kv.ptr, (size_t)kv.len);
             env.entries[env.len++] = SN_STR(at, kv.len);
             at += kv.len;
         }
@@ -1244,8 +1247,8 @@ SN_HELD int64_t sn_os_setenv(sn_string key, sn_string value) {
     sn_check_string(key);
     sn_check_string(value);
     env_load();
-    if (key.len == 0 || memchr(key.ptr, '=', (size_t)key.len) != NULL || memchr(key.ptr, 0, (size_t)key.len) != NULL ||
-        memchr(value.ptr, 0, (size_t)value.len) != NULL) {
+    if (key.len == 0 || sn_memchr(key.ptr, '=', (size_t)key.len) != NULL ||
+        sn_memchr(key.ptr, 0, (size_t)key.len) != NULL || sn_memchr(value.ptr, 0, (size_t)value.len) != NULL) {
         return EINVAL;
     }
 

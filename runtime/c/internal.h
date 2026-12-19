@@ -31,6 +31,43 @@
 #include "snello.h"
 #include "system.h"
 
+// SN_ASSUME states a fact of the code that clang's static analyzer
+// cannot see for itself, for the analyzer to take as true; every build
+// compiles it to nothing. Each use says why the fact holds.
+#if defined(__clang_analyzer__)
+#define SN_ASSUME(fact)                                                                                                \
+    do {                                                                                                               \
+        if (!(fact)) {                                                                                                 \
+            __builtin_unreachable();                                                                                   \
+        }                                                                                                              \
+    } while (0)
+#else
+#define SN_ASSUME(fact) ((void)0)
+#endif
+
+// sn_memcpy, sn_memmove, sn_memset, sn_memcmp and sn_memchr are the C
+// library's functions over memory for a length that may be zero: C11
+// asks their pointers to be valid even then, and the C library declares
+// them never null, which the optimizer may rely on, while the pointer of
+// an empty string or slice is NULL. Given no bytes, each does nothing,
+// as the function would have. sn_memchr gives a const pointer, as a C
+// library that keeps the qualifier of what it searches declares memchr
+// to. The runtime's files call the functions through these alone;
+// memory.c defines the functions themselves.
+static inline void *sn_memcpy(void *restrict to, const void *restrict from, size_t n) {
+    return n == 0 ? to : memcpy(to, from, n);
+}
+
+static inline void *sn_memmove(void *to, const void *from, size_t n) { return n == 0 ? to : memmove(to, from, n); }
+
+static inline void *sn_memset(void *to, int value, size_t n) { return n == 0 ? to : memset(to, value, n); }
+
+static inline int sn_memcmp(const void *a, const void *b, size_t n) { return n == 0 ? 0 : memcmp(a, b, n); }
+
+static inline const void *sn_memchr(const void *from, int value, size_t n) {
+    return n == 0 ? NULL : memchr(from, value, n);
+}
+
 // SN_HELD marks a function of the runtime that holds a lock, reads the
 // thread's own state, or switches: it is written into no caller and
 // into a text section of its own, sn_held, so that it is never part of
@@ -280,19 +317,19 @@ void sn_slice_grow(sn_slice *s, int64_t need, size_t size);
 // piece by memcpy.
 static inline void sn_copy_piece(uint8_t *dst, const uint8_t *src, size_t n) {
     if (n > 16) {
-        memcpy(dst, src, n);
+        sn_memcpy(dst, src, n);
     } else if (n >= 8) {
         uint64_t head, tail;
-        memcpy(&head, src, 8);
-        memcpy(&tail, src + n - 8, 8);
-        memcpy(dst, &head, 8);
-        memcpy(dst + n - 8, &tail, 8);
+        sn_memcpy(&head, src, 8);
+        sn_memcpy(&tail, src + n - 8, 8);
+        sn_memcpy(dst, &head, 8);
+        sn_memcpy(dst + n - 8, &tail, 8);
     } else if (n >= 4) {
         uint32_t head, tail;
-        memcpy(&head, src, 4);
-        memcpy(&tail, src + n - 4, 4);
-        memcpy(dst, &head, 4);
-        memcpy(dst + n - 4, &tail, 4);
+        sn_memcpy(&head, src, 4);
+        sn_memcpy(&tail, src + n - 4, 4);
+        sn_memcpy(dst, &head, 4);
+        sn_memcpy(dst + n - 4, &tail, 4);
     } else {
         for (size_t i = 0; i < n; i++) {
             dst[i] = src[i];

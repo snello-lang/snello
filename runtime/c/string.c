@@ -40,8 +40,8 @@ void sn_string_append(sn_string *s, const sn_string *x) {
     }
 
     uint8_t *p = sn_alloc((size_t)cap);
-    memcpy(p, s->ptr, (size_t)s->len);
-    memcpy(p + s->len, x->ptr, (size_t)x->len);
+    sn_memcpy(p, s->ptr, (size_t)s->len);
+    sn_memcpy(p + s->len, x->ptr, (size_t)x->len);
     if (s->cap > 0) {
         sn_free((void *)s->ptr);
     }
@@ -53,8 +53,8 @@ sn_string sn_concat(sn_string a, sn_string b) {
     sn_check_string(a);
     sn_check_string(b);
     uint8_t *p = sn_alloc((size_t)(a.len + b.len));
-    memcpy(p, a.ptr, (size_t)a.len);
-    memcpy(p + a.len, b.ptr, (size_t)b.len);
+    sn_memcpy(p, a.ptr, (size_t)a.len);
+    sn_memcpy(p + a.len, b.ptr, (size_t)b.len);
     return SN_OWNED(p, a.len + b.len);
 }
 
@@ -74,14 +74,14 @@ sn_string sn_join(sn_string a, sn_string b, int owned) {
 bool sn_string_eq(sn_string a, sn_string b) {
     sn_check_string(a);
     sn_check_string(b);
-    return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;
+    return a.len == b.len && sn_memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;
 }
 
 int sn_string_cmp(sn_string a, sn_string b) {
     sn_check_string(a);
     sn_check_string(b);
     int64_t n = a.len < b.len ? a.len : b.len;
-    int c = memcmp(a.ptr, b.ptr, (size_t)n);
+    int c = sn_memcmp(a.ptr, b.ptr, (size_t)n);
     if (c != 0) {
         return c;
     }
@@ -123,7 +123,7 @@ sn_slice_u8 sn_string_into_bytes(sn_string s) {
     }
 
     uint8_t *p = sn_alloc((size_t)s.len);
-    memcpy(p, s.ptr, (size_t)s.len);
+    sn_memcpy(p, s.ptr, (size_t)s.len);
     return (sn_slice_u8){ p, s.len, s.len };
 }
 
@@ -138,7 +138,7 @@ sn_string sn_string_clone(sn_string s) {
     }
 
     uint8_t *p = sn_alloc((size_t)s.len);
-    memcpy(p, s.ptr, (size_t)s.len);
+    sn_memcpy(p, s.ptr, (size_t)s.len);
     return SN_OWNED(p, s.len);
 }
 
@@ -389,13 +389,13 @@ sn_string sn_trim(sn_string s) {
 bool sn_has_prefix(sn_string s, sn_string t) {
     sn_check_string(s);
     sn_check_string(t);
-    return s.len >= t.len && memcmp(s.ptr, t.ptr, (size_t)t.len) == 0;
+    return s.len >= t.len && sn_memcmp(s.ptr, t.ptr, (size_t)t.len) == 0;
 }
 
 bool sn_has_suffix(sn_string s, sn_string t) {
     sn_check_string(s);
     sn_check_string(t);
-    return s.len >= t.len && memcmp(s.ptr + s.len - t.len, t.ptr, (size_t)t.len) == 0;
+    return s.len >= t.len && sn_memcmp(s.ptr + s.len - t.len, t.ptr, (size_t)t.len) == 0;
 }
 
 // marked returns a bit at the top of every byte of w equal to the byte
@@ -581,7 +581,7 @@ bool sn_cut_suffix(sn_string s, sn_string p, sn_string *rest) {
 
 // sn_bytes_equal reports whether a and b hold the same bytes.
 bool sn_bytes_equal(sn_slice_u8 a, sn_slice_u8 b) {
-    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+    return a.len == b.len && sn_memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;
 }
 
 // sn_bytes_owned takes a string a routine made as an owned slice of
@@ -722,7 +722,7 @@ void sn_lines(sn_string s, sn_slice *out) {
     int64_t n = s.len > 0 && end[-1] != '\n'; // the line after the last newline
     for (; end - p >= 8; p += 8) {
         uint64_t w;
-        memcpy(&w, p, 8);
+        sn_memcpy(&w, p, 8);
         n += __builtin_popcountll(marked(w, pattern));
     }
 
@@ -738,7 +738,7 @@ void sn_lines(sn_string s, sn_slice *out) {
     const uint8_t *start = s.ptr;
     for (p = s.ptr; end - p >= 8; p += 8) {
         uint64_t w;
-        memcpy(&w, p, 8);
+        sn_memcpy(&w, p, 8);
         for (uint64_t marks = marked(w, pattern); marks != 0; marks &= marks - 1) {
             const uint8_t *nl = p + __builtin_ctzll(marks) / 8;
             cut_line(out, start, nl);
@@ -769,10 +769,10 @@ sn_string sn_strings_repeat(sn_string s, int64_t n) {
     }
 
     uint8_t *p = sn_alloc((size_t)total);
-    memcpy(p, s.ptr, (size_t)s.len);
+    sn_memcpy(p, s.ptr, (size_t)s.len);
     for (int64_t filled = s.len; filled < total;) {
         int64_t chunk = filled < total - filled ? filled : total - filled;
-        memcpy(p + filled, p, (size_t)chunk);
+        sn_memcpy(p + filled, p, (size_t)chunk);
         filled += chunk;
     }
 

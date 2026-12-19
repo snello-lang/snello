@@ -237,7 +237,7 @@ int64_t sn_os__exec_start(sn_string path, void *args_slice, sn_string dir, void 
     }
 
     PROCESS_INFORMATION info;
-    memset(&info, 0, sizeof info);
+    sn_memset(&info, 0, sizeof info);
     if (code == 0) {
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(NULL, 1, 0, &size);
@@ -251,7 +251,7 @@ int64_t sn_os__exec_start(sn_string path, void *args_slice, sn_string dir, void 
         }
 
         STARTUPINFOEXW si;
-        memset(&si, 0, sizeof si);
+        sn_memset(&si, 0, sizeof si);
         si.StartupInfo.cb = sizeof si;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.StartupInfo.hStdInput = theirs[0];
@@ -284,7 +284,7 @@ int64_t sn_os__exec_start(sn_string path, void *args_slice, sn_string dir, void 
 
     CloseHandle(info.hThread);
     child *c = sn_alloc(sizeof *c);
-    memset(c, 0, sizeof *c);
+    sn_memset(c, 0, sizeof *c);
     c->process = info.hProcess;
     c->pid = info.dwProcessId;
     c->pd = sn_net_watch_proc(0);

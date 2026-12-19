@@ -5,15 +5,19 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
+	"github.com/snello-lang/snello/compiler/explain"
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/scanner"
@@ -23,11 +27,14 @@ import (
 )
 
 // examplesDir is where the example programs are, from this package's
-// directory, and stdCheckoutDir the standard library's sources in the
-// checkout.
+// directory, stdCheckoutDir the standard library's sources in the
+// checkout, refusedDir the programs the checker refuses, and
+// refusedCount how many of them there are at the least.
 const (
 	examplesDir    = "../../examples"
 	stdCheckoutDir = "../../std"
+	refusedDir     = "../../compiler/types/testdata/errors"
+	refusedCount   = 195
 )
 
 // TestExamples opens every source file of every package under
@@ -54,6 +61,44 @@ func TestExamples(t *testing.T) {
 		s.checkAll()
 		if got := messagesOf(s.reports); len(got) > 0 {
 			t.Errorf("%s: %d diagnostics, want none:\n%s", dir, len(got), strings.Join(got, "\n"))
+		}
+	}
+}
+
+// TestRefusedPrograms opens each program the checker refuses in a
+// server, for a client that shows an error's other places and for one
+// that does not, and requires the diagnostics snello check gives: the
+// same errors, each at the place the command shows it, its range the
+// bytes the command underlines there with its characters counted in
+// UTF-16, as the protocol asks, and its message the command's, whole in
+// one line for a client that shows no other place, its headline first
+// for one that does.
+func TestRefusedPrograms(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join(refusedDir, "*.snello"))
+	if err != nil || len(paths) < refusedCount {
+		t.Fatalf("%d programs under %s, want %d at the least: %v", len(paths), refusedDir, refusedCount, err)
+	}
+
+	for _, path := range paths {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dir := t.TempDir()
+		name := filepath.Join(dir, filepath.Base(path))
+		write(t, name, string(src))
+
+		list, _ := scanner.Reported(importer.CheckDir(dir, &types.Info{}, importer.Options{}))
+		for _, related := range []bool{false, true} {
+			s := New(strings.NewReader(""), io.Discard, io.Discard)
+			s.related = related
+			s.open(protocol.TextDocumentItem{URI: uriOf(name), Text: string(src)})
+			s.checkAll()
+			got, want := shownDiagnostics(union(s.reports)[name], related), commandDiagnostics(t, list, src, related)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, related places %v: the server gives\n%s\nsnello check gives\n%s", filepath.Base(path), related, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
 		}
 	}
 }
@@ -359,6 +404,65 @@ func messagesOf(reports map[string][]report) []string {
 
 	slices.Sort(messages)
 	return messages
+}
+
+// shownDiagnostics returns each diagnostic as its range and message,
+// sorted: the message's headline alone when related says the client
+// shows other places, whose message goes on below it.
+func shownDiagnostics(diags []protocol.Diagnostic, related bool) []string {
+	var shown []string
+	for _, d := range diags {
+		message := d.Message
+		if related {
+			message, _, _ = strings.Cut(message, "\n")
+		}
+
+		shown = append(shown, rangeText(d.Range)+" "+message)
+	}
+
+	slices.Sort(shown)
+	return shown
+}
+
+// commandDiagnostics returns the errors of list as shownDiagnostics
+// returns a server's: each at the place snello check shows it in src,
+// the bytes it underlines there counted in UTF-16, with its message
+// whole, or its headline when related.
+func commandDiagnostics(t *testing.T, list scanner.ErrorList, src []byte, related bool) []string {
+	t.Helper()
+	var shown []string
+	for _, e := range list {
+		place, of := explain.Shown(e)
+		from, to, ok := explain.Span(src, place, of)
+		if !ok {
+			t.Fatalf("%v: snello check shows no line of the file", e)
+		}
+
+		message := e.Msg
+		if related {
+			message = explain.Tell(e).Head
+		}
+
+		shown = append(shown, rangeText(protocol.Range{Start: utf16At(src, from), End: utf16At(src, to)})+" "+message)
+	}
+
+	slices.Sort(shown)
+	return shown
+}
+
+// utf16At returns the position of the byte offset in src with its
+// character counted in UTF-16 code units, the protocol's own count,
+// worked out apart from the server's.
+func utf16At(src []byte, offset int) protocol.Position {
+	start := bytes.LastIndexByte(src[:offset], '\n') + 1
+	units := utf16.Encode([]rune(string(src[start:offset])))
+	return protocol.Position{Line: uint32(bytes.Count(src[:start], []byte{'\n'})), Character: uint32(len(units))}
+}
+
+// rangeText writes a range as line:character-line:character, its lines
+// counted from 1 as a person reads them.
+func rangeText(r protocol.Range) string {
+	return strconv.Itoa(int(r.Start.Line)+1) + ":" + strconv.Itoa(int(r.Start.Character)) + "-" + strconv.Itoa(int(r.End.Line)+1) + ":" + strconv.Itoa(int(r.End.Character))
 }
 
 // compilerErrors returns the errors snello check DIR reports.

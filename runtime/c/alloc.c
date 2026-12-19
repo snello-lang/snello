@@ -455,7 +455,7 @@ SN_HELD_STATIC static __attribute__((noinline, cold)) counts *enlist(cache *k) {
     }
 #endif
 
-    counts *c = memset(line, 0, 128);
+    counts *c = sn_memset(line, 0, 128);
     c->next = atomic_load(&threads);
     while (!atomic_compare_exchange_weak(&threads, &c->next, c)) {
     }

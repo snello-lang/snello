@@ -186,7 +186,7 @@ SN_HELD_STATIC static sn_scope *unlink_from(sn_scope *s, int side) {
 // caller.
 SN_HELD_STATIC static sn_scope *scope_new(sn_scope *above) {
     sn_scope *s = sn_alloc(sizeof *s); // counted with the program's blocks, so that a debug build reports one leaked
-    memset(s, 0, sizeof *s);
+    sn_memset(s, 0, sizeof *s);
     atomic_init(&s->refs, 1);
     atomic_init(&s->state, SN_SCOPE_LIVE);
     sn_qlock_init(&s->mu);
@@ -593,7 +593,7 @@ SN_HELD_STATIC static bool reaches(sn_scope *up, sn_scope *s) {
                         sn_panic(SN_STR("out of memory", 13));
                     }
 
-                    memcpy(more, groups, (size_t)n * sizeof *more);
+                    sn_memcpy(more, groups, (size_t)n * sizeof *more);
                     if (groups != few) {
                         sn_c_free(groups);
                     }

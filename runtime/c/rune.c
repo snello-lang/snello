@@ -83,7 +83,7 @@ int64_t sn_unicode_rangeAt(int64_t table, int64_t at, int32_t *low, int32_t *hig
 
 // same reports whether the C string s is the string t.
 static bool same(const char *s, sn_string t) {
-    return (int64_t)strlen(s) == t.len && memcmp(s, t.ptr, (size_t)t.len) == 0;
+    return (int64_t)strlen(s) == t.len && sn_memcmp(s, t.ptr, (size_t)t.len) == 0;
 }
 
 // sn_unicode_InScript reports whether r's script is the one named, by

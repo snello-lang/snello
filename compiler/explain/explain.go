@@ -10,6 +10,7 @@
 package explain
 
 import (
+	"bytes"
 	"io"
 	"path/filepath"
 	"slices"
@@ -117,14 +118,55 @@ func Tell(e *scanner.Error) *scanner.Detail {
 	return d
 }
 
+// Shown returns where e is shown, the place its Detail names or its own
+// position, and the text its Detail says is there, which a mark
+// underlines when it is written there. Tell keeps both as they are.
+func Shown(e *scanner.Error) (place token.Position, of string) {
+	switch {
+	case e.Detail == nil:
+		return e.Pos, ""
+	case e.Detail.At == nil:
+		return e.Pos, e.Detail.Of
+	}
+
+	return *e.Detail.At, e.Detail.Of
+}
+
+// Span returns the bytes of src that a mark at pos underlines, from and
+// to: the text of when it is given and written there, the word at pos
+// otherwise. ok is false when src has no line pos.
+func Span(src []byte, pos token.Position, of string) (from, to int, ok bool) {
+	if !pos.IsValid() || pos.Line < 1 {
+		return 0, 0, false
+	}
+
+	start := pos.Offset - (pos.Column - 1) // the line's start, when the offset is of the line, which its count of lines before it proves
+	if start < 0 || start > len(src) || start > 0 && src[start-1] != newline[0] || bytes.Count(src[:start], []byte(newline)) != pos.Line-1 {
+		start = 0
+		for line := 1; line < pos.Line; line++ {
+			i := bytes.IndexByte(src[start:], newline[0])
+			if i < 0 {
+				return 0, 0, false
+			}
+
+			start += i + 1
+		}
+	}
+
+	end := len(src)
+	if i := bytes.IndexByte(src[start:], newline[0]); i >= 0 {
+		end = start + i
+	}
+
+	from, to = underline(src[start:end], pos.Column-1, of)
+	return start + from, start + to, true
+}
+
 // write writes one error. lines returns the lines of a file, and read
 // returns its text.
 func write(b *strings.Builder, e *scanner.Error, lines func(name string) []string, read func(name string) ([]byte, error)) {
-	d, pos := Tell(e), e.Pos
-	if d.At != nil {
-		pos = *d.At
-	}
-
+	d := Tell(e)
+	pos, _ := Shown(e)
 	src := lines(e.Pos.Filename)
 	if !shows(src, pos) {
 		put(b, e.Error(), newline)
@@ -265,28 +307,35 @@ func advised(msg string) (head, fix string) {
 // contains it there, and the word at pos otherwise. under is the character
 // to underline with, and text is the note.
 func markAt(src []string, pos token.Position, of, under, text string) mark {
-	line := src[pos.Line-1]
-	from := min(max(pos.Column-1, 0), len(line))
-	m := mark{pos.Line, from, wordEnd(line, from), under, text}
+	from, to := underline([]byte(src[pos.Line-1]), pos.Column-1, of)
+	return mark{pos.Line, from, to, under, text}
+}
+
+// underline returns the bytes of line a mark at from underlines: the
+// text of when it is given and written there, the word at from
+// otherwise.
+func underline(line []byte, from int, of string) (int, int) {
+	from = min(max(from, 0), len(line))
+	to := wordEnd(line, from)
 	if of != "" {
-		if s, ok := fix.Extent([]byte(line), from, of); ok {
-			m.to = s.To
+		if s, ok := fix.Extent(line, from, of); ok {
+			to = s.To
 		}
 	}
 
-	return m
+	return from, to
 }
 
 // wordEnd returns the end of the word that begins at from: a name with the
 // fields after it, u.name, or a single character that is not in a name.
 // After ref, mut or keep, the name that follows is included.
-func wordEnd(line string, from int) int {
+func wordEnd(line []byte, from int) int {
 	end := from
 	for end < len(line) {
-		r, size := utf8.DecodeRuneInString(line[end:])
+		r, size := utf8.DecodeRune(line[end:])
 		next := end + size
 		if r == '.' && end > from && next < len(line) {
-			following, _ := utf8.DecodeRuneInString(line[next:])
+			following, _ := utf8.DecodeRune(line[next:])
 			if !inWord(following) {
 				break
 			}
@@ -297,7 +346,7 @@ func wordEnd(line string, from int) int {
 		end = next
 	}
 
-	switch line[from:end] {
+	switch string(line[from:end]) {
 	case token.REF.String(), token.MUT.String(), token.KEEP.String():
 		if end+1 < len(line) && line[end] == ' ' {
 			if after := wordEnd(line, end+1); after > end+2 || inWord(rune(line[end+1])) {
@@ -305,7 +354,7 @@ func wordEnd(line string, from int) int {
 			}
 		}
 	case "":
-		_, size := utf8.DecodeRuneInString(line[from:])
+		_, size := utf8.DecodeRune(line[from:])
 		return from + size
 	}
 

@@ -325,7 +325,7 @@ func checkStd(cfg Config, paths []string) (*types.Info, []lower.Library, error) 
 // out the functions of a package nothing reaches; or a release build's
 // link-time optimization, which leaves them out itself.
 func compileArgs(t platform.Target, debug bool) []string {
-	args := append(append([]string{}, Flags...), "-target", t.Triple()) // the module's, so that clang does not override it with the host's
+	args := slices.Concat(Flags, []string{"-target", t.Triple()}, verifyFlags(Compiler())) // the module's triple, so that clang does not override it with the host's
 	if debug {
 		args = append(args, DebugFlags...)
 		if t.OS != platform.Darwin {
