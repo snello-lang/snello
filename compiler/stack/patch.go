@@ -169,7 +169,7 @@ func bound(path string, data []byte, linkMap string) (map[string]Bound, []byte, 
 	}
 
 	opts := img.runtimeOptions()
-	exceptions := img.exceptionsOnStacks()
+	exceptions := exceptionsOnStacks(img.os, at.mapsFiles)
 	bounds := make(map[string]Bound, len(at.bounds))
 	wrote := false
 	for entry, offset := range at.bounds {
@@ -296,6 +296,7 @@ func (img *Image) runtimeOptions() Options {
 // that make them (lower.ColdRun).
 type found struct {
 	bounds, needs places
+	mapsFiles     bool // the program's module defines lower.MapsFilesMark
 }
 
 // locate finds where the variable of each spawn's bound and of each
@@ -335,7 +336,8 @@ func written(name string) bool {
 // the offset in the file of a variable's bytes by its name, or reports
 // that it has none.
 func placesOf(functions []string, offset func(name string) (uint64, bool)) (found, error) {
-	at := found{bounds: places{}, needs: places{}}
+	_, marked := offset(lower.MapsFilesMark)
+	at := found{bounds: places{}, needs: places{}, mapsFiles: marked}
 	for _, f := range functions {
 		variable, ok := lower.BoundOf(f)
 		into, what := at.bounds, "bound"

@@ -34,6 +34,7 @@ import (
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/stack"
 	"github.com/snello-lang/snello/compiler/testrun"
 	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/internal/testproc"
@@ -1003,6 +1004,10 @@ func TestTerminal(t *testing.T) {
 		return
 	}
 
+	if _, err := exec.LookPath("script"); err != nil { // Alpine's image has none, its util-linux not installed
+		t.Skip("no script command to run the program under a pseudo-terminal")
+	}
+
 	cases := []struct {
 		env  []string
 		line string // run after stty sets the size to 50 columns and 20 rows
@@ -1031,7 +1036,11 @@ func TestTerminal(t *testing.T) {
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
 			return strings.HasPrefix(v, "NO_COLOR=") || strings.HasPrefix(v, "TERM=")
 		}), append([]string{"TERM=xterm"}, c.env...)...)
-		out, _ := cmd.CombinedOutput() // a mistake ends the program with status 2
+		out, err := cmd.CombinedOutput()
+		if err != nil && len(out) == 0 { // a mistake ends the program with status 2, having written; script failing writes nothing
+			t.Fatalf("%v %q: script: %v", c.env, c.line, err)
+		}
+
 		got := strings.ReplaceAll(string(out), "\r\n", "\n")
 		for _, want := range c.want {
 			if !strings.Contains(got, want) {
@@ -1099,6 +1108,17 @@ func TestLockAcrossProcesses(t *testing.T) {
 func TestMapCutShort(t *testing.T) {
 	dir := t.TempDir()
 	bin := buildProgram(t, dir, "mapper", mapProbe, true) // a debug build, whose checks see a write past a task's stack
+	bounds, err := stack.Table(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for task, bound := range bounds { // on Windows a program that maps a file keeps its tasks on guarded stacks
+		guarded := bound == lower.Unbounded
+		if runtime.GOOS == "windows" && !guarded || runtime.GOOS != "windows" && stack.Readable(runtime.GOOS, runtime.GOARCH) && guarded {
+			t.Errorf("%s: bound %d on %s", task, bound, runtime.GOOS)
+		}
+	}
 	for _, c := range []struct {
 		reader string // what reads, main or a spawned task
 		args   []string

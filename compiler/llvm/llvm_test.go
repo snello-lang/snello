@@ -1053,6 +1053,34 @@ func BenchmarkEmit(b *testing.B) {
 	}
 }
 
+// TestMapsFilesMark checks that the program's module defines the
+// variable that gives its tasks guarded stacks, kept by llvm.used, on
+// Windows alone and only when the program uses os.MapFile.
+func TestMapsFilesMark(t *testing.T) {
+	const mapping = "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os.MapFile(\"f\")\n}\n"
+	const reading = "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os.ReadFile(\"f\")\n}\n"
+	mark := "@" + lower.MapsFilesMark + " = global i8 1"
+	for _, c := range []struct {
+		name, src string
+		os        string
+		want      bool
+	}{
+		{"mapping on Windows", mapping, windows, true},
+		{"reading on Windows", reading, windows, false},
+		{"mapping on Linux", mapping, "linux", false},
+	} {
+		ir, err := emit(t, "marked", c.src, Config{Arch: "amd64", OS: c.os})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+
+		got := strings.Contains(string(ir), mark) && strings.Contains(string(ir), "@llvm.used = appending global [1 x ptr] [ptr @"+lower.MapsFilesMark+"]")
+		if got != c.want {
+			t.Errorf("%s: the mark is there: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // emit parses, checks and emits src as the program name.
 func emit(t *testing.T, name, src string, cfg Config) ([]byte, error) {
 	t.Helper()

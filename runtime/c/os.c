@@ -57,8 +57,12 @@ SN_HELD void sn_mapping_add(uintptr_t base, size_t len, sn_string name) {
     }
 
     if (m == NULL) {
-        m = sn_alloc(sizeof *m);
-        sn_memset(m, 0, sizeof *m);
+        m = sn_c_calloc(1, sizeof *m); // kept for the program's life, as the handler may read it: the C library's,
+                                       // which no check at the end counts
+        if (m == NULL) {
+            sn_panic(SN_STR("out of memory", 13));
+        }
+
         m->next = atomic_load(&mappings);
         atomic_store(&mappings, m);
     }
@@ -1656,9 +1660,9 @@ SN_HELD int64_t sn_os_pwrite(int64_t fd, sn_slice_u8 buf, uint64_t off, int64_t 
 
     return 0;
 }
-// sn_os_isTerminal is File.IsTerminal: whether the descriptor fd is a
-// terminal, as isatty says.
-SN_HELD bool sn_os_isTerminal(int64_t fd) { return isatty((int)fd) == 1; }
+// sn_os_isatty is File.IsTerminal on Linux and macOS: whether the
+// descriptor fd is a terminal, as isatty says.
+SN_HELD bool sn_os_isatty(int64_t fd) { return isatty((int)fd) == 1; }
 
 // sn_os_terminalSize is File.TerminalSize: the terminal's columns and
 // rows, as TIOCGWINSZ gives them, and whether fd is a terminal that

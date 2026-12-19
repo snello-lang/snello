@@ -8,6 +8,7 @@ import (
 	"expect"
 	"io"
 	"os"
+	"path/filepath"
 	"task"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ func TestWatch() {
 	dir := testing.TempDir()
 	w := expect.IsOk(os.Watch(dir.Path()))
 	events := w.Events()
-	first := dir.Join("first")
-	second := dir.Join("second")
+	first := filepath.Join(dir.Path(), "first")
+	second := filepath.Join(dir.Path(), "second")
 	expect.IsOk(os.WriteString(ref first, "one"))
 	expectEvent(ref events, os.Created, ref first)
 	expect.IsOk(os.WriteString(ref first, "two")) // a write before the Watcher met the file may not be reported
@@ -41,7 +42,7 @@ func TestWatch() {
 // after a name leaves it.
 func TestWatchAfterRemoval() {
 	dir := testing.TempDir()
-	names := []string{dir.Join("a"), dir.Join("b"), dir.Join("c")}
+	names := []string{filepath.Join(dir.Path(), "a"), filepath.Join(dir.Path(), "b"), filepath.Join(dir.Path(), "c")}
 	for _, name := range ref names {
 		expect.IsOk(os.WriteString(name, "x"))
 	}
@@ -63,7 +64,7 @@ func TestWatchEnds() {
 	dir := testing.TempDir()
 	events := droppedWatch(dir.Path())
 	expect.IsNone(<-events)
-	gone := dir.Join("gone")
+	gone := filepath.Join(dir.Path(), "gone")
 	expect.IsOk(os.Mkdir(ref gone, 0o755))
 	w := expect.IsOk(os.Watch(ref gone))
 	removed := w.Events()
@@ -99,9 +100,9 @@ func watchUntilEnd(dir string, ended chan<- bool) {
 // not watched.
 func TestWatchRefused() {
 	dir := testing.TempDir()
-	missing := watchError(ref dir.Join("none"))
+	missing := watchError(ref filepath.Join(dir.Path(), "none"))
 	expect.True(missing.Kind() == io.NotExist)
-	file := dir.Join("file")
+	file := filepath.Join(dir.Path(), "file")
 	expect.IsOk(os.WriteString(ref file, "x"))
 	e := watchError(ref file)
 	expect.Equal(ref e.Error(), ref ("watch " + file + ": not a directory"))

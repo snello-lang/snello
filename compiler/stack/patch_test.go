@@ -25,8 +25,8 @@ import (
 // pointer, and the functions of two spawns' tasks, each with the
 // variable of its bound beside it, one with a bound and one recursive.
 // It prints its bounds as it runs. mappingSource is the same program
-// with the runtime's mapper of a file's view, reached as a program that
-// maps a file reaches it.
+// with the variable the compiler defines in a program that maps a file,
+// lower.MapsFilesMark, which it reads so that the linker keeps it.
 // windowsLineEnd and unixLineEnd are a line's end as Windows' C library
 // writes one to a stream in text mode and as every other system does.
 // systemCC is the system's C compiler, windowsCC Windows', which has no
@@ -58,12 +58,12 @@ volatile uint32_t sn_task_a_bound = 4294967295u;
 volatile int ended;
 __attribute__((noinline)) void sn_task_a_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
 __attribute__((noinline)) void task_entry(void (*run)(void *), void *p) { run(p); ended = 1; }
-__attribute__((noinline)) int sn_os_mapView(void) { volatile char v[32]; v[0] = 1; return v[0]; }
+volatile unsigned char sn_program_maps_files = 1;
 int main(int argc, char **argv) {
 	(void)argv;
 	task_entry(sn_task_a_run, NULL);
 	if (argc > 5) {
-		sn_os_mapView();
+		ended = sn_program_maps_files;
 	}
 
 	printf("%u\n", (unsigned)sn_task_a_bound);
@@ -171,10 +171,10 @@ func TestPatch(t *testing.T) {
 	}
 }
 
-// TestPatchExceptionsOnStacks checks that a program holding the
-// runtime's functions of a mapped file leaves its tasks unbounded on
-// Windows, each on a guarded stack, and bounded as the same task of a
-// program without them anywhere else.
+// TestPatchExceptionsOnStacks checks that a program the compiler marked
+// as mapping a file leaves its tasks unbounded on Windows, each on a
+// guarded stack, and bounded as the same task of a program not marked
+// anywhere else.
 func TestPatchExceptionsOnStacks(t *testing.T) {
 	if !Readable(runtime.GOOS, runtime.GOARCH) {
 		t.Skipf("the analysis does not read the binaries of %s/%s", runtime.GOOS, runtime.GOARCH)

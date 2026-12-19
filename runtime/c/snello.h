@@ -723,9 +723,9 @@ int64_t sn_os_symlink(sn_string target, sn_string link);
 int64_t sn_os_readlink(sn_string path, sn_string *out);
 int64_t sn_os_executable(sn_string *out);
 int64_t sn_os_Getppid(void);
-int64_t sn_os_getuid(void);        // Unix alone
-int64_t sn_os_getgid(void);        // Unix alone
-bool sn_os_isTerminal(int64_t fd); // Unix alone
+int64_t sn_os_getuid(void);    // Unix alone
+int64_t sn_os_getgid(void);    // Unix alone
+bool sn_os_isatty(int64_t fd); // Unix alone
 bool sn_os_terminalSize(int64_t fd, int64_t *columns, int64_t *rows);
 bool sn_os_consoleMode(int64_t fd, uint32_t *mode); // Windows alone
 bool sn_os_isPipe(int64_t fd);                      // Windows alone

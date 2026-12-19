@@ -12,9 +12,15 @@ func showsEscapes(fd int) bool {
 	return true
 }
 
-// isTerminal reports whether the descriptor fd is a terminal. The
-// runtime provides it, as it does terminalSize.
-func isTerminal(fd int) bool
+// isTerminal reports whether the descriptor fd is a terminal, as isatty
+// says.
+func isTerminal(fd int) bool {
+	return isatty(fd)
+}
+
+// isatty reports whether the descriptor fd is a terminal. The runtime
+// provides it, as it does terminalSize.
+func isatty(fd int) bool
 
 // terminalSize stores the columns and rows of the terminal fd and
 // reports whether fd is one.
