@@ -340,6 +340,35 @@ static inline probe_socket probe_connect_loopback(int64_t port) {
 
     return s;
 }
+// probe_listen_loopback opens a socket of the runtime's listening on the
+// loopback at a port the system picks, through the natives net.Listen
+// opens one with, and stores its descriptor and the port; it reports
+// whether it could.
+static inline bool probe_listen_loopback(int64_t *fd, int64_t *port) {
+    struct sockaddr_in at = {.sin_family = AF_INET};
+#if defined(__APPLE__)
+    at.sin_len = sizeof at;
+#endif
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (sn_net_socketOpen(AF_INET, SOCK_STREAM, fd) != 0) {
+        return false;
+    }
+
+    sn_slice_u8 addr = {(uint8_t *)&at, sizeof at, sizeof at};
+    if (sn_net_bindTo(*fd, addr) != 0 || sn_net_listenOn(*fd, 0) != 0) {
+        return false;
+    }
+
+    struct sockaddr_in got;
+    sn_slice_u8 out = {(uint8_t *)&got, sizeof got, sizeof got};
+    int64_t n = 0;
+    if (sn_net_sockName(*fd, &out, &n) != 0) {
+        return false;
+    }
+
+    *port = ntohs(got.sin_port);
+    return true;
+}
 static inline int probe_send(probe_socket s, const char *p, int n) { return (int)send(s, p, n, 0); }
 static inline int probe_recv(probe_socket s, char *p, int n) { return (int)recv(s, p, n, 0); }
 #endif
@@ -4762,8 +4791,7 @@ static void *client(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }
@@ -4822,8 +4850,7 @@ static void serve(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }
@@ -4916,8 +4943,7 @@ static void wait_timer(void *arg) {
 int main(int argc, char **argv) {
     sn_init(argc, argv);
     probe_alarm(20);
-    sn_string call = SN_STR("", 0);
-    if (sn_net_listen(SN_STR("127.0.0.1", 9), 0, &listener, &port, &call) != 0) {
+    if (!probe_listen_loopback(&listener, &port)) {
         puts("listen failed");
         return 1;
     }

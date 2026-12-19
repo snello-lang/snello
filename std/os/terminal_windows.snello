@@ -1,0 +1,72 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The terminal on Windows: a console, or the terminal of MSYS2 and
+// Cygwin, which is a pipe whose name says so.
+package os
+
+// virtualTerminalProcessing is the bit of a console's mode that makes
+// it show escapes, ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+const virtualTerminalProcessing u32 = 0x0004
+
+// The parts of the name of the pipe the terminal of MSYS2 or Cygwin
+// is, \msys-1888ae32e00d56aa-pty0-to-master: one of the two systems,
+// and the pseudo-terminal.
+const msysPipe = "msys-"
+const cygwinPipe = "cygwin-"
+const ptyPipe = "-pty"
+
+// isTerminal reports whether the descriptor fd is a console, or the
+// pipe of the terminal of MSYS2 or Cygwin.
+func isTerminal(fd int) bool {
+	var mode u32 = 0
+	return consoleMode(fd, mut mode) || isPseudoTerminal(fd)
+}
+
+// showsEscapes reports whether the terminal fd shows escapes: a
+// console's screen whose mode processes them, or the terminal of MSYS2
+// or Cygwin. A console's input shows nothing, and the bit that means
+// escapes on a screen means another thing in an input's mode, so a
+// console is asked for its screen first, which an input has not.
+func showsEscapes(fd int) bool {
+	var mode u32 = 0
+	if consoleMode(fd, mut mode) {
+		columns := 0
+		rows := 0
+		return terminalSize(fd, mut columns, mut rows) && mode&virtualTerminalProcessing != 0
+	}
+
+	return isPseudoTerminal(fd)
+}
+
+// isPseudoTerminal reports whether the descriptor fd is a pipe named as
+// MSYS2 and Cygwin name their terminal.
+func isPseudoTerminal(fd int) bool {
+	if !isPipe(fd) {
+		return false
+	}
+
+	name := ""
+	if !fileName(fd, mut name) {
+		return false
+	}
+
+	return (name.Contains(msysPipe) || name.Contains(cygwinPipe)) && name.Contains(ptyPipe)
+}
+
+// consoleMode stores the mode of the console fd and reports whether fd
+// is a console. The runtime provides it, as it does every function
+// below.
+func consoleMode(fd int, mode mut u32) bool
+
+// terminalSize stores the columns and rows of the console fd's window
+// and reports whether fd is a console.
+func terminalSize(fd int, columns mut int, rows mut int) bool
+
+// isPipe reports whether the descriptor fd is a pipe.
+func isPipe(fd int) bool
+
+// fileName stores the name of the file fd is open on, as the system
+// gives it, and reports whether it gave one.
+func fileName(fd int, name mut string) bool

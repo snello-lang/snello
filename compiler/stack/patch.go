@@ -169,10 +169,15 @@ func bound(path string, data []byte, linkMap string) (map[string]Bound, []byte, 
 	}
 
 	opts := img.runtimeOptions()
+	exceptions := img.exceptionsOnStacks()
 	bounds := make(map[string]Bound, len(at.bounds))
 	wrote := false
 	for entry, offset := range at.bounds {
 		b := img.Bound(entry, taskBase, contextTop[img.arch], opts)
+		if b.Known() && exceptions != "" {
+			b = Bound{Reason: exceptions}
+		}
+
 		bounds[entry] = b
 		if b.Known() && b.Bytes < lower.Unbounded {
 			binary.LittleEndian.PutUint32(data[offset:], uint32(b.Bytes))

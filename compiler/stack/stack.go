@@ -67,6 +67,11 @@ const (
 	// symbol: the function sn_spawn is _sn_spawn in a Mach-O binary.
 	symbolPrefix = "_"
 
+	// viewMapper is the runtime's function that maps a view of a file
+	// on Windows, which a binary holds only when its program may map a
+	// file.
+	viewMapper = "sn_os_mapView"
+
 	// cloneMark starts what a C compiler adds to the name of a copy it
 	// makes of a function, run.isra.0 or run.constprop.0, or the LTO of
 	// LLVM to one it promotes, run.llvm.1234: a copy does what the
@@ -242,6 +247,23 @@ func (img *Image) Bound(entry, base string, top int64, opts Options) Bound {
 	}
 
 	return Bound{Bytes: top + r.bytes + redZone, Path: r.path}
+}
+
+// exceptionsOnStacks says why no task of the program has a small
+// stack, or nothing when its tasks may. On Windows a program that may
+// map a file may take an exception on a task's stack, a read of a page
+// of the mapping the device fails to give, and Windows builds the
+// exception's frames there before any handler runs, the CONTEXT, which
+// holds as much of the processor's state as the machine has, and the
+// dispatcher's own frames, a size no binary holds to read: every task of
+// such a program keeps a guarded stack, which holds them and faults at
+// its guard rather than below it. Only a program that maps a file pays.
+func (img *Image) exceptionsOnStacks() string {
+	if img.os != windows || img.function(viewMapper) == nil {
+		return ""
+	}
+
+	return "the program maps a file, a read of which may take an exception on Windows, whose frames the system builds on the task's stack"
 }
 
 // function returns the named function, by its name in the binary or,

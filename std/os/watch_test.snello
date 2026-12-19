@@ -1,0 +1,160 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package os_test
+
+import (
+	"expect"
+	"io"
+	"os"
+	"task"
+	"testing"
+	"time"
+)
+
+// How long a test waits for an event it expects before it fails.
+const eventWait time.Duration = 5 * time.Second
+
+// TestWatch watches a directory and checks the events of a file made,
+// written, renamed and removed in it, each with its path.
+func TestWatch() {
+	dir := testing.TempDir()
+	w := expect.IsOk(os.Watch(dir.Path()))
+	events := w.Events()
+	first := dir.Join("first")
+	second := dir.Join("second")
+	expect.IsOk(os.WriteString(ref first, "one"))
+	expectEvent(ref events, os.Created, ref first)
+	expect.IsOk(os.WriteString(ref first, "two")) // a write before the Watcher met the file may not be reported
+	expectEvent(ref events, os.Changed, ref first)
+	expect.IsOk(os.Rename(ref first, ref second))
+	expectEvent(ref events, os.Renamed, ref first)
+	expectEvent(ref events, os.Created, ref second)
+	expect.IsOk(os.Remove(ref second))
+	expectEvent(ref events, os.Removed, ref second)
+}
+
+// TestWatchAfterRemoval watches a directory of three files and checks
+// that, once the first is removed, a write of the last is still seen,
+// and the removal of the second: the Watcher's record of the names holds
+// after a name leaves it.
+func TestWatchAfterRemoval() {
+	dir := testing.TempDir()
+	names := []string{dir.Join("a"), dir.Join("b"), dir.Join("c")}
+	for _, name := range ref names {
+		expect.IsOk(os.WriteString(name, "x"))
+	}
+
+	w := expect.IsOk(os.Watch(dir.Path()))
+	events := w.Events()
+	expect.IsOk(os.Remove(ref names[0]))
+	expectEvent(ref events, os.Removed, ref names[0])
+	expect.IsOk(os.WriteString(ref names[2], "written"))
+	expectEvent(ref events, os.Changed, ref names[2])
+	expect.IsOk(os.Remove(ref names[1]))
+	expectEvent(ref events, os.Removed, ref names[1])
+}
+
+// TestWatchEnds checks that the channel ends when the Watcher is
+// dropped, and when the directory itself is removed, which is its last
+// event.
+func TestWatchEnds() {
+	dir := testing.TempDir()
+	events := droppedWatch(dir.Path())
+	expect.IsNone(<-events)
+	gone := dir.Join("gone")
+	expect.IsOk(os.Mkdir(ref gone, 0o755))
+	w := expect.IsOk(os.Watch(ref gone))
+	removed := w.Events()
+	expect.IsOk(os.Remove(ref gone))
+	expectEvent(ref removed, os.Removed, ref gone)
+	expect.IsNone(<-removed)
+}
+
+// TestWatchCancelled checks that a cancel of the scope a Watch was
+// made in ends its watch, and its channel.
+func TestWatchCancelled() {
+	dir := testing.TempDir()
+	g := task.NewGroup()
+	ended := make(chan bool, 1)
+	g.Add(spawn watchUntilEnd(dir.Path().Clone(), ended.Clone()))
+	time.Sleep(lockWait)
+	g.Cancel()
+	expect.True(g.Wait().IsOk())
+	expect.True(<-ended ?? false)
+}
+
+// watchUntilEnd watches dir and receives its events until the channel
+// ends, then says so on ended.
+func watchUntilEnd(dir string, ended chan<- bool) {
+	w := expect.IsOk(os.Watch(ref dir))
+	for _ := range w.Events() {
+	}
+
+	ended <- true
+}
+
+// TestWatchRefused checks that a path naming nothing, and a file, are
+// not watched.
+func TestWatchRefused() {
+	dir := testing.TempDir()
+	missing := watchError(ref dir.Join("none"))
+	expect.True(missing.Kind() == io.NotExist)
+	file := dir.Join("file")
+	expect.IsOk(os.WriteString(ref file, "x"))
+	e := watchError(ref file)
+	expect.Equal(ref e.Error(), ref ("watch " + file + ": not a directory"))
+}
+
+// watchError returns the error of a Watch of path, which the test
+// expects to fail.
+func watchError(path ref string) io.Error {
+	return match os.Watch(path) {
+		Ok(_) => {
+			expect.Fail(ref ("a watch of " + path))
+			io.NewError("watch", path.Clone(), "watched", io.Other)
+		},
+		Err(e) => e,
+	}
+}
+
+// droppedWatch watches dir and returns the channel of a Watcher it has
+// dropped.
+func droppedWatch(dir ref string) <-chan os.Event {
+	w := expect.IsOk(os.Watch(dir))
+	return w.Events()
+}
+
+// expectEvent receives events until one of kind on path comes, failing
+// when the channel ends or none comes within eventWait. A Changed
+// before it is let pass: the systems report a write as one Changed or
+// several.
+func expectEvent(events ref <-chan os.Event, kind os.EventKind, path ref string) {
+	deadline := time.Now().Add(eventWait)
+	for time.Now().Before(deadline) {
+		select {
+		case got := <-events:
+			match got {
+				Some(e) => {
+					if e.Kind == kind && e.Path == *path {
+						return
+					}
+
+					if e.Kind != os.Changed {
+						expect.Fail(ref ("unexpected event of " + e.Path))
+						return
+					}
+				},
+				None => {
+					expect.Fail("the watch ended")
+					return
+				},
+			}
+		case <-time.After(eventWait):
+			break
+		}
+	}
+
+	expect.Fail(ref ("no event of " + *path))
+}

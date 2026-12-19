@@ -24,7 +24,9 @@ import (
 // the runtime's task_entry, which calls a task's function through a
 // pointer, and the functions of two spawns' tasks, each with the
 // variable of its bound beside it, one with a bound and one recursive.
-// It prints its bounds as it runs.
+// It prints its bounds as it runs. mappingSource is the same program
+// with the runtime's mapper of a file's view, reached as a program that
+// maps a file reaches it.
 // windowsLineEnd and unixLineEnd are a line's end as Windows' C library
 // writes one to a stream in text mode and as every other system does.
 // systemCC is the system's C compiler, windowsCC Windows', which has no
@@ -47,6 +49,24 @@ int main(int argc, char **argv) {
 	(void)argv;
 	task_entry(argc > 5 ? sn_task_b_run : sn_task_a_run, NULL);
 	printf("%u %u\n", (unsigned)sn_task_a_bound, (unsigned)sn_task_b_bound);
+	return 0;
+}
+`
+	mappingSource = `#include <stdint.h>
+#include <stdio.h>
+volatile uint32_t sn_task_a_bound = 4294967295u;
+volatile int ended;
+__attribute__((noinline)) void sn_task_a_run(void *p) { volatile char buf[200]; for (int i = 0; i < 200; i++) buf[i] = (char)(intptr_t)p; ended = buf[199]; }
+__attribute__((noinline)) void task_entry(void (*run)(void *), void *p) { run(p); ended = 1; }
+__attribute__((noinline)) int sn_os_mapView(void) { volatile char v[32]; v[0] = 1; return v[0]; }
+int main(int argc, char **argv) {
+	(void)argv;
+	task_entry(sn_task_a_run, NULL);
+	if (argc > 5) {
+		sn_os_mapView();
+	}
+
+	printf("%u\n", (unsigned)sn_task_a_bound);
 	return 0;
 }
 `
@@ -148,6 +168,43 @@ func TestPatch(t *testing.T) {
 
 	if _, err := os.Stat(bin + patched); !os.IsNotExist(err) {
 		t.Errorf("the copy written beside the binary is left: %v", err)
+	}
+}
+
+// TestPatchExceptionsOnStacks checks that a program holding the
+// runtime's functions of a mapped file leaves its tasks unbounded on
+// Windows, each on a guarded stack, and bounded as the same task of a
+// program without them anywhere else.
+func TestPatchExceptionsOnStacks(t *testing.T) {
+	if !Readable(runtime.GOOS, runtime.GOARCH) {
+		t.Skipf("the analysis does not read the binaries of %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+
+	plain, err := Patch(buildPatch(t, patchSource), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mapping, err := Patch(buildPatch(t, mappingSource), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	without, with := plain["sn_task_a_run"], mapping["sn_task_a_run"]
+	if !without.Known() {
+		t.Fatalf("the task of a program that maps no file: %+v", without)
+	}
+
+	if system(runtime.GOOS) == windows {
+		if with.Known() || !strings.Contains(with.Reason, "maps a file") {
+			t.Fatalf("the task of a program that maps a file: %+v, want no bound", with)
+		}
+
+		return
+	}
+
+	if !with.Known() || with.Bytes != without.Bytes {
+		t.Fatalf("a task of a program with the mapping's functions has %+v, where it has %+v without", with, without)
 	}
 }
 

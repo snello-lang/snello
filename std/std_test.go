@@ -802,6 +802,122 @@ func main() {
 }
 `
 
+// terminalProbe prints what the standard output says of its terminal,
+// or with arguments reads them as a command line and leaves by
+// cli.Error.Exit, whose help and messages follow the terminal.
+const terminalProbe = `package main
+
+import (
+	"cli"
+	"fmt"
+	"os"
+)
+
+struct Options @cli.Help("Look through every file under a directory for the lines that match a pattern.") {
+	Depth int @cli.Help("how many directories down to look, counting the one given as the first")
+}
+
+func main() {
+	if len(os.Args) > 1 {
+		match cli.Parse<Options>(ref os.Args) {
+			Ok(_) => {},
+			Err(e) => e.Exit(),
+		}
+	}
+
+	out := os.Stdout()
+	size := match out.TerminalSize() {
+		Some((columns, rows)) => fmt.Sprintf("%dx%d", columns, rows),
+		None => "none",
+	}
+
+	fmt.Println(out.IsTerminal(), size, out.HasColors())
+}
+`
+
+// lockProbe opens the file its first argument names and, given hold,
+// takes its exclusive lock, says so, and holds it until its standard
+// input ends; given anything else, it prints what TryLock says.
+const lockProbe = `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	f := match os.OpenFile(ref os.Args[1], os.O_RDWR | os.O_CREATE, 0o644) {
+		Ok(f) => f,
+		Err(e) => {
+			fmt.Println(e)
+			os.Exit(1)
+		},
+	}
+
+	if os.Args[2] != "hold" {
+		match f.TryLock() {
+			Ok(held) => fmt.Println(held),
+			Err(e) => fmt.Println(e),
+		}
+
+		return
+	}
+
+	match f.Lock() {
+		Ok(_) => fmt.Println("held"),
+		Err(e) => {
+			fmt.Println(e)
+			return
+		},
+	}
+
+	buf := make([]byte, 64)
+	for (os.Stdin().Read(mut buf) ?? 0) > 0 {
+	}
+}
+`
+
+// mapProbe maps the file its first argument names, says so, waits for a
+// line on its standard input, and prints the mapping's last byte, which
+// the file may no longer hold by then: read by main, or with a second
+// argument by a task it spawns, on the task's small stack.
+const mapProbe = `package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+)
+
+func main() {
+	m := match os.MapFile(ref os.Args[1]) {
+		Ok(m) => m,
+		Err(e) => {
+			fmt.Println(e)
+			return
+		},
+	}
+
+	fmt.Println("mapped", m.Len())
+	in := os.Stdin()
+	r := bufio.NewReader(mut in)
+	_ = r.ReadString('\n')
+	if len(os.Args) > 2 {
+		done := make(chan bool)
+		spawn readLast(m, done.Clone())
+		_ = <-done
+		return
+	}
+
+	fmt.Println("last", m.Bytes()[m.Len()-1])
+}
+
+func readLast(m os.MappedFile, done chan<- bool) {
+	fmt.Println("last", m.Bytes()[m.Len()-1])
+	done <- true
+}
+`
+
 // TestPackages runs the standard library's own tests, written in
 // Snello in each package's _test.snello files, through the runner
 // snello test uses, under the library's privileges; every package with
@@ -862,6 +978,192 @@ func TestMaphashSeedPerRun(t *testing.T) {
 
 	if hashes[0] == hashes[1] {
 		t.Errorf("two runs hashed the key alike: %q", hashes[0])
+	}
+}
+
+// A File says whether it is a terminal, its size and whether it shows
+// colours: a pipe is no terminal, and a pseudo-terminal, which script
+// runs the program under, is one of the size stty gives it, in colour
+// unless NO_COLOR or TERM=dumb says otherwise. cli's help and messages
+// are wrapped to that size, the headings bold and the program's name
+// before a mistake red. Windows has no script, and its pipe alone is
+// held here; its console is held by the os package's own tests.
+func TestTerminal(t *testing.T) {
+	bin := buildProgram(t, t.TempDir(), "terminal", terminalProbe, false)
+	out, err := testproc.Command(bin).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := string(out); got != "false none false\n" {
+		t.Errorf("on a pipe: %q", got)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	cases := []struct {
+		env  []string
+		line string // run after stty sets the size to 50 columns and 20 rows
+		want []string
+	}{
+		{nil, "", []string{"true 50x20 true"}},
+		{[]string{"NO_COLOR=1"}, "", []string{"true 50x20 false"}},
+		{[]string{"NO_COLOR="}, "", []string{"true 50x20 true"}},
+		{[]string{"TERM=dumb"}, "", []string{"true 50x20 false"}},
+		{nil, " --help", []string{
+			"Look through every file under a directory for the\nlines that match a pattern.\n",
+			"\x1b[1mUsage:\x1b[0m terminal [OPTIONS]\n\n\x1b[1mOptions:\x1b[0m\n",
+			"      --depth <DEPTH>\n          how many directories down to look,\n          counting the one given as the first\n",
+		}},
+		{[]string{"NO_COLOR=1"}, " --help", []string{"Usage: terminal [OPTIONS]\n\nOptions:\n"}},
+		{nil, " --dpth 1", []string{"\x1b[1;31mterminal:\x1b[0m unknown flag --dpth: did you mean\n--depth?\nRun 'terminal --help' for usage.\n"}},
+	}
+
+	for _, c := range cases {
+		line := "stty cols 50 rows 20; " + bin + c.line
+		cmd := testproc.Command("script", "-qec", line, "/dev/null")
+		if runtime.GOOS == "darwin" {
+			cmd = testproc.Command("script", "-q", "/dev/null", "sh", "-c", line)
+		}
+
+		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
+			return strings.HasPrefix(v, "NO_COLOR=") || strings.HasPrefix(v, "TERM=")
+		}), append([]string{"TERM=xterm"}, c.env...)...)
+		out, _ := cmd.CombinedOutput() // a mistake ends the program with status 2
+		got := strings.ReplaceAll(string(out), "\r\n", "\n")
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("%v %q: want %q in %q", c.env, c.line, want, got)
+			}
+		}
+	}
+}
+
+// A file's lock keeps out another program: while one process holds it,
+// another's TryLock is refused, and once the holder ends, the lock is
+// free.
+func TestLockAcrossProcesses(t *testing.T) {
+	dir := t.TempDir()
+	bin := buildProgram(t, dir, "locker", lockProbe, false)
+	file := filepath.Join(dir, "lock")
+	holder := testproc.Command(bin, file, "hold")
+	in, err := holder.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := holder.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	said, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || said != "held\n" {
+		t.Fatalf("the holder said %q, %v", said, err)
+	}
+
+	try := func() string {
+		got, err := testproc.Command(bin, file, "try").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return strings.TrimSpace(string(got))
+	}
+
+	if got := try(); got != "false" {
+		t.Errorf("TryLock while another process holds the lock: %s", got)
+	}
+
+	in.Close()
+	if err := holder.Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := try(); got != "true" {
+		t.Errorf("TryLock once the holder ended: %s", got)
+	}
+}
+
+// A file cut short by another program while it is mapped ends the
+// mapping program at its next read past the new end, with a message
+// naming the file and the byte, whether main read it or a task on its
+// small stack, where the ending runs on stacks of its own; Windows
+// refuses to cut short a mapped file, and the read finds the byte.
+func TestMapCutShort(t *testing.T) {
+	dir := t.TempDir()
+	bin := buildProgram(t, dir, "mapper", mapProbe, true) // a debug build, whose checks see a write past a task's stack
+	for _, c := range []struct {
+		reader string // what reads, main or a spawned task
+		args   []string
+		line   string // the line of the read the trace names
+	}{
+		{"main", nil, "main at mapper.snello:29"},
+		{"a spawned task", []string{"spawned"}, "readLast at mapper.snello:33"},
+	} {
+		file := filepath.Join(dir, "data")
+		const size = 1 << 16 // more than a page on every system
+		if err := os.WriteFile(file, bytes.Repeat([]byte{7}, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := testproc.Command(bin, append([]string{file}, c.args...)...)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+
+		r := bufio.NewReader(out)
+		said, err := r.ReadString('\n')
+		if err != nil || said != fmt.Sprintf("mapped %d\n", size) {
+			t.Fatalf("%s: the mapper said %q, %v", c.reader, said, err)
+		}
+
+		cut := os.Truncate(file, 0)
+		in.Write([]byte("\n"))
+		rest, _ := io.ReadAll(r)
+		waited := cmd.Wait()
+		if runtime.GOOS == "windows" {
+			if cut == nil {
+				t.Errorf("%s: Windows cut short a mapped file", c.reader)
+			}
+
+			if waited != nil || string(rest) != "last 7\n" {
+				t.Errorf("%s: the mapper said %q, %v; %s", c.reader, rest, waited, stderr.String())
+			}
+
+			continue
+		}
+
+		if cut != nil {
+			t.Fatal(cut)
+		}
+
+		want := fmt.Sprintf("the file %s was cut short while mapped: byte %d is past its end", file, size-1)
+		if waited == nil || len(rest) != 0 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("%s: want the program ended with %q; it said %q, %v, %s", c.reader, want, rest, waited, stderr.String())
+		}
+
+		if !strings.Contains(stderr.String(), c.line) {
+			t.Errorf("%s: the trace does not name the line that read, %s: %s", c.reader, c.line, stderr.String())
+		}
 	}
 }
 

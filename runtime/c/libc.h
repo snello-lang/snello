@@ -59,6 +59,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/resource.h>
@@ -82,6 +84,7 @@
 #include <sys/auxv.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
@@ -215,10 +218,12 @@ int sn_c_eventfd(unsigned int count, int flags);
 int sn_c_epoll_create1(int flags);
 int sn_c_epoll_ctl(int poller, int operation, int file, struct epoll_event *event);
 int sn_c_epoll_wait(int poller, struct epoll_event *events, int room, int milliseconds);
+int sn_c_inotify_init1(int flags);
+int sn_c_inotify_add_watch(int watch, const char *path, uint32_t mask);
 #endif
 
-// The files and the directories. An open takes its mode always, and
-// fcntl one argument, an integer.
+// The files and the directories. An open takes its mode always, fcntl
+// one argument, an integer, and ioctl one, a pointer.
 int sn_c_open(const char *path, int flags, mode_t mode);
 int sn_c_openat(int directory, const char *path, int flags, mode_t mode);
 int sn_c_close(int file);
@@ -253,6 +258,8 @@ int sn_c_closedir(DIR *directory);
 int sn_c_dirfd(DIR *directory);
 int sn_c_dup2(int file, int as);
 int sn_c_isatty(int file);
+int sn_c_ioctl(int file, unsigned long request, void *argument);
+int sn_c_flock(int file, int operation);
 int sn_c_fcntl(int file, int command, long argument);
 char *sn_c_realpath(const char *path, char *resolved);
 
@@ -439,6 +446,8 @@ uint64_t sn_in_place_clock_gettime_nsec_np(clockid_t which);
 #define epoll_create1(...)         sn_c_epoll_create1(__VA_ARGS__)
 #define epoll_ctl(...)             sn_c_epoll_ctl(__VA_ARGS__)
 #define epoll_wait(...)            sn_c_epoll_wait(__VA_ARGS__)
+#define inotify_init1(...)         sn_c_inotify_init1(__VA_ARGS__)
+#define inotify_add_watch(...)     sn_c_inotify_add_watch(__VA_ARGS__)
 
 #define open(...)      sn_c_open(__VA_ARGS__)
 #define openat(...)    sn_c_openat(__VA_ARGS__)
@@ -474,6 +483,8 @@ uint64_t sn_in_place_clock_gettime_nsec_np(clockid_t which);
 #define dirfd(...)     sn_c_dirfd(__VA_ARGS__)
 #define dup2(...)      sn_c_dup2(__VA_ARGS__)
 #define isatty(...)    sn_c_isatty(__VA_ARGS__)
+#define ioctl(...)     sn_c_ioctl(__VA_ARGS__)
+#define flock(...)     sn_c_flock(__VA_ARGS__)
 #define fcntl(...)     sn_c_fcntl(__VA_ARGS__)
 #define realpath(...)  sn_c_realpath(__VA_ARGS__)
 
@@ -691,6 +702,14 @@ DWORD sn_c_GetFileAttributesW(LPCWSTR);
 BOOL sn_c_SetFileAttributesW(LPCWSTR, DWORD);
 BOOL sn_c_GetFileInformationByHandle(HANDLE, LPBY_HANDLE_FILE_INFORMATION);
 BOOL sn_c_GetFileInformationByHandleEx(HANDLE, FILE_INFO_BY_HANDLE_CLASS, LPVOID, DWORD);
+BOOL sn_c_LockFileEx(HANDLE, DWORD, DWORD, DWORD, DWORD, LPOVERLAPPED);
+HANDLE sn_c_CreateFileMappingW(HANDLE, LPSECURITY_ATTRIBUTES, DWORD, DWORD, DWORD, LPCWSTR);
+LPVOID sn_c_MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, SIZE_T);
+BOOL sn_c_UnmapViewOfFile(LPCVOID);
+BOOL sn_c_ReadDirectoryChangesW(HANDLE, LPVOID, DWORD, BOOL, DWORD, LPDWORD, LPOVERLAPPED,
+                                LPOVERLAPPED_COMPLETION_ROUTINE);
+PVOID sn_c_AddVectoredExceptionHandler(ULONG, PVECTORED_EXCEPTION_HANDLER);
+BOOL sn_c_UnlockFileEx(HANDLE, DWORD, DWORD, DWORD, LPOVERLAPPED);
 BOOL sn_c_SetFileInformationByHandle(HANDLE, FILE_INFO_BY_HANDLE_CLASS, LPVOID, DWORD);
 BOOL sn_c_SetFileTime(HANDLE, const FILETIME *, const FILETIME *, const FILETIME *);
 BOOL sn_c_DeviceIoControl(HANDLE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
@@ -708,6 +727,7 @@ BOOL sn_c_SetCurrentDirectoryW(LPCWSTR);
 DWORD sn_c_GetFullPathNameW(LPCWSTR, DWORD, LPWSTR, LPWSTR *);
 DWORD sn_c_GetTempPathW(DWORD, LPWSTR);
 BOOL sn_c_GetConsoleMode(HANDLE, LPDWORD);
+BOOL sn_c_GetConsoleScreenBufferInfo(HANDLE, PCONSOLE_SCREEN_BUFFER_INFO);
 BOOL sn_c_ReadConsoleW(HANDLE, LPVOID, DWORD, LPDWORD, PCONSOLE_READCONSOLE_CONTROL);
 BOOL sn_c_WriteConsoleW(HANDLE, const void *, DWORD, LPDWORD, LPVOID);
 int sn_c__open_osfhandle(intptr_t, int);
@@ -910,6 +930,13 @@ void sn_c_RtlInitUnicodeString(PUNICODE_STRING, PCWSTR);
 #define SetFileAttributesW(...)           sn_c_SetFileAttributesW(__VA_ARGS__)
 #define GetFileInformationByHandle(...)   sn_c_GetFileInformationByHandle(__VA_ARGS__)
 #define GetFileInformationByHandleEx(...) sn_c_GetFileInformationByHandleEx(__VA_ARGS__)
+#define LockFileEx(...)                   sn_c_LockFileEx(__VA_ARGS__)
+#define CreateFileMappingW(...)           sn_c_CreateFileMappingW(__VA_ARGS__)
+#define MapViewOfFile(...)                sn_c_MapViewOfFile(__VA_ARGS__)
+#define UnmapViewOfFile(...)              sn_c_UnmapViewOfFile(__VA_ARGS__)
+#define ReadDirectoryChangesW(...)        sn_c_ReadDirectoryChangesW(__VA_ARGS__)
+#define AddVectoredExceptionHandler(...)  sn_c_AddVectoredExceptionHandler(__VA_ARGS__)
+#define UnlockFileEx(...)                 sn_c_UnlockFileEx(__VA_ARGS__)
 #define SetFileInformationByHandle(...)   sn_c_SetFileInformationByHandle(__VA_ARGS__)
 #define SetFileTime(...)                  sn_c_SetFileTime(__VA_ARGS__)
 #define DeviceIoControl(...)              sn_c_DeviceIoControl(__VA_ARGS__)
@@ -927,6 +954,7 @@ void sn_c_RtlInitUnicodeString(PUNICODE_STRING, PCWSTR);
 #define GetFullPathNameW(...)             sn_c_GetFullPathNameW(__VA_ARGS__)
 #define GetTempPathW(...)                 sn_c_GetTempPathW(__VA_ARGS__)
 #define GetConsoleMode(...)               sn_c_GetConsoleMode(__VA_ARGS__)
+#define GetConsoleScreenBufferInfo(...)   sn_c_GetConsoleScreenBufferInfo(__VA_ARGS__)
 #define ReadConsoleW(...)                 sn_c_ReadConsoleW(__VA_ARGS__)
 #define WriteConsoleW(...)                sn_c_WriteConsoleW(__VA_ARGS__)
 #define _open_osfhandle(...)              sn_c__open_osfhandle(__VA_ARGS__)

@@ -105,6 +105,28 @@ func TestBoundDeepestPath(t *testing.T) {
 	}
 }
 
+// TestExceptionsOnStacks checks which programs' tasks keep a guarded
+// stack for the system's exceptions: on Windows a program holding the
+// runtime's mapper of a file's view, and none on Linux, nor on Windows
+// one that maps no file.
+func TestExceptionsOnStacks(t *testing.T) {
+	img := image(amd64, fn(viewMapper, 32))
+	if why := img.exceptionsOnStacks(); why != "" {
+		t.Fatalf("Linux: %q", why)
+	}
+
+	img.os = windows
+	if why := img.exceptionsOnStacks(); why == "" {
+		t.Fatal("Windows, mapping a file: no reason")
+	}
+
+	none := image(amd64, fn("run", 16))
+	none.os = windows
+	if why := none.exceptionsOnStacks(); why != "" {
+		t.Fatalf("Windows, no mapping: %q", why)
+	}
+}
+
 func TestBoundAmd64ReturnAddresses(t *testing.T) {
 	img := image(amd64, base(8), fn("run", 16, to("a")), fn("a", 24))
 	b := img.Bound("run", "base", 64, Options{})

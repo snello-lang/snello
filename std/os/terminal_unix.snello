@@ -1,0 +1,21 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The terminal on Linux and macOS: a terminal is what isatty says is
+// one, and every terminal shows escapes.
+package os
+
+// showsEscapes reports whether the terminal fd shows escapes, which
+// every terminal of Linux and macOS does.
+func showsEscapes(fd int) bool {
+	return true
+}
+
+// isTerminal reports whether the descriptor fd is a terminal. The
+// runtime provides it, as it does terminalSize.
+func isTerminal(fd int) bool
+
+// terminalSize stores the columns and rows of the terminal fd and
+// reports whether fd is one.
+func terminalSize(fd int, columns mut int, rows mut int) bool

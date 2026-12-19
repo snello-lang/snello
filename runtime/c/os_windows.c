@@ -1683,4 +1683,249 @@ SN_HELD int64_t sn_os_Getppid(void) {
     return parent;
 }
 
+// sn_os_consoleMode is the console's mode of descriptor fd, as
+// GetConsoleMode gives it, and whether fd is a console.
+SN_HELD bool sn_os_consoleMode(int64_t fd, uint32_t *mode) {
+    DWORD m;
+    if (!GetConsoleMode((HANDLE)_get_osfhandle((int)fd), &m)) {
+        return false;
+    }
+
+    *mode = m;
+    return true;
+}
+
+// sn_os_terminalSize is File.TerminalSize: the columns and rows of the
+// console's window, as GetConsoleScreenBufferInfo gives them, and
+// whether fd is a console.
+SN_HELD bool sn_os_terminalSize(int64_t fd, int64_t *columns, int64_t *rows) {
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (!GetConsoleScreenBufferInfo((HANDLE)_get_osfhandle((int)fd), &info)) {
+        return false;
+    }
+
+    *columns = (int64_t)info.srWindow.Right - info.srWindow.Left + 1;
+    *rows = (int64_t)info.srWindow.Bottom - info.srWindow.Top + 1;
+    return true;
+}
+
+// sn_os_isPipe is whether descriptor fd is a pipe, as GetFileType says.
+SN_HELD bool sn_os_isPipe(int64_t fd) { return GetFileType((HANDLE)_get_osfhandle((int)fd)) == FILE_TYPE_PIPE; }
+
+// sn_os_fileName is the name of the file descriptor fd is open on, as
+// GetFileInformationByHandleEx gives it, a pipe's \msys-...-pty0-to-master
+// included, and whether the system gave one. A name longer than MAX_PATH
+// is none.
+SN_HELD bool sn_os_fileName(int64_t fd, sn_string *name) {
+    struct {
+        FILE_NAME_INFO info;
+        wchar_t rest[MAX_PATH];
+    } buffer;
+    if (!GetFileInformationByHandleEx((HANDLE)_get_osfhandle((int)fd), FileNameInfo, &buffer, sizeof buffer)) {
+        return false;
+    }
+
+    sn_string_drop(name);
+    *name = utf8(buffer.info.FileName, (int)(buffer.info.FileNameLength / sizeof(wchar_t)));
+    return true;
+}
+
+// whole_file is the length LockFileEx and UnlockFileEx are given, in
+// its low and high words: every byte a file can hold.
+enum { whole_file = MAXDWORD };
+
+// sn_os_lock is File.Lock and its kin: LockFileEx of the whole file, an
+// exclusive lock or a shared one, waiting for it or not, which stores
+// in held whether the lock was taken; a lock another holds, when not
+// waiting, is held false and no failure. The handle is not overlapped,
+// so a wait is in the call.
+SN_HELD int64_t sn_os_lock(int64_t fd, bool exclusive, bool wait, bool *held) {
+    SN_BLOCKING;
+    DWORD flags = (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0) | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY);
+    OVERLAPPED at = { 0 };
+    *held = LockFileEx((HANDLE)_get_osfhandle((int)fd), flags, 0, whole_file, whole_file, &at) != 0;
+    if (*held) {
+        return 0;
+    }
+
+    DWORD failure = GetLastError();
+    return !wait && (failure == ERROR_LOCK_VIOLATION || failure == ERROR_IO_PENDING) ? 0 : sn_errno_of(failure);
+}
+
+// sn_os_unlock gives back the lock the handle holds, UnlockFileEx's,
+// before the File that holds it is closed.
+SN_HELD int64_t sn_os_unlock(int64_t fd) {
+    SN_BLOCKING;
+    OVERLAPPED at = { 0 };
+    return UnlockFileEx((HANDLE)_get_osfhandle((int)fd), 0, whole_file, whole_file, &at) ? 0 : last_errno();
+}
+
+// mapped_handler is the handler of exceptions the first mapping added,
+// NULL before; under the mappings' lock.
+static void *mapped_handler;
+
+// mapped_exception is the handler of an exception on a mapped page: a page
+// the system could not read in, EXCEPTION_IN_PAGE_ERROR, of a live
+// mapping, makes the faulting instruction call sn_mapping_fault, and
+// every other exception goes on to the next handler. Windows refuses to
+// cut short a file a view of which is mapped, so such a page is one the
+// file's device failed to give.
+SN_HELD_STATIC static LONG WINAPI mapped_exception(EXCEPTION_POINTERS *e) {
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_IN_PAGE_ERROR || r->NumberParameters < 2 ||
+        !sn_mapping_has((uintptr_t)r->ExceptionInformation[1])) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    (void)sn_fault_call(e->ContextRecord, sn_mapping_fault, (uintptr_t)r->ExceptionInformation[1]);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+// sn_mapping_past_end is never true on Windows, which does not cut
+// short a mapped file.
+SN_HELD bool sn_mapping_past_end(sn_string name, uint64_t byte) {
+    (void)name;
+    (void)byte;
+    return false;
+}
+
+// sn_os_createMapping is the first step of os.MapFile: CreateFileMappingW
+// of the open file fd, the whole of it for reading, whose handle it
+// stores in handle.
+SN_HELD int64_t sn_os_createMapping(int64_t fd, int64_t *handle) {
+    SN_BLOCKING;
+    HANDLE m = CreateFileMappingW((HANDLE)_get_osfhandle((int)fd), NULL, PAGE_READONLY, 0, 0, NULL);
+    if (m == NULL) {
+        return last_errno();
+    }
+
+    *handle = (int64_t)(intptr_t)m;
+    return 0;
+}
+
+// sn_os_mapView is the second step of os.MapFile: MapViewOfFile of the
+// mapping handle, size bytes from the file's start, recorded among the
+// mappings by its name and stored in out as a view, which the program
+// reads and never frees. The first view adds the handler of a fault on
+// a mapped page.
+SN_HELD int64_t sn_os_mapView(int64_t handle, int64_t size, sn_string name, sn_slice_u8 *out) {
+    SN_BLOCKING;
+    sn_mappings_lock();
+    if (mapped_handler == NULL) {
+        mapped_handler = AddVectoredExceptionHandler(1, mapped_exception);
+    }
+
+    bool handling = mapped_handler != NULL;
+    sn_mappings_unlock();
+    if (!handling) {
+        return last_errno();
+    }
+
+    void *p = MapViewOfFile((HANDLE)(intptr_t)handle, FILE_MAP_READ, 0, 0, (SIZE_T)size);
+    if (p == NULL) {
+        return last_errno();
+    }
+
+    sn_mapping_add((uintptr_t)p, (size_t)size, name);
+    out->ptr = p;
+    out->len = size;
+    out->cap = SN_VIEW;
+    return 0;
+}
+
+// sn_os_closeMapping is the last step of os.MapFile: CloseHandle of the
+// mapping handle, which the view keeps alive on its own.
+SN_HELD int64_t sn_os_closeMapping(int64_t handle) {
+    SN_BLOCKING;
+    return CloseHandle((HANDLE)(intptr_t)handle) ? 0 : last_errno();
+}
+
+// sn_os_unmapFile is MappedFile.Drop: UnmapViewOfFile of the view data,
+// its record freed first, and data emptied, so that the slice's own drop
+// after finds no buffer to free.
+SN_HELD int64_t sn_os_unmapFile(sn_slice_u8 *data) {
+    SN_BLOCKING;
+    sn_mapping_remove((uintptr_t)data->ptr);
+    int64_t code = UnmapViewOfFile(data->ptr) ? 0 : last_errno();
+    *data = (sn_slice_u8){ 0 };
+    return code;
+}
+
+// sn_os_openDirectory is the first step of os.Watch on Windows:
+// CreateFileW of the directory dir for the listing of its changes, its
+// reads overlapped and completed on the runtime's port, whose handle it
+// stores in handle.
+SN_HELD int64_t sn_os_openDirectory(sn_string dir, int64_t *handle) {
+    SN_BLOCKING;
+    wchar_t *p = wpath(dir);
+    if (p == NULL) {
+        return errno;
+    }
+
+    HANDLE h = CreateFileW(p, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    sn_free(p);
+    if (h == INVALID_HANDLE_VALUE) {
+        return last_errno();
+    }
+
+    int code = sn_net_watch_handle(h);
+    if (code != 0) {
+        CloseHandle(h);
+        return code;
+    }
+
+    *handle = (int64_t)(intptr_t)h;
+    return 0;
+}
+
+// change_names is what a read of a directory's changes asks for: names
+// made, removed and renamed, of files and directories, and files
+// written.
+enum { change_names = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE };
+
+// sn_os_readChanges is ReadDirectoryChangesW of the directory handle,
+// its records written to buf and how many bytes stored in n, the task
+// parked in the port until they come. A buffer the system overflowed,
+// whose changes it dropped, stores 0; a wait the task's scope ended is
+// cancelled, its completion waited for since the system holds buf until
+// it comes, and returns its code.
+SN_HELD int64_t sn_os_readChanges(int64_t handle, sn_slice_u8 *buf, int64_t *n) {
+    sn_check_slice((sn_slice *)buf);
+    *n = 0;
+    HANDLE h = (HANDLE)(intptr_t)handle;
+    void *op = sn_net_pipe_op();
+    int64_t code = 0;
+    DWORD size = buf->len < (int64_t)MAXDWORD ? (DWORD)buf->len : MAXDWORD;
+    if (!ReadDirectoryChangesW(h, buf->ptr, size, FALSE, change_names, NULL, sn_net_pipe_overlapped(op), NULL)) {
+        code = last_errno(); // a call that failed at once posts no completion
+    } else {
+        int cut = sn_net_wait_op(op);
+        if (cut != 0) {
+            CancelIoEx(h, sn_net_pipe_overlapped(op));
+            sn_net_wait_op_done(op);
+        }
+
+        DWORD moved = 0;
+        if (GetOverlappedResult(h, sn_net_pipe_overlapped(op), &moved, FALSE)) {
+            *n = moved;
+            code = cut;
+        } else {
+            DWORD failure = GetLastError(); // an overflowed buffer reads as none; a cancelled read as the cancel
+            bool overflowed = failure == ERROR_NOTIFY_ENUM_DIR;
+            bool cancelled = cut != 0 && failure == ERROR_OPERATION_ABORTED;
+            code = overflowed || cancelled ? cut : sn_errno_of(failure);
+        }
+    }
+
+    sn_net_pipe_op_free(op);
+    return code;
+}
+
+// sn_os_closeDirectory closes the directory handle, ending the watch.
+SN_HELD int64_t sn_os_closeDirectory(int64_t handle) {
+    SN_BLOCKING;
+    return CloseHandle((HANDLE)(intptr_t)handle) ? 0 : last_errno();
+}
+
 #endif
