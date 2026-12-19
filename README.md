@@ -107,4 +107,4 @@ The `snello` command manages the full development workflow: `new`, `build`, `run
 
 ## Contributing
 
-The compiler is written in Go and depends only on Go's standard library. Development requires Go, clang and a C compiler. The pinned roadmap of the next release, [*Roadmap to X.Y.Z*](https://github.com/snello-lang/snello/issues?q=is%3Aissue%20is%3Aopen%20%22Roadmap%20to%22%20in%3Atitle), lists the planned work. See [CONTRIBUTING.md](CONTRIBUTING.md), the [coding standards](CODING_STANDARDS.md) and the [code of conduct](CODE_OF_CONDUCT.md) before contributing.
+The compiler is written in Go and depends only on Go's standard library. Development requires Go, clang and a C compiler. The pinned issue *Roadmap to X.Y.Z* of the next release lists the planned work. See [CONTRIBUTING.md](CONTRIBUTING.md), the [coding standards](CODING_STANDARDS.md) and the [code of conduct](CODE_OF_CONDUCT.md) before contributing.

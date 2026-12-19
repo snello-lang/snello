@@ -65,7 +65,7 @@ A predeclared method such as `Copy`, `Extend` or `Index` is emitted by the backe
 
 ## Planning
 
-Work is planned on GitHub. A [milestone](https://github.com/snello-lang/snello/milestones) is a stage of the work, and each release has a roadmap, a pinned issue named *Roadmap to X.Y.Z* ([the open one](https://github.com/snello-lang/snello/issues?q=is%3Aissue%20is%3Aopen%20%22Roadmap%20to%22%20in%3Atitle)), which orders that release's issues. The next planned task is the first unchecked task on the roadmap of the next release.
+Work is planned on GitHub. A [milestone](https://github.com/snello-lang/snello/milestones) is a stage of the work, and each release has a roadmap, a pinned issue named *Roadmap to X.Y.Z*, which orders that release's issues. The next planned task is the first unchecked task on the roadmap of the next release.
 
 One issue is one pull request, unless the owner asks for several on one branch, each then a commit of its own. It has a **Description**, checklists for **Acceptance criteria** and **Verification**, then **Dependencies**, **Files** and a **Scope** of S, M or L. Its area labels are `compiler/runtime`, `corelibs` or `x`. Before starting work intended for a pull request, confirm that the issue is not already claimed: it has no assignee and no open pull request that names it; if GitHub is unavailable or the agent is not authorized to comment, ask the owner to coordinate it. Check a box only after its verification step has run.
 
