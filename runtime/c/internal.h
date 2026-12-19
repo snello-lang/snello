@@ -50,8 +50,10 @@
 // asks their pointers to be valid even then, and the C library declares
 // them never null, which the optimizer may rely on, while the pointer of
 // an empty string or slice is NULL. Given no bytes, each does nothing,
-// as the function would have. The runtime's files call the functions
-// through these alone; memory.c defines the functions themselves.
+// as the function would have. sn_memchr gives a const pointer, as a C
+// library that keeps the qualifier of what it searches declares memchr
+// to. The runtime's files call the functions through these alone;
+// memory.c defines the functions themselves.
 static inline void *sn_memcpy(void *restrict to, const void *restrict from, size_t n) {
     return n == 0 ? to : memcpy(to, from, n);
 }
@@ -62,7 +64,9 @@ static inline void *sn_memset(void *to, int value, size_t n) { return n == 0 ? t
 
 static inline int sn_memcmp(const void *a, const void *b, size_t n) { return n == 0 ? 0 : memcmp(a, b, n); }
 
-static inline void *sn_memchr(const void *from, int value, size_t n) { return n == 0 ? NULL : memchr(from, value, n); }
+static inline const void *sn_memchr(const void *from, int value, size_t n) {
+    return n == 0 ? NULL : memchr(from, value, n);
+}
 
 // SN_HELD marks a function of the runtime that holds a lock, reads the
 // thread's own state, or switches: it is written into no caller and
