@@ -1,6 +1,6 @@
 # SIMD vector types
 
-Status: built: the package, its lowering and its tests, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why.
+Status: built: the package, its lowering and its tests, `Prefetch`, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why.
 
 ## What it is for
 
@@ -144,9 +144,27 @@ No row is behind the C, and none behind Go but 1 KB without the pattern, level w
 
 The map's probe of a group of slots stays in the runtime: it is the map's own layout, which the runtime keeps as it keeps the allocator's, and a move would be a change to the map, not a use of `simd`.
 
+## Prefetch
+
+`simd.Prefetch(from, at)` asks the processor to start loading the element `from[at]` into its caches, for a read the program makes soon. It does not wait for the memory and changes nothing the program computes; an `at` outside `from` asks for nothing.
+
+**What it is for.** A lookup in a table larger than the caches waits for memory, about a hundred nanoseconds. When the lookups of a batch are independent loads, the processor already overlaps their waits by running ahead, and a prefetch adds nothing. When each lookup is a chain, a place read and then the place it names, and work separates one lookup from the next, the processor cannot run ahead to the next lookup's loads, and the waits follow one another. A program that knows a batch of lookups ahead, a server running a pipeline of commands, prefetches the first level of every lookup, then reads each and prefetches the next level, then does the work, so that the waits of the batch overlap. A server for Redis's protocol does this for the keys of a pipelined batch: Valkey 8.0's memory access amortization.
+
+**Measured.** A table of 16M words looked up 4M times at random places, each lookup two levels and a little work, on one core: 136 ns a lookup one after another, 43 ns with a batch of 16 prefetched in two stages, the same sum. The same lookups of one level, independent loads with nothing between them, take 6 ns either way: the processor overlaps them alone. Measured on an Apple M1 (4 performance and 4 efficiency cores, 16 GB), macOS 27.2.1, in Docker 29.10.2's Linux VM (kernel 7.0.14), Debian clang 19.1.7, Go 1.27.2.
+
+**The shape.** A slice and an index, as `Vector.Load` takes them: the bounds are checked in Snello, so the instruction is given an element that is there, and an index outside is no error, since a prefetch is a hint and the package never stops a program. A borrow of one value, `Prefetch(ref x)`, was considered; the address a slice's element has is what a batch of lookups holds, and a borrow of a slice or a string is its view, not the place of its elements.
+
+**Read, kept in every level, data.** The instruction is LLVM's `llvm.prefetch` with a read, the highest locality and the data cache: `prfm pldl1keep` on arm64 and `prefetcht0` on x86-64. These are what C's `__builtin_prefetch` asks for when given no more. A prefetch for a write, and the lower localities, are left until a program shows a need: a lookup reads its key before it writes its value.
+
+**Why in `simd`.** A prefetch is one of the processor's instructions that no Snello can say, as a vector's are, and the languages put it beside their vector intrinsics: Rust's `_mm_prefetch` in `core::arch`, .NET's `Sse.Prefetch0` in `System.Runtime.Intrinsics`. Zig makes it a builtin, `@prefetch`, and Go keeps one in its runtime, unexported. Snello adds no word to the language for it, as for vectors; `simd` holds the processor's instructions that the language does not.
+
+**How it is built.** `Prefetch` checks the index and calls `prefetchRead`, a function without a body that the backend writes as the call of `llvm.prefetch.p0` on the element's address; `lower.SimdOp` names it with the vector and mask operations. Like every function of the package, its instance is written into its caller, so a prefetch costs the check and the one instruction. The lowering test holds the call to `llvm.prefetch.p0` on every target, in both builds, and clang compiles each module; the package's tests hold every element unchanged after prefetches inside and outside the slice and of an empty one.
+
 ## Memory safety and no collector
 
 A vector is a `Copy` value of 16 bytes or 8. It holds no pointer and nothing to drop, so it is moved and copied as a number is. A load and a store go through a slice and its bounds, checked once for the whole run of lanes: no operation reads or writes memory the program does not own, and nothing allocates.
+
+**A prefetch** takes a borrow of the slice for the call and checks the index against it before the instruction is given the element's address, so the address is always one the program may read. The instruction reads nothing the language sees, never faults and changes no memory; it needs no collector and gives the borrow checker nothing new to check.
 
 **Alignment.** A vector of 16 bytes is aligned to them, and the processor's aligned moves fault at any other address, so every place that holds one is aligned or the copy is written unaligned. A variable, a parameter, a field of a struct, an element of a tuple, an array, a slice or a map, and an option's value are laid out by the vector's alignment. The value and the error of a `Result` and the fields of an enum's variant are words, aligned to 8, so a vector of 16 bytes there is refused where the program is compiled, by the rule that refuses a struct aligned past a word there (`types.AlignOf`), and the message says the vector is aligned to its 16 bytes; a half vector, a word, is allowed. A `Result` the checker does not see, made by an instance of a generic function or by a task's handle on a function that returns a vector, `Result<simd.Vector<u8, 16>, task.Panic>`, and a variant of an instance of a generic enum, are refused by the backend with the same message at the call that makes them. A closure's captured copies are words of its record too: a vector of 16 bytes is stored there at the word's alignment and copied into an aligned slot when the closure runs, which is sound because a closure that assigns to a captured variable holds a borrow of it and no copy.
 
