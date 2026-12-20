@@ -165,6 +165,12 @@ func (e *Emitter) simdCall(x *ast.CallExpr, name string) value {
 	args := e.operands(x.Args, params)
 	result := e.typeOf(x)
 	switch name {
+	case "prefetchRead": // the element's address, to llvm.prefetch: a read (0), kept in every level of the cache (3), of data (1)
+		elem := params[0].(*types.Ref).Elem().(*types.Slice).Elem()
+		p := e.elem(e.irType(elem, at), e.extract(args[0], 0, "ptr").s, args[1].s)
+		e.declare("llvm.prefetch.p0", "declare void @llvm.prefetch.p0(ptr nocapture readonly, i32 immarg, i32 immarg, i32 immarg)")
+		e.inst("call void @llvm.prefetch.p0(ptr " + p + ", i32 0, i32 3, i32 1)")
+		return unit
 	case "vectorSplat":
 		s, _ := e.shapeOf(result, at)
 		one := e.op("insertelement "+s.ir()+" poison, "+args[0].typed()+", i64 0", s.ir())

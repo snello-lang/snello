@@ -119,6 +119,16 @@
 // the least or the greatest of float lanes is, which may differ between
 // processors and between builds.
 //
+// # Prefetch
+//
+// Prefetch asks the processor to start loading an element of a slice
+// into its caches before the program reads it. A batch of lookups in a
+// table larger than the caches, each a chain of two reads or more with
+// work between them, runs several times as fast when each level of the
+// batch is prefetched before it is read; independent reads with
+// nothing between them gain nothing, since the processor overlaps
+// their waits already.
+//
 // # Safety
 //
 // No operation panics and none is undefined for any input. A load or a
@@ -127,7 +137,8 @@
 // lane's width or more gives zero lanes, or the sign in every bit; a
 // shuffle's index past 15 gives a zero lane; an integer lane wraps; v[i]
 // past the lanes stops the program as an array's index does. A vector
-// holds no pointer and nothing to drop.
+// holds no pointer and nothing to drop. A prefetch reads nothing the
+// program sees, and asks for nothing at an index outside its slice.
 package simd
 
 import "math/bits"
@@ -531,10 +542,38 @@ func (m Mask<T, N>) Not() Mask<T, N> {
 	return maskNot<T, N>(m)
 }
 
+// Prefetch asks the processor to start loading the element at at into
+// its caches, for a read the program makes soon: it does not wait for
+// the memory, changes nothing the program computes, and costs next to
+// nothing when the element is in a cache already. An at outside from
+// asks for nothing. A loop over a batch of lookups in a large table
+// prefetches the place of each first and reads them after, so that
+// the waits for memory overlap instead of following one another:
+//
+//	for _, slot := range slots {
+//		simd.Prefetch(table, slot)
+//	}
+//	for i, slot := range slots {
+//		sums[i] = table[slot]
+//	}
+func Prefetch<T>(from ref []T, at int) {
+	if at < 0 || at >= len(from) {
+		return
+	}
+
+	prefetchRead<T>(from, at)
+}
+
 // The functions below are written by the compiler, each as the
 // processor's vector instructions in place of the call: an instance of
 // Vector or Mask is an LLVM vector, which Snello's code cannot take
 // apart.
+
+// prefetchRead asks for the element of from at at, which is there, to
+// be loaded into every level of the cache for a read: the processor's
+// prefetch instruction, prfm pldl1keep on arm64 and prefetcht0 on
+// x86-64.
+func prefetchRead<T>(from ref []T, at int)
 
 // vectorSplat returns a vector of value in every lane.
 func vectorSplat<T: Copy, N: int>(value T) Vector<T, N>

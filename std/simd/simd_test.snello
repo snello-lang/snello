@@ -421,3 +421,27 @@ func TestInterleave() {
 	expect.Equal(high2[0], 2.0)
 	expect.Equal(high2[1], 4.0)
 }
+
+// A prefetch changes nothing the program computes: every element, of
+// any type, a string's among them, is read back as it was written, an
+// index outside the slice or of an empty one asks for nothing and stops
+// nothing.
+func TestPrefetch() {
+	numbers := []u64{3, 1, 4, 1, 5, 9, 2, 6}
+	for i := -2; i < len(numbers)+2; i++ {
+		simd.Prefetch(numbers, i)
+	}
+
+	expect.Equal(numbers[2], u64(4))
+	expect.Equal(numbers[7], u64(6))
+
+	names := []string{"ana", "bo"}
+	simd.Prefetch(names, 1)
+	simd.Prefetch(names, 2)
+	expect.Equal(names[1], "bo")
+
+	empty := []u8{}
+	simd.Prefetch(empty, 0)
+	simd.Prefetch(empty, -1)
+	expect.Equal(len(empty), 0)
+}

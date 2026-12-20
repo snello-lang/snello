@@ -53,6 +53,7 @@ func narrow<T: Copy + Add, N: int>(seed T) {
 func main() {
 	n := len(os.Args)
 	data := make([]u8, 40)
+	simd.Prefetch(data, n)
 	block := simd.Vector<u8, 16>.Load(data, n) ?? return
 	_ = block.Store(mut data, n+1)
 	every<u8, 16>(u8(n))
@@ -124,7 +125,7 @@ func TestSimdLowering(t *testing.T) {
 				t.Fatalf("%s: %v", target, err)
 			}
 
-			for _, unwritten := range []string{"@sn_simd_vector", "@sn_simd_mask"} {
+			for _, unwritten := range []string{"@sn_simd_vector", "@sn_simd_mask", "@sn_simd_prefetch"} {
 				if bytes.Contains(module, []byte(unwritten)) {
 					t.Errorf("%s: a function of simd is called, not written in place: %s", target, unwritten)
 				}
@@ -132,6 +133,10 @@ func TestSimdLowering(t *testing.T) {
 
 			if !bytes.Contains(module, []byte("<16 x i8>")) || !bytes.Contains(module, []byte("<2 x double>")) {
 				t.Errorf("%s: a vector is not an LLVM vector", target)
+			}
+
+			if !bytes.Contains(module, []byte("call void @llvm.prefetch.p0(ptr ")) {
+				t.Errorf("%s: a prefetch is not LLVM's prefetch", target)
 			}
 
 			tbl := bytes.Contains(module, []byte("@llvm.aarch64.neon.tbl1"))
@@ -171,6 +176,60 @@ func TestSimdLowering(t *testing.T) {
 				t.Errorf("%s, debug %v: clang refuses the vectors: %v\n%s", target, debug, err, out)
 			}
 		}
+	}
+}
+
+// prefetchProgram prefetches an element of a slice at an index the
+// program does not know until it runs.
+const prefetchProgram = `package main
+
+import (
+	"os"
+	"simd"
+)
+
+func main() {
+	data := make([]u8, 40)
+	simd.Prefetch(data, len(os.Args))
+}
+`
+
+// A prefetch is given an element's address only for an index the slice
+// holds: Prefetch's instance compares the index with zero and with the
+// slice's length, at >= len(from), before it calls llvm.prefetch.p0, so
+// that the address, formed in bounds, is one the slice has. A prefetch
+// changes nothing a program can see, so no test of the package can tell
+// a check that lets one index too many through; the instance's IR can.
+func TestPrefetchChecked(t *testing.T) {
+	module, err := emitSimd(t, prefetchProgram, platform.Target{OS: platform.Linux, Arch: platform.ARM64}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, found := "", false
+	for _, line := range strings.Split(string(module), "\n") {
+		if strings.HasPrefix(line, "define ") && strings.Contains(line, "@sn_simd_Prefetch_u8(") {
+			found = true
+		}
+
+		if found {
+			if line == "}" {
+				break
+			}
+
+			body += line + "\n"
+		}
+	}
+
+	if !found {
+		t.Fatal("no definition of Prefetch's instance for u8")
+	}
+
+	call := strings.Index(body, "call void @llvm.prefetch.p0(ptr ")
+	below := strings.Index(body, "icmp slt i64 ")
+	past := strings.Index(body, "icmp sge i64 ")
+	if call < 0 || below < 0 || below > call || past < 0 || past > call {
+		t.Errorf("Prefetch does not compare the index with zero and the length, at >= len(from), before the prefetch:\n%s", body)
 	}
 }
 
