@@ -229,7 +229,7 @@ func TestWarnModule(t *testing.T) {
 		{versioned, ""},
 	} {
 		var b strings.Builder
-		warnModule(&b, []string{tt.name})
+		warnModule(&b, filepath.Dir(tt.name))
 		if b.String() != tt.want {
 			t.Errorf("%s: printed %q, want %q", tt.name, b.String(), tt.want)
 		}

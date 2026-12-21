@@ -230,7 +230,7 @@ func ImportsOf(dir, name string) ([]string, error) {
 			return nil
 		}
 
-		if !strings.HasSuffix(d.Name(), SourceExt) || ignored(d.Name()) {
+		if !strings.HasSuffix(d.Name(), SourceExt) || Ignored(d.Name()) {
 			return nil
 		}
 

@@ -28,7 +28,8 @@
 // `snello lex FILE` prints the token stream, `snello parse FILE` the
 // syntax tree with its comments, and `snello emit FILE|DIR` the IR
 // module that build would compile;
-// `snello check FILE|DIR` prints what the checker finds. `snello new
+// `snello check FILE|DIR` prints what the checker finds, and `snello
+// check DIR/...` what it finds in every package below DIR. `snello new
 // DIR` starts a module in a new directory, with a program and its test,
 // and `snello run FILE|DIR [ARGS]` builds a program, runs it with ARGS,
 // passes its exit code on and leaves no file behind.
@@ -203,7 +204,7 @@ func check(path string, target platform.Target) int {
 		return exitFailure
 	}
 
-	warnModule(os.Stderr, names)
+	warnModule(os.Stderr, filepath.Dir(names[0]))
 	load := func(o importer.Options) error {
 		o.Target = target
 		switch _, _, std := importer.StdPackage(filepath.Dir(path)); {
@@ -272,11 +273,10 @@ func initModule(dir, moduleName string, w io.Writer) int {
 }
 
 // warnModule prints to w, standard error, before the program is
-// loaded, the warning for the module of the program whose files are
-// names when its file has no snello line, so that a build that fails
-// still says it.
-func warnModule(w io.Writer, names []string) {
-	if msg := importer.ModuleWarning(filepath.Dir(names[0])); msg != "" {
+// loaded, the warning for the module of the program in dir when its
+// file has no snello line, so that a build that fails still says it.
+func warnModule(w io.Writer, dir string) {
+	if msg := importer.ModuleWarning(dir); msg != "" {
 		fmt.Fprintln(w, msg)
 	}
 }
@@ -400,7 +400,7 @@ func loadSource(path string, target platform.Target, exports importer.ExportCach
 		return llvm.Program{}, nil, false
 	}
 
-	warnModule(stderr, names)
+	warnModule(stderr, filepath.Dir(names[0]))
 	info := &types.Info{}
 	imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: names, Target: target, Exports: exports}, info)
 	if err != nil {
@@ -478,15 +478,20 @@ func libraries(imp *importer.Importer) []lower.Library {
 }
 
 // explainErrors writes each error of a program as printErrors does, with
-// the corrections that a check of the program proves. check checks it
-// again, read as it is told, and with its modules from the cache alone,
-// which the check that found the errors filled.
+// the corrections proveFixes leaves it.
 func explainErrors(w io.Writer, err error, check func(o importer.Options) error) {
+	proveFixes(err, check)
+	printErrors(w, err)
+}
+
+// proveFixes leaves each error of a program the corrections that a
+// check of the program proves. check checks it again, read as it is
+// told, and with its modules from the cache alone, which the check that
+// found the errors filled.
+func proveFixes(err error, check func(o importer.Options) error) {
 	fix.Prove(err, os.ReadFile, func(read func(name string) ([]byte, error)) error {
 		return check(importer.Options{Read: read, Cached: true, Plain: true})
 	})
-
-	printErrors(w, err)
 }
 
 // printErrors writes each error of a list with the lines of the program it

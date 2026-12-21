@@ -83,7 +83,8 @@ const (
 	// flagsArg, written before it when the command has flags; anyArgs
 	// is a command's most arguments when it takes any number.
 	pathArg     = "FILE|DIR"
-	fmtArgs     = "FILE|DIR ..."
+	checkArgs   = "FILE|DIR|DIR/..."     // what check takes: a program, a package, or every package below a directory
+	fmtArgs     = "FILE|DIR|DIR/... ..." // what fmt takes: files, directories, and the packages below a directory
 	fileArg     = "FILE"
 	dirArg      = "DIR"
 	optionalDir = "[DIR]"
@@ -231,7 +232,7 @@ func commandsFor(start testrun.Command) []*command {
 	return []*command{
 		{name: addCommand, args: addArgs, minArgs: 1, maxArgs: 3, short: "require a dependency by version, its latest release unless one is named", declare: declareAdd},
 		{name: buildCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "compile a program, a file or a directory, to a binary", declare: declareCompile(buildCommand, true, build)},
-		{name: checkCommand, args: pathArg, minArgs: 1, maxArgs: 1, short: "check a program, or a package, and print its errors", declare: declareCheck},
+		{name: checkCommand, args: checkArgs, minArgs: 1, maxArgs: 1, short: "check a program, a package, or every package below a directory, and print the errors", declare: declareCheck},
 		{name: debugCommand, args: debugArgs, minArgs: 0, maxArgs: anyArgs, short: "build a program for a debugger and run it under one", declare: declareDebug(start)},
 		{name: depsCommand, minArgs: 0, maxArgs: 0, short: "print the dependencies by version, and who requires each", declare: declareDeps},
 		{name: docCommand, args: docArgs, minArgs: 0, maxArgs: 1, short: "print a package's documentation, or a name's", declare: declareDoc},
@@ -401,6 +402,10 @@ func declareCheck(fs *flag.FlagSet, stdout, stderr io.Writer) func(args []string
 		t, ok := checkTarget(checkCommand, *target, stderr)
 		if !ok {
 			return exitUsage
+		}
+
+		if isPackagesPattern(args[0]) {
+			return checkPackages(args[0], t, stderr)
 		}
 
 		return check(args[0], t)

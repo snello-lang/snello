@@ -30,7 +30,7 @@ func Packages(root string) []string {
 		}
 
 		if p != root {
-			if ignored(d.Name()) || d.Name() == testdataDir {
+			if Ignored(d.Name()) || d.Name() == testdataDir {
 				return filepath.SkipDir
 			}
 
@@ -61,7 +61,7 @@ func PackageFiles(dir string) []string {
 
 	var files []string
 	for _, e := range entries {
-		if name := e.Name(); !e.IsDir() && !ignored(name) && strings.HasSuffix(name, SourceExt) {
+		if name := e.Name(); !e.IsDir() && !Ignored(name) && strings.HasSuffix(name, SourceExt) {
 			files = append(files, filepath.Join(dir, name))
 		}
 	}
@@ -85,7 +85,7 @@ func Modules(folder string) []string {
 			return nil
 		}
 
-		if p != folder && (ignored(d.Name()) || d.Name() == testdataDir) {
+		if p != folder && (Ignored(d.Name()) || d.Name() == testdataDir) {
 			return filepath.SkipDir
 		}
 

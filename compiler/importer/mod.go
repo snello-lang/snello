@@ -549,7 +549,7 @@ func holdsSource(dir string) bool {
 	}
 
 	for _, e := range entries {
-		if !e.IsDir() && isSource(e.Name()) && !ignored(e.Name()) {
+		if !e.IsDir() && isSource(e.Name()) && !Ignored(e.Name()) {
 			return true
 		}
 	}

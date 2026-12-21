@@ -280,19 +280,31 @@ func (o Options) Load(names []string) Load {
 	return Load{Names: names, Target: o.Target, Read: o.Read, Cached: o.Cached, Parsed: o.Parsed, At: o.At, Recovered: o.Recovered, Plain: o.Plain}
 }
 
+// A PlatformError says that a directory holds no package for a platform:
+// it has source files, and every one is named for another.
+type PlatformError struct {
+	Dir    string
+	Target platform.Target
+}
+
+// Error says which directory, and the platform it holds nothing for.
+func (e *PlatformError) Error() string {
+	return "every " + SourceExt + " file in " + e.Dir + " is for another platform than " + e.Target.String()
+}
+
 // SourceFiles returns the .snello files of dir built for t, sorted by
 // name, each with its directory: the package the directory holds, and
 // none when it holds no package. A file named for another platform,
 // poll_linux.snello on macOS, is left out, as platform.Builds reads the
 // names, and so is one whose name begins with a dot or an underscore; a
 // directory whose every file is left out for another platform is
-// refused, since it holds no
+// refused with a *PlatformError, since it holds no
 // package for t. A test file, NAME_test.snello, is not among them: it
 // is part of the package only when the package is tested.
 func SourceFiles(dir string, t platform.Target) ([]string, error) {
 	files, skipped, err := filesOf(dir, isSource, t)
 	if err == nil && len(files) == 0 && skipped {
-		err = errors.New("every " + SourceExt + " file in " + dir + " is for another platform than " + t.String())
+		err = &PlatformError{Dir: dir, Target: t}
 	}
 
 	return files, err
@@ -310,11 +322,18 @@ func IsTestFile(name string) bool {
 	return strings.HasSuffix(name, TestFileSuffix)
 }
 
+// Ignored reports whether a file's name begins with a dot or an
+// underscore, an editor's lock or a tool's own file, which is no file
+// of a package.
+func Ignored(name string) bool {
+	return strings.HasPrefix(name, hiddenPrefix) || strings.HasPrefix(name, ignoredPrefix)
+}
+
 // Chosen reports whether the file named name, a base name, is a file of
-// its directory's package in a build for t: not one ignored passes
+// its directory's package in a build for t: not one Ignored passes
 // over, and built for t by its name.
 func Chosen(name string, t platform.Target) bool {
-	return !ignored(name) && t.Builds(name)
+	return !Ignored(name) && t.Builds(name)
 }
 
 // IsProgram reports whether the source files names, of one package,
@@ -456,14 +475,14 @@ func filesOf(dir string, want func(string) bool, t platform.Target) ([]string, b
 
 // choose returns the names of the files among entries that want takes
 // and that are built for t, sorted, and whether one want takes was
-// left out for naming another platform. A name ignored says is no
+// left out for naming another platform. A name Ignored says is no
 // file of the package is passed over.
 func choose(entries []fs.DirEntry, want func(string) bool, t platform.Target) ([]string, bool) {
 	var names []string
 	skipped := false
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || ignored(name) || !want(name) {
+		if e.IsDir() || Ignored(name) || !want(name) {
 			continue
 		}
 
@@ -476,13 +495,6 @@ func choose(entries []fs.DirEntry, want func(string) bool, t platform.Target) ([
 
 	sort.Strings(names)
 	return names, skipped
-}
-
-// ignored reports whether a file's name begins with a dot or an
-// underscore, an editor's lock or a tool's own file, which is no file
-// of a package.
-func ignored(name string) bool {
-	return strings.HasPrefix(name, hiddenPrefix) || strings.HasPrefix(name, ignoredPrefix)
 }
 
 // isSource reports whether a file's name is a source file's of the
