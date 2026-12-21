@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -45,7 +46,7 @@ func TestIsPackagesPattern(t *testing.T) {
 // their paths, and whether it has a test file; it leaves out hidden
 // directories, those whose name starts with _, test data and another
 // module's root, with everything below them, and directories with no
-// Snello file.
+// Snello file, or whose source files are all for other platforms.
 func TestPackageDirs(t *testing.T) {
 	root := t.TempDir()
 	for name, text := range map[string]string{
@@ -62,29 +63,42 @@ func TestPackageDirs(t *testing.T) {
 		"nested/lib.snello":          librarySource,
 		"nested/inner/lib_test.go":   "",
 		"b/testdata/lib_test.snello": passingTest,
+		"c/lib_windows.snello":       librarySource,
+		"c/lib_test.snello":          passingTest,
+		"c/deep/lib.snello":          librarySource,
 	} {
 		write(t, filepath.Join(root, name), text)
 	}
 
-	dirs, err := packageDirs(root + "/...")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	want := []packageDir{
-		{path: root, hasTests: false},
+	everywhere := []packageDir{
+		{path: root},
 		{path: filepath.Join(root, "a"), hasTests: true},
-		{path: filepath.Join(root, "a", "deep"), hasTests: false},
+		{path: filepath.Join(root, "a", "deep")},
 		{path: filepath.Join(root, "b"), hasTests: true},
 	}
+	windowsOnly := packageDir{path: filepath.Join(root, "c"), hasTests: true}
+	last := packageDir{path: filepath.Join(root, "c", "deep")}
+	for _, c := range []struct {
+		target platform.Target
+		want   []packageDir
+	}{
+		{platform.Target{OS: platform.Linux, Arch: platform.ARM64}, append(slices.Clone(everywhere), last)},
+		{platform.Target{OS: platform.Windows, Arch: platform.AMD64}, append(slices.Clone(everywhere), windowsOnly, last)},
+	} {
+		dirs, err := packageDirs(root+"/...", c.target)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	if !slices.Equal(dirs, want) {
-		t.Errorf("packageDirs = %+v, want %+v", dirs, want)
+		if !slices.Equal(dirs, c.want) {
+			t.Errorf("packageDirs for %s = %+v, want %+v", c.target, dirs, c.want)
+		}
 	}
 }
 
 // test DIR/... runs every package's tests and says which has none; one
-// package failing fails the command, the others still run; a pattern
+// package failing fails the command, the others still run; a package
+// for another platform alone is passed over; a pattern
 // naming no package fails, and -c refuses a pattern.
 func TestTestPackages(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hello")
@@ -95,6 +109,7 @@ func TestTestPackages(t *testing.T) {
 	write(t, filepath.Join(dir, "lib", "lib.snello"), librarySource)
 	write(t, filepath.Join(dir, "lib", "lib_test.snello"), passingTest)
 	write(t, filepath.Join(dir, "plain", "lib.snello"), librarySource)
+	write(t, filepath.Join(dir, "elsewhere", "lib_"+otherSystem()+".snello"), librarySource)
 	write(t, filepath.Join(dir, "_skipped", "lib.snello"), librarySource)
 	write(t, filepath.Join(dir, "_skipped", "lib_test.snello"), failingTest)
 
@@ -142,4 +157,13 @@ func write(t *testing.T, path, text string) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// otherSystem returns a system Snello builds for that is not the host's.
+func otherSystem() string {
+	if platform.Host().OS == platform.Windows {
+		return platform.Linux
+	}
+
+	return platform.Windows
 }

@@ -352,6 +352,11 @@ func TestPlatformFiles(t *testing.T) {
 		t.Errorf("onlylinux: got %v", err)
 	}
 
+	var other *PlatformError
+	if _, err := SourceFiles(filepath.Join(root, "onlylinux"), host); !errors.As(err, &other) || other.Target != host {
+		t.Errorf("onlylinux: got %#v, want a *PlatformError for %s", err, host)
+	}
+
 	imp := NewImporter(&types.Info{})
 	imp.Target = host
 	if imp.Module, _ = FindModule(root); imp.Module == nil {

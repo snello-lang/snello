@@ -280,19 +280,31 @@ func (o Options) Load(names []string) Load {
 	return Load{Names: names, Target: o.Target, Read: o.Read, Cached: o.Cached, Parsed: o.Parsed, At: o.At, Recovered: o.Recovered, Plain: o.Plain}
 }
 
+// A PlatformError says that a directory holds no package for a platform:
+// it has source files, and every one is named for another.
+type PlatformError struct {
+	Dir    string
+	Target platform.Target
+}
+
+// Error says which directory, and the platform it holds nothing for.
+func (e *PlatformError) Error() string {
+	return "every " + SourceExt + " file in " + e.Dir + " is for another platform than " + e.Target.String()
+}
+
 // SourceFiles returns the .snello files of dir built for t, sorted by
 // name, each with its directory: the package the directory holds, and
 // none when it holds no package. A file named for another platform,
 // poll_linux.snello on macOS, is left out, as platform.Builds reads the
 // names, and so is one whose name begins with a dot or an underscore; a
 // directory whose every file is left out for another platform is
-// refused, since it holds no
+// refused with a *PlatformError, since it holds no
 // package for t. A test file, NAME_test.snello, is not among them: it
 // is part of the package only when the package is tested.
 func SourceFiles(dir string, t platform.Target) ([]string, error) {
 	files, skipped, err := filesOf(dir, isSource, t)
 	if err == nil && len(files) == 0 && skipped {
-		err = errors.New("every " + SourceExt + " file in " + dir + " is for another platform than " + t.String())
+		err = &PlatformError{Dir: dir, Target: t}
 	}
 
 	return files, err

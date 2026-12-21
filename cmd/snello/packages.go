@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,11 +40,13 @@ func isPackagesPattern(arg string) bool {
 }
 
 // packageDirs returns the packages pattern names, DIR/...: DIR and every
-// directory below it with a Snello file for the host, in the order of
+// directory below it with a Snello file for target, in the order of
 // their paths. A directory leftOutDir names is left out with everything
 // below it, and so is the root of another module, a directory below DIR
 // with a module file of its own, as go test leaves them out of ./...
-func packageDirs(pattern string) ([]packageDir, error) {
+// A directory whose source files are all for other platforms holds no
+// package for target, whatever its tests.
+func packageDirs(pattern string, target platform.Target) ([]packageDir, error) {
 	root := filepath.FromSlash(strings.TrimSuffix(filepath.ToSlash(pattern), packagesSuffix))
 	if root == "" {
 		root = string(filepath.Separator)
@@ -59,12 +62,17 @@ func packageDirs(pattern string) ([]packageDir, error) {
 			return filepath.SkipDir
 		}
 
-		files, err := importer.SourceFiles(path, platform.Host())
+		files, err := importer.SourceFiles(path, target)
+		var other *importer.PlatformError
+		if errors.As(err, &other) {
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
 
-		tests, err := importer.TestFiles(path, platform.Host())
+		tests, err := importer.TestFiles(path, target)
 		if err != nil {
 			return err
 		}
@@ -100,7 +108,7 @@ func isModuleRoot(path string) bool {
 // failure fails the command, and fails when the pattern names no
 // package.
 func runPackages(pattern string, pass []string, asJSON bool, stdout, stderr io.Writer, start testrun.Command) int {
-	dirs, err := packageDirs(pattern)
+	dirs, err := packageDirs(pattern, platform.Host())
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitFailure
