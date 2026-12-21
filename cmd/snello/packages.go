@@ -39,26 +39,30 @@ func isPackagesPattern(arg string) bool {
 	return strings.HasSuffix(filepath.ToSlash(arg), packagesSuffix)
 }
 
-// packageDirs returns the packages pattern names, DIR/...: DIR and every
-// directory below it with a Snello file for target, in the order of
-// their paths. A directory leftOutDir names is left out with everything
-// below it, and so is the root of another module, a directory below DIR
-// with a module file of its own, as go test leaves them out of ./...
-// A directory whose source files are all for other platforms holds no
-// package for target, whatever its tests.
-func packageDirs(pattern string, target platform.Target) ([]packageDir, error) {
+// patternRoot returns the directory of pattern, DIR of DIR/...
+func patternRoot(pattern string) string {
 	root := filepath.FromSlash(strings.TrimSuffix(filepath.ToSlash(pattern), packagesSuffix))
 	if root == "" {
-		root = string(filepath.Separator)
+		return string(filepath.Separator)
 	}
 
+	return root
+}
+
+// packageDirs returns the packages pattern names, DIR/...: DIR and every
+// directory below it with a Snello file for target, in the order of
+// their paths, but those leftOutBelow leaves out. A directory whose
+// source files are all for other platforms holds no package for target,
+// whatever its tests.
+func packageDirs(pattern string, target platform.Target) ([]packageDir, error) {
+	root := patternRoot(pattern)
 	var dirs []packageDir
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.IsDir() {
 			return err
 		}
 
-		if path != root && (leftOutDir(entry.Name()) || isModuleRoot(path)) {
+		if leftOutBelow(root, path) {
 			return filepath.SkipDir
 		}
 
@@ -85,6 +89,14 @@ func packageDirs(pattern string, target platform.Target) ([]packageDir, error) {
 	})
 
 	return dirs, err
+}
+
+// leftOutBelow reports whether the packages below root leave out the
+// directory at path and everything below it: one leftOutDir names, or
+// the root of another module, with a module file of its own. The root
+// itself is never left out.
+func leftOutBelow(root, path string) bool {
+	return path != root && (leftOutDir(filepath.Base(path)) || isModuleRoot(path))
 }
 
 // leftOutDir reports whether a walk over a module's packages leaves out

@@ -83,7 +83,7 @@ const (
 	// flagsArg, written before it when the command has flags; anyArgs
 	// is a command's most arguments when it takes any number.
 	pathArg     = "FILE|DIR"
-	fmtArgs     = "FILE|DIR ..."
+	fmtArgs     = "FILE|DIR|DIR/... ..." // what fmt takes: files, directories, and the packages below a directory
 	fileArg     = "FILE"
 	dirArg      = "DIR"
 	optionalDir = "[DIR]"

@@ -42,6 +42,21 @@ func TestIsPackagesPattern(t *testing.T) {
 	}
 }
 
+// The directory of a pattern is what stands before /..., the root of
+// the file system when nothing does.
+func TestPatternRoot(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"./...":      ".",
+		"std/...":    "std",
+		"/abs/x/...": filepath.FromSlash("/abs/x"),
+		"/...":       string(filepath.Separator),
+	} {
+		if got := patternRoot(pattern); got != want {
+			t.Errorf("patternRoot(%q) = %q, want %q", pattern, got, want)
+		}
+	}
+}
+
 // A walk names every directory with a Snello file, in the order of
 // their paths, and whether it has a test file; it leaves out hidden
 // directories, those whose name starts with _, test data and another

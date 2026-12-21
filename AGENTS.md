@@ -122,7 +122,7 @@ make distros          # a developer's first five minutes on every supported Linu
 go run ./cmd/snello lex FILE     # print the token stream of a Snello file
 go run ./cmd/snello parse FILE   # print the syntax tree, with its comments
 go run ./cmd/snello check FILE   # report what the checker finds; silent when the file is correct
-go run ./cmd/snello fmt FILE_OR_DIR # lay out Snello files in place; -l lists changes, -d prints the diff
+go run ./cmd/snello fmt FILE_OR_DIR # lay out Snello files in place; DIR/... is the module's packages below DIR; -l lists changes, -d prints the diff
 go run ./cmd/snello env          # what a build reads here, each setting with its value and where it comes from
 go run ./cmd/snello build FILE   # build a native binary in the current directory through LLVM; needs clang on the PATH, or CLANG set, and for -debug cc, clang on Windows, or CC set
 go run ./cmd/snello build DIR    # the same for a program of every .snello file in a directory, named after it

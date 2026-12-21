@@ -40,8 +40,9 @@ type formatter struct {
 }
 
 // declareFmt declares the flags of fmt, which formats each file named,
-// and every .snello file under each directory named, in place, or with
-// -l lists those that would change and with -d prints how.
+// every .snello file under each directory named, and every one of the
+// packages a pattern, DIR/..., names, in place, or with -l lists those
+// that would change and with -d prints how.
 func declareFmt(flags *flag.FlagSet, stdout, stderr io.Writer) func(args []string) int {
 	list := flags.Bool(listFlag, false, "list the files whose layout differs from the formatter's, and change none")
 	diff := flags.Bool(diffFlag, false, "print the changes the formatter would make, as a diff, and change none")
@@ -62,12 +63,15 @@ func declareFmt(flags *flag.FlagSet, stdout, stderr io.Writer) func(args []strin
 	}
 }
 
-// formatPath formats the file at path, or every .snello file under the
-// directory at path, those under a directory whose name begins with a
-// dot left out, and reports whether each was read and formatted. A file
-// or a directory that cannot be read is reported, and the walk goes on
-// to the rest.
+// formatPath formats the file at path, every .snello file under the
+// directory at path, those left out whose name, or a directory's above
+// them, begins with a dot, or those of the packages path names when it
+// is a pattern, and reports whether each was read and formatted.
 func (f *formatter) formatPath(path string) bool {
+	if isPackagesPattern(path) {
+		return f.formatPackages(path)
+	}
+
 	info, err := os.Stat(path)
 	if err != nil {
 		fmt.Fprintf(f.stderr, "%s %s: %v\n", program, fmtCommand, err)
@@ -78,26 +82,63 @@ func (f *formatter) formatPath(path string) bool {
 		return f.formatFile(path)
 	}
 
-	ok := true
-	err = filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
+	_, ok := f.formatBelow(path, func(name string, entry fs.DirEntry) bool {
+		return name != path && strings.HasPrefix(entry.Name(), dirPrefix)
+	})
+	return ok
+}
+
+// formatPackages formats the packages pattern names, DIR/...: every
+// .snello file of DIR and of the directories below it but those
+// leftOutBelow leaves out, except the files a package passes over by
+// their names. It formats the files of every platform, not the host's
+// alone, since a file's layout does not depend on where it builds. It
+// reports whether each was read and formatted, and fails when there is
+// none.
+func (f *formatter) formatPackages(pattern string) bool {
+	root := patternRoot(pattern)
+	found, ok := f.formatBelow(root, func(name string, entry fs.DirEntry) bool {
+		if entry.IsDir() {
+			return leftOutBelow(root, name)
+		}
+
+		return importer.Ignored(entry.Name())
+	})
+	if ok && !found {
+		fmt.Fprintf(f.stderr, "%s %s: %s names no package\n", program, fmtCommand, pattern)
+		return false
+	}
+
+	return ok
+}
+
+// formatBelow formats every .snello file under the directory at root,
+// but each file leftOut reports, and each directory it reports with
+// everything below it. It returns whether there was a file to format,
+// and whether everything was read and formatted: a file or a directory
+// that cannot be read is reported, and the walk goes on to the rest.
+func (f *formatter) formatBelow(root string, leftOut func(path string, entry fs.DirEntry) bool) (found, ok bool) {
+	ok = true
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			fmt.Fprintf(f.stderr, "%s %s: %v\n", program, fmtCommand, err)
 			ok = false
-		case entry.IsDir() && name != path && strings.HasPrefix(entry.Name(), "."):
+		case entry.IsDir() && leftOut(path, entry):
 			return filepath.SkipDir
-		case !entry.IsDir() && strings.HasSuffix(name, importer.SourceExt):
-			ok = f.formatFile(name) && ok
+		case !entry.IsDir() && strings.HasSuffix(path, importer.SourceExt) && !leftOut(path, entry):
+			found = true
+			ok = f.formatFile(path) && ok
 		}
 
 		return nil
 	})
 	if err != nil {
 		fmt.Fprintf(f.stderr, "%s %s: %v\n", program, fmtCommand, err)
-		return false
+		return found, false
 	}
 
-	return ok
+	return found, ok
 }
 
 // formatFile formats the file at path when its layout differs from the
