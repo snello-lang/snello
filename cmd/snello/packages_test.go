@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -58,10 +60,11 @@ func TestPatternRoot(t *testing.T) {
 }
 
 // A walk names every directory with a Snello file, in the order of
-// their paths, and whether it has a test file; it leaves out hidden
-// directories, those whose name starts with _, test data and another
-// module's root, with everything below them, and directories with no
-// Snello file, or whose source files are all for other platforms.
+// their paths, and whether it has a source file and a test file; it
+// leaves out hidden directories, those whose name starts with _, test
+// data and another module's root, with everything below them, and
+// directories with no Snello file, or whose source files are all for
+// other platforms.
 func TestPackageDirs(t *testing.T) {
 	root := t.TempDir()
 	for name, text := range map[string]string{
@@ -86,13 +89,13 @@ func TestPackageDirs(t *testing.T) {
 	}
 
 	everywhere := []packageDir{
-		{path: root},
+		{path: root, hasSources: true},
 		{path: filepath.Join(root, "a"), hasTests: true},
-		{path: filepath.Join(root, "a", "deep")},
-		{path: filepath.Join(root, "b"), hasTests: true},
+		{path: filepath.Join(root, "a", "deep"), hasSources: true},
+		{path: filepath.Join(root, "b"), hasSources: true, hasTests: true},
 	}
-	windowsOnly := packageDir{path: filepath.Join(root, "c"), hasTests: true}
-	last := packageDir{path: filepath.Join(root, "c", "deep")}
+	windowsOnly := packageDir{path: filepath.Join(root, "c"), hasSources: true, hasTests: true}
+	last := packageDir{path: filepath.Join(root, "c", "deep"), hasSources: true}
 	for _, c := range []struct {
 		target platform.Target
 		want   []packageDir
@@ -159,6 +162,105 @@ func TestTestPackages(t *testing.T) {
 	errs.Reset()
 	if code := run([]string{testCommand, "-c", dir + "/..."}, io.Discard, &errs); code != exitUsage || !strings.Contains(errs.String(), "-c builds") {
 		t.Errorf("-c with a pattern: test exited %d and said %q", code, errs.String())
+	}
+}
+
+// check DIR/... checks every package below DIR and says nothing of
+// correct ones; it prints an error once however many packages import
+// the one it is in, and the errors of the rest; it checks the files of
+// the platform -target names, and leaves out a package with none; and
+// it fails on an error, a missing directory and a pattern naming no
+// package.
+func TestCheckPackages(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "snello.mod"), "module checked\n\nsnello 0.1.0\n")
+	write(t, filepath.Join(dir, "lib", "lib.snello"), librarySource)
+	write(t, filepath.Join(dir, "a", "a.snello"), "package a\n\nimport \"lib\"\n\nfunc A() int {\n\treturn lib.Two()\n}\n")
+	write(t, filepath.Join(dir, "main", "main.snello"), "package main\n\nimport \"a\"\n\nfunc main() {\n\tprint(a.A())\n}\n")
+	write(t, filepath.Join(dir, "only", "only_test.snello"), "package only\n")
+	write(t, filepath.Join(dir, "system", "system_windows.snello"), "package system\n\nfunc Name() string {\n\treturn 1\n}\n")
+
+	checkAll := func(target, pattern string) (int, string) {
+		var out, errs strings.Builder
+		code := run([]string{checkCommand, "-" + targetFlag, target, pattern}, &out, &errs)
+		if out.Len() != 0 {
+			t.Errorf("check %s printed %q on standard output", pattern, out.String())
+		}
+
+		return code, errs.String()
+	}
+
+	if code, said := checkAll("linux/arm64", dir+"/..."); code != exitSuccess || said != "" {
+		t.Errorf("correct packages: exit %d, %q", code, said)
+	}
+
+	if code, said := checkAll("windows/amd64", dir+"/..."); code != exitFailure || !strings.Contains(said, "system_windows.snello:4:") {
+		t.Errorf("an error in a file for Windows: exit %d, %q", code, said)
+	}
+
+	write(t, filepath.Join(dir, "lib", "lib.snello"), "package lib\n\nfunc Two() int {\n\treturn \"x\"\n}\n")
+	write(t, filepath.Join(dir, "main", "main.snello"), "package main\n\nimport \"a\"\n\nfunc main() {\n\tvar s string = 3\n\tprint(s, a.A())\n}\n")
+	code, said := checkAll("linux/arm64", dir+"/...")
+	if code != exitFailure || strings.Count(said, "lib.snello:4:") != 1 || strings.Count(said, "main.snello:6:") != 1 {
+		t.Errorf("two errors, one in a package two others reach: exit %d, %q", code, said)
+	}
+
+	if code, said := checkAll("linux/arm64", filepath.Join(dir, "missing")+"/..."); code != exitFailure || !strings.Contains(said, "missing") {
+		t.Errorf("a missing directory: exit %d, %q", code, said)
+	}
+
+	for _, name := range []string{"only", "system"} {
+		if code, said := checkAll("linux/arm64", filepath.Join(dir, name)+"/..."); code != exitFailure || !strings.Contains(said, "names no package") {
+			t.Errorf("%s, no package for Linux: exit %d, %q", name, code, said)
+		}
+	}
+}
+
+// check DIR/... warns once of a module file with no snello line,
+// however many packages it has, and prints a fix it has proved with the
+// error it corrects.
+func TestCheckPackagesSays(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "snello.mod"), "module checked\n")
+	write(t, filepath.Join(dir, "a", "a.snello"), "package a\n\nfunc A(count int) int {\n\treturn cuont\n}\n")
+	write(t, filepath.Join(dir, "b", "b.snello"), "package b\n")
+
+	var out, errs strings.Builder
+	code := run([]string{checkCommand, dir + "/..."}, &out, &errs)
+	said := errs.String()
+	if code != exitFailure || strings.Count(said, "has no snello line") != 1 {
+		t.Errorf("a module file with no snello line: exit %d, %q, want one warning", code, said)
+	}
+
+	if !strings.Contains(said, "fix: write count") {
+		t.Errorf("a misspelt name: %q, want the fix", said)
+	}
+}
+
+// add returns each error once, whether it comes in a list or alone, and
+// nil when every one was returned before.
+func TestReportedErrors(t *testing.T) {
+	first, second := &scanner.Error{Msg: "first"}, &scanner.Error{Msg: "second"}
+	reported := reportedErrors{}
+	if err := reported.add(scanner.ErrorList{first}); err == nil || err.Error() != "first" {
+		t.Errorf("the first list: %v", err)
+	}
+
+	if err := reported.add(scanner.ErrorList{{Msg: "first"}, second}); err == nil || err.Error() != "second" {
+		t.Errorf("a list with one new error: %v", err)
+	}
+
+	if err := reported.add(scanner.ErrorList{first, second}); err != nil {
+		t.Errorf("a list with none: %v", err)
+	}
+
+	alone := errors.New("alone")
+	if err := reported.add(alone); err != alone {
+		t.Errorf("an error alone: %v", err)
+	}
+
+	if err := reported.add(errors.New("alone")); err != nil {
+		t.Errorf("the same error again: %v", err)
 	}
 }
 
