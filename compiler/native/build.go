@@ -300,9 +300,18 @@ func dwarfOf(t platform.Target) []string {
 // BuildFlags are the options the compiler cc is given to compile the
 // runtime's files of a build for the target t and to link it: Flags,
 // the build's Release or Debug, gcc's own, which link-time
-// optimization reads at the link, and the target's, TargetFlags.
+// optimization reads at the link, and the target's, TargetFlags; and,
+// for clang, the vectorizer's interleaved accesses turned off
+// (InterleavedOff). The runtime's files compiled to native code with no
+// link-time optimization are optimized whole in that compile, where the
+// option must be given. gcc has no such option and no such fault.
 func BuildFlags(cc string, t platform.Target, debug bool) []string {
-	return append(linkBaseFlags(cc, t, debug), compileFlags(t)...)
+	flags := append(linkBaseFlags(cc, t, debug), compileFlags(t)...)
+	if !IsGCC(cc) {
+		flags = append(flags, "-mllvm", InterleavedOff)
+	}
+
+	return flags
 }
 
 // linkBaseFlags are the options a link starts from: BuildFlags without
@@ -438,8 +447,9 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 
 		cmd = append(append(append([]string{}, from...), outputFlag, first), native...)
 		cmd = finalFlags(append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), keepDwarf, noCRTDebug)) // the functions the image leaves out have no place in the table
+		// lld-link runs the link-time optimizer here, over the program and the runtime as one.
 		if whole && !own {
-			cmd = append(cmd, keepLTOObject)
+			cmd = append(append(cmd, keepLTOObject), llvmLinkOptions(cc, t, []string{InterleavedOff})...)
 			native = []string{first + ltoObject}
 		}
 	case own:
@@ -461,7 +471,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
-		cmd = append(append(append(cmd, linkerArg, "-object_path_lto", linkerArg, keptDir), ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
+		cmd = append(append(append(cmd, linkerArg, "-object_path_lto", linkerArg, keptDir), ltoCacheFlags(cc, t)...), ltoOptions(cc, t)...)
 		if reserved > 0 { // the binary itself, its table written into it after the link
 			cmd = append(cmd, reservePath)
 		}
@@ -475,7 +485,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 		cmd = append(append(append([]string{}, args...), outputFlag, first), objs...)
 		cmd = append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...)
 		cmd = append(cmd, linkerArg, "-plugin-opt=obj-path="+filepath.Join(keptDir, keptObjects), "-Wl,-plugin-opt=-function-sections", "-Wl,-plugin-opt=-data-sections") // a section for each function and datum, which the final link drops when nothing reaches it
-		cmd = append(append(cmd, ltoCacheFlags(cc, t)...), importFlags(cc, t)...)
+		cmd = append(append(cmd, ltoCacheFlags(cc, t)...), ltoOptions(cc, t)...)
 		if reserved > 0 {
 			cmd = append(cmd, reservePath)
 		}

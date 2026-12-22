@@ -471,3 +471,38 @@ func TestTrimCache(t *testing.T) {
 	t.Setenv(CacheEnv, CacheOff)
 	TrimCache() // nothing to look over
 }
+
+// TestTrimLTOOptions looks into a directory of the link-time optimizer's
+// files for one set of options as into the lto kind itself: the
+// linker's files there are kept whatever their age, another file goes
+// at five days, a directory left empty goes, and under the bound the
+// oldest file goes alone, not the directory with every file in it.
+func TestTrimLTOOptions(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	fillCache(t, root, now, []testEntry{
+		{"lto/options-aa/llvmcache-01", 6 * 24 * time.Hour, 10},
+		{"lto/options-aa/llvmcache-02", 2 * time.Hour, 10},
+		{"lto/options-bb/stray", 6 * 24 * time.Hour, 10},
+	})
+
+	exists := func(path string) bool {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
+		return err == nil
+	}
+
+	trimmer{root: root, now: now, bound: cacheBound}.run()
+	for path, want := range map[string]bool{"lto/options-aa/llvmcache-01": true, "lto/options-aa/llvmcache-02": true, "lto/options-bb": false} {
+		if got := exists(path); got != want {
+			t.Errorf("after the look %s is there: %v, want %v", path, got, want)
+		}
+	}
+
+	os.Remove(filepath.Join(root, trimMark))
+	trimmer{root: root, now: now.Add(trimEvery), bound: 15}.run()
+	for path, want := range map[string]bool{"lto/options-aa/llvmcache-01": false, "lto/options-aa/llvmcache-02": true} {
+		if got := exists(path); got != want {
+			t.Errorf("under the bound %s is there: %v, want %v", path, got, want)
+		}
+	}
+}

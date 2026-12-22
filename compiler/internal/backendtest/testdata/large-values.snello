@@ -1,0 +1,246 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Values too large to be carried in registers, arrays of more than 64
+// scalars and the aggregates holding them, kept in memory: zeroed,
+// copied, swapped, passed, returned, built by a literal, held in a
+// struct, an option, a Result, a variant and a tuple, captured by a
+// closure, called through a function value, a trait value and a
+// generic function, taken as a receiver, cloned, sent to a task and
+// back; each copy changed after it is made leaves the value it was
+// copied from as it was. The same through a map's values, inserted,
+// read, cloned, kept by Retain and made by GetOrInsert; through an
+// option's and a Result's methods that call a function, given a large
+// value and giving one; a borrowing closure in a program whose boxes
+// are large, a large struct of an Align attribute captured, a deferred
+// call, a slice of large elements and a large array printed.
+package main
+
+import "fmt"
+
+const cells = 100
+
+const words = 4096
+
+struct Board impl Clone {
+	cells [cells]int
+	name  string
+}
+
+struct Names impl Clone {
+	all [cells]string
+}
+
+// A Wide is a large struct of a cache line's alignment, which a
+// closure's box holds at a word's.
+struct Wide @CacheLine {
+	cells [cells]int
+}
+
+enum Shape {
+	Empty
+	Filled([cells]int)
+}
+
+trait Source {
+	func (s ref Self) Take(seed int) [cells]int
+}
+
+struct Counter impl Source {
+	step int
+}
+
+func (c ref Counter) Take(seed int) [cells]int {
+	var out [cells]int
+	for i := 0; i < cells; i++ {
+		out[i] = seed + i*c.step
+	}
+
+	return out
+}
+
+// sum reads every cell of a copy it is given, and changes the copy.
+func sum(a [cells]int) int {
+	total := 0
+	for i := 0; i < cells; i++ {
+		total += a[i]
+	}
+
+	a[0] = -1
+	return total
+}
+
+func ramp(start int) [cells]int {
+	var out [cells]int
+	for i := 0; i < cells; i++ {
+		out[i] = start + i
+	}
+
+	return out
+}
+
+func same<T>(x T) T { return x }
+
+func (b Board) Total() int { return sum(b.cells) + len(b.name) }
+
+func pick(s Shape) int {
+	match s {
+		Filled(c) => return c[cells-1],
+		Empty => return -1,
+	}
+}
+
+func adder(a [cells]int) func(int) int {
+	return func(i int) int { return a[i] + 1000 }
+}
+
+func half(a [cells]int) Result<[cells]int, string> {
+	if a[0] < 0 {
+		return Err("negative".Clone())
+	}
+
+	return Ok(a)
+}
+
+func wideOf(start int) Wide { return Wide{cells: ramp(start)} }
+
+func wideReader(w Wide) func() int { return func() int { return w.cells[3] } }
+
+// failing makes its error in the cold region a failure is made in.
+func failing(n int) Result<int, [cells]int> {
+	if n < 0 {
+		return Err(ramp(n))
+	}
+
+	return Ok(n)
+}
+
+func report(a [cells]int, label string) { fmt.Println(label, a[cells-1]) }
+
+func deferred() {
+	defer report(ramp(60), "deferred:")
+	fmt.Println("before the deferred call")
+}
+
+// wide passes and returns an array of 4,096 words, which took the code
+// generator more than 30 seconds as a value.
+func wide(a [words]int, k int) [words]int {
+	a[k] = a[k] + 1
+	return a
+}
+
+func main() {
+	var zeroed [cells]int
+	fmt.Println("zeroed:", zeroed[0], zeroed[cells-1])
+
+	a := ramp(1)
+	b := a
+	b[0] = 99
+	fmt.Println("copied:", a[0], b[0], a[cells-1])
+
+	a, b = b, a
+	fmt.Println("swapped:", a[0], b[0])
+
+	fmt.Println("passed:", sum(a), a[0])
+	fmt.Println("literal:", sum([cells]int{1, 2, 3}))
+
+	board := Board{cells: ramp(10), name: "board".Clone()}
+	other := board.Clone()
+	other.cells[0] = 0
+	fmt.Println("struct:", board.cells[0], other.cells[0], board.Total(), other.name)
+
+	var maybe ([cells]int)? = Some(ramp(5))
+	fmt.Println("option:", (maybe ?? zeroed)[cells-1])
+	maybe = None
+	fmt.Println("none:", (maybe ?? zeroed)[cells-1])
+
+	match half(ramp(2)) {
+		Ok(r) => fmt.Println("result:", r[1]),
+		Err(e) => fmt.Println("error:", e),
+	}
+
+	fmt.Println("variant:", pick(Filled(ramp(7))), pick(Empty))
+
+	pair := (ramp(3), "tuple".Clone())
+	held, label := pair
+	fmt.Println("tuple:", held[2], label)
+
+	add := adder(ramp(20))
+	fmt.Println("closure:", add(0), add(cells-1))
+
+	through := sum
+	fmt.Println("function value:", through(ramp(0)))
+
+	var source Source = Counter{step: 2}
+	fmt.Println("trait:", source.Take(1)[cells-1])
+
+	fmt.Println("generic:", same<[cells]int>(ramp(4))[3])
+
+	names := Names{all: [cells]string{}}
+	names.all[cells-1] = "last".Clone()
+	copies := names.Clone()
+	names.all[cells-1] = "changed".Clone()
+	fmt.Println("strings:", copies.all[cells-1], names.all[cells-1], copies.all[0] == "")
+
+	results := make(chan [cells]int, 1)
+	out := results.Clone()
+	given := ramp(30)
+	spawn func() { out <- given }()
+	fmt.Println("task:", ((<-results) ?? zeroed)[cells-1])
+
+	byKey := map[int][cells]int{}
+	byKey.Insert(1, ramp(100))
+	byKey[2] = ramp(200)
+	literal := map[string][cells]int{"a": ramp(1)}
+	cloned := byKey.Clone()
+	cloned.Insert(1, ramp(0))
+	byKey.Retain(func(k ref int, v mut [cells]int) bool { return v[0] >= 200 })
+	made := byKey.GetOrInsert(3, ramp(300))[0]
+	fmt.Println("map:", len(byKey), byKey[2][1], cloned[1][0], literal["a"][cells-1], made)
+
+	var holding ([cells]int)? = Some(ramp(7))
+	firstOf := holding.Map(func(a [cells]int) int { return a[0] })
+	grown := Some(3).Map(func(n int) [cells]int { return ramp(n) })
+	chained := holding.AndThen(func(a [cells]int) ([cells]int)? { return Some(ramp(a[1])) })
+	var empty ([cells]int)? = None
+	filled := empty.OrElse(func() ([cells]int)? { return Some(ramp(9)) })
+	fmt.Println("option map:", firstOf ?? -1, (grown ?? zeroed)[cells-1], (chained ?? zeroed)[0], (filled ?? zeroed)[0])
+
+	match failing(-5).MapErr(func(e [cells]int) int { return e[cells-1] }) {
+		Ok(v) => fmt.Println("result map:", v),
+		Err(e) => fmt.Println("error map:", e),
+	}
+
+	count := 0
+	bump := func() { count += 1 }
+	bump()
+	bump()
+	fmt.Println("borrowing closure:", count)
+
+	readWide := wideReader(wideOf(50))
+	fmt.Println("aligned capture:", readWide())
+
+	deferred()
+
+	rows := [][cells]int{}
+	rows.Push(ramp(1))
+	rows.Push(ramp(2))
+	total := 0
+	for i := 0; i < len(rows); i++ {
+		r := rows[i]
+		total += r[cells-1]
+	}
+
+	fmt.Println("slice:", len(rows), rows[1][0], total)
+
+	var printed [66]int
+	printed[0] = 1
+	printed[65] = 9
+	fmt.Println("print:", printed)
+
+	var big [words]int
+	big = wide(big, 7)
+	big = wide(big, 7)
+	fmt.Println("wide:", big[7], big[words-1])
+}

@@ -91,7 +91,7 @@ func (e *Emitter) adapter(name string, from *types.Named, fn *types.Func, pos to
 	wants := []types.Type{tsig.Recv().Type()}
 	for i, p := range sig.Params() {
 		a := value{e.irType(p.Type(), pos), "%a" + strconv.Itoa(i)} // positional: a required method may leave its parameters unnamed
-		params = append(params, a.typed())
+		params = append(params, e.param(a))
 		args = append(args, a)
 		wants = append(wants, p.Type())
 	}
@@ -116,7 +116,7 @@ func (e *Emitter) adapter(name string, from *types.Named, fn *types.Func, pos to
 		if sig.Results() == types.Unit {
 			e.inst("ret void")
 		} else {
-			e.inst("ret " + r.typed())
+			e.retValue(r)
 		}
 
 		e.fn.terminated = true
@@ -136,16 +136,10 @@ func (e *Emitter) traitCall(x *ast.CallExpr, sel *ast.SelectorExpr, recvType typ
 	parts := []string{data.typed()}
 	_, values := e.callOperands(nil, x.Args, x.Ellipsis.IsValid(), sig)
 	for _, a := range values {
-		parts = append(parts, a.typed())
+		parts = append(parts, e.operand(a))
 	}
 
-	call := "call " + e.resultType(sig.Results(), x.Pos()) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")"
-	if sig.Results() == types.Unit {
-		e.inst(call)
-		return unit
-	}
-
-	return e.op(call, e.irType(sig.Results(), x.Pos()))
+	return e.invoke(e.resultType(sig.Results(), x.Pos()), fn.s, parts, "")
 }
 
 // entry is the index in a trait's table of the method under name,

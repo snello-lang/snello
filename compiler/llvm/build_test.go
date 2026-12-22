@@ -670,3 +670,20 @@ func TestEntryTrimmedBeforeLink(t *testing.T) {
 		}
 	}
 }
+
+// TestCompileArgsInterleaved gives the module's compile, release and
+// debug, the vectorizer's interleaved accesses turned off, which clang
+// 19 miscompiles for an index that wraps (native.InterleavedOff).
+func TestCompileArgsInterleaved(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		args := compileArgs(platform.Host(), debug)
+		found := false
+		for i := 1; i < len(args); i++ {
+			found = found || args[i] == native.InterleavedOff && args[i-1] == "-mllvm"
+		}
+
+		if !found {
+			t.Errorf("debug=%v: the module's compile is given %q, without -mllvm %s", debug, args, native.InterleavedOff)
+		}
+	}
+}

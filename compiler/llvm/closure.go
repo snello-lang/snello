@@ -73,6 +73,11 @@ func (e *Emitter) sizeBoxes() {
 // borrow, so that the copy is all the body needs.
 func (e *Emitter) alignedCopy(t, at string) string {
 	slot := e.slot(t)
+	if e.large(t) {
+		e.inst(e.copyText(t, slot, e.alignOf(t), at, strconv.Itoa(wordAlign)))
+		return slot
+	}
+
 	e.store(e.compute(t, "load ", t, ", ptr ", at, ", align ", strconv.Itoa(wordAlign)), slot)
 	return slot
 }
@@ -143,7 +148,12 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 			t := e.sub(cap.Var.Type())
 			copied := e.load(e.irType(t, cap.Var.Pos()), e.varSlot(cap.Var, x.Pos()))
 			if e.align(t) > wordAlign { // the box is words, wherever the function value is kept: the copy is written as words are
-				e.inst("store ", copied.typ, " ", copied.s, ", ptr ", e.gep(env, box, i), ", align ", strconv.Itoa(wordAlign))
+				if e.inMemory(copied) {
+					e.inst(e.copyText(copied.typ, e.gep(env, box, i), strconv.Itoa(wordAlign), copied.s, e.alignOf(copied.typ)))
+				} else {
+					e.inst("store ", copied.typ, " ", copied.s, ", ptr ", e.gep(env, box, i), ", align ", strconv.Itoa(wordAlign))
+				}
+
 				continue
 			}
 
@@ -165,6 +175,13 @@ func (e *Emitter) funcLit(x *ast.FuncLit) value {
 	}
 
 	addr := e.op("ptrtoint ptr "+frame+" to i64", "i64")
+	if e.large(pair) { // a box of many words: the pair in a slot of its own, the frame's address its box's first word
+		slot := e.slot(pair)
+		e.store(out, slot)
+		e.store(addr, e.elem("i64", e.gep(pair, slot, 1), "0"))
+		return value{pair, slot}
+	}
+
 	return e.op("insertvalue "+out.typed()+", "+addr.typed()+", 1, 0", pair)
 }
 
@@ -190,7 +207,7 @@ func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) 
 		args := make([]value, len(sig.Params()))
 		for i, p := range sig.Params() {
 			args[i] = value{e.irType(p.Type(), pos), "%a" + strconv.Itoa(i)}
-			params = append(params, args[i].typed())
+			params = append(params, e.param(args[i]))
 		}
 
 		e.helperLinked(e.adapterLinkage(), name, e.resultType(sig.Results(), pos), params, func() {
@@ -203,7 +220,7 @@ func (e *Emitter) funcValue(sig *types.Signature, symbol string, pos token.Pos) 
 			if sig.Results() == types.Unit {
 				e.inst("ret void")
 			} else {
-				e.inst("ret " + r.typed())
+				e.retValue(r)
 			}
 
 			e.fn.terminated = true
@@ -266,14 +283,8 @@ func (e *Emitter) callPair(f string, sig *types.Signature, values []value, attri
 	fn := e.load("ptr", e.gep(pair, f, 0))
 	parts := []string{"ptr " + e.gep(pair, f, 1)}
 	for _, v := range values {
-		parts = append(parts, v.typed())
+		parts = append(parts, e.operand(v))
 	}
 
-	call := "call " + e.resultType(sig.Results(), pos) + " " + fn.s + "(" + strings.Join(parts, ", ") + ")" + attribute
-	if sig.Results() == types.Unit {
-		e.inst(call)
-		return unit
-	}
-
-	return e.op(call, e.irType(sig.Results(), pos))
+	return e.invoke(e.resultType(sig.Results(), pos), fn.s, parts, attribute)
 }

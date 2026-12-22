@@ -80,7 +80,7 @@ func (e *Emitter) coldRegion(x ast.Expr, want types.Type, pos token.Pos) (value,
 
 	e.helperAttrs(e.helperLinkage(), moved, "ptr", []string{"ptr %p"}, coldFunctionAttrs, func() {
 		block := e.load("ptr", e.gep(moving, "%p", 0))
-		r := e.op("call "+result+" @"+body+"("+block.typed()+")"+coldCallAttrs, result)
+		r := e.invoke(result, "@"+body, []string{block.typed()}, coldCallAttrs)
 		e.store(r, e.gep(moving, "%p", 1))
 		e.inst("ret ptr null")
 		e.fn.terminated = true
@@ -94,13 +94,13 @@ func (e *Emitter) coldRegion(x ast.Expr, want types.Type, pos token.Pos) (value,
 		place, elsewhere := e.block("cold.place"), e.block("cold.moved")
 		e.branch(roomy.s, place, elsewhere)
 		e.label(place)
-		e.inst("ret ", e.op("call "+result+" @"+body+"(ptr %p)"+coldCallAttrs, result).typed())
+		e.retValue(e.invoke(result, "@"+body, []string{"ptr %p"}, coldCallAttrs))
 		e.fn.terminated = true
 		e.label(elsewhere)
 		given := e.slot(moving) // in this function's frame, counted with it, not the caller's
 		e.store(value{"ptr", "%p"}, e.gep(moving, given, 0))
 		e.rt("sn_cold_call", "ptr", value{"ptr", "@" + moved}, value{"ptr", given})
-		e.inst("ret ", e.load(result, e.gep(moving, given, 1)).typed())
+		e.retValue(e.load(result, e.gep(moving, given, 1)))
 		e.fn.terminated = true
 	})
 
@@ -109,7 +109,7 @@ func (e *Emitter) coldRegion(x ast.Expr, want types.Type, pos token.Pos) (value,
 		e.store(value{"ptr", e.varSlot(v, pos)}, e.gep(env, block, i))
 	}
 
-	return e.op("call "+result+" @"+run+"(ptr "+block+")"+coldCallAttrs, result), true // cold: the optimizer lays the failure's path apart from the usual one
+	return e.invoke(result, "@"+run, []string{"ptr " + block}, coldCallAttrs), true // cold: the optimizer lays the failure's path apart from the usual one
 }
 
 // callsFunction reports whether x calls a function or a method of the

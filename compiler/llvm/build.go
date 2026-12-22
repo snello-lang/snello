@@ -62,7 +62,9 @@ const (
 )
 
 // Flags are the options clang is given for the module: the standard
-// optimization pipeline, which is what the backend is for. A release
+// optimization pipeline, which is what the backend is for, but the
+// vectorizer's interleaved accesses, which clang 19 miscompiles for an
+// index that wraps (native.InterleavedOff). A release
 // build adds link-time optimization: the module and the runtime are
 // compiled by clang to IR and optimized together when linked, so the
 // runtime's hot functions are inlined into the program. A debug build
@@ -81,7 +83,7 @@ const (
 // the function twice; and a call a function ends in stays a call and
 // not a jump, so that the function keeps its frame in the trace.
 var (
-	Flags      = []string{"-O2"}
+	Flags      = []string{"-O2", "-mllvm", native.InterleavedOff}
 	DebugFlags = []string{"-mllvm", "-enable-tail-merge=false", "-mllvm", "-simplifycfg-sink-common=false", "-mllvm", "-simplifycfg-hoist-common=false", "-mno-outline", "-mllvm", "-hot-cold-static-analysis=false", "-fno-optimize-sibling-calls"}
 )
 

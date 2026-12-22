@@ -20,7 +20,8 @@ import (
 // A value the function computed: the text of its operand, a register
 // or a constant, and its IR type. A borrow is a ptr to the place it
 // lends, an owned pointer a ptr to its block, a composite an
-// aggregate.
+// aggregate, and a large composite the address of memory holding it
+// (large.go).
 type value struct {
 	typ string
 	s   string

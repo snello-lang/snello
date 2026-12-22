@@ -328,10 +328,10 @@ func (e *Emitter) bodyCall(name, ret string, pos token.Pos, args ...value) value
 func (e *Emitter) callByName(fn *types.Func, ret string, args []value) value {
 	typed := make([]string, len(args))
 	for i, a := range args {
-		typed[i] = a.typed()
+		typed[i] = e.operand(a)
 	}
 
-	return e.op("call "+ret+" @"+lower.ObjName(fn)+"("+strings.Join(typed, ", ")+")", ret)
+	return e.invoke(ret, "@"+lower.ObjName(fn), typed, "")
 }
 
 // truncatedText cuts s to its first prec characters, as %.2s does: a

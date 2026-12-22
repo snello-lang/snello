@@ -37,8 +37,9 @@ var (
 // comes back through a pointer the caller passes first, sret, on all.
 // The emitter declares every runtime function it calls in that form,
 // and the calls agree with the declarations. The program's own
-// functions pass their values as IR aggregates, which both sides of
-// such a call read the same way since both are IR. The runtime has no
+// functions pass their values as IR aggregates, and a large one as an
+// address (large.go), which both sides of such a call read the same way
+// since both are IR. The runtime has no
 // other aggregate at its boundary: snello.h passes a map, a channel and
 // a lock by pointer or by number.
 //

@@ -188,6 +188,10 @@ func (e *Emitter) assign(s *ast.AssignStmt) {
 	}
 
 	lhs, rhs := s.Lhs[0], s.Rhs[0]
+	if s.Tok == token.ASSIGN && isBlank(lhs) && e.dropTaken(rhs) {
+		return
+	}
+
 	if call := ast.IndexCall(lhs); call != nil && s.Tok != token.DEFINE && s.Tok != token.ASSIGN {
 		defer e.forget(e.indexOnce(rhs, call))
 	}
@@ -469,6 +473,13 @@ func (e *Emitter) storeTo(lhs ast.Expr, tok token.Kind, v value, t types.Type) {
 
 	if name, ok := lhs.(*ast.Ident); ok && tok == token.DEFINE {
 		if obj, declared := e.info.Defs[name].(*types.Var); declared {
+			if e.inMemory(v) && ownSlot(v.s) { // a large value in a slot of its own is the variable's slot, with no copy (large.go)
+				e.fn.vars[obj] = v.s
+				e.declareVar(obj, v.s, 0)
+				e.own(v.s, e.sub(obj.Type()))
+				return
+			}
+
 			slot := e.local(obj)
 			e.store(v, slot)
 			e.own(slot, e.sub(obj.Type()))

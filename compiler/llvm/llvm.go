@@ -14,9 +14,10 @@
 // of its function and is read and written through it; the optimizer
 // promotes the slots to registers, which is the form LLVM's own
 // front ends use. A borrow is the address of the place it lends.
-// Expressions compute into registers named in order; a composite
-// value is an aggregate register, built with insertvalue and read with
-// extractvalue, and a place is a pointer, its parts reached with
+// Expressions compute into registers named in order. A composite value
+// is an aggregate register, built with insertvalue and read with
+// extractvalue, and a large one the address of memory holding it
+// (large.go). A place is a pointer, its parts reached with
 // getelementptr. Control flow is blocks and branches: a statement that
 // needs a block opens one under a label of its own, and a block
 // always ends in a terminator, since the IR allows no instruction
@@ -102,15 +103,19 @@ const (
 	staticElemRoom = 32
 
 	// memcpyName and memcpyDecl are the intrinsic that copies bytes, which
-	// a byte copy and the store of a constant table are written with, and
-	// memmoveName and memmoveDecl the one whose ranges may overlap, which
-	// a slice's CopyWithin is written with.
+	// a byte copy, the store of a constant table and the copy of a large
+	// value are written with; memsetName and memsetDecl the one that fills
+	// bytes, which a large value is zeroed with; and memmoveName and
+	// memmoveDecl the one whose ranges may overlap, which a slice's
+	// CopyWithin is written with.
 	memcpyName = "llvm.memcpy.p0.p0.i64"
 
 	// wordAlign is the alignment of a word, an i64, a double or a
 	// pointer, on every target: the largest any type of the module has.
 	wordAlign   = 8
 	memcpyDecl  = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)"
+	memsetName  = "llvm.memset.p0.i64"
+	memsetDecl  = "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)"
 	memmoveName = "llvm.memmove.p0.p0.i64"
 	memmoveDecl = "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)"
 
@@ -191,6 +196,9 @@ type Emitter struct {
 	features      map[string]bool                 // the attribute groups of the loops written for a processor's feature (crc.go)
 	members       map[string][]int                // for an aggregate type laid out with padding members, where each of its parts is among them (aggregate)
 	bodies        map[string]string               // each named struct type\'s body, for a constant of it written member by member (staticValue)
+	namedScalars  map[string]int64                // each named type's scalars, recorded where its body is written, for large (large.go)
+	scalarCounts  map[string]int64                // the scalars of each IR type large was asked of, worked out once (large.go)
+	namedBytes    map[string]int64                // each named type's size in bytes, recorded where its body is written (large.go)
 	aggregates    map[string]string               // the body of an aggregate by its parts\' IR types joined, laid out once (aggregate)
 	alignedTypes  map[types.Type]bool             // whether a type carries an Align attribute\'s alignment, per type (anyAligned)
 	naturalAligns map[string]int64                // each named type's alignment as the IR gives it, its members' largest, without an Align attribute's
@@ -265,6 +273,7 @@ type function struct {
 	tmp        int
 	terminated bool
 	result     string // the slot its returns store the result in, once one has, and exit the block that returns it
+	into       bool   // its result is large, written into the caller's memory at intoParam (large.go)
 	exit       string
 	file       int    // the node of its subprogram's file, which its variables and blocks are in
 	line       int    // the line of the statement being written
@@ -654,6 +663,8 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		namedAligns:   make(map[string]int64),
 		members:       make(map[string][]int),
 		bodies:        make(map[string]string),
+		namedScalars:  make(map[string]int64),
+		namedBytes:    make(map[string]int64),
 		aggregates:    make(map[string]string),
 		alignedTypes:  make(map[types.Type]bool),
 		naturalAligns: make(map[string]int64),
@@ -1237,6 +1248,7 @@ func (e *Emitter) end(section *bytes.Buffer, outer *function) {
 	f.loops, f.frames, f.temps, f.defers = f.loops[:0], f.frames[:0], f.temps[:0], f.defers[:0]
 	f.captured, f.sig, f.tmp, f.terminated, f.subprogram, f.loc = nil, nil, 0, false, 0, ""
 	f.scope, f.file, f.line, f.artificial, f.result, f.exit, f.self = 0, 0, 0, false, "", "", ""
+	f.into = false
 	e.spare = append(e.spare, f)
 	e.fn = outer
 }
@@ -1971,8 +1983,11 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 	e.subprogram(name, display, pos, typ)
 	list := append([]string(nil), leading...)
 	for i, p := range params {
-		list = append(list, e.irType(p.Type(), pos)+" %a"+strconv.Itoa(i))
+		list = append(list, e.param(value{e.irType(p.Type(), pos), "%a" + strconv.Itoa(i)}))
 	}
+
+	result := e.resultType(sig.Results(), pos)
+	e.fn.into = e.large(result)
 
 	var env map[*types.Var]string
 	if prologue != nil {
@@ -1980,7 +1995,7 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 	}
 
 	e.function(sig, params, env, body)
-	result := e.resultType(sig.Results(), pos)
+	result, list = e.definedResult(e.fn.into, result, list)
 	if link == exportLinkage {
 		e.exports[name] = "declare hidden " + result + " @" + name + "(" + strings.Join(paramTypes(list), ", ") + ")"
 	}
@@ -2007,13 +2022,20 @@ func (e *Emitter) function(sig *types.Signature, params []*types.Var, env map[*t
 			continue // nothing reads it, and there is nothing to drop
 		}
 
-		slot := e.parameter(p, i+1)
 		t := e.irType(p.Type(), p.Pos())
-		store := "store " + t + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align " + e.alignOf(t)
-		if e.debugging() {
-			put(&e.fn.body, "  ", store, "\n") // of the prologue, at no line, as clang writes it, so that a breakpoint on the function stops after it, with the parameter in its slot
+		var slot string
+		if e.large(t) { // the caller's copy, made for this call alone, is the parameter's slot: the function owns it, changes it and drops it
+			slot = "%a" + strconv.Itoa(i)
+			e.fn.vars[p] = slot
+			e.declareVar(p, slot, i+1)
 		} else {
-			e.inst(store)
+			slot = e.parameter(p, i+1)
+			store := "store " + t + " %a" + strconv.Itoa(i) + ", ptr " + slot + ", align " + e.alignOf(t)
+			if e.debugging() {
+				put(&e.fn.body, "  ", store, "\n") // of the prologue, at no line, as clang writes it, so that a breakpoint on the function stops after it, with the parameter in its slot
+			} else {
+				e.inst(store)
+			}
 		}
 
 		if p == framed && !stays { // the body may keep the slice past the call: a buffer of its own, before anything else
@@ -2049,7 +2071,12 @@ func (e *Emitter) function(sig *types.Signature, params []*types.Var, env map[*t
 // Next, half again the cost of the loop by hand.
 func (e *Emitter) returnValue(v value) {
 	if e.fn.result == "" {
-		e.fn.result = e.slot(e.resultType(e.fn.sig.Results(), token.NoPos))
+		if e.fn.into {
+			e.fn.result = intoParam // a large result straight into the caller's memory
+		} else {
+			e.fn.result = e.slot(e.resultType(e.fn.sig.Results(), token.NoPos))
+		}
+
 		e.fn.exit = e.block("return")
 	}
 
@@ -2071,8 +2098,13 @@ func (e *Emitter) exitBlock(rbrace token.Pos) {
 	}
 
 	e.label(e.fn.exit)
-	t := e.resultType(e.fn.sig.Results(), rbrace)
-	e.inst("ret " + e.load(t, e.fn.result).typed())
+	if e.fn.into {
+		e.inst("ret void")
+	} else {
+		t := e.resultType(e.fn.sig.Results(), rbrace)
+		e.inst("ret " + e.load(t, e.fn.result).typed())
+	}
+
 	e.fn.terminated = true
 }
 
@@ -2218,19 +2250,38 @@ func (e *Emitter) spill(v value) string {
 	return slot
 }
 
-// load reads the value of IR type t at the address p.
+// load reads the value of IR type t at the address p. A large value is
+// copied into a slot of its own, which is the value from then on, so
+// that a later write at p leaves it as it was read.
 func (e *Emitter) load(t, p string) value {
+	if e.large(t) {
+		slot := e.slot(t)
+		e.copyLarge(t, slot, p)
+		return value{t, slot}
+	}
+
 	return e.compute(t, "load ", t, ", ptr ", p, ", align ", e.alignOf(t))
 }
 
 // store writes v at the address p. An array literal of constants alone
 // is copied from a constant of the module, so that a table read by a
 // changing index is read from the constant itself, where a store of the
-// aggregate would have it written element by element at each use.
+// aggregate would have it written element by element at each use. A
+// large value is copied from its memory, and its zero written with
+// memset.
 func (e *Emitter) store(v value, p string) {
 	if size, ok := e.constArrays[v.s]; ok && size > 0 {
 		e.declare(memcpyName, memcpyDecl)
 		e.inst("call void @", memcpyName, "(ptr ", p, ", ptr ", e.constGlobal(v), ", i64 ", strconv.FormatInt(size, 10), ", i1 false)")
+		return
+	}
+
+	switch {
+	case e.inMemory(v):
+		e.copyLarge(v.typ, p, v.s)
+		return
+	case v.s == "zeroinitializer" && e.large(v.typ):
+		e.zeroLarge(v.typ, p)
 		return
 	}
 
@@ -2260,13 +2311,32 @@ func (e *Emitter) elem(t, p, i string) string {
 	return e.compute("ptr", "getelementptr inbounds ", t, ", ptr ", p, ", i64 ", i).s
 }
 
-// extract reads member i of the aggregate value v, of IR type t.
+// extract reads member i of the aggregate value v, of IR type t: of a
+// large value, from its memory.
 func (e *Emitter) extract(v value, i int, t string) value {
+	if e.large(v.typ) {
+		if v.s == "zeroinitializer" {
+			return value{t, zero(t)}
+		}
+
+		return e.load(t, e.gep(v.typ, e.held(v).s, i))
+	}
+
 	return e.op("extractvalue "+v.typed()+", "+strconv.Itoa(e.member(v.typ, i)), t)
 }
 
-// insert returns the aggregate value agg with member i set to v.
+// insert returns the aggregate value agg with member i set to v: a
+// large one in a slot of its own, agg copied into it and v written
+// over its member, since agg's memory is never written once made. An
+// aggregate holding a large member is large itself.
 func (e *Emitter) insert(agg, v value, i int) value {
+	if e.large(agg.typ) {
+		slot := e.slot(agg.typ)
+		e.store(agg, slot)
+		e.store(v, e.gep(agg.typ, slot, i))
+		return value{agg.typ, slot}
+	}
+
 	return e.op("insertvalue "+agg.typed()+", "+v.typed()+", "+strconv.Itoa(e.member(agg.typ, i)), agg.typ)
 }
 
