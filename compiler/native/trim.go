@@ -50,7 +50,10 @@ import (
 // linkerPrefix, are the linker's: it is given the same age and the same
 // interval (ltoCacheFlags) and removes them by the use it records, so
 // the trimmer leaves their age to it. They count toward the bound, by
-// the time they were written, the only time every system keeps.
+// the time they were written, the only time every system keeps. They
+// are in a directory begun ltoOptionsPrefix, one for each set of the
+// options a link gives LLVM, which the trimmer looks into as into the
+// kind's own and removes once it is empty.
 
 // The kinds of entry: the runtime's objects, the link-time optimizer's
 // objects, the standard packages' objects and export data, the
@@ -96,6 +99,11 @@ const (
 	newObject    = "new-"
 	staleEntry   = ".stale-"
 	linkerPrefix = "llvmcache-"
+
+	// ltoOptionsPrefix begins the name of a directory of the lto kind
+	// that holds the link-time optimizer's files for one set of the
+	// options a link gives LLVM (ltoCacheName).
+	ltoOptionsPrefix = "options-"
 )
 
 // cacheKinds are the directories a root of Snello's holds: the ones the
@@ -228,6 +236,11 @@ func (t trimmer) trimKind(dir, kind string) []cacheEntry {
 		}
 
 		name := listed.Name()
+		if kind == KindLTO && info.IsDir() && strings.HasPrefix(name, ltoOptionsPrefix) { // the optimizer's files for one set of options, each its own entry
+			kept = append(kept, t.trimKind(filepath.Join(dir, name), kind)...)
+			continue
+		}
+
 		entry := cacheEntry{path: filepath.Join(dir, name), used: info.ModTime(), dir: info.IsDir()}
 		age := t.now.Sub(entry.used)
 		if leftover(name) && age > leftoverAge || age > trimAfter && !linkerOwned(kind, name) {

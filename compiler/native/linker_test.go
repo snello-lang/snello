@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/platform"
@@ -67,7 +68,7 @@ func TestLTOCacheFlags(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "a,b")
 	t.Setenv(CacheEnv, root)
 	flags := ltoCacheFlags(Compiler(), platform.Target{OS: platform.Darwin, Arch: platform.ARM64})
-	dir := filepath.Join(root, ltoCacheDir)
+	dir := filepath.Join(root, ltoCacheDir, ltoCacheName(ltoLLVMOptions))
 	if i := slices.Index(flags, dir); i < 1 || flags[i-1] != linkerArg || flags[i-2] != "-cache_path_lto" {
 		t.Errorf("the macOS link's flags %q do not name the cache %s after -Xlinker", flags, dir)
 	}
@@ -210,5 +211,95 @@ func TestCommonDir(t *testing.T) {
 		if got := commonDir(c.paths); got != c.want {
 			t.Errorf("commonDir(%q) = %q, want %q", c.paths, got, c.want)
 		}
+	}
+}
+
+// TestLTOCacheName holds the link-time optimizer's cache to a name of
+// the LLVM options the link gives, one the trimmer looks into, the same
+// for the same options and another under other options, since LLVM's
+// key for an object leaves them out.
+func TestLTOCacheName(t *testing.T) {
+	name := ltoCacheName(ltoLLVMOptions)
+	if !strings.HasPrefix(name, ltoOptionsPrefix) {
+		t.Errorf("the cache %s is not named as the trimmer looks into", name)
+	}
+
+	if again := ltoCacheName(slices.Clone(ltoLLVMOptions)); again != name {
+		t.Errorf("the cache under the same options is named %s and %s", name, again)
+	}
+
+	if other := ltoCacheName([]string{importLimit}); other == name {
+		t.Errorf("the cache under other options is named %s, as under these", other)
+	}
+}
+
+// TestLinkOptionsFor writes each LLVM option in the words of each kind
+// of linker, after -Xlinker, and gives a linker not recognised the form
+// the link already gives it on its system.
+func TestLinkOptionsFor(t *testing.T) {
+	options := []string{importLimit, InterleavedOff}
+	for _, c := range []struct {
+		kind   linkerKind
+		system string
+		want   []string
+	}{
+		{appleLinker, platform.Darwin, []string{linkerArg, "-mllvm", linkerArg, importLimit, linkerArg, "-mllvm", linkerArg, InterleavedOff}},
+		{gnuLinker, platform.Linux, []string{linkerArg, "-plugin-opt=" + importLimit, linkerArg, "-plugin-opt=" + InterleavedOff}},
+		{elfLLD, platform.Linux, []string{linkerArg, "-plugin-opt=" + importLimit, linkerArg, "-plugin-opt=" + InterleavedOff}},
+		{coffLLD, platform.Windows, []string{linkerArg, "/mllvm:" + importLimit, linkerArg, "/mllvm:" + InterleavedOff}},
+		{unknownLinker, platform.Linux, []string{linkerArg, "-plugin-opt=" + importLimit, linkerArg, "-plugin-opt=" + InterleavedOff}},
+		{unknownLinker, platform.Darwin, []string{linkerArg, "-mllvm", linkerArg, importLimit, linkerArg, "-mllvm", linkerArg, InterleavedOff}},
+		{unknownLinker, platform.Windows, []string{linkerArg, "/mllvm:" + importLimit, linkerArg, "/mllvm:" + InterleavedOff}},
+	} {
+		if got := linkOptionsFor(c.kind, c.system, options); !slices.Equal(got, c.want) {
+			t.Errorf("linker %d on %s: %q, want %q", c.kind, c.system, got, c.want)
+		}
+	}
+}
+
+// TestBuildFlagsInterleaved gives clang the vectorizer's interleaved
+// accesses turned off and gcc, which has no such option, nothing.
+func TestBuildFlagsInterleaved(t *testing.T) {
+	host := platform.Host()
+	has := func(flags []string) bool {
+		i := slices.Index(flags, InterleavedOff)
+		return i > 0 && flags[i-1] == "-mllvm"
+	}
+
+	for _, cc := range []string{"clang", "gcc"} {
+		if _, err := CompilerID(cc); err != nil {
+			continue // not on this machine
+		}
+
+		if got, want := has(BuildFlags(cc, host, false)), !IsGCC(cc); got != want {
+			t.Errorf("%s's release flags give the option: %v, want %v", cc, got, want)
+		}
+	}
+}
+
+// TestLTOOptions gives the host's link-time optimizer the import limit
+// and the vectorizer's interleaved accesses turned off, each in the
+// linker's words, after -Xlinker.
+func TestLTOOptions(t *testing.T) {
+	host := platform.Host()
+	kind := linkerOf(Compiler(), host)
+	if kind == unknownLinker {
+		t.Skip("no linker this test knows the words of")
+	}
+
+	flags := strings.Join(ltoOptions(Compiler(), host), " ")
+	for _, option := range []string{importLimit, InterleavedOff} {
+		if !strings.Contains(flags, option) {
+			t.Errorf("the link's options %q do not give %s", flags, option)
+		}
+	}
+}
+
+// TestBackendFlags gives ThinLTO's compile of a module, where the module
+// is optimized, the vectorizer's interleaved accesses turned off.
+func TestBackendFlags(t *testing.T) {
+	flags := backendFlags(Compiler(), platform.Host())
+	if i := slices.Index(flags, InterleavedOff); i < 1 || flags[i-1] != "-mllvm" {
+		t.Errorf("the module's compile is given %q, without -mllvm %s", flags, InterleavedOff)
 	}
 }

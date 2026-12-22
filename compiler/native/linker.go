@@ -50,6 +50,18 @@ const (
 	// loop stayed a call.
 	importLimit = "-import-instr-limit=200"
 
+	// InterleavedOff turns off the loop vectorizer's interleaved
+	// accesses, which group loads of one array at a constant stride
+	// into one wide load and a shuffle, in every compile and link-time
+	// optimization of a build. clang 19 groups a load whose index wraps,
+	// alphabet[(i*7) & 63], as if it did not: the wide load of 112 bytes
+	// reads past the 64 the array has, and the shuffle picks bytes from
+	// past it, so that a release build read memory no bounds check
+	// allowed. The same loop in C, compiled by clang 19.1.7 at -O2 for
+	// arm64, writes the wrong bytes, and right ones with this option
+	// alone; every other vectorization stays on.
+	InterleavedOff = "-enable-interleaved-mem-accesses=false"
+
 	// thinDir holds the indexes of the index link, in the build's
 	// directory, under the path of each module; thinIndex ends an
 	// index's name; thinList is the list the index link writes of the
@@ -80,6 +92,10 @@ const (
 // and datum in a section of its own, as the linkers' own compiles do,
 // so that the final link leaves out what nothing reaches.
 var sections = []string{"-ffunction-sections", "-fdata-sections"}
+
+// ltoLLVMOptions are the options ThinLTO's link gives LLVM (ltoOptions),
+// which also name the link-time optimizer's cache (ltoCacheFlags).
+var ltoLLVMOptions = []string{importLimit, InterleavedOff}
 
 // linkers holds this process's answers of askLinker, by clang and
 // target.
@@ -125,7 +141,7 @@ func ltoCacheFlags(cc string, t platform.Target) []string {
 		return nil
 	}
 
-	dir := filepath.Join(root, ltoCacheDir)
+	dir := filepath.Join(root, ltoCacheDir, ltoCacheName(ltoLLVMOptions))
 	after := strconv.FormatInt(int64(trimAfter.Seconds()), 10)
 	every := strconv.FormatInt(int64(trimEvery.Seconds()), 10)
 	var flags []string
@@ -145,19 +161,72 @@ func ltoCacheFlags(cc string, t platform.Target) []string {
 	return flags
 }
 
-// importFlags returns the options that give ThinLTO's link the import
-// limit, importLimit, in each linker's words.
-func importFlags(cc string, t platform.Target) []string {
-	switch linkerOf(cc, t) {
-	case appleLinker:
-		return []string{linkerArg, "-mllvm", linkerArg, importLimit}
-	case gnuLinker, elfLLD:
-		return []string{linkerArg, "-plugin-opt=" + importLimit}
-	case coffLLD:
-		return []string{linkerArg, "/mllvm:" + importLimit}
+// ltoCacheName names the link-time optimizer's cache, a directory in
+// the cache's directory for it, by the options a link gives LLVM, which
+// LLVM's key for an object leaves out: an object optimized under other
+// options is never taken for one under these. The trimmer looks into a
+// directory of this name and treats each file there as the linker's
+// own (trimKind), so a cache of options no longer given goes file by
+// file, oldest first, as the cache's bound asks.
+func ltoCacheName(options []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(options, "\n")))
+	return ltoOptionsPrefix + hex.EncodeToString(sum[:8])
+}
+
+// ltoOptions returns the options ThinLTO's link gives LLVM, in each
+// linker's words: the import limit, importLimit, and the interleaved
+// accesses turned off, InterleavedOff.
+func ltoOptions(cc string, t platform.Target) []string {
+	return llvmLinkOptions(cc, t, ltoLLVMOptions)
+}
+
+// llvmLinkOptions returns the LLVM options given in each linker's
+// words, for the link-time optimizer the link runs.
+func llvmLinkOptions(cc string, t platform.Target, options []string) []string {
+	return linkOptionsFor(linkerOf(cc, t), t.OS, options)
+}
+
+// linkOptionsFor writes the LLVM options for a linker of the kind kind
+// on the system system. A linker not recognised, mold among them, is
+// given the form the link already gives it on its system: the plugin's
+// options where the link passes it -plugin-opt (Link), macOS's and
+// lld-link's own on theirs.
+func linkOptionsFor(kind linkerKind, system string, options []string) []string {
+	if kind == unknownLinker {
+		switch system {
+		case platform.Darwin:
+			kind = appleLinker
+		case platform.Windows:
+			kind = coffLLD
+		default:
+			kind = gnuLinker
+		}
 	}
 
-	return nil
+	var flags []string
+	for _, option := range options {
+		switch kind {
+		case appleLinker:
+			flags = append(flags, linkerArg, "-mllvm", linkerArg, option)
+		case gnuLinker, elfLLD:
+			flags = append(flags, linkerArg, "-plugin-opt="+option)
+		case coffLLD:
+			flags = append(flags, linkerArg, "/mllvm:"+option)
+		}
+	}
+
+	return flags
+}
+
+// backendFlags are the options of ThinLTO's compile of one module the
+// build runs itself: the release's, the target's, the line tables and
+// a section for each function and datum, which the final link drops
+// when nothing reaches it, and the vectorizer's interleaved accesses
+// turned off (InterleavedOff), since this compile is where the module
+// is optimized.
+func backendFlags(cc string, t platform.Target) []string {
+	flags := append(append(append(append([]string{}, Release...), TargetFlags(cc, t)...), lineTableFlags(t)...), sections...)
+	return append(flags, "-mllvm", InterleavedOff)
 }
 
 // distributed reports whether a release build for t runs ThinLTO's
@@ -195,7 +264,7 @@ func thinBackends(cc string, t platform.Target, dir string, args, objs []string,
 	}
 
 	cmd := append(append(append([]string{}, args...), outputFlag, filepath.Join(dir, firstLink)), objs...)
-	cmd = append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), importFlags(cc, t)...)
+	cmd = append(append(append(cmd, LinkFlags(t, bindings)...), SystemLinkFlags(t)...), ltoOptions(cc, t)...)
 	output, err := exec.Command(cc, append(cmd, indexFlags(cc, t, root, index)...)...).CombinedOutput()
 	if err != nil {
 		return nil, output, err
@@ -206,7 +275,7 @@ func thinBackends(cc string, t platform.Target, dir string, args, objs []string,
 		return nil, output, err
 	}
 
-	flags := append(append(append(append([]string{}, Release...), TargetFlags(cc, t)...), lineTableFlags(t)...), sections...) // a section for each function and datum, which the final link drops when nothing reaches it
+	flags := backendFlags(cc, t)
 	natives := make([]string, len(objs))
 	outs := make([][]byte, len(objs))
 	errs := make([]error, len(objs))
