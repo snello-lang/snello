@@ -1,0 +1,27 @@
+zeroed: 0 0
+copied: 1 99 100
+swapped: 99 1
+passed: 5148 99
+literal: 6
+struct: 10 0 5955 board
+option: 104
+none: 0
+result: 3
+variant: 106 -1
+tuple: 5 tuple
+closure: 1020 1119
+function value: 4950
+trait: 199
+generic: 7
+strings: last changed true
+task: 129
+map: 2 201 0 100 300
+option map: 7 102 8 9
+error map: 94
+borrowing closure: 2
+aligned capture: 53
+before the deferred call
+deferred: 159
+slice: 2 2 201
+print: [1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 9]
+wide: 2 0

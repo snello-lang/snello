@@ -441,8 +441,8 @@ func (e *Emitter) eachElement(s string, elem types.Type, pos token.Pos, body fun
 // poison fills the place at p with the runtime's poison byte, so that
 // a value read after its release is seen by whatever reads it.
 func (e *Emitter) poison(p string, t types.Type) {
-	e.declare("llvm.memset.p0.i64", "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)")
-	e.inst("call void @llvm.memset.p0.i64(ptr " + p + ", i8 -35, i64 " + strconv.FormatInt(e.size(t), 10) + ", i1 false)")
+	e.declare(memsetName, memsetDecl)
+	e.inst("call void @" + memsetName + "(ptr " + p + ", i8 -35, i64 " + strconv.FormatInt(e.size(t), 10) + ", i1 false)")
 }
 
 // check writes a debug build's check of the string at the address p
@@ -668,10 +668,11 @@ func (e *Emitter) isLent(x ast.Expr) bool {
 }
 
 // discard drops the value v of type t that an expression statement
-// computed and no one holds.
+// computed and no one holds: a large one where it is (large.go), since
+// no one reads its memory after, and any other from a slot of its own.
 func (e *Emitter) discard(v value, t types.Type, pos token.Pos) {
 	if needsDrop(t) {
-		e.dropOf(e.spill(v), t, pos)
+		e.dropOf(e.held(v).s, t, pos)
 	}
 }
 
@@ -766,7 +767,7 @@ func (e *Emitter) cloner(t types.Type, pos token.Pos) string {
 			e.unsupported(pos, "cloning values of type "+t.String())
 		}
 
-		e.inst("ret " + e.load(ir, out).typed())
+		e.retValue(e.load(ir, out))
 		e.fn.terminated = true
 	})
 	return name
@@ -779,7 +780,7 @@ func (e *Emitter) cloneAt(p string, t types.Type, pos token.Pos) value {
 	ir := e.irType(t, pos)
 	if n, ok := t.(*types.Named); ok && written(n, "Clone") {
 		name, _ := e.methodNameOf(nil, n, "Clone", pos)
-		return e.op("call "+ir+" @"+name+"("+e.argsTo(n, "Clone", pos, p)+")", ir)
+		return e.invoke(ir, "@"+name, []string{e.argsTo(n, "Clone", pos, p)}, "")
 	}
 
 	switch {
@@ -791,7 +792,7 @@ func (e *Emitter) cloneAt(p string, t types.Type, pos token.Pos) value {
 		return e.rt("sn_chan_clone", "ptr", e.load(ir, p), value{"i32", strconv.Itoa(lower.HandleDir(t))}) // another handle on the same channel, of the same direction
 	}
 
-	return e.op("call "+ir+" @"+e.cloner(t, pos)+"(ptr "+p+")", ir)
+	return e.invoke(ir, "@"+e.cloner(t, pos), []string{"ptr " + p}, "")
 }
 
 // written reports whether the declared type has a method of its own
@@ -819,7 +820,9 @@ func (e *Emitter) helperAttrs(link, name, result string, params []string, attrs 
 	outer := e.begin(nil)
 	e.subprogram(name, "", token.NoPos, "")
 	e.fn.artificial = true // the backend's own code, all at line zero in a debug build
+	e.fn.into = e.large(result)
 	f()
+	result, params = e.definedResult(e.fn.into, result, params)
 	put(&e.helpers, "define ", link, result, " @", name, "(") // straight into the helpers' text, piece by piece
 	for i, p := range params {
 		if i > 0 {

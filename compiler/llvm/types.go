@@ -233,6 +233,8 @@ func (e *Emitter) defineNamed(t *types.Named, pos token.Pos) string {
 	}
 
 	put(&e.types, name, " = type ", body, "\n")
+	e.namedScalars[name] = e.scalars(body)
+	e.namedBytes[name] = e.irBytes(body)
 	e.naturalAligns[name] = e.naturalAlign(body)
 	e.namedAligns[name] = max(e.naturalAligns[name], e.align(t)) // an Align attribute's, the type's own or a field's
 	return name
@@ -671,6 +673,8 @@ func (e *Emitter) padType(kind string, n int64, elem string, align int64) string
 	if !e.state[name] {
 		e.state[name] = true
 		put(&e.types, name, " = type [", strconv.FormatInt(n, 10), " x ", elem, "]\n")
+		e.namedScalars[name] = n
+		e.namedBytes[name] = n * e.irBytes(elem)
 		e.naturalAligns[name] = align
 		e.namedAligns[name] = align
 	}

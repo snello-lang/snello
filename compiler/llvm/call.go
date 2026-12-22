@@ -7,7 +7,6 @@ package llvm
 import (
 	"bytes"
 	"strconv"
-	"strings"
 
 	"github.com/snello-lang/snello/compiler/ast"
 	"github.com/snello-lang/snello/compiler/lower"
@@ -58,7 +57,8 @@ func (e *Emitter) callNamed(name string, sig *types.Signature, recv ast.Expr, ar
 // callValues writes a call of the function name, of signature sig,
 // with the values already computed for the parameter types wants. A
 // function of the program takes its values as the IR aggregates they
-// are; one the runtime defines is called under the C convention
+// are, and a large one as the address of memory holding it (large.go);
+// one the runtime defines is called under the C convention
 // (abi.go), with a ref parameter given the value it lends, since C has
 // no borrows: the runtime reads a ref string as a sn_string.
 func (e *Emitter) callValues(name string, sig *types.Signature, wants []types.Type, values []value, pos token.Pos) value {
@@ -80,16 +80,10 @@ func (e *Emitter) callValues(name string, sig *types.Signature, wants []types.Ty
 
 	parts := make([]string, len(values))
 	for i, v := range values {
-		parts[i] = v.typed()
+		parts[i] = e.operand(v)
 	}
 
-	call := "call " + e.resultType(sig.Results(), pos) + " @" + name + "(" + strings.Join(parts, ", ") + ")"
-	if sig.Results() == types.Unit {
-		e.inst(call)
-		return unit
-	}
-
-	return e.op(call, e.irType(sig.Results(), pos))
+	return e.invoke(e.resultType(sig.Results(), pos), "@"+name, parts, "")
 }
 
 // unframe gives the slice at slot p, laid out in a caller's frame for a

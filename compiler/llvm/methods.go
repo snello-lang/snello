@@ -729,7 +729,7 @@ func (e *Emitter) mapMethod(x *ast.CallExpr, sel *ast.SelectorExpr, t *types.Map
 		return unit
 	case "GetOrInsert":
 		args := e.operands(x.Args, []types.Type{t.Key(), t.Value()})
-		return e.op("call ptr @"+e.mapGetOrInsert(t, x.Pos())+"(ptr "+p+", "+args[0].typed()+", "+args[1].typed()+")", "ptr")
+		return e.invoke("ptr", "@"+e.mapGetOrInsert(t, x.Pos()), []string{"ptr " + p, e.operand(args[0]), e.operand(args[1])}, "")
 	case "Remove":
 		out := e.slot(e.irType(t.Value(), x.Pos()))
 		e.zero(out, t.Value(), x.Pos())
@@ -798,7 +798,7 @@ func (e *Emitter) mapRetain(t *types.Map, predicate *types.Signature, pos token.
 		e.eachEntry("%m", t, pos, func(i, k, v string) {
 			kv := e.boundItem(k, t.Key(), predicate.Params()[0].Type(), pos)
 			vv := e.boundItem(v, t.Value(), predicate.Params()[1].Type(), pos)
-			kept := e.op("call i1 "+fn.s+"(ptr "+box+", "+kv.typed()+", "+vv.typed()+")", "i1")
+			kept := e.invoke("i1", fn.s, []string{"ptr " + box, e.operand(kv), e.operand(vv)}, "")
 			remove, next := e.block("retain.remove"), e.block("retain.next")
 			e.branch(kept.s, next, remove)
 			e.label(remove)
@@ -838,7 +838,7 @@ func (e *Emitter) mapIndex(x *ast.IndexExpr, p string, t *types.Map, write bool)
 			return e.op("call ptr @"+e.mapLentSlotter(t, x.Pos())+"(ptr "+p+", ptr "+e.spill(k)+")", "ptr").s
 		}
 
-		return e.op("call ptr @"+e.mapSlotter(t, x.Pos())+"(ptr "+p+", "+k.typed()+")", "ptr").s
+		return e.invoke("ptr", "@"+e.mapSlotter(t, x.Pos()), []string{"ptr " + p, e.operand(k)}, "").s
 	}
 
 	zero := e.slot(e.irType(t.Value(), x.Pos()))
@@ -935,7 +935,7 @@ func (e *Emitter) mapSlotter(t *types.Map, pos token.Pos) string {
 
 	e.state[name] = true
 	kt := e.irType(t.Key(), pos)
-	e.helper(name, "ptr", []string{"ptr %m", kt + " %k"}, func() {
+	e.helper(name, "ptr", []string{"ptr %m", e.param(value{kt, "%k"})}, func() {
 		k := e.spill(value{kt, "%k"})
 		mt := value{"ptr", e.mapType(t, pos)}
 		added := e.slot("ptr")
@@ -995,7 +995,7 @@ func (e *Emitter) mapGetOrInsert(t *types.Map, pos token.Pos) string {
 
 	e.state[name] = true
 	kt, vt := e.irType(t.Key(), pos), e.irType(t.Value(), pos)
-	e.helper(name, "ptr", []string{"ptr %m", kt + " %k", vt + " %v"}, func() {
+	e.helper(name, "ptr", []string{"ptr %m", e.param(value{kt, "%k"}), e.param(value{vt, "%v"})}, func() {
 		k, v := e.spill(value{kt, "%k"}), e.spill(value{vt, "%v"})
 		added := e.slot("ptr")
 		slot := e.rt("sn_map_slot", "ptr", value{"ptr", "%m"}, value{"ptr", e.mapType(t, pos)}, value{"ptr", k}, value{"ptr", added})
@@ -1022,8 +1022,8 @@ func (e *Emitter) mapSet(p string, t *types.Map, k, v value, pos token.Pos) {
 	if !e.state[name] {
 		e.state[name] = true
 		kt, vt := e.irType(t.Key(), pos), e.irType(t.Value(), pos)
-		e.helper(name, "void", []string{"ptr %m", kt + " %k", vt + " %v"}, func() {
-			slot := e.op("call ptr @"+e.mapSlotter(t, pos)+"(ptr %m, "+kt+" %k)", "ptr")
+		e.helper(name, "void", []string{"ptr %m", e.param(value{kt, "%k"}), e.param(value{vt, "%v"})}, func() {
+			slot := e.invoke("ptr", "@"+e.mapSlotter(t, pos), []string{"ptr %m", e.param(value{kt, "%k"})}, "")
 			e.dropIfNeeded(slot.s, t.Value(), pos)
 			e.store(value{vt, "%v"}, slot.s)
 			e.inst("ret void")
@@ -1031,7 +1031,7 @@ func (e *Emitter) mapSet(p string, t *types.Map, k, v value, pos token.Pos) {
 		})
 	}
 
-	e.inst("call void @" + name + "(ptr " + p + ", " + k.typed() + ", " + v.typed() + ")")
+	e.invoke("void", "@"+name, []string{"ptr " + p, e.operand(k), e.operand(v)}, "")
 }
 
 // mapType returns the global holding the descriptor the runtime needs
@@ -1453,14 +1453,14 @@ func (e *Emitter) chained(x *ast.CallExpr, sel *ast.SelectorExpr, t types.Type, 
 		pair := e.irType(fsig, x.Pos())
 		fn := e.load("ptr", e.gep(pair, f, 0))
 		box := e.gep(pair, f, 1)
-		res := e.irType(fsig.Results(), x.Pos())
+		res := e.resultType(fsig.Results(), x.Pos())
 		call = func(args ...value) value {
-			list := "ptr " + box
+			parts := []string{"ptr " + box}
 			for _, a := range args {
-				list += ", " + a.typed()
+				parts = append(parts, e.operand(a))
 			}
 
-			return e.op("call "+res+" "+fn.s+"("+list+")", res)
+			return e.invoke(res, fn.s, parts, "")
 		}
 	}
 
@@ -1541,7 +1541,7 @@ func (e *Emitter) mapped(x *ast.CallExpr, sel *ast.SelectorExpr, t types.Type, h
 	fn := e.load("ptr", e.gep(pair, f, 0))
 	box := e.gep(pair, f, 1)
 	through := func(v value) value {
-		return e.op("call "+e.irType(fsig.Results(), x.Pos())+" "+fn.s+"(ptr "+box+", "+v.typed()+")", e.irType(fsig.Results(), x.Pos()))
+		return e.invoke(e.resultType(fsig.Results(), x.Pos()), fn.s, []string{"ptr " + box, e.operand(v)}, "")
 	}
 
 	rt := e.typeOf(x)

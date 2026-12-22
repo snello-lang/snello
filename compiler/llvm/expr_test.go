@@ -217,8 +217,8 @@ func main() {
 		t.Errorf("the table of constants is not copied from a constant of the module:\n%s", out)
 	}
 
-	if strings.Contains(irFunction(t, out, "sn__zeros"), "@llvm.memcpy") || !strings.Contains(irFunction(t, out, "sn__zeros"), "zeroinitializer") {
-		t.Errorf("an array of zeros is not zeroinitializer:\n%s", irFunction(t, out, "sn__zeros"))
+	if strings.Contains(irFunction(t, out, "sn__zeros"), "@llvm.memcpy") || !strings.Contains(irFunction(t, out, "sn__zeros"), "@llvm.memset") {
+		t.Errorf("an array of zeros, large, is not zeroed with memset:\n%s", irFunction(t, out, "sn__zeros"))
 	}
 
 	if strings.Contains(irFunction(t, out, "sn__built"), "@llvm.memcpy") {

@@ -842,6 +842,54 @@ func rawName(key string) string {
 	return key[strings.IndexByte(key, '.')+1:]
 }
 
+// dropTaken writes _ = rawTake(...) as the drop of the value where it
+// is, in its slot, or in its cell, which is freed after: a value taken
+// out only to be dropped is copied whole first, which for a large value
+// (large.go) is a memcpy of every byte of it, when its drop reads a few.
+// It reports whether x is such a call. Only the statement is written so:
+// within an expression, the slot could be written by an operand after
+// the take, so the value is copied out as rawTake's own case does.
+func (e *Emitter) dropTaken(x ast.Expr) bool {
+	call, ok := x.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return false
+	}
+
+	fn, ok := e.info.Uses[id].(*types.Func)
+	if !ok {
+		return false
+	}
+
+	key := lower.Key(fn)
+	switch key {
+	case "sync.rawTake", "deque.rawTake", "btree.rawTake", "buffer.rawTake":
+	default:
+		return false
+	}
+
+	t, ok := e.primitiveType(call)
+	if !ok {
+		return true // reported
+	}
+
+	at := func(p value) value { return e.op("inttoptr i64 "+p.s+" to ptr", "ptr") }
+	if key == "sync.rawTake" {
+		cell := at(e.operands(call.Args, []types.Type{types.Typ[types.Int]})[0])
+		e.dropIfNeeded(cell.s, t, call.Pos())
+		e.rt("sn_free", "void", cell)
+		return true
+	}
+
+	args := e.operands(call.Args, []types.Type{types.Typ[types.Int], types.Typ[types.Int]})
+	e.dropIfNeeded(e.elem(e.irType(t, call.Pos()), at(args[0]).s, args[1].s), t, call.Pos())
+	return true
+}
+
 // cellCall writes a primitive of the cells rc and sync share among
 // handles: a cell is a block the handles hold as its address, which no
 // handle owns alone, so none drops it, and whichever handle the counts
