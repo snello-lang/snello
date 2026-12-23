@@ -1009,10 +1009,7 @@ func (p *printer) ident(name *ast.Ident) {
 }
 
 // expr prints an expression at the outermost depth.
-func (p *printer) expr(expr ast.Expr) { p.expr1(expr, token.LowestPrec, 1) }
-
-// expr0 prints an expression at depth.
-func (p *printer) expr0(expr ast.Expr, depth int) { p.expr1(expr, token.LowestPrec, depth) }
+func (p *printer) expr(expr ast.Expr) { p.expr0(expr, 1) }
 
 // inside prints the expression between two brackets at depth: the lines it
 // goes on to are a step deeper than the opening bracket's.
@@ -1022,10 +1019,9 @@ func (p *printer) inside(expr ast.Expr, depth int) {
 	p.end(outer)
 }
 
-// expr1 prints x, an operand of an operator of precedence prec1, at
-// depth: how deep in calls, indexes and binary expressions it is, which
-// the spacing of binary operators reads.
-func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
+// expr0 prints an expression at depth: how deep in calls, indexes and
+// binary expressions it is, which the spacing of binary operators reads.
+func (p *printer) expr0(expr ast.Expr, depth int) {
 	switch x := expr.(type) {
 	case *ast.Ident:
 		p.ident(x)
@@ -1042,11 +1038,11 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 
 		p.list(token.LPAREN, "(", token.RPAREN, ")", len(x.Elts), func(i int) token.Pos { return x.Elts[i].Pos() }, func(i int) { p.expr0(x.Elts[i], depth) }, false)
 	case *ast.SelectorExpr:
-		p.expr1(x.X, token.HighestPrec, depth)
+		p.expr0(x.X, depth)
 		p.token(token.PERIOD, ".")
 		p.ident(x.Sel)
 	case *ast.IndexExpr:
-		p.expr1(x.X, token.HighestPrec, 1)
+		p.expr0(x.X, 1)
 		p.token(token.LBRACK, "[")
 		p.inside(x.Index, depth+1)
 		p.token(token.RBRACK, "]")
@@ -1057,7 +1053,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 	case *ast.UnaryExpr:
 		p.unaryExpr(x, depth)
 	case *ast.BinaryExpr:
-		p.binaryExpr(x, precedence, cutoff(x, depth), depth)
+		p.binaryExpr(x, cutoff(x, depth), depth)
 	case *ast.SpawnExpr:
 		p.token(token.SPAWN, "spawn")
 		p.space()
@@ -1067,7 +1063,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 	case *ast.TypeExpr:
 		p.typ(x.Type)
 	case *ast.TryExpr:
-		p.expr1(x.X, token.HighestPrec, depth)
+		p.expr0(x.X, depth)
 		p.token(token.QUESTION, "?")
 	case *ast.CompositeLit:
 		p.compositeLit(x)
@@ -1077,7 +1073,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 		p.space()
 		p.expr(x.Value)
 	case *ast.PartExpr:
-		p.expr1(x.X, token.HighestPrec, depth)
+		p.expr0(x.X, depth)
 		p.token(token.PERIOD, ".")
 		p.token(token.LBRACK, "[")
 		p.ident(x.Part)
@@ -1099,7 +1095,7 @@ func (p *printer) expr1(expr ast.Expr, precedence, depth int) {
 // bounds are written and one is a binary expression, at the outermost
 // depth.
 func (p *printer) sliceExpr(expr *ast.SliceExpr, depth int) {
-	p.expr1(expr.X, token.HighestPrec, 1)
+	p.expr0(expr.X, 1)
 	p.token(token.LBRACK, "[")
 	outer := p.begin()
 	blanks := false
@@ -1136,7 +1132,7 @@ func (p *printer) sliceExpr(expr *ast.SliceExpr, depth int) {
 // callExpr prints a call, its type arguments and its arguments, with
 // the line breaks between them its author wrote.
 func (p *printer) callExpr(expr *ast.CallExpr, depth int) {
-	p.expr1(expr.Fun, token.HighestPrec, depth)
+	p.expr0(expr.Fun, depth)
 	if len(expr.TypeArgs) > 0 {
 		p.token(token.LSS, "<")
 		p.typeList(expr.TypeArgs)
@@ -1167,16 +1163,16 @@ func (p *printer) unaryExpr(expr *ast.UnaryExpr, depth int) {
 		p.token(expr.Op, expr.Op.String())
 	}
 
-	p.expr1(expr.X, token.UnaryPrec, depth)
+	p.expr0(expr.X, depth)
 }
 
 // binaryExpr prints expr with a space on each side of an
 // operator whose precedence is below cutoff, and none on the sides of
 // one at or above it, so that a*b + c shows how it groups.
-func (p *printer) binaryExpr(expr *ast.BinaryExpr, precedence, cutoff, depth int) {
+func (p *printer) binaryExpr(expr *ast.BinaryExpr, cutoff, depth int) {
 	prec := expr.Op.Precedence()
 	blank := prec < cutoff
-	p.expr1(expr.X, prec, depth+diffPrec(expr.X, prec))
+	p.expr0(expr.X, depth+diffPrec(expr.X, prec))
 	if blank {
 		p.space()
 	}
@@ -1186,7 +1182,7 @@ func (p *printer) binaryExpr(expr *ast.BinaryExpr, precedence, cutoff, depth int
 		p.space()
 	}
 
-	p.expr1(expr.Y, prec+1, depth+1)
+	p.expr0(expr.Y, depth+1)
 }
 
 // cutoff returns the precedence from which binary operators of expr go
@@ -1261,13 +1257,13 @@ func diffPrec(expr ast.Expr, precedence int) int {
 // coalesce prints x ?? else, its else an expression or a return, a
 // break, a continue or a block that leaves.
 func (p *printer) coalesce(expr *ast.CoalesceExpr, depth int) {
-	p.expr1(expr.X, token.COALESCE.Precedence(), depth)
+	p.expr0(expr.X, depth)
 	p.space()
 	p.token(token.COALESCE, "??")
 	p.space()
 	switch e := expr.Else.(type) {
 	case ast.Expr:
-		p.expr1(e, token.COALESCE.Precedence(), depth)
+		p.expr0(e, depth)
 	case *ast.BlockStmt:
 		p.funcBody(e)
 	case ast.Stmt:

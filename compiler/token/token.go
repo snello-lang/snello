@@ -141,12 +141,9 @@ const (
 // Operator precedences: `??` binds loosest of all binary operators, so
 // `a ?? b` takes the whole expression on its right; then ||, &&, the
 // comparisons, + - | ^, and * / % << >> & &^, tightest. Unary
-// operators bind tighter than any binary operator.
-const (
-	LowestPrec  = 0
-	UnaryPrec   = 7
-	HighestPrec = 8
-)
+// operators bind tighter than any binary operator. LowestPrec is below
+// them all, what a token that is no binary operator has.
+const LowestPrec = 0
 
 var tokens = [...]string{
 	ILLEGAL: "ILLEGAL",
