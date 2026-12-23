@@ -1566,7 +1566,9 @@ func (p *printer) pattern(pattern ast.Pattern) {
 		p.patternList(x.Elts)
 	case *ast.VariantPat:
 		p.expr(x.Path)
-		p.patternList(x.Args)
+		if p.nextToken < len(p.tokens) && p.tokens[p.nextToken].kind == token.LPAREN { // none after a variant without fields, io.NotExist
+			p.patternList(x.Args)
+		}
 	case *ast.OrPat:
 		p.alternatives(x.Alts)
 	case *ast.TypePat:

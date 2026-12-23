@@ -75,6 +75,10 @@ var formCases = []formCase{
 	{"a comment over lines between arguments is no break", "package p\n\nfunc f() {\n\tk(a, /* x\n\ty */ b)\n}\n", "package p\n\nfunc f() {\n\tk(a, /* x\n\ty */ b)\n}\n"},
 	{"a slice over lines", "package p\n\nfunc f() {\n\tg(text[4:\n\t])\n}\n", "package p\n\nfunc f() {\n\tg(text[4:\n\t])\n}\n"},
 	{"a negative pattern", "package p\n\nfunc f(n int) int {\n\treturn match n {\n\t\t-1 => 0,\n\t\t-9..=-2 => 1,\n\t\t_ => 2,\n\t}\n}\n", "package p\n\nfunc f(n int) int {\n\treturn match n {\n\t\t-1 => 0,\n\t\t-9..=-2 => 1,\n\t\t_ => 2,\n\t}\n}\n"},
+	{"a package's variant without fields", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist=>1,\n\t\tio.Exists|io.Permission => 2,\n\t\t_ => 0,\n\t}\n}\n", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist => 1,\n\t\tio.Exists | io.Permission => 2,\n\t\t_ => 0,\n\t}\n}\n"},
+	{"a package's variant before a generic call", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist => g<P>(a, b),\n\t\tio.Exists => (1),\n\t\t_ => 0,\n\t}\n}\n", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist => g<P>(a, b),\n\t\tio.Exists => (1),\n\t\t_ => 0,\n\t}\n}\n"},
+	{"a variant's empty brackets stay as written", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist() => 1,\n\t\tNone() => 2,\n\t\t_ => 0,\n\t}\n}\n", "package p\n\nfunc f<P>(k io.Kind) int {\n\treturn match k {\n\t\tio.NotExist() => 1,\n\t\tNone() => 2,\n\t\t_ => 0,\n\t}\n}\n"},
+	{"a package's variant in an if binding", "package p\n\nfunc f(k io.Kind) {\n\tif io.NotExist() := k {\n\t\tg()\n\t}\n}\n", "package p\n\nfunc f(k io.Kind) {\n\tif io.NotExist() := k {\n\t\tg()\n\t}\n}\n"},
 	{"generic closing brackets", "package p\n\nfunc f() List<Option<int>> {\n\treturn New<List<int>>()\n}\n", "package p\n\nfunc f() List<Option<int>> {\n\treturn New<List<int>>()\n}\n"},
 }
 
