@@ -29,7 +29,7 @@ Windows, in PowerShell 5.1 or later:
 irm https://raw.githubusercontent.com/snello-lang/snello/main/release/install.ps1 | iex
 ```
 
-The installer selects the latest release, or the newest pre-release before the first stable release. It verifies the archive against the release checksums, verifies its provenance when the GitHub CLI is signed in, and runs `snello doctor`. If clang is missing, the installer can offer to install it.
+The installer selects the latest release. It verifies the archive against the release checksums, verifies its provenance when the GitHub CLI is signed in, and runs `snello doctor`. If clang is missing, the installer can offer to install it.
 
 Then:
 
