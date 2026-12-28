@@ -1,0 +1,160 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd_test
+
+import (
+	"encoding/hex"
+	"expect"
+	"math/bits"
+	"simd"
+	"testing"
+)
+
+// blockSize is how many bytes a block and a round key are.
+const blockSize = 16
+
+// chained is how many states each operation is checked on, each the
+// result before it, which runs through values as random ones would.
+const chained = 2000
+
+// noAES is why a test is skipped where there is nothing to test.
+const noAES = "the processor has no instructions for AES"
+
+// kept is an AES a package variable holds.
+var kept = simd.AES.Detect()
+
+// double returns a times x in AES's field.
+func double(a u8) u8 {
+	return a<<1 ^ (a>>7)*0x1b
+}
+
+// product returns a times b in AES's field.
+func product(a u8, b u8) u8 {
+	var out u8 = 0
+	var power = a
+	for bit := 0; bit < 8; bit++ {
+		out ^= power * (b >> u8(bit) & 1)
+		power = double(power)
+	}
+
+	return out
+}
+
+// sboxes returns the S-box and its inverse from their definition, FIPS
+// 197 section 5.1.1: the inverse in the field, and an affine transform.
+func sboxes() ([256]u8, [256]u8) {
+	var forward = [256]u8{}
+	var backward = [256]u8{}
+	for x := 0; x < 256; x++ {
+		var inverse u8 = 0
+		for y := 1; y < 256; y++ {
+			if product(u8(x), u8(y)) == 1 {
+				inverse = u8(y)
+			}
+		}
+
+		s := inverse ^ bits.RotateLeft8(inverse, 1) ^ bits.RotateLeft8(inverse, 2) ^ bits.RotateLeft8(inverse, 3) ^ bits.RotateLeft8(inverse, 4) ^ 0x63
+		forward[x] = s
+		backward[int(s)] = u8(x)
+	}
+
+	return (forward, backward)
+}
+
+// shifted returns the state with each byte through sbox and each row
+// moved by its number times step columns, 1 for ShiftRows and 3 for its
+// inverse.
+func shifted(state [16]u8, sbox ref [256]u8, step int) [16]u8 {
+	var out = [16]u8{}
+	for i := 0; i < blockSize; i++ {
+		row := i % 4
+		out[i] = sbox[int(state[(i+4*row*step)%blockSize])]
+	}
+
+	return out
+}
+
+// mixed returns the state with each column multiplied by the matrix
+// whose first row is given: MixColumns, or its inverse.
+func mixed(state [16]u8, row [4]u8) [16]u8 {
+	var out = [16]u8{}
+	for i := 0; i < blockSize; i++ {
+		column := i - i%4
+		for k := 0; k < 4; k++ {
+			out[i] ^= product(state[column+k], row[(k-i%4+4)%4])
+		}
+	}
+
+	return out
+}
+
+// added returns the state with the key added.
+func added(state [16]u8, key [16]u8) [16]u8 {
+	var out = state
+	for i := 0; i < blockSize; i++ {
+		out[i] ^= key[i]
+	}
+
+	return out
+}
+
+// vector returns the bytes as a vector.
+func vector(bytes [16]u8) simd.Vector<u8, 16> {
+	return simd.Vector<u8, 16>.FromArray(bytes)
+}
+
+// block returns the sixteen bytes text writes in hexadecimal.
+func block(text ref string) simd.Vector<u8, 16> {
+	return simd.Vector<u8, 16>.Load(hex.DecodeString(text) ?? []u8{}, 0) ?? simd.Vector<u8, 16>.Splat(0)
+}
+
+// Each operation gives what its steps give done a byte at a time.
+func TestAESOperations() {
+	aes := simd.AES.Detect() ?? {
+		testing.Skip(noAES)
+		return
+	}
+
+	forward, backward := sboxes()
+	var state = block("00112233445566778899aabbccddeeff")
+	var key = block("2b7e151628aed2a6abf7158809cf4f3c")
+	for i := 0; i < chained; i++ {
+		s := state.ToArray()
+		k := key.ToArray()
+		round := aes.EncryptRound(state, key)
+		last := aes.EncryptLastRound(state, key)
+		expect.True(round == vector(added(mixed(shifted(s, ref forward, 1), [4]u8{2, 3, 1, 1}), k)))
+		expect.True(last == vector(added(shifted(s, ref forward, 1), k)))
+		expect.True(aes.DecryptRound(state, key) == vector(added(mixed(shifted(s, ref backward, 3), [4]u8{14, 11, 13, 9}), k)))
+		expect.True(aes.DecryptLastRound(state, key) == vector(added(shifted(s, ref backward, 3), k)))
+		expect.True(aes.InverseMixColumns(key) == vector(mixed(k, [4]u8{14, 11, 13, 9})))
+		state = round
+		key = last
+	}
+}
+
+// An AES is used from wherever a value is kept, a package variable, a
+// closure and another task's among them, and each gives the same round.
+func TestAESKept() {
+	aes := simd.AES.Detect() ?? {
+		testing.Skip(noAES)
+		return
+	}
+
+	state := block("00112233445566778899aabbccddeeff")
+	key := block("2b7e151628aed2a6abf7158809cf4f3c")
+	want := aes.EncryptRound(state, key)
+	fromPackage := expect.IsSome(kept)
+	expect.True(fromPackage.EncryptRound(state, key) == want)
+
+	inClosure := func() bool { return aes.EncryptRound(state, key) == want }
+	expect.True(inClosure())
+
+	task := spawn func() bool { return aes.EncryptRound(state, key) == want }()
+	expect.True(task.Join() ?? false)
+
+	several := []simd.AES{aes, aes}
+	expect.True(several[1].EncryptRound(state, key) == want)
+}

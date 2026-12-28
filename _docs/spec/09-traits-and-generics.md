@@ -205,7 +205,7 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 | `IndexMut<K, V>` | `IndexMut(k K) mut V`, on `mut Self` | `Index<K, V>` |
 | `Lookup<K, V>` | `Get(k K) ref V?` | |
 | `LookupMut<K, V>` | `GetMut(k K) mut V?`, on `mut Self` | `Lookup<K, V>` |
-| `Reflect`, `Attribute` | nothing | |
+| `Reflect`, `Opaque`, `Attribute` | nothing | |
 | `FieldAttribute`, `VariantAttribute`, `TypeAttribute` | nothing | `Attribute` |
 
 Some types implement a standard trait by their structure, with nothing listed:
@@ -248,6 +248,47 @@ struct ParseError impl Error { line int; reason string }
 func points(p Point) bool {
 	q := p.Clone()
 	return p == q && p.Cmp(ref q) == Equal
+}
+```
+
+### Opaque structs
+
+A struct that implements `Opaque` is made by its own package alone, so having a value of it says what the package checked before making one ([why](../design/00-syntax-conventions.md#opaque-structs)). Its own package writes its literal as any struct's. For every other package a literal is refused, `cannot build account.Administrator with a literal: it is Opaque, so only package account makes one; use account.Login`, the message naming a function of the package that gives one, and so is a reflecting function used with it, `account.Administrator is Opaque, so only package account builds one or reads its fields; use what package account exports for it` ([what reflection reaches](#what-reflection-reaches)), and a view of a borrowed one as another type, `cannot convert ref account.Administrator to Look: account.Administrator is Opaque, so only package account sees one as another type` ([conversions](04-types.md#conversions)).
+
+It has no zero value in any package, its own included: a declaration without a value is refused, `cannot declare a without a value: account.Administrator is Opaque, made only by package account, and has no zero value; give it one from account.Login, or declare it account.Administrator?`, and so is each other way of making one that [zero values](04-types.md#zero-values) lists, a conversion among them. A value it was given a program copies, when the struct is `Copy`, moves, lends, passes and holds as any other.
+
+Only a struct implements `Opaque`, or a trait that refines it, `Phase cannot be Opaque: only a struct can be`. The struct exports no field, a field a trait gives it included, `Email cannot be Opaque: its field Address is exported, so any package could change it`, and does not implement `Reflect`, `Email cannot be Opaque and Reflect: Reflect lets every package build one, and Opaque lets none`.
+
+<!-- spec: declarations -->
+```go
+struct Email impl Clone, Opaque { address string }
+
+func ParseEmail(text string) Email? {
+	if !text.Contains("@") {
+		return None
+	}
+
+	return Some(Email{address: text})
+}
+
+func (e ref Email) Address() ref string { return ref e.address }
+
+struct Letter { to Email; body string }
+
+struct Site impl Opaque { Host string } // ERROR "Site cannot be Opaque: its field Host is exported"
+
+enum Phase impl Opaque { Idle; Busy } // ERROR "Phase cannot be Opaque: only a struct can be"
+
+struct Both impl Opaque, Reflect { n int } // ERROR "Both cannot be Opaque and Reflect"
+
+func opaque() {
+	var none Email // ERROR "cannot declare none without a value: Email is Opaque"
+	var letter Letter // ERROR "cannot declare letter without a value: Letter has no zero value"
+	var maybe Email?
+	maybe = ParseEmail("ada@example.org")
+	_ = maybe
+	_ = none
+	_ = letter
 }
 ```
 
@@ -761,7 +802,7 @@ func main() {
 
 ### What reflection reaches
 
-A reflecting function reaches the fields and variants its package can name: every field and variant of a type its package declares, the exported ones of another package's, and a blank field of any. A type that lists the predeclared trait `Reflect` opens all its fields and variants to every reflecting function, which may then read them and build a value of it; `Reflect` opens only the fields its type's package declares, so a type declared over another package's struct opens none of them. A type with a field or a variant a function cannot reach is refused where the function is used with it, `field buf of strings.Builder is not exported; export it, or list Reflect on strings.Builder`; nothing is passed over in silence. A field or variant reached is read as code written by hand would read it ([why](../design/11-reflection-at-compile-time.md#3-what-reflection-reaches)).
+A reflecting function reaches the fields and variants its package can name: every field and variant of a type its package declares, the exported ones of another package's, and a blank field of any. A type that lists the predeclared trait `Reflect` opens all its fields and variants to every reflecting function, which may then read them and build a value of it; `Reflect` opens only the fields its type's package declares, so a type declared over another package's struct opens none of them. A function of another package reaches nothing of a struct that implements `Opaque`, not even that it has no fields ([Opaque structs](#opaque-structs)). A type with a field or a variant a function cannot reach is refused where the function is used with it, `field buf of strings.Builder is not exported; export it, or list Reflect on strings.Builder`; nothing is passed over in silence. A field or variant reached is read as code written by hand would read it ([why](../design/11-reflection-at-compile-time.md#3-what-reflection-reaches)).
 
 A match on a type takes no type argument that holds a borrow, `kind's T cannot hold View: it holds a borrow, which kind matches on the type of`, and a loop over parts reaches no field that holds one, `field src of Decoder holds a borrow, ref string, which no type argument holds` ([borrows in generic code](08-ownership.md#borrows-in-generic-code)).
 

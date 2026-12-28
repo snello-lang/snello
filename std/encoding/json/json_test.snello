@@ -221,6 +221,17 @@ struct Loose {
 	Gone string @json.Skip
 }
 
+// Types that hold, skipped, one JSON cannot reach: in a struct, in a
+// variant, and in one whose fields stand beside its tag.
+struct Kept {
+	N     int
+	Built strings.Builder? @json.Skip
+}
+
+enum Parcel { Sent(n int, built strings.Builder? @json.Skip) }
+
+enum Crate @json.Tag("kind") { Shut(n int, built strings.Builder? @json.Skip) }
+
 enum Ev2 { V(x string @json.Skip, y string @json.OmitEmpty, z int @json.Name("Z")) }
 
 // The JSON example's value, a recursive enum holding collections.
@@ -541,6 +552,31 @@ func TestAttributeEdges() {
 
 	expect.Equal(ref expect.IsOk(json.Marshal(ref V("s".Clone(), "y".Clone(), 4))), `{"V":{"y":"y","Z":4}}`)
 	expect.Equal(ref expect.IsErr(json.Unmarshal<Kind>(`{"Duo":{"a":1}}`)).Error(), "json: missing field second at offset 7")
+}
+
+// A skipped field's type is asked nothing: it may be one JSON can
+// neither write nor read, another package's with fields of its own.
+func TestSkippedType() {
+	expect.Equal(ref expect.IsOk(json.Marshal(ref Kept{N: 1, Built: Some(strings.Builder{})})), `{"N":1}`)
+	kept := expect.IsOk(json.Unmarshal<Kept>(`{"N":2,"Built":"x"}`))
+	expect.Equal(ref kept.N, ref 2)
+	expect.True(kept.Built.IsNone())
+
+	expect.Equal(ref expect.IsOk(json.Marshal(ref Sent(3, Some(strings.Builder{})))), `{"Sent":{"n":3}}`)
+	match expect.IsOk(json.Unmarshal<Parcel>(`{"Sent":{"n":4}}`)) {
+		Sent(n, built) => {
+			expect.Equal(ref n, ref 4)
+			expect.True(built.IsNone())
+		},
+	}
+
+	expect.Equal(ref expect.IsOk(json.Marshal(ref Shut(5, Some(strings.Builder{})))), `{"kind":"Shut","n":5}`)
+	match expect.IsOk(json.Unmarshal<Crate>(`{"n":6,"kind":"Shut"}`)) {
+		Shut(n, built) => {
+			expect.Equal(ref n, ref 6)
+			expect.True(built.IsNone())
+		},
+	}
 }
 
 // A type that writes and reads its own JSON is written and read its own

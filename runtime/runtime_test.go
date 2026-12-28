@@ -401,6 +401,28 @@ var (
 // written from, checked in so that the tests read it offline.
 var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
+// objectsDir holds the runtime's objects the probes are linked with, and
+// compiledRuntimes their paths by the command that compiled them. No test
+// here runs beside another, so nothing guards them.
+var (
+	objectsDir       string
+	compiledRuntimes = map[string][]string{}
+)
+
+// TestMain gives the runtime's objects a directory for the whole run.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "snello-runtime")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	objectsDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 // TestTrapFlags gives the sanitizer's options in trap mode when TrapEnv
 // says TrapOn, and none when it is unset or says anything else, as a
 // user's build leaves it.
@@ -2602,9 +2624,9 @@ func symbolLine(line string) (name, section string) {
 // for the main task rather than starting a thread, so the main task
 // runs again within a few tens of milliseconds of each sleep's end,
 // within a second in all on a loaded machine, with the workers as many
-// as the cores; at most one more, where three signals in a row found
-// no point to leave at, as on a thread the system left unrun on a
-// loaded runner, and the monitor started a thread as before. The probe
+// as the cores; at most one more, where a thread answered three times
+// that it was at no point to leave at, or the system left it unrun for
+// silent_limit, and the monitor started a thread. The probe
 // gives an added worker a spinner of its own, so every wake finds every
 // worker held: each must find a task preempted since the wake before, or
 // the one worker added since it.
@@ -2655,6 +2677,84 @@ func TestPreempted(t *testing.T) {
 		}
 
 		preemptedBefore, workersBefore = preemptedThen, workersThen
+	}
+}
+
+// TestPreemptedUnanswered holds what the monitor makes of a thread that
+// does not answer it. On every core a task computes with the signal
+// blocked, so that its thread is silent as one the system does not run
+// is on a loaded machine. Silent for a short while, no worker is added,
+// and the main task runs once a thread answers and leaves its task; a
+// machine that itself holds the threads back can lengthen the silence,
+// so one run of three is enough. Silent for good, a worker is added.
+func TestPreemptedUnanswered(t *testing.T) {
+	if !opensCode() || runtime.GOOS == windowsOS {
+		t.Skip("the probes' compiler cannot open code to preemption, or the system preempts without a signal")
+	}
+
+	probe := `#include "internal.h"
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+static int64_t silent_ms;
+static _Atomic int64_t held;
+static void mask(int how) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGURG);
+    pthread_sigmask(how, &set, NULL);
+}
+` + probeOpen + `static void spin(void *arg) {
+    (void)arg;
+    mask(SIG_BLOCK);
+    atomic_fetch_add(&held, 1);
+    int64_t start = sn_time_mono();
+    while (silent_ms < 0 || sn_time_mono() - start < silent_ms * 1000000) {
+    }
+
+    mask(SIG_UNBLOCK);
+    volatile int64_t x = 0;
+    for (;;) {
+        x++;
+    }
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    silent_ms = atoi(argv[1]);
+    for (int64_t i = 0; i < sn_cores(); i++) {
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
+    }
+
+    do { // the last worker is held only once the main task has left it
+        sn_sleep(1000000);
+    } while (atomic_load(&held) < sn_cores());
+
+    printf("%lld\n", (long long)(sn_sched_workers() - sn_cores()));
+    return 0;
+}
+`
+	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
+	added := func(silent string) string {
+		out, err := runProbe(bin, silent)
+		if err != nil {
+			t.Fatalf("silent for %s ms: %v\n%s", silent, err, out)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+
+	const short = "80" // less than silent_limit, and long enough for three looks that ask
+	workers := added(short)
+	for try := 1; try < 3 && workers != "0"; try++ {
+		workers = added(short)
+	}
+
+	if workers != "0" {
+		t.Errorf("threads silent for %s ms: %s workers added, want none: a thread that has not answered is not blocked", short, workers)
+	}
+
+	if added("-1") == "0" {
+		t.Error("threads silent for good: no worker added, want one for the main task to run on")
 	}
 }
 
@@ -5212,8 +5312,9 @@ func buildProbeAs(t *testing.T, dir, src string, mode ...string) string {
 	bin := probePath(dir)
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off"}
 	args = append(append(append(args, systemProbeFlags()...), mode...), TrapFlags()...)
+	objects := runtimeObjects(t, cc, args)
 	args = append(args, "-o", bin, filepath.Join(dir, "probe.c"))
-	args = append(append(args, Paths(dir)...), systemProbeSources(t, dir)...)
+	args = append(append(args, objects...), systemProbeSources(t, dir)...)
 	if runtime.GOOS != windowsOS {
 		args = append(args, posixProbeLibs...)
 	}
@@ -5222,6 +5323,44 @@ func buildProbeAs(t *testing.T, dir, src string, mode ...string) string {
 	}
 
 	return bin
+}
+
+// runtimeObjects returns the runtime's objects as cc compiles them with
+// args. They are compiled once for each args and linked into every probe
+// that asks for the same, since the runtime takes far longer to compile
+// than a probe.
+func runtimeObjects(t *testing.T, cc string, args []string) []string {
+	t.Helper()
+	key := strings.Join(append([]string{cc}, args...), " ")
+	if objects := compiledRuntimes[key]; objects != nil {
+		return objects
+	}
+
+	dir := filepath.Join(objectsDir, strconv.Itoa(len(compiledRuntimes)))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, data := range Files() {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	paths := Paths(dir)
+	compile := exec.Command(cc, append(append(slices.Clone(args), "-Wno-unused-command-line-argument", "-c"), paths...)...) // args hold the link's options too
+	compile.Dir = dir                                                                                                       // where the objects are written
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	objects := make([]string, len(paths))
+	for i, path := range paths {
+		objects[i] = strings.TrimSuffix(path, ".c") + ".o"
+	}
+
+	compiledRuntimes[key] = objects
+	return objects
 }
 
 // runProbe runs the probe bin with args and returns what it wrote, its

@@ -1,0 +1,109 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd_test
+
+import (
+	"expect"
+	"simd"
+	"testing"
+)
+
+// noSHA3 is why a test is skipped where there is nothing to test.
+const noSHA3 = "the processor has no instructions for SHA-3"
+
+// keccakRotations are how far the permutation turns each lane, and
+// keccakPlaces where it puts it, FIPS 202 sections 3.2.2 and 3.2.3, from
+// lane 1 along the path the two steps follow together.
+var keccakRotations = [24]int{1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44}
+var keccakPlaces = [24]int{10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1}
+
+// keccakRounds are the constants of the rounds, FIPS 202 section 3.2.5.
+var keccakRounds = [24]u64{
+	0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+	0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+	0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+	0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+	0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+	0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+}
+
+// permute runs the permutation of SHA-3 on two states, one to a lane.
+func permute(state mut []simd.Vector<u64, 2>) {
+	for _, constant := range keccakRounds {
+		var parity = []simd.Vector<u64, 2>{}
+		for x := 0; x < 5; x++ {
+			parity.Push(state[x].Xor(state[x+5]).Xor(state[x+10]).Xor(state[x+15]).Xor(state[x+20]))
+		}
+
+		for x := 0; x < 5; x++ {
+			change := parity[(x+4)%5].Xor(parity[(x+1)%5].RotateLeft(1))
+			for y := 0; y < 25; y += 5 {
+				state[x+y] = state[x+y].Xor(change)
+			}
+		}
+
+		var moving = state[1]
+		for i, place := range keccakPlaces {
+			next := state[place]
+			state[place] = moving.RotateLeft(keccakRotations[i])
+			moving = next
+		}
+
+		for y := 0; y < 25; y += 5 {
+			row := []simd.Vector<u64, 2>{state[y], state[y+1], state[y+2], state[y+3], state[y+4]}
+			for x := 0; x < 5; x++ {
+				state[y+x] = row[x].Xor(row[(x+2)%5].AndNot(row[(x+1)%5]))
+			}
+		}
+
+		state[0] = state[0].Xor(simd.Vector<u64, 2>.Splat(constant))
+	}
+}
+
+// permuteByInstructions is permute, compiled for the instructions.
+func permuteByInstructions(sha simd.SHA3, state mut []simd.Vector<u64, 2>) {
+	_ = sha
+	permute(mut state)
+}
+
+// started returns two states, the first of zeros and the second of its
+// lanes' numbers.
+func started() []simd.Vector<u64, 2> {
+	var state = []simd.Vector<u64, 2>{}
+	for i := 0; i < 25; i++ {
+		state.Push(simd.Vector<u64, 2>.FromArray([2]u64{0, u64(i)}))
+	}
+
+	return state
+}
+
+// The permutation of zeros gives the lanes its authors publish.
+func TestPermutation() {
+	var state = started()
+	permute(mut state)
+	expect.Equal(state[0][0], u64(0xf1258f7940e1dde7))
+	expect.Equal(state[1][0], u64(0x84d5ccf933c0478a))
+	expect.Equal(state[24][0], u64(0xeaf1ff7b5ceca249))
+}
+
+// A function compiled for the instructions computes what it does without
+// them, in both lanes.
+func TestSHA3() {
+	sha := simd.SHA3.Detect() ?? {
+		testing.Skip(noSHA3)
+		return
+	}
+
+	var plain = started()
+	var byInstructions = started()
+	for i := 0; i < 10; i++ {
+		permute(mut plain)
+		permuteByInstructions(sha, mut byInstructions)
+	}
+
+	for i := 0; i < 25; i++ {
+		expect.True(plain[i] == byInstructions[i])
+	}
+}

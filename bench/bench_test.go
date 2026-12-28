@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ import (
 )
 
 // programs are the benchmarks, by the stem of their files.
-var programs = []string{"fib", "tree", "words", "churn", "tasks", "memory", "variadic", "json", "iterators", "maphash", "files", "calls"}
+var programs = []string{"fib", "tree", "words", "churn", "tasks", "memory", "variadic", "json", "iterators", "maphash", "files", "calls", "crypto"}
 
 // runs is how many times a binary is timed, after a first run that is
 // discarded, since the first run of a new binary pays for the system's
@@ -51,7 +52,7 @@ const runs = 10
 
 // timed are the programs that time themselves and print the timings on
 // their last line, which varies from run to run and is not compared.
-var timed = map[string]bool{"tasks": true, "memory": true, "variadic": true, "json": true, "iterators": true, "maphash": true, "files": true, "calls": true}
+var timed = map[string]bool{"tasks": true, "memory": true, "variadic": true, "json": true, "iterators": true, "maphash": true, "files": true, "calls": true, "crypto": true, "crypto_rounds": true, "crypto_stitched": true}
 
 // TestBenchmarks builds every program here in Snello and in Go, checks
 // that they print the same, and when SNELLO_BENCH is set times them
@@ -63,12 +64,14 @@ func TestBenchmarks(t *testing.T) {
 	timing := os.Getenv("SNELLO_BENCH") != ""
 	dir := t.TempDir()
 	var m *measure.Measurer
+	names := programs
 	if timing {
 		m = measure.New(t)
+		names = append(slices.Clone(programs), "crypto_rounds", "crypto_stitched")
 	}
 
 	var rows []string
-	for _, name := range programs {
+	for _, name := range names {
 		bins := map[string]string{
 			"snello": buildSnello(t, dir, name),
 			"go":     buildGo(t, dir, name),
@@ -345,7 +348,8 @@ func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
 func buildGo(t *testing.T, dir, name string) string {
 	t.Helper()
 	bin := filepath.Join(dir, platform.Host().Executable(name+"-go"))
-	if out, err := exec.Command("go", "build", "-o", bin, name+".go").CombinedOutput(); err != nil {
+	source, _, _ := strings.Cut(name, "_") // the variants of a program are compared with the one Go program
+	if out, err := exec.Command("go", "build", "-o", bin, source+".go").CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", name, err, out)
 	}
 

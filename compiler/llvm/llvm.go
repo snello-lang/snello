@@ -187,13 +187,15 @@ type Emitter struct {
 	nspawn        int                             // spawns of the function being written, counted for their stems (spawnStem)
 	ncold         int                             // cold regions of the function being written, counted for their stems (coldStem)
 	bodyAttrs     string                          // the attributes the next body written carries, a cold region's; taken as it is written
+	bodyProofs    instructionSet                  // the instructions the next body written is compiled for beside those its parameters prove; taken as it is written (instructions.go)
 	keptByName    []string                        // the variables the analysis of the linked program finds by name, which no optimization may merge or remove (keptNames)
 	constants     map[string]value                // the constant written for each constant value lent, by its text: its type and its global
 	seq           int                             // values and deferred calls registered so far, ordering what a return releases
 	boxWords      int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
 	boxNeed       int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
 	state         map[string]bool                 // the named types and helpers written so far
-	features      map[string]bool                 // the attribute groups of the loops written for a processor's feature (crc.go)
+	features      map[string]string               // the attribute groups of the functions compiled for more than the target, each with the features it adds (instructions.go)
+	walked        []*types.Named                  // the structs the walk under way for a proof has met, kept to be used again (instructions.go)
 	members       map[string][]int                // for an aggregate type laid out with padding members, where each of its parts is among them (aggregate)
 	bodies        map[string]string               // each named struct type\'s body, for a constant of it written member by member (staticValue)
 	namedScalars  map[string]int64                // each named type's scalars, recorded where its body is written, for large (large.go)
@@ -279,6 +281,8 @@ type function struct {
 	line       int    // the line of the statement being written
 	artificial bool   // a function of the backend's own, all at line zero in a debug build, which a debugger steps through
 	self       string // the slot holding the running task for its guards, once one is registered (taskSlot)
+
+	instructions instructionSet // what it is compiled for beside the target's, by the proofs it holds (instructions.go)
 }
 
 // A loop open at this point: the label continue jumps to, the one
@@ -659,7 +663,7 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 		dlocs:         make(map[dloc]int),
 		decls:         make(map[string]string),
 		state:         make(map[string]bool),
-		features:      make(map[string]bool),
+		features:      make(map[string]string),
 		namedAligns:   make(map[string]int64),
 		members:       make(map[string][]int),
 		bodies:        make(map[string]string),
@@ -862,8 +866,8 @@ func emitPass(cfg Config, target abi, words int, files []*token.File, fs []*ast.
 	}
 
 	sort.Strings(groups)
-	for _, g := range groups { // a loop's attributes, the target's and a feature, which Targeted fills too
-		put(&out, "attributes", g, " = { \"snello-target\"=\"unset\" ", featureMark, "=\"", crcGroups[g], "\" }\n")
+	for _, g := range groups { // the target's attributes and the features added, which Targeted fills too
+		put(&out, "attributes", g, " = { \"snello-target\"=\"unset\" ", featureMark, "=\"", e.features[g], "\" }\n")
 	}
 
 	out.WriteString(emptyGroup) // every function's attributes, which Targeted fills with the target's (target.go): last, as it looks for it
@@ -1248,7 +1252,7 @@ func (e *Emitter) end(section *bytes.Buffer, outer *function) {
 	f.loops, f.frames, f.temps, f.defers = f.loops[:0], f.frames[:0], f.temps[:0], f.defers[:0]
 	f.captured, f.sig, f.tmp, f.terminated, f.subprogram, f.loc = nil, nil, 0, false, 0, ""
 	f.scope, f.file, f.line, f.artificial, f.result, f.exit, f.self = 0, 0, 0, false, "", "", ""
-	f.into = false
+	f.into, f.instructions = false, 0
 	e.spare = append(e.spare, f)
 	e.fn = outer
 }
@@ -1972,9 +1976,10 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 	}
 	outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns, outerColds := e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold
 	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold = display, name, 0, 0, 0, 0
-	attrs := e.bodyAttrs
-	e.bodyAttrs = ""
+	attrs, instructions := e.bodyAttrs, e.bodyProofs|e.proven(params)
+	e.bodyAttrs, e.bodyProofs = "", 0
 	outer := e.begin(sig)
+	e.fn.instructions = instructions
 	typ := ""
 	if e.cfg.Debug {
 		typ = e.routineType(sig.Results(), params)
@@ -2000,7 +2005,7 @@ func (e *Emitter) writeBody(name, display string, sig *types.Signature, params [
 		e.exports[name] = "declare hidden " + result + " @" + name + "(" + strings.Join(paramTypes(list), ", ") + ")"
 	}
 
-	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", attrs, e.ownAttrs(), funcAttrs, e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
+	put(&e.funcs, "define ", link, result, " @", name, "(", strings.Join(list, ", "), ")", attrs, e.ownAttrs(), e.instructionAttrs(instructions), e.section, e.group(name, link, false), " !dbg !", strconv.Itoa(e.fn.subprogram), " {\nentry:\n")
 	e.end(&e.funcs, outer)
 	e.funcs.WriteString("}\n\n")
 	e.within, e.symbol, e.nclosure, e.nthunk, e.nspawn, e.ncold = outerWithin, outerSymbol, outerClosures, outerThunks, outerSpawns, outerColds

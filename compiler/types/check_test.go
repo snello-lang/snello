@@ -433,6 +433,10 @@ var handledErrors = map[string]bool{
 	"length-index.snello":           true,
 	"make-array-copy.snello":        true,
 	"length-array-literal.snello":   true,
+	// Only its own package makes a value of an Opaque type, which is a
+	// struct that exports no field and is not Reflect.
+	"opaque-elsewhere.snello": true,
+	"opaque-declared.snello":  true,
 }
 
 func TestNegativePrograms(t *testing.T) {

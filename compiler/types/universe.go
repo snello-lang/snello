@@ -65,6 +65,9 @@ var (
 	// reflecting function reaches all its fields and variants, and builds
 	// it from them, which its package says by listing it.
 	ReflectTrait = standardTrait("Reflect")
+	// OpaqueTrait keeps the making of a struct to its own package: it has
+	// no zero value, and no other package writes a literal of it.
+	OpaqueTrait = standardTrait("Opaque")
 	// AttributeTrait makes a type's constants attributes, written with @
 	// on a field, a variant or a type and read at compile time by attr.
 	AttributeTrait = standardTrait("Attribute")
@@ -107,7 +110,7 @@ var (
 
 var standardTraits = [...]*Trait{
 	CopyTrait, CloneTrait, EqTrait, OrdTrait, HashTrait, DropTrait, ErrorTrait,
-	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, WordTrait, ReflectTrait, AttributeTrait,
+	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, WordTrait, ReflectTrait, OpaqueTrait, AttributeTrait,
 	FieldAttributeTrait, VariantAttributeTrait, TypeAttributeTrait,
 	IndexTrait, IndexMutTrait, LookupTrait, LookupMutTrait,
 }

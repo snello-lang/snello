@@ -1,0 +1,40 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd
+
+// A SHA3 says the processor has instructions for SHA-3, FEAT_SHA3 on
+// arm64: an exclusive or of three values, two that join one with a
+// rotation, and one that joins it with a bit clear. x86-64 has none, and
+// there Detect always gives None. A program has one only by asking,
+// SHA3.Detect.
+//
+// It has no methods. Each of the instructions is two operations a Vector
+// has already, Xor with Xor, RotateLeft or AndNot, and a function that
+// takes a SHA3 is compiled for the instructions, so the compiler joins
+// the operations there. One permutation, written once with vectors of two
+// u64 lanes, serves both kinds of processor:
+//
+//	func permuteByInstructions(sha simd.SHA3, state mut [25]simd.Vector<u64, 2>) {
+//		permute(mut state) // written into its caller, and compiled for what the caller is
+//	}
+//
+// The instructions pay where two states are hashed side by side, one to a
+// lane, and hardly for one.
+struct SHA3 impl Copy, Opaque {}
+
+// SHA3.Detect returns a SHA3 when the processor has the instructions, and
+// None when it does not. The processor was asked once, when the program
+// started.
+func SHA3.Detect() SHA3? {
+	if !hasSHA3() {
+		return None
+	}
+
+	return Some(SHA3{})
+}
+
+// hasSHA3 reports whether the processor has the instructions, which the
+// runtime read at start-up. The runtime provides it.
+func hasSHA3() bool

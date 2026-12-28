@@ -262,6 +262,22 @@ func TestShifts() {
 	expect.Equal(simd.Vector<u64, 2>.Splat(8).ShiftRight(3).ToArray()[0], u64(1))
 }
 
+// A rotation brings back the bits that leave, a count past the width goes
+// round again and one below 0 turns right.
+func TestRotateLeft() {
+	bytes := simd.Vector<u8, 16>.Splat(0b1000_0001)
+	expect.Equal(bytes.RotateLeft(0)[0], u8(0b1000_0001))
+	expect.Equal(bytes.RotateLeft(1)[15], u8(0b0000_0011))
+	expect.Equal(bytes.RotateLeft(8)[0], u8(0b1000_0001))
+	expect.Equal(bytes.RotateLeft(9)[0], u8(0b0000_0011))
+	expect.Equal(bytes.RotateLeft(-1)[0], u8(0b1100_0000))
+	expect.Equal(simd.Vector<i8, 16>.Splat(-128).RotateLeft(1)[0], i8(1))
+	expect.Equal(simd.Vector<u16, 4>.Splat(0x1234).RotateLeft(4)[3], u16(0x2341))
+	expect.Equal(simd.Vector<u32, 4>.Splat(0x12345678).RotateLeft(-8)[1], u32(0x78123456))
+	expect.Equal(simd.Vector<u64, 2>.Splat(0x0123456789abcdef).RotateLeft(60)[1], u64(0xf0123456789abcde))
+	expect.Equal(simd.Vector<u64, 2>.Splat(0x0123456789abcdef).RotateLeft(-68)[0], u64(0xf0123456789abcde))
+}
+
 // A mask's lanes read as bits, counted, searched and selected by.
 func TestMasks() {
 	lanes := simd.Vector<u8, 16>.FromArray([16]u8{0, 9, 2, 9, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 9})

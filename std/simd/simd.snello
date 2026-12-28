@@ -110,14 +110,20 @@
 //
 // # The processors
 //
-// Every operation runs on every processor Snello builds for: arm64's
-// NEON, and x86-64 from the level every Snello build for it names,
-// x86-64-v2, which Intel's processors have had since 2008 and AMD's
-// since 2011, their low-power ones since 2013. Each gives the same lanes
-// for the same inputs, a float's sum included; the one thing not
+// Every operation of a vector runs on every processor Snello builds
+// for: arm64's NEON, and x86-64 from the level every Snello build for it
+// names, x86-64-v2, which Intel's processors have had since 2008 and
+// AMD's since 2011, their low-power ones since 2013. Each gives the same
+// lanes for the same inputs, a float's sum included; the one thing not
 // specified is which of a zero and a negative zero, equal as they are,
 // the least or the greatest of float lanes is, which may differ between
 // processors and between builds.
+//
+// The instructions of cryptography are not on every processor: a round
+// of AES, a multiplication with no carries, and the rounds of SHA-2 and
+// SHA-3. A program asks for each kind, AES.Detect, CarrylessMultiply's,
+// SHA256's, SHA512's or SHA3's, and has the operations as methods of the
+// value it is given, or None.
 //
 // # Prefetch
 //
@@ -345,6 +351,17 @@ func (v Vector<T, N>) ShiftRight(count int) Vector<T, N> {
 	return match T {
 		f32 | f64 => refuse("simd shifts integer lanes alone: a float lane has no bits to shift"),
 		_ => vectorShiftRight<T, N>(v, count),
+	}
+}
+
+// RotateLeft turns each integer lane left by count bits, the bits that
+// leave at the top coming back at the bottom, the same count for every
+// lane; a count past the lane's width goes round again, and one below 0
+// turns right. Float lanes are refused where the program is compiled.
+func (v Vector<T, N>) RotateLeft(count int) Vector<T, N> {
+	return match T {
+		f32 | f64 => refuse("simd rotates integer lanes alone: a float lane has no bits to rotate"),
+		_ => vectorRotateLeft<T, N>(v, count),
 	}
 }
 
@@ -616,6 +633,9 @@ func vectorAndNot<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Vector<T, N>
 func vectorNot<T: Copy, N: int>(v Vector<T, N>) Vector<T, N>
 func vectorShiftLeft<T: Copy, N: int>(v Vector<T, N>, count int) Vector<T, N>
 func vectorShiftRight<T: Copy, N: int>(v Vector<T, N>, count int) Vector<T, N>
+
+// vectorRotateLeft turns each lane left by count bits, modulo its width.
+func vectorRotateLeft<T: Copy, N: int>(v Vector<T, N>, count int) Vector<T, N>
 
 // The comparisons, each lane of the mask all ones where true.
 func vectorEqual<T: Copy, N: int>(a Vector<T, N>, b Vector<T, N>) Mask<T, N>

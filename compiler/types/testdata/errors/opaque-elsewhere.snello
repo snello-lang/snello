@@ -1,0 +1,15 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: only its own package makes a value of an Opaque struct. Fix:
+// call the function its package gives, simd.AES.Detect().
+
+package p
+
+import "simd"
+
+func forged() {
+	aes := simd.AES{} // ERROR "cannot build simd.AES with a literal: it is Opaque, so only package simd makes one; use simd.AES.Detect"
+	_ = aes
+}

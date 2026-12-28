@@ -157,7 +157,8 @@ struct OmitEmpty impl FieldAttribute {}
 // Skip leaves a field out of JSON: it is never written, and read, it
 // takes its default, or the empty value of its type, None, "", [] or
 // {}, whatever the text holds. A skipped field of another type declares
-// a default, or reading it is an error. On a variant, Skip and
+// a default, or reading it is an error. Its type may be one JSON cannot
+// hold, since nothing of it is written or read. On a variant, Skip and
 // OmitEmpty apply to its named fields; an unnamed field keeps its
 // place.
 struct Skip impl FieldAttribute {}
@@ -1341,18 +1342,21 @@ func writeValue<T>(v ref T, w mut writer) {
 			for f := range fields(T) {
 				match f.name { // decided when the program is compiled: a blank field holds no data, only its place, and its type is never written
 					"_" => {},
-					_ => {
-						if attr(f, Skip).IsNone() && !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
-							if !first {
-								w.out.WriteByte(valueSeparator)
+					_ => match attr(f, Skip) { // so is this: a skipped field's type is never written either
+						Some(_) => {},
+						None => {
+							if !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
+								if !first {
+									w.out.WriteByte(valueSeparator)
+								}
+
+								first = false
+								writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
+
+								w.out.WriteByte(nameSeparator)
+								writeValue(ref v.[f], mut w)
 							}
-
-							first = false
-							writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
-
-							w.out.WriteByte(nameSeparator)
-							writeValue(ref v.[f], mut w)
-						}
+						},
 					},
 				}
 			}
@@ -1387,12 +1391,19 @@ func writeValue<T>(v ref T, w mut writer) {
 									if w.bad.IsNone() {
 										w.bad = Some(tagClashMessage(ref tagOf<T>(), c.name))
 									}
-								} else if attr(f, Skip).IsNone() && !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
-									w.out.WriteByte(valueSeparator)
-									writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
+								} else {
+									match attr(f, Skip) { // decided when the program is compiled, as a struct's field is
+										Some(_) => {},
+										None => {
+											if !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
+												w.out.WriteByte(valueSeparator)
+												writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
 
-									w.out.WriteByte(nameSeparator)
-									writeValue(ref v.[f], mut w)
+												w.out.WriteByte(nameSeparator)
+												writeValue(ref v.[f], mut w)
+											}
+										},
+									}
 								}
 							}
 
@@ -1429,19 +1440,31 @@ func writeValue<T>(v ref T, w mut writer) {
 
 					first := true
 					for f := range fields(c) {
-						if !named || attr(f, Skip).IsNone() && !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) { // a named field is left out as a struct's is; an unnamed one keeps its place
-							if !first {
-								w.out.WriteByte(valueSeparator)
-							}
+						match f.name { // decided when the program is compiled
+							"" => { // an unnamed field keeps its place, whatever is written on it
+								if !first {
+									w.out.WriteByte(valueSeparator)
+								}
 
-							first = false
-							if named {
-								writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
+								first = false
+								writeValue(ref v.[f], mut w)
+							},
+							_ => match attr(f, Skip) { // a named one is left out as a struct's is
+								Some(_) => {},
+								None => {
+									if !(attr(f, OmitEmpty).IsSome() && isEmpty(ref v.[f])) {
+										if !first {
+											w.out.WriteByte(valueSeparator)
+										}
 
-								w.out.WriteByte(nameSeparator)
-							}
+										first = false
+										writeQuoted(ref fieldKey(attr(f, Name), f.name), mut w.out)
 
-							writeValue(ref v.[f], mut w)
+										w.out.WriteByte(nameSeparator)
+										writeValue(ref v.[f], mut w)
+									}
+								},
+							},
 						}
 					}
 
@@ -1770,8 +1793,9 @@ func isEmpty<T>(v ref T) bool {
 }
 
 // omittedValue returns the empty value of T that OmitEmpty leaves out,
-// when omit says the field has it, read for a key that is missing; None
-// for a type with no empty value, or a field without OmitEmpty.
+// when omit says the field has it, read for a key that is missing, and
+// that a skipped field takes; None for a type with no empty value, or a
+// field without OmitEmpty.
 func omittedValue<T>(omit bool) T? {
 	if !omit {
 		return None
@@ -2090,13 +2114,19 @@ func readValue<T>(r mut reader) Result<T, Error> {
 			v := T{ for f := range fields(T) {
 				[f]: match f.name { // decided when the program is compiled: a blank field's type is never read
 					"_" => blankValue<f.type>(),
-					_ => if attr(f, Skip).IsNone() && r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
-						readValue<f.type>(mut r)?
-					} else {
-						match f.type {
+					_ => match attr(f, Skip) { // so is this: a skipped field's type is never read either
+						Some(_) => match f.type {
 							E? => None,
-							_ => f.default ?? omittedValue<f.type>(attr(f, OmitEmpty).IsSome() || attr(f, Skip).IsSome()) ?? return Err(absentFieldError(start, ref fieldKey(attr(f, Name), f.name), attr(f, Skip).IsSome())),
-						}
+							_ => f.default ?? omittedValue<f.type>(true) ?? return Err(skippedFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+						},
+						None => if r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
+							readValue<f.type>(mut r)?
+						} else {
+							match f.type {
+								E? => None,
+								_ => f.default ?? omittedValue<f.type>(attr(f, OmitEmpty).IsSome()) ?? return Err(missingFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+							}
+						},
 					},
 				}
 			} }
@@ -2122,11 +2152,11 @@ func readValue<T>(r mut reader) Result<T, Error> {
 								}
 
 								if n == 0 && name == fieldKey(attr(c, Name), c.name) {
-									return Ok(c(for f := range fields(c) { readValue<f.type>(mut r)? }))
+									return Ok(c(for f := range fields(c) { omittedValue<f.type>(false) ?? return Err(noUnitError(start, ref name)) }))
 								}
 							}
 
-							return Err(Error{at: start, msg: "no variant " + name + " without fields"})
+							return Err(noUnitError(start, ref name))
 						}
 
 						r.expectByte(beginObject)?
@@ -2144,32 +2174,40 @@ func readValue<T>(r mut reader) Result<T, Error> {
 									named = f.name != ""
 								}
 
-								v := if named {
-									start := r.at
+								start := r.at
+								if named {
 									r.expectByte(beginObject)?
-									o := objectState{start: start, keys: []objectKey{}, scanned: false, read: 0, end: 0}
-									v := c(for f := range fields(c) {
-										if attr(f, Skip).IsNone() && r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
-											readValue<f.type>(mut r)?
-										} else {
-											match f.type {
-												E? => None,
-												_ => omittedValue<f.type>(attr(f, OmitEmpty).IsSome() || attr(f, Skip).IsSome()) ?? return Err(absentFieldError(start, ref fieldKey(attr(f, Name), f.name), attr(f, Skip).IsSome())),
-											}
-										}
-									})
-
-									r.finishObject(mut o)?
-									v
-								} else if n == 1 {
-									c(for f := range fields(c) { readValue<f.type>(mut r)? })
-								} else {
+								} else if n > 1 {
 									r.expectByte(beginArray)?
 									r.first = true
-									v := c(for f := range fields(c) { readVariantElement<f.type>(mut r)? })
+								}
+
+								o := objectState{start: start, keys: []objectKey{}, scanned: false, read: 0, end: 0}
+								v := c(for f := range fields(c) {
+									match f.name { // decided when the program is compiled, as Skip is
+										"" => if n > 1 { readVariantElement<f.type>(mut r)? } else { readValue<f.type>(mut r)? },
+										_ => match attr(f, Skip) {
+											Some(_) => match f.type {
+												E? => None,
+												_ => omittedValue<f.type>(true) ?? return Err(skippedFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+											},
+											None => if r.seekField(mut o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
+												readValue<f.type>(mut r)?
+											} else {
+												match f.type {
+													E? => None,
+													_ => omittedValue<f.type>(attr(f, OmitEmpty).IsSome()) ?? return Err(missingFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+												}
+											},
+										},
+									}
+								})
+
+								if named {
+									r.finishObject(mut o)?
+								} else if n > 1 {
 									r.skipSpace()
 									r.expectByte(endArray)?
-									v
 								}
 
 								r.skipSpace()
@@ -2198,11 +2236,11 @@ func readUnit<T>(r mut reader, name ref string, at int) Result<T, Error> {
 				}
 
 				if n == 0 && name == fieldKey(attr(c, Name), c.name) {
-					return Ok(c(for f := range fields(c) { readValue<f.type>(mut r)? }))
+					return Ok(c(for f := range fields(c) { omittedValue<f.type>(false) ?? return Err(noUnitError(at, name)) }))
 				}
 			}
 
-			Err(Error{at: at, msg: "no variant " + name + " without fields"})
+			Err(noUnitError(at, name))
 		},
 	}
 }
@@ -2222,24 +2260,24 @@ func readVariantValue<T>(r mut reader, name ref string, at int) Result<T, Error>
 						named = f.name != ""
 					}
 
+					start := r.at
 					if named {
-						start := r.at
 						r.expectByte(beginObject)?
-						o := objectState{start: start, keys: []objectKey{}, scanned: false, read: 0, end: 0}
-						v := readVariantFields<T>(mut r, mut o, name, start)?
+					} else if n > 1 {
+						r.expectByte(beginArray)?
+						r.first = true
+					}
+
+					o := objectState{start: start, keys: []objectKey{}, scanned: false, read: 0, end: 0}
+					v := readVariantFields<T>(mut r, mut o, name, start)?
+
+					if named {
 						r.finishObject(mut o)?
-						return Ok(v)
+					} else if n > 1 {
+						r.skipSpace()
+						r.expectByte(endArray)?
 					}
 
-					if n == 1 {
-						return Ok(c(for f := range fields(c) { readValue<f.type>(mut r)? }))
-					}
-
-					r.expectByte(beginArray)?
-					r.first = true
-					v := c(for f := range fields(c) { readVariantElement<f.type>(mut r)? })
-					r.skipSpace()
-					r.expectByte(endArray)?
 					return Ok(v)
 				}
 			}
@@ -2249,23 +2287,38 @@ func readVariantValue<T>(r mut reader, name ref string, at int) Result<T, Error>
 	}
 }
 
-// readVariantFields reads the named fields of the variant named name
-// from the members of the object o, found by key wherever they stand:
-// a field the text leaves out takes its default, None, or the empty
-// value it was left out for, as a struct's does.
+// readVariantFields reads the fields of the variant named name: its
+// named ones from the members of the object o, found by key wherever
+// they stand, one the text leaves out taking its default, None, or the
+// empty value it was left out for, as a struct's does; and its unnamed
+// ones where they stand, the one or the elements of an array of several.
 func readVariantFields<T>(r mut reader, o mut objectState, name ref string, start int) Result<T, Error> {
 	return match T {
 		enum => {
 			for c := range variants(T) {
 				if name == fieldKey(attr(c, Name), c.name) {
+					n := 0
+					for f := range fields(c) {
+						n += 1
+					}
+
 					return Ok(c(for f := range fields(c) {
-						if attr(f, Skip).IsNone() && r.seekField(o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
-							readValue<f.type>(mut r)?
-						} else {
-							match f.type {
-								E? => None,
-								_ => omittedValue<f.type>(attr(f, OmitEmpty).IsSome() || attr(f, Skip).IsSome()) ?? return Err(absentFieldError(start, ref fieldKey(attr(f, Name), f.name), attr(f, Skip).IsSome())),
-							}
+						match f.name { // decided when the program is compiled, as Skip is
+							"" => if n > 1 { readVariantElement<f.type>(mut r)? } else { readValue<f.type>(mut r)? },
+							_ => match attr(f, Skip) {
+								Some(_) => match f.type {
+									E? => None,
+									_ => omittedValue<f.type>(true) ?? return Err(skippedFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+								},
+								None => if r.seekField(o, ref fieldKey(attr(f, Name), f.name), attr(f, Name).IsNone())? {
+									readValue<f.type>(mut r)?
+								} else {
+									match f.type {
+										E? => None,
+										_ => omittedValue<f.type>(attr(f, OmitEmpty).IsSome()) ?? return Err(missingFieldError(start, ref fieldKey(attr(f, Name), f.name))),
+									}
+								},
+							},
 						}
 					}))
 				}
@@ -2459,15 +2512,16 @@ func missingFieldError(at int, name ref string) Error {
 	return Error{at: at, msg: "missing field " + name}
 }
 
-// absentFieldError returns the error for a field read with no value to
-// take, at the object at: missing from the text, or skipped, when its
-// type has no empty value and it declares no default.
-func absentFieldError(at int, name ref string, skipped bool) Error {
-	if skipped {
-		return Error{at: at, msg: "field " + name + " is skipped and has no default"}
-	}
+// noUnitError returns the error for a name, met at at, that no variant
+// without fields has.
+func noUnitError(at int, name ref string) Error {
+	return Error{at: at, msg: "no variant " + name + " without fields"}
+}
 
-	return missingFieldError(at, name)
+// skippedFieldError returns the error for a skipped field of the object
+// at, when its type has no empty value and it declares no default.
+func skippedFieldError(at int, name ref string) Error {
+	return Error{at: at, msg: "field " + name + " is skipped and has no default"}
 }
 
 // expectByte moves past the byte c, or fails.

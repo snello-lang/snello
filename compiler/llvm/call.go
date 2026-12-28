@@ -359,6 +359,10 @@ func (e *Emitter) callOf(x *ast.CallExpr) value {
 		return unit
 	}
 
+	if v, ok := e.proofCall(x, sel, named, sig); ok {
+		return v
+	}
+
 	return e.callNamed(name, sig, sel.X, x.Args, x.Ellipsis.IsValid(), x.Pos())
 }
 

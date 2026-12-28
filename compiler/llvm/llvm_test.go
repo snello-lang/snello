@@ -787,8 +787,13 @@ func TestBuildGroups(t *testing.T) {
 	triple := platform.Target{OS: platform.Windows, Arch: platform.ARM64}.Triple()
 	var objects []string
 	for name, module := range modules {
+		filled, err := Targeted(module) // as a build fills it, or a function compiled for more than the target would be refused
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		ir, object := filepath.Join(dir, name+".ll"), filepath.Join(dir, name+".obj")
-		if err := os.WriteFile(ir, module, 0o644); err != nil {
+		if err := os.WriteFile(ir, filled, 0o644); err != nil {
 			t.Fatal(err)
 		}
 

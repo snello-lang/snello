@@ -320,7 +320,7 @@ func (c *Checker) genericLit(e *ast.CompositeLit, g *Named, expected Type) opera
 // values already evaluated, and moved, while the struct's type
 // arguments were inferred; they are only checked against their field.
 func (c *Checker) structLit(e *ast.CompositeLit, t Type, st *Struct, done map[ast.Expr]operand) {
-	if !c.keyed(e, t, st) {
+	if c.opaqueLiteral(e, t) || !c.keyed(e, t, st) {
 		return
 	}
 

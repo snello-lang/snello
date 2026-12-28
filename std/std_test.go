@@ -7,6 +7,11 @@ package std_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
@@ -32,6 +37,7 @@ import (
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/stack"
@@ -40,6 +46,16 @@ import (
 	"github.com/snello-lang/snello/internal/testproc"
 	"github.com/snello-lang/snello/std"
 )
+
+// A cryptoCase is a line of cryptoProbe's input and its answer.
+type cryptoCase struct{ line, want string }
+
+// A processor is one a program is run on, emulated: its name to qemu, and
+// the kinds of cryptoProbe's lines it has the instructions for.
+type processor struct {
+	name  string
+	kinds []string
+}
 
 // answerer is a Snello program that reads a question a line, the
 // letter of a function of the library and its input's bytes in
@@ -724,6 +740,458 @@ func main() {
 }
 `
 
+// cryptoProbe is AES, AES-GCM, SHA-256, SHA-512 and SHA3-256 written with
+// package simd's instructions, and the checksums of hash/crc32. It
+// answers each line of its input, whose first word is one of the kinds
+// below and whose others are in hexadecimal, with what Go's function of
+// the kind gives; or says that the processor has no instructions for it.
+// aes takes a key and a block, and gives the block encrypted and
+// decrypted; gcm a key, a nonce and a text, and gives the text sealed;
+// the hashes take a message; and crc32 one too, and gives its checksum by
+// each polynomial, which it has on any processor.
+const cryptoProbe = `package main
+
+import (
+	"bufio"
+	"encoding/hex"
+	"fmt"
+	"hash/crc32"
+	"math/bits"
+	"os"
+	"simd"
+	"strings"
+)
+
+// blockSize is how many bytes a block of AES is, wordSize how many a word
+// of the key schedule is, and the others the bytes each hash takes in at
+// once.
+const blockSize = 16
+const wordSize = 4
+const block256 = 64
+const block512 = 128
+const blockSHA3 = 136
+
+// none answers a line whose instructions the processor lacks.
+const none = "` + noInstructions + `"
+
+// hash256Start, hash256Constants, hash512Start and hash512Constants are
+// the state each hash begins with and the constants of its rounds, FIPS
+// 180-4 sections 4.2 and 5.3.
+var hash256Start = [8]u32{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}
+var hash256Constants = [64]u32{
+	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+var hash512Start = [8]u64{
+	0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+	0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+}
+var hash512Constants = [80]u64{
+	0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+	0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+	0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+	0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+	0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+	0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+	0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+	0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+	0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+	0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+	0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+	0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+	0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+	0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+	0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+	0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+	0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+	0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+	0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+	0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+}
+
+// keccakRotations are how far SHA-3's permutation turns each lane,
+// keccakPlaces where it puts it, and keccakRounds the constants of its
+// rounds, FIPS 202 section 3.2.
+var keccakRotations = [24]int{1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44}
+var keccakPlaces = [24]int{10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1}
+var keccakRounds = [24]u64{
+	0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+	0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+	0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+	0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+	0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+	0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+}
+
+// A cipher is AES with the keys of its rounds, encryption's in order and
+// decryption's from the last to the first.
+struct cipher {
+	aes     simd.AES
+	encrypt []simd.Vector<u8, 16>
+	decrypt []simd.Vector<u8, 16>
+}
+
+// seal returns the block encrypted.
+func (c ref cipher) seal(block simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	last := len(c.encrypt) - 1
+	var state = block.Xor(c.encrypt[0])
+	for round := 1; round < last; round++ {
+		state = c.aes.EncryptRound(state, c.encrypt[round])
+	}
+
+	return c.aes.EncryptLastRound(state, c.encrypt[last])
+}
+
+// open returns the block decrypted.
+func (c ref cipher) open(block simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	last := len(c.decrypt) - 1
+	var state = block.Xor(c.decrypt[0])
+	for round := 1; round < last; round++ {
+		state = c.aes.DecryptRound(state, c.decrypt[round])
+	}
+
+	return c.aes.DecryptLastRound(state, c.decrypt[last])
+}
+
+// newCipher makes the round keys from key, FIPS 197 section 5.2, the
+// bytes of a word substituted by the last round of encryption.
+func newCipher(aes simd.AES, key ref []u8) cipher {
+	keyWords := len(key) / wordSize
+	var words = []u32{}
+	for i := 0; i < keyWords; i++ {
+		words.Push(u32(key[4*i]) | u32(key[4*i+1])<<8 | u32(key[4*i+2])<<16 | u32(key[4*i+3])<<24)
+	}
+
+	var constant u32 = 1
+	for i := keyWords; i < 4*(keyWords+7); i++ {
+		var word = words[i-1]
+		if i%keyWords == 0 {
+			word = bits.RotateLeft32(substituted(aes, word), -8) ^ constant
+			constant = u32(double(u8(constant)))
+		} else if keyWords > 6 && i%keyWords == 4 {
+			word = substituted(aes, word)
+		}
+
+		words.Push(words[i-keyWords] ^ word)
+	}
+
+	var encrypt = []simd.Vector<u8, 16>{}
+	for i := 0; i < len(words); i += 4 {
+		encrypt.Push(simd.Vector<u32, 4>.FromArray([4]u32{words[i], words[i+1], words[i+2], words[i+3]}).As<u8, 16>())
+	}
+
+	var decrypt = []simd.Vector<u8, 16>{}
+	last := len(encrypt) - 1
+	for i := last; i >= 0; i-- {
+		decrypt.Push(if i == 0 || i == last { encrypt[i] } else { aes.InverseMixColumns(encrypt[i]) })
+	}
+
+	return cipher{aes: aes, encrypt: encrypt, decrypt: decrypt}
+}
+
+// substituted returns the word with each byte through the S-box.
+func substituted(aes simd.AES, word u32) u32 {
+	columns := simd.Vector<u32, 4>.Splat(word).As<u8, 16>()
+	return aes.EncryptLastRound(columns, simd.Vector<u8, 16>.Splat(0)).As<u32, 4>()[0]
+}
+
+// double returns a times x in AES's field.
+func double(a u8) u8 {
+	return a<<1 ^ (a>>7)*0x1b
+}
+
+// gcm returns the text sealed under c and nonce, NIST SP 800-38D, with no
+// other data: a block at a time, the tag at the end.
+func gcm(c ref cipher, carryless simd.CarrylessMultiply, nonce ref []u8, text ref []u8) []u8 {
+	empty := simd.Vector<u8, 16>.Splat(0)
+	hashKey := reversed(c.seal(empty))
+	carry := hashKey[1] >> 63
+	key := simd.Vector<u64, 2>.FromArray([2]u64{hashKey[0]<<1 ^ carry, hashKey[1]<<1 ^ hashKey[0]>>63 ^ carry*0xc200000000000000})
+	var counter = [16]u8{}
+	for i, b := range nonce {
+		counter[i] = b
+	}
+
+	counter[15] = 1
+	mask := c.seal(simd.Vector<u8, 16>.FromArray(counter))
+	var hash = simd.Vector<u64, 2>.Splat(0)
+	var out = []u8{}
+	for start := 0; start < len(text); start += blockSize {
+		count := start/blockSize + 2
+		counter[14] = u8(count >> 8)
+		counter[15] = u8(count)
+		stream := c.seal(simd.Vector<u8, 16>.FromArray(counter)).ToArray()
+		var sealed = [16]u8{}
+		for i := start; i < min(start+blockSize, len(text)); i++ {
+			sealed[i-start] = text[i] ^ stream[i-start]
+			out.Push(sealed[i-start])
+		}
+
+		hash = product(carryless, hash.Xor(reversed(simd.Vector<u8, 16>.FromArray(sealed))), key)
+	}
+
+	hash = product(carryless, hash.Xor(simd.Vector<u64, 2>.FromArray([2]u64{u64(len(text)) * 8, 0})), key)
+	tag := reversed(hash.As<u8, 16>()).As<u8, 16>().Xor(mask).ToArray()
+	out.Extend(ref tag[:])
+	return out
+}
+
+// product returns a times b in GHASH's field.
+func product(carryless simd.CarrylessMultiply, a simd.Vector<u64, 2>, b simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	middle := carryless.LowHigh(a, b).Xor(carryless.LowHigh(b, a))
+	return reduce(carryless, carryless.Low(a, b), middle, carryless.High(a, b))
+}
+
+// reduce returns the product of the three parts in the hash's field.
+func reduce(carryless simd.CarrylessMultiply, low simd.Vector<u64, 2>, middle simd.Vector<u64, 2>, high simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	polynomial := simd.Vector<u64, 2>.FromArray([2]u64{1, 0xc200000000000000})
+	zero := simd.Vector<u64, 2>.Splat(0)
+	up, _ := zero.Interleave(middle)
+	_, down := middle.Interleave(zero)
+	first := low.Xor(up)
+	second := turned(first).Xor(carryless.LowHigh(first, polynomial))
+	return turned(second).Xor(carryless.LowHigh(second, polynomial)).Xor(high).Xor(down)
+}
+
+// reversed returns the bytes of b in the other order, as two words, which
+// is the form the hash multiplies in.
+func reversed(b simd.Vector<u8, 16>) simd.Vector<u64, 2> {
+	return b.Shuffle(simd.Vector<u8, 16>.FromArray([16]u8{15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0})).As<u64, 2>()
+}
+
+// turned returns the two words of v the other way round.
+func turned(v simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	return v.As<u8, 16>().Shuffle(simd.Vector<u8, 16>.FromArray([16]u8{8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7})).As<u64, 2>()
+}
+
+// padded returns the message with a one bit, zeros and its length in bits
+// in the last size bytes, to a whole number of blocks.
+func padded(message ref []u8, block int, size int) []u8 {
+	var out = []u8{}
+	out.Extend(message)
+	out.Push(0x80)
+	for (len(out)+size)%block != 0 {
+		out.Push(0)
+	}
+
+	length := u64(len(message)) * 8
+	for i := size - 1; i >= 0; i-- {
+		out.Push(if i < 8 { u8(length >> u64(8*i)) } else { 0 })
+	}
+
+	return out
+}
+
+// sum256 returns the SHA-256 of message.
+func sum256(sha simd.SHA256, message ref []u8) []u8 {
+	order := simd.Vector<u8, 16>.FromArray([16]u8{3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12})
+	data := padded(message, block256, 8)
+	var state = simd.SHA256State.FromArray(hash256Start)
+	for start := 0; start < len(data); start += block256 {
+		before := state
+		var w = []simd.Vector<u32, 4>{}
+		for i := 0; i < 16; i++ {
+			w.Push(if i < 4 {
+				(simd.Vector<u8, 16>.Load(ref data, start+16*i) ?? break).Shuffle(order).As<u32, 4>()
+			} else {
+				sha.Schedule(w[i-4], w[i-3], w[i-2], w[i-1])
+			})
+			state = sha.FourRounds(state, w[i]+(simd.Vector<u32, 4>.Load(ref hash256Constants[:], 4*i) ?? break))
+		}
+
+		state = state + before
+	}
+
+	var digest = []u8{}
+	for _, word := range state.ToArray() {
+		for shift := 24; shift >= 0; shift -= 8 {
+			digest.Push(u8(word >> u32(shift)))
+		}
+	}
+
+	return digest
+}
+
+// sum512 returns the SHA-512 of message.
+func sum512(sha simd.SHA512, message ref []u8) []u8 {
+	order := simd.Vector<u8, 16>.FromArray([16]u8{7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8})
+	data := padded(message, block512, 16)
+	var state = simd.SHA512State.FromArray(hash512Start)
+	for start := 0; start < len(data); start += block512 {
+		before := state
+		var w = []simd.Vector<u64, 2>{}
+		for i := 0; i < 40; i++ {
+			w.Push(if i < 8 {
+				(simd.Vector<u8, 16>.Load(ref data, start+16*i) ?? break).Shuffle(order).As<u64, 2>()
+			} else {
+				sha.Schedule(w[i-8], w[i-7], w[i-4], w[i-3], w[i-1])
+			})
+			state = sha.TwoRounds(state, w[i]+(simd.Vector<u64, 2>.Load(ref hash512Constants[:], 2*i) ?? break))
+		}
+
+		state = state + before
+	}
+
+	var digest = []u8{}
+	for _, word := range state.ToArray() {
+		for shift := 56; shift >= 0; shift -= 8 {
+			digest.Push(u8(word >> u64(shift)))
+		}
+	}
+
+	return digest
+}
+
+// sumSHA3 returns the SHA3-256 of message, hashed in both lanes at once.
+func sumSHA3(sha simd.SHA3, message ref []u8) []u8 {
+	var data = []u8{}
+	data.Extend(message)
+	data.Push(0x06)
+	for len(data)%blockSHA3 != 0 {
+		data.Push(0)
+	}
+
+	data[len(data)-1] |= 0x80
+	var state = []simd.Vector<u64, 2>{}
+	for i := 0; i < 25; i++ {
+		state.Push(simd.Vector<u64, 2>.Splat(0))
+	}
+
+	for start := 0; start < len(data); start += blockSHA3 {
+		for i := 0; i < blockSHA3/8; i++ {
+			var word u64 = 0
+			for j := 7; j >= 0; j-- {
+				word = word<<8 | u64(data[start+8*i+j])
+			}
+
+			state[i] = state[i].Xor(simd.Vector<u64, 2>.Splat(word))
+		}
+
+		permute(sha, mut state)
+	}
+
+	var digest = []u8{}
+	for i := 0; i < 32; i++ {
+		digest.Push(u8(state[i/8][i/8%2] >> u64(8*(i%8))))
+	}
+
+	return digest
+}
+
+// permute runs the permutation of SHA-3 on two states, one to a lane.
+func permute(sha simd.SHA3, state mut []simd.Vector<u64, 2>) {
+	_ = sha // the function is compiled for the instructions
+	for _, constant := range keccakRounds {
+		var parity = []simd.Vector<u64, 2>{}
+		for x := 0; x < 5; x++ {
+			parity.Push(state[x].Xor(state[x+5]).Xor(state[x+10]).Xor(state[x+15]).Xor(state[x+20]))
+		}
+
+		for x := 0; x < 5; x++ {
+			change := parity[(x+4)%5].Xor(parity[(x+1)%5].RotateLeft(1))
+			for y := 0; y < 25; y += 5 {
+				state[x+y] = state[x+y].Xor(change)
+			}
+		}
+
+		var moving = state[1]
+		for i, place := range keccakPlaces {
+			next := state[place]
+			state[place] = moving.RotateLeft(keccakRotations[i])
+			moving = next
+		}
+
+		for y := 0; y < 25; y += 5 {
+			row := []simd.Vector<u64, 2>{state[y], state[y+1], state[y+2], state[y+3], state[y+4]}
+			for x := 0; x < 5; x++ {
+				state[y+x] = row[x].Xor(row[(x+2)%5].AndNot(row[(x+1)%5]))
+			}
+		}
+
+		state[0] = state[0].Xor(simd.Vector<u64, 2>.Splat(constant))
+	}
+}
+
+// bytesOf returns the bytes text writes in hexadecimal.
+func bytesOf(text ref string) []u8 {
+	return hex.DecodeString(text) ?? []u8{}
+}
+
+// answerAES answers aes KEY BLOCK, and answerGCM gcm KEY NONCE TEXT.
+func answerAES(aes simd.AES, key ref []u8, text ref []u8) string {
+	made := newCipher(aes, key)
+	block := simd.Vector<u8, 16>.Load(text, 0) ?? simd.Vector<u8, 16>.Splat(0)
+	sealed := made.seal(block).ToArray()
+	opened := made.open(block).ToArray()
+	return hex.EncodeToString(ref sealed[:]) + " " + hex.EncodeToString(ref opened[:])
+}
+
+func answerGCM(aes simd.AES, carryless simd.CarrylessMultiply, key ref []u8, nonce ref []u8, text ref []u8) string {
+	made := newCipher(aes, key)
+	return hex.EncodeToString(ref gcm(ref made, carryless, nonce, text))
+}
+
+// answer returns the answer to the line of the words.
+func answer(words ref []ref string) string {
+	message := bytesOf(words[len(words)-1])
+	return match words[0] {
+		"aes" => match simd.AES.Detect() {
+			Some(aes) => answerAES(aes, ref bytesOf(words[1]), ref message),
+			None => none,
+		},
+		"gcm" => match (simd.AES.Detect(), simd.CarrylessMultiply.Detect()) {
+			(Some(aes), Some(carryless)) => answerGCM(aes, carryless, ref bytesOf(words[1]), ref bytesOf(words[2]), ref message),
+			_ => none,
+		},
+		"sha256" => match simd.SHA256.Detect() {
+			Some(sha) => hex.EncodeToString(ref sum256(sha, ref message)),
+			None => none,
+		},
+		"sha512" => match simd.SHA512.Detect() {
+			Some(sha) => hex.EncodeToString(ref sum512(sha, ref message)),
+			None => none,
+		},
+		"sha3" => match simd.SHA3.Detect() {
+			Some(sha) => hex.EncodeToString(ref sumSHA3(sha, ref message)),
+			None => none,
+		},
+		"crc32" => fmt.Sprintf("%08x %08x", crc32.ChecksumIEEE(ref message), crc32.Checksum(ref message, crc32.Castagnoli)),
+		_ => "unknown",
+	}
+}
+
+func main() {
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		fmt.Println(answer(ref strings.Fields(ref line)))
+	}
+}
+`
+
+// noInstructions is what cryptoProbe answers a line whose instructions the
+// processor lacks.
+const noInstructions = "none"
+
+// hiddenCapabilities answers a program's question of the processor with
+// the bits of HIDDEN, which the build of it names, cleared.
+const hiddenCapabilities = `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <sys/auxv.h>
+unsigned long getauxval(unsigned long kind) {
+    unsigned long (*real)(unsigned long) = (unsigned long (*)(unsigned long))dlsym(RTLD_NEXT, "getauxval");
+    unsigned long value = real(kind);
+    return kind == AT_HWCAP ? value & ~(HIDDEN) : value;
+}
+`
+
 // rangeProbe answers each line of its input: c NAME with the ranges
 // CategoryRanges gives, s NAME with ScriptRanges', each LOW-HIGH in
 // hexadecimal or none, and fold with every code point SimpleFold moves,
@@ -1293,6 +1761,34 @@ func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 	}
 
 	bin, out, err := llvm.Build(dir, name, module, platform.Host(), debug, lower.Bindings(info, libs)...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	return bin
+}
+
+// buildProgramFor is buildProgram for target, the host or another.
+func buildProgramFor(t *testing.T, target platform.Target, dir, name, src string, debug bool) string {
+	t.Helper()
+	source := filepath.Join(dir, name+".snello")
+	if err := os.WriteFile(source, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	info := &types.Info{}
+	imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: []string{source}, Target: target}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	libs := lower.Libraries(imp.Packages())
+	module, err := llvm.EmitFiles(llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}, prog.Files, prog.Syntax, info, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin, out, err := llvm.Build(dir, name, module, target, debug, lower.Bindings(info, libs)...)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -1894,11 +2390,12 @@ func normAnswers(t *testing.T, input string) []string {
 	return answers(t, buildProgram(t, t.TempDir(), "norm", normProbe, false), input)
 }
 
-// answers runs the binary bin on input and returns what it printed, a
-// line each.
-func answers(t *testing.T, bin, input string) []string {
+// answers runs the binary bin on input, under the command runner when
+// one is given, and returns what it printed, a line each.
+func answers(t *testing.T, bin, input string, runner ...string) []string {
 	t.Helper()
-	cmd := testproc.Command(bin)
+	command := append(slices.Clone(runner), bin)
+	cmd := testproc.Command(command[0], command[1:]...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {
@@ -2842,6 +3339,309 @@ func TestCRC32Tables(t *testing.T) {
 
 		if len(words) != want {
 			t.Errorf("%s has %d words, want %d", c.name, len(words), want)
+		}
+	}
+}
+
+// kind returns the first word of the case's line.
+func (c cryptoCase) kind() string {
+	kind, _, _ := strings.Cut(c.line, " ")
+	return kind
+}
+
+// cryptoExamples holds a case of each kind that a standard gives: FIPS 197,
+// appendix B, whose decryption is Go's; the second of the GCM
+// specification's; and the digests of the message abc, which FIPS 180-4
+// and FIPS 202 give; and the checksums of the digits 1 to 9, by which the
+// two CRCs are told from others, and of the digits many times over, which
+// are Go's.
+var cryptoExamples = []cryptoCase{
+	{"aes 2b7e151628aed2a6abf7158809cf4f3c 3243f6a8885a308d313198a2e0370734", "3925841d02dc09fbdc118597196a0b32 " + openedAES("2b7e151628aed2a6abf7158809cf4f3c", "3243f6a8885a308d313198a2e0370734")},
+	{"gcm 00000000000000000000000000000000 000000000000000000000000 00000000000000000000000000000000", "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"},
+	{"sha256 616263", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+	{"sha512 616263", "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"},
+	{"sha3 616263", "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"},
+	{"crc32 313233343536373839", "cbf43926 e3069283"},
+	checksums([]byte(strings.Repeat("123456789", 16))), // long enough for the folding by carry-less multiplication
+}
+
+// openedAES returns the block decrypted under key by Go's crypto/aes, all
+// in hexadecimal.
+func openedAES(key, block string) string {
+	keyBytes, _ := hex.DecodeString(key)
+	opened, _ := hex.DecodeString(block)
+	c, err := aes.NewCipher(keyBytes)
+	if err != nil {
+		panic(err)
+	}
+
+	c.Decrypt(opened, opened)
+	return hex.EncodeToString(opened)
+}
+
+// cryptoCases returns the standards' examples and random cases answered by
+// Go's packages: AES's blocks and GCM's texts under keys of each size, and
+// the hashes' messages of every length to several blocks of each.
+func cryptoCases(t *testing.T) []cryptoCase {
+	t.Helper()
+	cases := slices.Clone(cryptoExamples)
+	r := rand.NewChaCha8([32]byte{1})
+	drawn := func(size int) []byte {
+		b := make([]byte, size)
+		r.Read(b)
+		return b
+	}
+
+	for _, size := range []int{16, 24, 32} {
+		for i := range 1000 {
+			key, block := drawn(size), drawn(aes.BlockSize)
+			c, err := aes.NewCipher(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			sealed := make([]byte, aes.BlockSize)
+			c.Encrypt(sealed, block)
+			cases = append(cases, cryptoCase{fmt.Sprintf("aes %x %x", key, block), fmt.Sprintf("%x %s", sealed, openedAES(hex.EncodeToString(key), hex.EncodeToString(block)))})
+			if i >= 200 {
+				continue
+			}
+
+			g, err := cipher.NewGCM(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nonce, text := drawn(g.NonceSize()), drawn(i+1)
+			cases = append(cases, cryptoCase{fmt.Sprintf("gcm %x %x %x", key, nonce, text), hex.EncodeToString(g.Seal(nil, nonce, text, nil))})
+		}
+	}
+
+	for size := 1; size <= 400; size++ {
+		message := drawn(size)
+		short, long, third := sha256.Sum256(message), sha512.Sum512(message), sha3.Sum256(message)
+		cases = append(cases,
+			cryptoCase{fmt.Sprintf("sha256 %x", message), hex.EncodeToString(short[:])},
+			cryptoCase{fmt.Sprintf("sha512 %x", message), hex.EncodeToString(long[:])},
+			cryptoCase{fmt.Sprintf("sha3 %x", message), hex.EncodeToString(third[:])},
+			checksums(message))
+	}
+
+	for _, size := range []int{503, 504, 505, 1021, 4031, 4032, 4600, 16384} { // either side of three chains, short and long
+		cases = append(cases, checksums(drawn(size)))
+	}
+
+	return cases
+}
+
+// checksums returns the case of the message's checksums, Go's hash/crc32
+// answering.
+func checksums(message []byte) cryptoCase {
+	return cryptoCase{
+		fmt.Sprintf("crc32 %x", message),
+		fmt.Sprintf("%08x %08x", crc32.ChecksumIEEE(message), crc32.Checksum(message, crc32.MakeTable(crc32.Castagnoli))),
+	}
+}
+
+// answersTo returns what the probe bin answers the cases, run under runner.
+func answersTo(t *testing.T, bin string, cases []cryptoCase, runner ...string) []string {
+	t.Helper()
+	var input strings.Builder
+	for _, c := range cases {
+		input.WriteString(c.line)
+		input.WriteByte('\n')
+	}
+
+	got := answers(t, bin, input.String(), runner...)
+	if len(got) != len(cases) {
+		t.Fatalf("the probe answered %d of %d lines", len(got), len(cases))
+	}
+
+	return got
+}
+
+// TestCrypto holds AES, AES-GCM, SHA-256, SHA-512 and SHA3-256 written with
+// package simd's instructions, and hash/crc32, to Go's packages and to the
+// standards' examples, through cryptoProbe, in a release and a debug
+// build, for this machine's processor and, where the machine can run its
+// programs, for the other, whose instructions differ.
+func TestCrypto(t *testing.T) {
+	cases := cryptoCases(t)
+	host := platform.Host()
+	other := platform.Target{OS: host.OS, Arch: map[string]string{platform.ARM64: platform.AMD64, platform.AMD64: platform.ARM64}[host.Arch]}
+	for _, target := range []platform.Target{host, other} {
+		for _, debug := range []bool{false, true} {
+			t.Run(target.String()+map[bool]string{true: "/debug"}[debug], func(t *testing.T) {
+				t.Parallel()
+				var runner []string
+				if target != host {
+					runner = testproc.Runner(target)
+					if err := native.CheckTarget(llvm.Compiler(), target); err != nil || runner == nil {
+						t.Skipf("no program for %s is built and run here: %v", target, err)
+					}
+				}
+
+				got := answersTo(t, buildProgramFor(t, target, t.TempDir(), "crypto", cryptoProbe, debug), cases, runner...)
+				checked, lacking, bad := map[string]int{}, map[string]bool{}, 0
+				for i, c := range cases {
+					switch got[i] {
+					case c.want:
+						checked[c.kind()]++
+					case noInstructions:
+						lacking[c.kind()] = true
+					default:
+						if bad++; bad <= 10 {
+							t.Errorf("%s: got %s, want %s", c.line, got[i], c.want)
+						}
+					}
+				}
+
+				for kind := range lacking {
+					if checked[kind] > 0 {
+						t.Errorf("%s: the processor has the instructions for some lines and not for others", kind)
+					}
+				}
+
+				t.Logf("answered as Go: %v; without instructions: %v", checked, lacking)
+			})
+		}
+	}
+}
+
+// kindsAnswered runs the probe bin under runner on the examples, and
+// returns the kinds the processor has instructions for, each of which it
+// must answer rightly.
+func kindsAnswered(t *testing.T, bin string, runner ...string) []string {
+	t.Helper()
+	var kinds []string
+	for i, got := range answersTo(t, bin, cryptoExamples, runner...) {
+		if got == noInstructions {
+			continue
+		}
+
+		c := cryptoExamples[i]
+		if !slices.Contains(kinds, c.kind()) {
+			kinds = append(kinds, c.kind())
+		}
+
+		if got != c.want {
+			t.Errorf("%s: got %s, want %s", c.line, got, c.want)
+		}
+	}
+
+	return kinds
+}
+
+// TestInstructionsOnAMD64 runs one program built for x86-64 on processors
+// with none of the instructions, with AES's alone and with all x86-64 has.
+func TestInstructionsOnAMD64(t *testing.T) {
+	onProcessors(t, platform.Target{OS: platform.Linux, Arch: platform.AMD64}, []processor{
+		{"Nehalem", []string{"crc32"}},
+		{"Westmere", []string{"aes", "gcm", "crc32"}},
+		{"max", []string{"aes", "gcm", "sha256", "crc32"}},
+	})
+}
+
+// TestInstructionsOnARM64 runs one program built for arm64 on processors
+// without the instructions of SHA-512 and SHA-3 and with all arm64 has.
+// Every processor qemu emulates has the others, which
+// TestInstructionsHidden takes away.
+func TestInstructionsOnARM64(t *testing.T) {
+	onProcessors(t, platform.Target{OS: platform.Linux, Arch: platform.ARM64}, []processor{
+		{"cortex-a72", []string{"aes", "gcm", "sha256", "crc32"}},
+		{"max", []string{"aes", "gcm", "sha256", "sha512", "sha3", "crc32"}},
+	})
+}
+
+// onProcessors runs cryptoProbe built for target on each of the
+// processors, emulated: it takes the other path where the instructions
+// are lacking, where one run without asking would stop it.
+func onProcessors(t *testing.T, target platform.Target, processors []processor) {
+	t.Helper()
+	runner := testproc.Runner(target)
+	if err := native.CheckTarget(llvm.Compiler(), target); err != nil || runner == nil {
+		t.Skipf("no program for %s is built and emulated here: %v", target, err)
+	}
+
+	if target == platform.Host() {
+		runner = []string{runner[0], "-L", "/"} // the target's system files are the machine's own
+	}
+
+	bin := buildProgramFor(t, target, t.TempDir(), "crypto", cryptoProbe, false)
+	for _, p := range processors {
+		if got := kindsAnswered(t, bin, append(slices.Clone(runner), "-cpu", p.name)...); !slices.Equal(got, p.kinds) {
+			t.Errorf("on %s: the program had instructions for %q, want %q", p.name, got, p.kinds)
+		}
+	}
+}
+
+// TestInstructionsHidden tells a program on arm64, whose processors that
+// run the tests have the instructions, that the processor lacks one the
+// compiler counts among those of a proof, or all of them: it takes the
+// other path for want of any. With none hidden it has those the system
+// lists.
+func TestInstructionsHidden(t *testing.T) {
+	target := platform.Target{OS: platform.Linux, Arch: platform.ARM64}
+	if target != platform.Host() {
+		t.Skipf("needs %s", target)
+	}
+
+	bin := buildProgramFor(t, target, t.TempDir(), "crypto", cryptoProbe, false)
+	source := filepath.Join(t.TempDir(), "hide.c")
+	if err := os.WriteFile(source, []byte(hiddenCapabilities), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, features, _ := strings.Cut(string(info), "Features")
+	features, _, _ = strings.Cut(features, "\n")
+	has := func(names ...string) bool {
+		return !slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(strings.Fields(features), name) })
+	}
+
+	var whole []string
+	for _, c := range []struct {
+		needs, kinds []string
+	}{
+		{[]string{"aes", "pmull"}, []string{"aes", "gcm"}},
+		{[]string{"sha1", "sha2"}, []string{"sha256"}},
+		{[]string{"sha3", "sha512"}, []string{"sha512", "sha3"}},
+	} {
+		if has(c.needs...) {
+			whole = append(whole, c.kinds...)
+		}
+	}
+
+	whole = append(whole, "crc32") // by the tables for want of the instructions
+	if got := kindsAnswered(t, bin); !slices.Equal(got, whole) {
+		t.Errorf("the program had instructions for %q, and the system lists those of %q", got, whole)
+	}
+
+	for _, c := range []struct {
+		hidden  string
+		lacking []string
+	}{
+		{"HWCAP_AES", []string{"aes", "gcm"}},
+		{"HWCAP_PMULL", []string{"aes", "gcm"}},
+		{"HWCAP_SHA1", []string{"sha256"}},
+		{"HWCAP_SHA2", []string{"sha256"}},
+		{"HWCAP_SHA3", []string{"sha512", "sha3"}},
+		{"HWCAP_SHA512", []string{"sha512", "sha3"}},
+		{"HWCAP_CRC32", nil},
+		{"HWCAP_AES | HWCAP_PMULL | HWCAP_SHA1 | HWCAP_SHA2 | HWCAP_SHA3 | HWCAP_SHA512 | HWCAP_CRC32", []string{"aes", "gcm", "sha256", "sha512", "sha3"}},
+	} {
+		hiding := filepath.Join(t.TempDir(), "hide.so")
+		if out, err := exec.Command(llvm.Compiler(), "-shared", "-fPIC", "-DHIDDEN="+c.hidden, "-o", hiding, source).CombinedOutput(); err != nil {
+			t.Fatalf("building the library that hides %s: %v\n%s", c.hidden, err, out)
+		}
+
+		want := slices.DeleteFunc(slices.Clone(whole), func(kind string) bool { return slices.Contains(c.lacking, kind) })
+		if got := kindsAnswered(t, bin, "env", "LD_PRELOAD="+hiding); !slices.Equal(got, want) {
+			t.Errorf("with %s hidden: the program had instructions for %q, want %q", c.hidden, got, want)
 		}
 	}
 }

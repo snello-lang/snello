@@ -1,0 +1,86 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd
+
+// A SHA256 says the processor has instructions for SHA-256, and its
+// methods are those instructions: the SHA extensions on x86-64,
+// FEAT_SHA256 on arm64. A program has one only by asking, SHA256.Detect.
+//
+// A function that takes one is compiled for the instructions, as one that
+// takes an AES is; what AES says of loops, copies and tasks holds here.
+//
+// These are the steps of FIPS 180-4 and no hash: a program hashes with
+// x/crypto/sha256. A block of 64 bytes is sixteen words, each read with
+// its first byte highest, and takes sixteen calls of FourRounds, the
+// words of the first four the block's own and Schedule's after them, each
+// with the round's constants added:
+//
+//	before := state
+//	for round := 0; round < 64; round += 4 {
+//		state = sha.FourRounds(state, words[round/4%4]+constants[round/4])
+//		words[round/4%4] = sha.Schedule(words[round/4%4], words[(round/4+1)%4], words[(round/4+2)%4], words[(round/4+3)%4])
+//	}
+//
+//	state = state + before
+struct SHA256 impl Copy, Opaque {}
+
+// SHA256.Detect returns a SHA256 when the processor has the instructions,
+// and None when it does not. The processor was asked once, when the
+// program started.
+func SHA256.Detect() SHA256? {
+	if !hasSHA256() {
+		return None
+	}
+
+	return Some(SHA256{})
+}
+
+// FourRounds returns state after four rounds of SHA-256, words holding
+// the four words of the message schedule the rounds take, the first in
+// lane 0, each with its round's constant added.
+func (s SHA256) FourRounds(state SHA256State, words Vector<u32, 4>) SHA256State {
+	return sha256FourRounds(state, words)
+}
+
+// Schedule returns the next four words of the message schedule from the
+// sixteen before them, a the first four and d the last.
+func (s SHA256) Schedule(a Vector<u32, 4>, b Vector<u32, 4>, c Vector<u32, 4>, d Vector<u32, 4>) Vector<u32, 4> {
+	return sha256Schedule(a, b, c, d)
+}
+
+// A SHA256State is the eight words of a SHA-256 under way, in the order
+// the processor's instructions take them, which differs between
+// processors: FromArray puts the words in it and ToArray takes them out,
+// once before a message's first block and once after its last.
+struct SHA256State impl Copy, Add {
+	first  Vector<u32, 4>
+	second Vector<u32, 4>
+}
+
+// SHA256State.FromArray returns the state of the words a to h, as FIPS
+// 180-4 names them, a the first.
+func SHA256State.FromArray(words [8]u32) SHA256State {
+	return sha256State(words)
+}
+
+// ToArray returns the words a to h, a the first.
+func (s SHA256State) ToArray() [8]u32 {
+	return sha256Words(s)
+}
+
+// Add returns the state whose every word is the sum of s's and o's,
+// wrapping: the end of a block, which adds the state before it.
+func (s SHA256State) Add(o SHA256State) SHA256State {
+	return SHA256State{first: s.first + o.first, second: s.second + o.second}
+}
+
+// hasSHA256 reports whether the processor has the instructions, which the
+// runtime read at start-up. The runtime provides it.
+func hasSHA256() bool
+
+// The functions below are the methods' instructions, which the compiler
+// writes as it writes AES's.
+func sha256FourRounds(state SHA256State, words Vector<u32, 4>) SHA256State
+func sha256Schedule(a Vector<u32, 4>, b Vector<u32, 4>, c Vector<u32, 4>, d Vector<u32, 4>) Vector<u32, 4>

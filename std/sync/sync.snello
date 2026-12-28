@@ -137,9 +137,8 @@ struct Atomic<T: Send + Clone + Eq> {
 //	hits.Shard().Add(1)
 //	n := 0
 //	for c := range ref hits { n += c.Load() }
-struct Sharded<T: Send> {
+struct Sharded<T: Send> impl Opaque {
 	shards []shard<T>
-	kind   [0]*T      // holds nothing: it leaves a Sharded no zero value, which would have no piece for Shard to lend
 }
 
 // A Shards walks the pieces of a Sharded, lending each; it lends the
@@ -592,7 +591,7 @@ func NewSharded<T: Send>(newShard func() T) Sharded<T> {
 		shards.Push(shard<T>{value: newShard()})
 	}
 
-	return Sharded<T>{shards: shards, kind: [0]*T{}}
+	return Sharded<T>{shards: shards}
 }
 
 // Shard lends the piece of the core the task runs on, for as long as the

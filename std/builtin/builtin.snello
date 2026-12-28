@@ -594,6 +594,23 @@ trait Word {}
 // neither read nor built by reflection.
 trait Reflect {}
 
+// Opaque keeps the making of a struct to its own package, so that
+// having a value says what the package checked before it made one. Other
+// packages hold, copy, pass and keep the values they are given:
+//
+//	struct Email impl Opaque { address string }
+//
+//	func ParseEmail(text string) Email? { ... } // the only way to an Email
+//
+// Outside the package a literal, Email{}, is refused, and reflection
+// neither builds one nor reads its fields. Nowhere does it have a zero
+// value: var e Email is refused in its own package too, and a value that
+// may be missing is an Email?. A struct alone implements it, and exports
+// no field, so that no other package changes a value it was given; it
+// does not implement Reflect, which opens a type to every package. Opaque costs
+// nothing when the program runs.
+trait Opaque {}
+
 // Attribute makes a type's constants attributes: @ and a value of it,
 // written after a field, Host string @json.Name("host"), after a
 // variant, or on a struct or an enum before its body. A struct with no

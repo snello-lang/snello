@@ -1,0 +1,52 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd_test
+
+import (
+	"expect"
+	"simd"
+	"testing"
+)
+
+// noCarryless is why a test is skipped where there is nothing to test.
+const noCarryless = "the processor has no carry-less multiplication"
+
+// plainProduct returns a times b with no carries, a bit at a time, the low
+// half first.
+func plainProduct(a u64, b u64) simd.Vector<u64, 2> {
+	var low u64 = 0
+	var high u64 = 0
+	for bit := 0; bit < 64; bit++ {
+		if b>>u64(bit)&1 == 1 {
+			low ^= a << u64(bit)
+			high ^= if bit == 0 { 0 } else { a >> u64(64-bit) }
+		}
+	}
+
+	return simd.Vector<u64, 2>.FromArray([2]u64{low, high})
+}
+
+// Each multiplication gives the product of the two lanes it names, done a
+// bit at a time.
+func TestCarrylessMultiply() {
+	carryless := simd.CarrylessMultiply.Detect() ?? {
+		testing.Skip(noCarryless)
+		return
+	}
+
+	all := ^u64(0)
+	var a = simd.Vector<u64, 2>.FromArray([2]u64{all, 0x8000000000000001})
+	var b = simd.Vector<u64, 2>.FromArray([2]u64{0x0123456789abcdef, all})
+	for i := 0; i < chained; i++ {
+		low := carryless.Low(a, b)
+		high := carryless.High(a, b)
+		expect.True(low == plainProduct(a[0], b[0]))
+		expect.True(high == plainProduct(a[1], b[1]))
+		expect.True(carryless.LowHigh(a, b) == plainProduct(a[0], b[1]))
+		expect.True(carryless.LowHigh(b, a) == plainProduct(a[1], b[0]))
+		a = low.Xor(b)
+		b = high.Xor(simd.Vector<u64, 2>.Splat(u64(i)))
+	}
+}

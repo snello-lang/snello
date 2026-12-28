@@ -76,6 +76,7 @@ enum Handle impl Drop { Live(fd int); Shut }
 func (h mut Handle) Drop() {}
 struct Def { n int = 1; s string }
 struct HoldsDef { d Def }
+struct Proof impl Opaque {}
 `
 	tests := []struct {
 		typ  string
@@ -92,6 +93,7 @@ struct HoldsDef { d Def }
 		{"FirstPointer", false}, {"Result<int, Owner>", false},
 		{"Cell<int>", false}, {"Handle", false}, // a generic instance and an enum that implement Drop
 		{"Def", false}, {"HoldsDef", false}, {"[1]Def", false}, // a default declared, in the type or a part
+		{"Proof", false}, {"[1]Proof", false}, {"Proof?", true}, // only its package makes one
 		{"Def?", true}, {"[]Def", true}, {"map[int]Def", true},
 	}
 	for _, tt := range tests {

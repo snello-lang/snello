@@ -128,6 +128,7 @@ No value in Snello is ever null or empty. A variable declared without a value ge
 |---|---|
 | `*T`, `chan T`, a function, a trait value | the zero would be a null that every use follows |
 | a type that implements `Drop` | it owns something, a cell, a lock, a file; its zero would own nothing |
+| a struct that implements `Opaque` | only its package makes one ([Opaque structs](#opaque-structs)) |
 | a type parameter | the type argument may be one of the above |
 | a struct, tuple, array, enum or `Result` holding one of these | that part has no zero value |
 
@@ -163,6 +164,33 @@ A declaration is not given a value later: `var m T` followed by an assignment on
 - `testing.Parallel` returns `bool`: `false`, changing nothing, when the test runs in parallel already or the call is on a task that is no test's own.
 
 With these, the library panics on no mistake a caller can make, and has no branch that only a broken invariant could reach: `rc`'s and `sync`'s handles hold their cells by address, with no empty state, and a cell's value is where its count says it is, so `Get`, `Lock`, `Read` and `Write` have no case for a handle without its value. What still panics in the library is how a test fails or skips, which the test runner catches: `expect`, `testing.Skip`, and `testing.TempDir` when the system makes no directory. The runtime, not the library, ends a task that can never go on: one that waits for a lock it holds, `deadlock: the task waits for a lock it holds`, as it ends a program whose tasks all wait, and an allocation the system refuses, `out of memory`.
+
+## Opaque structs
+
+Having a value of some types says that something was checked: a `simd.AES` that the processor was asked, an `Email` that its text was read. That holds only when no other package makes one. An ordinary struct cannot promise it, since any package may write `T{}` or `var t T`. A struct that implements the predeclared trait `Opaque` can:
+
+```go
+struct Email impl Opaque { address string }
+
+func ParseEmail(text string) Email? { ... } // the only way to an Email
+```
+
+- **Only its own package writes its literal.** The message names the function to call instead: `cannot build account.Administrator with a literal: it is Opaque, so only package account makes one; use account.Login`.
+- **It has no zero value, in its own package either.** So each way of making a zero that the section above lists refuses it, and it converts to and from no other type. An empty value is never one that was checked.
+- **Another package sees it as no other type through a borrow.** For any other struct, a package may declare one of the same fields and read a borrowed value as that, `Look(ref email)`. That would read an Opaque struct's fields, and change one that is an atomic, so it is refused.
+- **Reflection of another package neither builds one nor reads its fields,** so no decoder makes one from a file. This is asked of the type and not of its fields, since a struct with no fields has none to refuse.
+- **It exports no field.** Another package could change one in a value it was given, and the value would no longer say what was checked.
+- **A struct alone implements it.** An enum's variants are written by name wherever the enum is known, and a type declared over a string is made by a conversion; either is held in a struct's field.
+- **It does not implement `Reflect`,** which lets every package build a type.
+- **Memory safe, no collector.** The rules only refuse, when the program is compiled. Nothing is added to a value and nothing runs.
+
+**The name.** Gleam's `opaque type` is this rule: the type is public, and only its module makes one. Elm's programmers call the same pattern an opaque type, and the word is the general one for a type whose contents its users cannot see. OCaml's `private` types, Ada's private types with unknown discriminants and Move's structs give the same promise under other names. Swift uses "opaque type" for another thing, a result whose type is not named.
+
+**Considered and not taken.**
+
+- **A field that is not exported and has no zero value,** `asked [0]func()`, which refused the same things with nothing added to the language. It was built first, in `simd`. A reader could not tell what the field was for, each type needed six lines to say it, and the message named a field the program could not set.
+- **Every struct with a field that is not exported,** as in Rust. `var b strings.Builder` is right and useful, and would be refused.
+- **`Sealed`.** Other languages and these notes use the word for a trait or a class that no other package implements.
 
 ## Heap allocation
 

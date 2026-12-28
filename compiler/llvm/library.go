@@ -41,8 +41,8 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		return e.wideOp(x, op)
 	}
 
-	if lower.CRCLoop(key) {
-		return e.crcCall(x, key)
+	if lower.InstructionOp(key) {
+		return e.instructionCall(x, key)
 	}
 
 	if lower.SimdOp(key) {

@@ -235,7 +235,8 @@ func (n *Named) isCopy() bool {
 // owned pointer, a borrow, a function value and a trait value have
 // none, since their zero would be a null that every use followed; a
 // type that implements Drop has none, since it owns something its zero
-// would not; a type parameter has none, since generic code is checked
+// would not; an Opaque struct has none, since only its package makes
+// one; a type parameter has none, since generic code is checked
 // once for every type argument; and a composite with such a part has
 // none either. A declaration, a literal, make, a map read and take may
 // not make the zero of a type without one.
@@ -313,7 +314,7 @@ func (w *zeroWalk) has(t Type) bool {
 
 		w.inside[t] = true
 		defer delete(w.inside, t)
-		return !implements(t, DropTrait) && w.has(t.Underlying())
+		return !implements(t, DropTrait) && !t.Implements(OpaqueTrait) && w.has(t.Underlying())
 	}
 
 	return false // channels, pointers, borrows, functions, traits

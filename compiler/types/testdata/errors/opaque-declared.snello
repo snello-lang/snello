@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: only a struct is Opaque. It exports no field, since any package
+// could change one in a value it was given, and is not Reflect, which
+// lets every package build one. Fix: hold the value in a struct, in a
+// field whose name begins with a lower-case letter, export a method that
+// reads it, and keep one of the two traits.
+
+package p
+
+struct Email impl Opaque { Address string } // ERROR "Email cannot be Opaque: its field Address is exported, so any package could change it"
+
+type Name string impl Opaque // ERROR "Name cannot be Opaque: only a struct can be"
+
+enum Phase impl Opaque { Idle; Busy } // ERROR "Phase cannot be Opaque: only a struct can be"
+
+struct Both impl Opaque, Reflect { n int } // ERROR "Both cannot be Opaque and Reflect: Reflect lets every package build one, and Opaque lets none"

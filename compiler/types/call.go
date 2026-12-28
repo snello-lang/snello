@@ -170,10 +170,17 @@ func conversionTakes(v, t Type) bool {
 // type, or changing a value of a declared type through another type,
 // is the declaring package's alone, so that code outside it changes no
 // value of the package's type it was only lent, and lends none under
-// it. A value the program owns converts freely, by the value rules.
+// it. An Opaque struct of another package is seen as no other type at
+// all, since a view would read its fields. A value the program owns
+// converts freely, by the value rules.
 func (c *Checker) viewRefused(v, t Type, mut bool) string {
 	if n, ok := t.(*Named); ok && n.obj.pkg != c.pkg {
 		return "only package " + pkgName(n.obj.pkg) + ", which declares " + n.obj.name + ", may see a value as one"
+	}
+
+	if opaqueElsewhere(v, c.pkg) {
+		n := v.(*Named)
+		return n.String() + " is Opaque, so only package " + n.obj.pkg.name + " sees one as another type" + opaqueUse(n)
 	}
 
 	if n, ok := v.(*Named); ok && mut && n.obj.pkg != c.pkg {
@@ -843,7 +850,7 @@ func (c *Checker) takeCall(e *ast.CallExpr) operand {
 
 	t := x.typ.(*Ref).elem
 	if !hasZero(t) {
-		c.errorf(e.Args[0].Pos(), "cannot take "+exprText(u.X)+": "+t.String()+" has no zero value to leave behind; replace(mut "+exprText(u.X)+", value) leaves value in its place")
+		c.errorf(e.Args[0].Pos(), "cannot take "+exprText(u.X)+": "+noZero(t)+" to leave behind; replace(mut "+exprText(u.X)+", value) leaves value in its place")
 		return invalidOperand
 	}
 

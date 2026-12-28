@@ -132,17 +132,15 @@ func (e *Emitter) sliceExpr(x *ast.SliceExpr) value {
 		return unit
 	}
 
-	if e.cfg.Debug { // the runtime's checks of a value released
-		if isSlice {
-			out := e.slot("%sn_slice")
-			e.rt("sn_slice_sub", "void", value{"ptr", p}, lo, hi, value{"ptr", out}, e.sizeOf(st.Elem()))
-			return e.load("%sn_slice", out)
-		}
-
+	switch {
+	case e.cfg.Debug && isSlice:
+		e.checkLiveSlice(p, lo, hi, n, st.Elem())
+	case e.cfg.Debug: // the runtime's checks of a value released, which look for a string's block
 		return e.rt("sn_substr", "%sn_string", e.load("%sn_string", p), lo, hi)
+	default:
+		e.checkSlice(lo, hi, n, x.High != nil)
 	}
 
-	e.checkSlice(lo, hi, n, x.High != nil)
 	base := e.load("ptr", e.gep("%sn_slice", p, 0))
 	if isSlice { // a view: it owns nothing, and its capacity says so
 		start := e.elem(e.irType(st.Elem(), x.Pos()), base.s, lo.s)
@@ -173,6 +171,28 @@ func (e *Emitter) checkSlice(lo, hi, n value, written bool) {
 	e.branch(bad.s, fail, ok)
 	e.label(fail)
 	e.inst("call void @sn_slice_bounds(i64 " + lo.s + ", i64 " + hi.s + ", i64 " + n.s + ")")
+	e.inst("unreachable")
+	e.fn.terminated = true
+	e.label(ok)
+}
+
+// checkLiveSlice writes a debug build's check of p[lo:hi], p a slice of
+// n elements of type elem: checkSlice's, and that p was not released,
+// whose words are the poison byte, a negative length. They are tested in
+// place, so that a loop of the library's that slices at each step is no
+// slower for a call; what fails one is sent to the runtime's
+// sn_slice_sub, which makes them again and stops the program with the
+// message of the one that fails.
+func (e *Emitter) checkLiveSlice(p string, lo, hi, n value, elem types.Type) {
+	bad := e.op("icmp ugt i64 "+lo.s+", "+hi.s, "i1")
+	for _, test := range []string{"icmp ugt i64 " + hi.s + ", " + n.s, "icmp slt i64 " + n.s + ", 0"} {
+		bad = e.op("or i1 "+bad.s+", "+e.op(test, "i1").s, "i1")
+	}
+
+	ok, fail := e.block("slice"), e.block("slice.bad")
+	e.branch(bad.s, fail, ok)
+	e.label(fail)
+	e.rtCold("sn_slice_sub", "void", value{"ptr", p}, lo, hi, value{"ptr", e.slot("%sn_slice")}, e.sizeOf(elem))
 	e.inst("unreachable")
 	e.fn.terminated = true
 	e.label(ok)

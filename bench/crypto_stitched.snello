@@ -1,0 +1,469 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Cryptography by the processor's instructions: SHA-256 and AES-128-GCM
+// of messages of 64 bytes, a kilobyte and 64 kilobytes, both written here
+// on package simd. It prints a digest of the digests and of the sealed
+// messages of every length to three hundred bytes and one long one, then
+// the cost of a message of each length, short, medium and long, in
+// nanoseconds.
+
+package main
+
+import (
+	"encoding/hex"
+	"fmt"
+	"math/bits"
+	"simd"
+	"time"
+)
+
+// The lengths timed, how many bytes each is timed over, and the longest
+// message checked but for the long one.
+var lengths = [3]int{64, 1024, 65536}
+
+const timedBytes = 400000000
+const checkedLengths = 300
+const longLength = 65536
+
+// A block of SHA-256 and one of AES, in bytes, the rounds of AES under a
+// key of 128 bits, and the blocks sealed at once.
+const hashBlock = 64
+const cipherBlock = 16
+const cipherRounds = 10
+const lanes = 8
+
+// hashStart is the hash value a SHA-256 begins with, and hashConstants
+// the constants of its rounds.
+var hashStart = [8]u32{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}
+var hashConstants = [64]u32{
+	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+// swapped returns v with the bytes of each 32-bit word in the other order.
+func swapped(v simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	return v.Shuffle(simd.Vector<u8, 16>.FromArray([16]u8{3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12}))
+}
+
+// constantsAt returns the constants of the four rounds from round.
+func constantsAt(round int) simd.Vector<u32, 4> {
+	return simd.Vector<u32, 4>.Load(ref hashConstants[:], round) ?? simd.Vector<u32, 4>.Splat(0)
+}
+
+// compress hashes the whole blocks of data into state.
+func compress(sha simd.SHA256, state simd.SHA256State, data ref []u8) simd.SHA256State {
+	var out = state
+	for start := 0; start+hashBlock <= len(data); start += hashBlock {
+		window := data[start : start+hashBlock]
+		var w0 = swapped(simd.Vector<u8, 16>.Load(window, 0) ?? break).As<u32, 4>()
+		var w1 = swapped(simd.Vector<u8, 16>.Load(window, 16) ?? break).As<u32, 4>()
+		var w2 = swapped(simd.Vector<u8, 16>.Load(window, 32) ?? break).As<u32, 4>()
+		var w3 = swapped(simd.Vector<u8, 16>.Load(window, 48) ?? break).As<u32, 4>()
+		before := out
+		for round := 0; round < 48; round += 16 {
+			out = sha.FourRounds(out, w0+constantsAt(round))
+			w0 = sha.Schedule(w0, w1, w2, w3)
+			out = sha.FourRounds(out, w1+constantsAt(round+4))
+			w1 = sha.Schedule(w1, w2, w3, w0)
+			out = sha.FourRounds(out, w2+constantsAt(round+8))
+			w2 = sha.Schedule(w2, w3, w0, w1)
+			out = sha.FourRounds(out, w3+constantsAt(round+12))
+			w3 = sha.Schedule(w3, w0, w1, w2)
+		}
+
+		out = sha.FourRounds(out, w0+constantsAt(48))
+		out = sha.FourRounds(out, w1+constantsAt(52))
+		out = sha.FourRounds(out, w2+constantsAt(56))
+		out = sha.FourRounds(out, w3+constantsAt(60)) + before
+	}
+
+	return out
+}
+
+// compressPlain is compress a word at a time, for a processor without the
+// instructions.
+func compressPlain(state [8]u32, data ref []u8) [8]u32 {
+	var out = state
+	for start := 0; start+hashBlock <= len(data); start += hashBlock {
+		var schedule = [64]u32{}
+		for i := 0; i < 16; i++ {
+			at := start + 4*i
+			schedule[i] = u32(data[at])<<24 | u32(data[at+1])<<16 | u32(data[at+2])<<8 | u32(data[at+3])
+		}
+
+		for i := 16; i < 64; i++ {
+			w2 := schedule[i-2]
+			w15 := schedule[i-15]
+			schedule[i] = schedule[i-16] + schedule[i-7] +
+				(bits.RotateLeft32(w15, -7) ^ bits.RotateLeft32(w15, -18) ^ w15>>3) +
+				(bits.RotateLeft32(w2, -17) ^ bits.RotateLeft32(w2, -19) ^ w2>>10)
+		}
+
+		var s = out
+		for i := 0; i < 64; i++ {
+			first := s[7] + (bits.RotateLeft32(s[4], -6) ^ bits.RotateLeft32(s[4], -11) ^ bits.RotateLeft32(s[4], -25)) +
+				(s[4]&s[5] ^ ^s[4]&s[6]) + hashConstants[i] + schedule[i]
+			second := (bits.RotateLeft32(s[0], -2) ^ bits.RotateLeft32(s[0], -13) ^ bits.RotateLeft32(s[0], -22)) +
+				(s[0]&s[1] ^ s[0]&s[2] ^ s[1]&s[2])
+			s = [8]u32{first + second, s[0], s[1], s[2], s[3] + first, s[4], s[5], s[6]}
+		}
+
+		for i := 0; i < 8; i++ {
+			out[i] += s[i]
+		}
+	}
+
+	return out
+}
+
+// sum256 returns the SHA-256 of data.
+func sum256(sha simd.SHA256?, data ref []u8) [32]u8 {
+	whole := len(data) - len(data)%hashBlock
+	var tail = [128]u8{} // the bytes left, a one bit, zeros and the length in bits: a block or two
+	for i, b := range data[whole:] {
+		tail[i] = b
+	}
+
+	left := len(data) - whole
+	tail[left] = 0x80
+	padded := if left+9 <= hashBlock { hashBlock } else { 2 * hashBlock }
+	length := u64(len(data)) * 8
+	for i := 0; i < 8; i++ {
+		tail[padded-1-i] = u8(length >> u64(8*i))
+	}
+
+	hashed := match sha {
+		Some(by) => sumByInstructions(by, data[:whole], tail[:padded]),
+		None => compressPlain(compressPlain(hashStart, data[:whole]), tail[:padded]),
+	}
+
+	var digest = [32]u8{}
+	for i := 0; i < 32; i++ {
+		digest[i] = u8(hashed[i/4] >> u32(24-8*(i%4)))
+	}
+
+	return digest
+}
+
+// sumByInstructions returns the hash value of the blocks of data and then
+// of tail.
+func sumByInstructions(sha simd.SHA256, data ref []u8, tail ref []u8) [8]u32 {
+	return compress(sha, compress(sha, simd.SHA256State.FromArray(hashStart), data), tail).ToArray()
+}
+
+// A sealer is AES-128-GCM under one key: the keys of the rounds, and the
+// first eight powers of the hash's key, each times x, with the sum of its
+// two halves, which a product takes in place of a fourth multiplication.
+struct sealer {
+	aes       simd.AES
+	carryless simd.CarrylessMultiply
+	keys      [11]simd.Vector<u8, 16>
+	powers    [8]simd.Vector<u64, 2>
+	halves    [8]simd.Vector<u64, 2>
+}
+
+// newSealer returns the sealer of key.
+func newSealer(aes simd.AES, carryless simd.CarrylessMultiply, key simd.Vector<u8, 16>) sealer {
+	var keys = [11]simd.Vector<u8, 16>{key, key, key, key, key, key, key, key, key, key, key}
+	var column = key.As<u32, 4>().ToArray()
+	var constant u32 = 1
+	for i := 1; i <= cipherRounds; i++ {
+		last := aes.EncryptLastRound(simd.Vector<u32, 4>.Splat(column[3]).As<u8, 16>(), simd.Vector<u8, 16>.Splat(0)).As<u32, 4>()[0]
+		column[0] ^= bits.RotateLeft32(last, -8) ^ constant
+		column[1] ^= column[0]
+		column[2] ^= column[1]
+		column[3] ^= column[2]
+		keys[i] = simd.Vector<u32, 4>.FromArray(column).As<u8, 16>()
+		constant = constant<<1 ^ (constant>>7)*0x11b
+	}
+
+	hashKey := reversed(encrypt(aes, ref keys, simd.Vector<u8, 16>.Splat(0)))
+	carry := hashKey[1] >> 63
+	first := simd.Vector<u64, 2>.FromArray([2]u64{hashKey[0]<<1 ^ carry, hashKey[1]<<1 ^ hashKey[0]>>63 ^ carry*0xc200000000000000})
+	var powers = [8]simd.Vector<u64, 2>{first, first, first, first, first, first, first, first}
+	var halves = [8]simd.Vector<u64, 2>{first, first, first, first, first, first, first, first}
+	for i := 0; i < lanes; i++ {
+		if i > 0 {
+			low, middle, high := product(carryless, powers[i-1], first, folded(first))
+			powers[i] = reduce(carryless, low, middle, high)
+		}
+
+		halves[i] = folded(powers[i])
+	}
+
+	return sealer{aes: aes, carryless: carryless, keys: keys, powers: powers, halves: halves}
+}
+
+// encrypt returns the block encrypted under keys.
+func encrypt(aes simd.AES, keys ref [11]simd.Vector<u8, 16>, b simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	var state = b.Xor(keys[0])
+	for round := 1; round < cipherRounds; round++ {
+		state = aes.EncryptRound(state, keys[round])
+	}
+
+	return aes.EncryptLastRound(state, keys[cipherRounds])
+}
+
+// reversed returns the bytes of b in the other order, as two words, which
+// is the form the hash multiplies in.
+func reversed(b simd.Vector<u8, 16>) simd.Vector<u64, 2> {
+	return b.Shuffle(simd.Vector<u8, 16>.FromArray([16]u8{15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0})).As<u64, 2>()
+}
+
+// turned returns the two words of v the other way round.
+func turned(v simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	return v.As<u8, 16>().Shuffle(simd.Vector<u8, 16>.FromArray([16]u8{8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7})).As<u64, 2>()
+}
+
+// folded returns the sum of v's words, in each lane.
+func folded(v simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	return v.Xor(turned(v))
+}
+
+// product returns a times b in three parts, the low half, the middle and
+// the high, half being b's words' sum.
+func product(carryless simd.CarrylessMultiply, a simd.Vector<u64, 2>, b simd.Vector<u64, 2>, half simd.Vector<u64, 2>) (simd.Vector<u64, 2>, simd.Vector<u64, 2>, simd.Vector<u64, 2>) {
+	other := turned(a)
+	low := carryless.Low(a, b)
+	high := carryless.LowHigh(other, b)
+	middle := carryless.Low(a.Xor(other), half).Xor(low).Xor(high)
+	return (low, middle, high)
+}
+
+// reduce returns the product of the three parts in the hash's field.
+func reduce(carryless simd.CarrylessMultiply, low simd.Vector<u64, 2>, middle simd.Vector<u64, 2>, high simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	polynomial := simd.Vector<u64, 2>.FromArray([2]u64{1, 0xc200000000000000})
+	zero := simd.Vector<u64, 2>.Splat(0)
+	up, _ := zero.Interleave(middle)
+	_, down := middle.Interleave(zero)
+	first := low.Xor(up)
+	second := turned(first).Xor(carryless.LowHigh(first, polynomial))
+	return turned(second).Xor(carryless.LowHigh(second, polynomial)).Xor(high).Xor(down)
+}
+
+// encryptRound puts each of the eight states through the round of key.
+func encryptRound(aes simd.AES, states mut [8]simd.Vector<u8, 16>, key simd.Vector<u8, 16>) {
+	for i := 0; i < lanes; i++ {
+		states[i] = aes.EncryptRound(states[i], key)
+	}
+}
+
+// products is a sum of products not yet reduced, in the parts of product.
+struct products {
+	low    simd.Vector<u64, 2>
+	middle simd.Vector<u64, 2>
+	high   simd.Vector<u64, 2>
+}
+
+// New returns the sum of no products.
+func products.New() products {
+	zero := simd.Vector<u64, 2>.Splat(0)
+	return products{low: zero, middle: zero, high: zero}
+}
+
+// Add adds factor times the power of s at i.
+func (p mut products) Add(s ref sealer, factor simd.Vector<u64, 2>, i int) {
+	low, middle, high := product(s.carryless, factor, s.powers[i], s.halves[i])
+	p.low = p.low.Xor(low)
+	p.middle = p.middle.Xor(middle)
+	p.high = p.high.Xor(high)
+}
+
+// Reduced returns the sum in the hash's field.
+func (p ref products) Reduced(carryless simd.CarrylessMultiply) simd.Vector<u64, 2> {
+	return reduce(carryless, p.low, p.middle, p.high)
+}
+
+// Seal encrypts text under nonce into out, as long as text, and returns
+// the tag. There is no other data to authenticate.
+func (s ref sealer) Seal(nonce ref [12]u8, text ref []u8, out mut []u8) simd.Vector<u8, 16> {
+	var start = [16]u8{}
+	for i, b := range nonce {
+		start[i] = b
+	}
+
+	counter := simd.Vector<u8, 16>.FromArray(start).As<u32, 4>() // the count in the last word, in the processor's order until it is encrypted
+	one := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, 1})
+	eight := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, u32(lanes)})
+	lastByte := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, 1 << 24})
+	order := simd.Vector<u8, 16>.FromArray([16]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 14, 13, 12})
+	mask := encrypt(s.aes, ref s.keys, (counter + one).As<u8, 16>().Shuffle(order))
+	var next = counter + one + one
+	var hash = simd.Vector<u64, 2>.Splat(0)
+	var at = 0
+	zero := simd.Vector<u8, 16>.Splat(0)
+	var sealed = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero}
+	for at+lanes*cipherBlock <= len(text) {
+		from := text[at : at+lanes*cipherBlock]
+		into := mut out[at : at+lanes*cipherBlock]
+		var states = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero}
+		if int(next[3]&0xff) <= 0xff-lanes {
+			// None of the eight counts carries out of its last byte, so
+			// they are added in the order they are encrypted in.
+			var ordered = next.As<u8, 16>().Shuffle(order).As<u32, 4>()
+			for i := 0; i < lanes; i++ {
+				states[i] = ordered.As<u8, 16>()
+				ordered = ordered + lastByte
+			}
+
+			next = next + eight
+		} else {
+			for i := 0; i < lanes; i++ {
+				states[i] = next.As<u8, 16>().Shuffle(order)
+				next = next + one
+			}
+		}
+
+		for i := 0; i < lanes; i++ {
+			states[i] = states[i].Xor(s.keys[0])
+		}
+
+		if at == 0 {
+			for round := 1; round < cipherRounds; round++ {
+				encryptRound(s.aes, mut states, s.keys[round])
+			}
+		} else {
+			var sum = products.New()
+			encryptRound(s.aes, mut states, s.keys[1])
+			sum.Add(ref s, reversed(sealed[0]).Xor(hash), 7)
+			encryptRound(s.aes, mut states, s.keys[2])
+			sum.Add(ref s, reversed(sealed[1]), 6)
+			encryptRound(s.aes, mut states, s.keys[3])
+			sum.Add(ref s, reversed(sealed[2]), 5)
+			encryptRound(s.aes, mut states, s.keys[4])
+			sum.Add(ref s, reversed(sealed[3]), 4)
+			encryptRound(s.aes, mut states, s.keys[5])
+			sum.Add(ref s, reversed(sealed[4]), 3)
+			encryptRound(s.aes, mut states, s.keys[6])
+			sum.Add(ref s, reversed(sealed[5]), 2)
+			encryptRound(s.aes, mut states, s.keys[7])
+			sum.Add(ref s, reversed(sealed[6]), 1)
+			encryptRound(s.aes, mut states, s.keys[8])
+			sum.Add(ref s, reversed(sealed[7]), 0)
+			encryptRound(s.aes, mut states, s.keys[9])
+			hash = sum.Reduced(s.carryless)
+		}
+
+		for i := 0; i < lanes; i++ {
+			sealed[i] = s.aes.EncryptLastRound(states[i], s.keys[cipherRounds]).Xor(simd.Vector<u8, 16>.Load(from, i*cipherBlock) ?? break)
+			_ = sealed[i].Store(into, i*cipherBlock)
+		}
+
+		at += lanes * cipherBlock
+	}
+
+	if at > 0 {
+		var sum = products.New()
+		for i := 0; i < lanes; i++ {
+			factor := if i == 0 { reversed(sealed[i]).Xor(hash) } else { reversed(sealed[i]) }
+			sum.Add(ref s, factor, lanes-1-i)
+		}
+
+		hash = sum.Reduced(s.carryless)
+	}
+
+	for at+cipherBlock <= len(text) {
+		stream := encrypt(s.aes, ref s.keys, next.As<u8, 16>().Shuffle(order))
+		next = next + one
+		block := stream.Xor(simd.Vector<u8, 16>.Load(text, at) ?? break)
+		_ = block.Store(out, at)
+		hash = s.multiplied(hash.Xor(reversed(block)))
+		at += cipherBlock
+	}
+
+	if at < len(text) {
+		var last = [16]u8{}
+		for i, b := range text[at:] {
+			last[i] = b
+		}
+
+		stream := encrypt(s.aes, ref s.keys, next.As<u8, 16>().Shuffle(order)).ToArray()
+		for i := 0; i < len(text)-at; i++ {
+			last[i] ^= stream[i]
+			out[at+i] = last[i]
+		}
+
+		hash = s.multiplied(hash.Xor(reversed(simd.Vector<u8, 16>.FromArray(last))))
+	}
+
+	hash = s.multiplied(hash.Xor(simd.Vector<u64, 2>.FromArray([2]u64{u64(len(text)) * 8, 0})))
+	return reversed(hash.As<u8, 16>()).As<u8, 16>().Xor(mask)
+}
+
+// multiplied returns v times the hash's key.
+func (s ref sealer) multiplied(v simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	low, middle, high := product(s.carryless, v, s.powers[0], s.halves[0])
+	return reduce(s.carryless, low, middle, high)
+}
+
+func main() {
+	aes := simd.AES.Detect() ?? {
+		fmt.Println("the processor has no instructions for AES")
+		return
+	}
+
+	carryless := simd.CarrylessMultiply.Detect() ?? {
+		fmt.Println("the processor has no carry-less multiplication")
+		return
+	}
+
+	sha := simd.SHA256.Detect()
+	var message = make([]u8, longLength)
+	for i := 0; i < longLength; i++ {
+		message[i] = u8(i * 7 >> 3)
+	}
+
+	key := simd.Vector<u8, 16>.Load(ref message, 100) ?? simd.Vector<u8, 16>.Splat(1)
+	s := newSealer(aes, carryless, key)
+	var nonce = [12]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	var out = make([]u8, longLength)
+	var digests = []u8{}
+	var sealed = []u8{}
+	for i := 0; i <= checkedLengths+1; i++ {
+		length := if i > checkedLengths { longLength } else { i }
+		digest := sum256(sha, message[:length])
+		digests.Extend(ref digest[:])
+		tag := s.Seal(ref nonce, message[:length], mut out[:length]).ToArray()
+		sealed.Extend(out[:length])
+		sealed.Extend(ref tag[:])
+	}
+
+	allDigests := sum256(sha, ref digests)
+	allSealed := sum256(sha, ref sealed)
+	fmt.Println("sha256", hex.EncodeToString(ref allDigests[:]))
+	fmt.Println("gcm", hex.EncodeToString(ref allSealed[:]))
+
+	var costs = [6]i64{}
+	var mixed u8 = 0
+	for i, length := range lengths {
+		count := timedBytes / length
+		var start = time.Now()
+		for n := 0; n < count; n++ {
+			message[0] = u8(n)
+			mixed ^= sum256(sha, message[:length])[0]
+		}
+
+		costs[i] = time.Since(start).Nanoseconds() / i64(count)
+		start = time.Now()
+		for n := 0; n < count; n++ {
+			nonce[0] = u8(n)
+			mixed ^= s.Seal(ref nonce, message[:length], mut out[:length])[0]
+		}
+
+		costs[i+3] = time.Since(start).Nanoseconds() / i64(count)
+	}
+
+	if mixed == 1 {
+		fmt.Println("") // keeps the loops' results in use
+	}
+
+	fmt.Println("sha short", costs[0], "medium", costs[1], "long", costs[2], "gcm short", costs[3], "medium", costs[4], "long", costs[5])
+}
