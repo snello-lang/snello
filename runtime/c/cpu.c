@@ -4,13 +4,13 @@
 
 // The processor's features the library chooses its paths by, read once
 // at start-up, before any task runs, and never written after: on
-// x86-64, SSE4.2's crc32 instruction and carry-less multiplication with
-// SSE4.1, by cpuid; on arm64 the CRC instructions and the timing bit
-// (FEAT_DIT), from the kernel's capability bits on Linux, and on macOS
-// always, every Apple processor it runs on having them. On Windows
-// IsProcessorFeaturePresent answers for the CRC instructions, and
-// nothing documented answers for the timing bit, which is taken to be
-// missing.
+// x86-64, SSE4.2's crc32 instruction, carry-less multiplication with
+// SSE4.1 and the AES instructions, by cpuid; on arm64 the CRC
+// instructions, the AES instructions and the timing bit (FEAT_DIT),
+// from the kernel's capability bits on Linux, and on macOS always,
+// every Apple processor it runs on having them. On Windows
+// IsProcessorFeaturePresent answers for the instructions, and nothing
+// documented answers for the timing bit, which is taken to be missing.
 
 #include "internal.h"
 
@@ -22,6 +22,7 @@
 
 static bool crc_instructions;   // arm64's CRC instructions, or SSE4.2's crc32
 static bool carryless_multiply; // x86-64's PCLMULQDQ, with SSE4.1
+static bool aes_instructions;   // AES-NI, or arm64's FEAT_AES with FEAT_PMULL
 bool sn_cpu_timing_bit;         // arm64's DIT, which a program may set
 // x86-64's wider registers, which the system saves and a program may
 // use. The secrets' sweep reads them in assembly, by name: marked used,
@@ -39,6 +40,7 @@ void sn_cpu_init(void) {
     if (__get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
         crc_instructions = (ecx & bit_SSE4_2) != 0;
         carryless_multiply = (ecx & bit_PCLMUL) != 0 && (ecx & bit_SSE4_1) != 0;
+        aes_instructions = (ecx & bit_AES) != 0;
         if ((ecx & bit_OSXSAVE) != 0 && (ecx & bit_AVX) != 0) {
             unsigned int low = 0, high = 0;
             __asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0)); // the registers the system saves
@@ -50,12 +52,17 @@ void sn_cpu_init(void) {
     }
 #elif defined(__APPLE__)
     crc_instructions = true;
+    aes_instructions = true;
     sn_cpu_timing_bit = true;
 #elif defined(_WIN32)
     crc_instructions = IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE) != 0;
+    aes_instructions = IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0;
 #else
-    crc_instructions = (getauxval(AT_HWCAP) & HWCAP_CRC32) != 0;
-    sn_cpu_timing_bit = (getauxval(AT_HWCAP) & (1UL << 24)) != 0; // HWCAP_DIT, which older headers do not name
+    unsigned long capabilities = getauxval(AT_HWCAP);
+    crc_instructions = (capabilities & HWCAP_CRC32) != 0;
+    aes_instructions =
+        (capabilities & HWCAP_AES) != 0 && (capabilities & HWCAP_PMULL) != 0; // the compiler's +aes is both
+    sn_cpu_timing_bit = (capabilities & (1UL << 24)) != 0; // HWCAP_DIT, which older headers do not name
 #endif
 }
 
@@ -68,3 +75,8 @@ bool sn_hash__crc32_hasInstructions(void) { return crc_instructions; }
 // the carry-less multiplication hash/crc32 folds an IEEE checksum by,
 // with SSE4.1, which only x86-64 is asked for.
 bool sn_hash__crc32_hasCarrylessMultiply(void) { return carryless_multiply; }
+
+// sn_simd_hasAES reports whether the processor has the AES instructions
+// a function that takes a simd.AES is compiled for: AES-NI, or arm64's,
+// with the carry-less multiplication the compiler counts among them.
+bool sn_simd_hasAES(void) { return aes_instructions; }

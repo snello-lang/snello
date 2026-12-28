@@ -667,6 +667,7 @@ void sn_crypto__secret_sweep(uint64_t from); // the stack below the caller, and 
 void sn_crypto__secret_leave(void);          // and it ends, with what else its thread held
 bool sn_hash__crc32_hasInstructions(void);
 bool sn_hash__crc32_hasCarrylessMultiply(void);
+bool sn_simd_hasAES(void);
 sn_string sn_io_reason(int64_t code);
 int64_t sn_io_kindOf(int64_t code);
 extern sn_slice sn_os_Args; // the command line, as a slice of sn_string

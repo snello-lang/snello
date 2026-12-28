@@ -69,6 +69,7 @@ func (e *Emitter) coldRegion(x ast.Expr, want types.Type, pos token.Pos) (value,
 	stem := e.coldStem()
 	body, moved, run, need := lower.ColdBody(stem), lower.ColdMoved(stem), lower.ColdRun(stem), e.coldNeed(stem)
 	e.bodyAttrs = coldFunctionAttrs
+	e.bodyProofs = e.fn.instructions // a part of the function, which only it runs
 	e.writeBody(body, e.within+".cold"+strconv.Itoa(e.ncold), types.NewSignature(nil, nil, want), nil, []string{"ptr " + envParam}, func() map[*types.Var]string {
 		reach := make(map[*types.Var]string, len(used))
 		for i, v := range used {

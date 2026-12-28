@@ -1,0 +1,103 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd
+
+// An AES says the processor has instructions for AES, and its methods
+// are those instructions: AES-NI on x86-64, FEAT_AES on arm64. A program
+// has one only by asking, AES.Detect, so it cannot reach an instruction
+// the processor lacks.
+//
+// A function is compiled for the instructions when it takes an AES, as a
+// parameter or its receiver, a borrow of one, or a struct that holds
+// one; so is a closure that captures one. There each round is written in
+// place, one instruction or two. Anywhere else a round is a call, right
+// but several times slower, so a loop of rounds goes into a function
+// that is given the AES:
+//
+//	match simd.AES.Detect() {
+//		Some(aes) => encryptBlocks(aes, ref keys, mut blocks),
+//		None => encryptBlocksWithout(ref keys, mut blocks),
+//	}
+//
+// It takes no memory and is a Copy value: a cipher keeps it beside its
+// keys, a package variable may hold it, and any task may use it.
+//
+// These are the steps of FIPS 197 and no cipher: a program encrypts with
+// a cipher that also authenticates, x/crypto/aead's.
+struct AES impl Copy {
+	asked [0]func() // holds nothing: a function has no zero value, so neither has an AES, which only Detect makes
+}
+
+// AES.Detect returns an AES when the processor has the instructions, and
+// None when it does not. The processor was asked once, when the program
+// started, so a call costs a read of the answer.
+func AES.Detect() AES? {
+	if !hasAES() {
+		return None
+	}
+
+	return Some(AES{asked: [0]func(){}})
+}
+
+// EncryptRound returns state after a round of encryption: ShiftRows,
+// SubBytes and MixColumns, and key added. The block and the first round
+// key are added, Xor, before the first round.
+//
+//	state := block.Xor(keys[0])
+//	for round := 1; round < rounds; round++ {
+//		state = aes.EncryptRound(state, keys[round])
+//	}
+//
+//	state = aes.EncryptLastRound(state, keys[rounds])
+func (a AES) EncryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
+	return aesEncryptRound(state, key)
+}
+
+// EncryptLastRound returns state after the last round of encryption,
+// which has no MixColumns: ShiftRows and SubBytes, and key added.
+//
+// With one word in all four columns and a key of zeros it substitutes
+// the word's bytes, since ShiftRows changes nothing then: the step of
+// the key schedule that needs the S-box.
+//
+//	columns := simd.Vector<u32, 4>.Splat(word).As<u8, 16>()
+//	substituted := aes.EncryptLastRound(columns, simd.Vector<u8, 16>.Splat(0)).As<u32, 4>()[0]
+func (a AES) EncryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
+	return aesEncryptLastRound(state, key)
+}
+
+// DecryptRound returns state after a round of the equivalent inverse
+// cipher, FIPS 197 section 5.3.5: InvShiftRows, InvSubBytes and
+// InvMixColumns, and key added. Its keys are encryption's from the last
+// to the first, each but the two at the ends through InverseMixColumns.
+func (a AES) DecryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
+	return aesDecryptRound(state, key)
+}
+
+// DecryptLastRound returns state after the last round of decryption,
+// which has no InvMixColumns: InvShiftRows and InvSubBytes, and key
+// added.
+func (a AES) DecryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
+	return aesDecryptLastRound(state, key)
+}
+
+// InverseMixColumns returns a round key of encryption as DecryptRound
+// takes it: InvMixColumns alone.
+func (a AES) InverseMixColumns(key Vector<u8, 16>) Vector<u8, 16> {
+	return aesInverseMixColumns(key)
+}
+
+// hasAES reports whether the processor has the instructions, which the
+// runtime read at start-up. The runtime provides it.
+func hasAES() bool
+
+// The functions below are the methods' instructions. The compiler writes
+// each in place of the call, and of a call of its method in a function
+// compiled for them.
+func aesEncryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16>
+func aesEncryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16>
+func aesDecryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16>
+func aesDecryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16>
+func aesInverseMixColumns(key Vector<u8, 16>) Vector<u8, 16>

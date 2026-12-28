@@ -1,6 +1,20 @@
 # SIMD vector types
 
-Status: built: the package, its lowering and its tests, `Prefetch`, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why.
+Status: built: the package, its lowering and its tests, `Prefetch`, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why. Of the processor's cryptographic instructions, AES's are built and the others designed.
+
+**Contents**
+
+- [What it is for](#what-it-is-for)
+- [The types](#the-types)
+- [Operations](#operations)
+- [The processor each target is built for](#the-processor-each-target-is-built-for)
+- [Width](#width)
+- [How it is built](#how-it-is-built)
+- [What moves out of the runtime's C](#what-moves-out-of-the-runtimes-c)
+- [Prefetch](#prefetch)
+- [The processor's cryptographic instructions](#the-processors-cryptographic-instructions)
+- [Memory safety and no collector](#memory-safety-and-no-collector)
+- [Tests](#tests)
 
 ## What it is for
 
@@ -159,6 +173,170 @@ The map's probe of a group of slots stays in the runtime: it is the map's own la
 **Why in `simd`.** A prefetch is one of the processor's instructions that no Snello can say, as a vector's are, and the languages put it beside their vector intrinsics: Rust's `_mm_prefetch` in `core::arch`, .NET's `Sse.Prefetch0` in `System.Runtime.Intrinsics`. Zig makes it a builtin, `@prefetch`, and Go keeps one in its runtime, unexported. Snello adds no word to the language for it, as for vectors; `simd` holds the processor's instructions that the language does not.
 
 **How it is built.** `Prefetch` checks the index and calls `prefetchRead`, a function without a body that the backend writes as the call of `llvm.prefetch.p0` on the element's address; `lower.SimdOp` names it with the vector and mask operations. Like every function of the package, its instance is written into its caller, so a prefetch costs the check and the one instruction. The lowering test holds the call to `llvm.prefetch.p0` on every target, in both builds, and clang compiles each module; the package's tests hold every element unchanged after prefetches inside and outside the slice and of an empty one.
+
+## The processor's cryptographic instructions
+
+Status: the mechanism and `simd.AES` are built. The other four types, `Vector.RotateLeft` and the move of `hash/crc32` are designed, not built.
+
+### What they are for
+
+Processors have instructions for the steps of AES, SHA-2 and SHA-3, and for multiplying with no carries, which AES-GCM needs. `x/crypto` is written in Snello with no C, so it cannot reach them today. On an Apple M1, its SHA-256 of 8 KiB takes 28.3 µs where Go's, in assembly, takes 3.6, and its AES-128-GCM takes 32 µs where Go's takes 4.6.
+
+Three things make this more than a list of functions:
+
+- **Not every processor has them.** x86-64-v2 promises none, and neither does arm64's baseline, which Linux and Windows builds use. An instruction the processor lacks stops the program.
+- **A function must be compiled for them.** LLVM writes such a function into a caller only when the caller is compiled for the same instructions. Otherwise each round of AES is a call, which costs more than the round.
+- **The two processors differ.** Each splits a round of AES, and lays out the state of SHA-256, in its own way.
+
+### The design: a value that proves the processor was asked
+
+Each set of instructions is a type of `simd`. Its `Detect` asks the processor, and gives a value or `None`. The operations are the value's methods, so there is no way to write one without having asked.
+
+```go
+func encrypt(key ref roundKeys, blocks mut []byte) {
+	match simd.AES.Detect() {
+		Some(aes) => encryptByInstructions(aes, key, blocks),
+		None => encryptBitsliced(key, blocks),
+	}
+}
+
+// Compiled for AES's instructions, because it takes a simd.AES.
+func encryptByInstructions(aes simd.AES, key ref roundKeys, blocks mut []byte) {
+	// a loop of aes.EncryptRound(state, roundKey), each one instruction or two
+}
+```
+
+**The rule.** A function is compiled for a set of instructions when a parameter, its receiver or a variable it captures is one of these values, a borrow of one, or a struct that holds either. Having the value means the processor has the instructions, so the function is safe to run wherever it can be called.
+
+Nothing is added to the language: no attribute, no keyword and no unsafe call. The rule changes the speed of a function and never what it computes.
+
+- **A struct counts, at any depth,** so a cipher keeps its proof beside its keys, `struct cipher { aes simd.AES; keys roundKeys }`, and its methods are compiled for it.
+- **An option, a slice, a map and an enum do not count,** since each may hold no value.
+- **A generic function is decided for each instance,** from the types it is compiled with.
+- **A function that asks and then loops itself is correct and slow:** it is not compiled for the instructions, so each operation is a call. The package's documentation says to pass the value to a function that holds the loop. It is not refused, since one operation outside a loop is a fair use.
+
+### The proof cannot be made any other way
+
+Each type is a struct with one field, `asked [0]func()`, that is not exported. It takes no memory. A function type has no zero value, so neither has the struct, and it is still `Copy`.
+
+A type of this shape, declared in one package and used from another, was tried against the compiler. Each of these is refused by a rule the language already has: a declaration without a value, `simd.AES{}`, `make([]simd.AES, 1)`, a read of a map's missing key, and a conversion from a struct of the same shape. Reflection builds no value of another package's struct whose fields it cannot name. Copies, a field, an option, a package variable and a closure given to `spawn` all work.
+
+**Across tasks.** The proof is `Copy` and `Send`, and a package variable may hold it. The system reports what every core of the machine has, so an answer holds on whichever core a task moves to.
+
+### The operations
+
+Each gives the same result on both processors.
+
+| Type | x86-64 | arm64 |
+|---|---|---|
+| `simd.AES` | AES-NI | FEAT_AES |
+| `simd.CarrylessMultiply` | PCLMULQDQ | FEAT_PMULL |
+| `simd.SHA256` | SHA extensions | FEAT_SHA256 |
+| `simd.SHA512` | `None` always | FEAT_SHA512 |
+| `simd.SHA3` | `None` always | FEAT_SHA3 |
+
+```go
+func (a AES) EncryptRound(state, key Vector<u8, 16>) Vector<u8, 16>
+func (a AES) EncryptLastRound(state, key Vector<u8, 16>) Vector<u8, 16>
+func (a AES) DecryptRound(state, key Vector<u8, 16>) Vector<u8, 16>
+func (a AES) DecryptLastRound(state, key Vector<u8, 16>) Vector<u8, 16>
+func (a AES) InverseMixColumns(key Vector<u8, 16>) Vector<u8, 16>
+
+func (c CarrylessMultiply) Low(a, b Vector<u64, 2>) Vector<u64, 2>      // lane 0 of each
+func (c CarrylessMultiply) High(a, b Vector<u64, 2>) Vector<u64, 2>     // lane 1 of each
+func (c CarrylessMultiply) LowHigh(a, b Vector<u64, 2>) Vector<u64, 2>  // lane 0 of a, lane 1 of b
+
+func (s SHA256) FourRounds(state SHA256State, words Vector<u32, 4>) SHA256State
+func (s SHA256) Schedule(a, b, c, d Vector<u32, 4>) Vector<u32, 4>
+
+func (s SHA512) TwoRounds(state SHA512State, words Vector<u64, 2>) SHA512State
+func (s SHA512) Schedule(a, b, e, f, h Vector<u64, 2>) Vector<u64, 2>
+```
+
+**A round of AES adds its key last,** as x86-64's instruction does. arm64's adds it first, so there the round is written with a key of zero and the real key added after it. LLVM joins that addition to the next round's instruction. Three rounds written this way compile, with clang 19.1.7, to the code written by hand for arm64: `aese` and `aesmc` for each round but the last, which has no `aesmc`, and one `eor` at the end.
+
+**No operation makes round keys.** x86-64 has an instruction for them and arm64 has none. `EncryptLastRound` with a word in every column and a key of zero gives the word's bytes substituted, which is the step the key schedule needs, on both.
+
+**SHA-2's state is a type of its own,** `SHA256State` and `SHA512State`, made by `FromArray` and read by `ToArray`. x86-64 keeps SHA-256's eight words in another order than arm64, so the order is changed once, before the first block and after the last. `state + before` adds the words, as the end of a block needs. `Schedule` gives the next words of the message schedule: from the four vectors before them for SHA-256, and for SHA-512 from the five of the eight before them that it reads, the first, second, fifth, sixth and eighth.
+
+**SHA-3 has no operations of its own.** Its instructions are an exclusive or of three values, two that join one with a rotation, and one that joins it with a bit clear, which any processor can do in more steps. LLVM 19.1.7 chooses all four from plain vector operations once the function is compiled for them. So `simd.SHA3` is a proof alone, and `Vector` gains `RotateLeft(count)`, for every processor. One permutation, written once, serves both.
+
+SHA-3's instructions pay when two states are hashed side by side, as ML-KEM and ML-DSA can do, and hardly for one:
+
+| Keccak-f[1600] | Time for each state |
+|---|---|
+| one state, in general registers | 1,228 and 1,361 ns |
+| one state, by the instructions | 1,275 and 1,045 ns |
+| two states, plain vectors | 2,091 and 1,791 ns |
+| two states, by the instructions | 737 and 626 ns |
+
+Two runs of a C program on an Apple M1, in Docker's Linux on arm64, clang 19.1.7, each the median of 15.
+
+### How it is built
+
+**One table in the backend** (`compiler/llvm/instructions.go`) names, for each type, the feature LLVM compiles for on each processor. `writeBody` looks through the types of the parameters, the receiver and the captured variables. It gives the function the attribute group of the features it finds, one group for each set of features in use. The groups are filled for the target as `hash/crc32`'s are now (`target.go`). A part of a function moved out of it because it is seldom run keeps its group.
+
+**On macOS on arm64 every function is compiled for them already,** since clang's default there is the M1, which has all five. Naming a feature the target has changes nothing, so the backend does not look.
+
+**The backend writes an operation in place of its call** in a function compiled for its instructions, so neither a release nor a debug build has a call for each round. Anywhere else the operation is an ordinary call of the method, which is itself compiled for them.
+
+**No function is marked to be inlined always for this,** unlike the rest of `simd`. LLVM obeys that mark even when the caller is not compiled for the instructions. Tried with clang 19.1.7, it wrote `aese` into a function that was not, and such a function may run before the processor is asked.
+
+**On a processor that has no such instructions,** `Detect` is a constant `None`, and the body of an operation, which nothing can reach, is a trap.
+
+**The runtime asks the processor once,** at start-up, in `runtime/c/cpu.c`, before any task runs.
+
+| Target | How the processor is asked |
+|---|---|
+| x86-64 | `cpuid`: leaf 1 for AES and PCLMULQDQ, leaf 7 for SHA |
+| arm64 Linux | the kernel's capability bits, `AT_HWCAP` |
+| arm64 macOS | nothing to ask: every Apple processor it runs on has them |
+| arm64 Windows | `IsProcessorFeaturePresent`: 30 for AES, PMULL and SHA-256, 64 for SHA-3, 65 for SHA-512 |
+
+One feature of LLVM's may cover two of Arm's: `+aes` is AES and PMULL, `+sha2` is SHA-1 and SHA-256, and `+sha3` is SHA-512 and SHA-3. LLVM may use either of a pair in a function compiled for it, so `Detect` gives a value only when the processor has both.
+
+**`hash/crc32` moves onto it.** The loops are written in Snello: the folding on `simd.CarrylessMultiply`, and the CRC instructions on a proof of the package's own, not exported, since `hash/crc32` is already the way to use them. `compiler/llvm/crc.go`, 400 lines that write LLVM's language by hand, is removed. The move is kept only if no length is slower than it is now.
+
+### Other designs considered
+
+- **An attribute on the function,** Rust's `#[target_feature]`. It adds a word to the language, and does not show that anyone asked: calling such a function from one without the attribute is `unsafe`.
+- **A question and free functions,** Go's `archsimd.X86` beside `AESEncryptOneRound`. Nothing ties the two, so a program that forgets to ask compiles, and stops on another machine.
+- **Whole algorithms in the backend,** as `hash/crc32`'s loops are. Each new algorithm would be the compiler's work, and a library could write none.
+- **A value as evidence** is the idea of Rust's `fearless_simd` library. There the compiler does not know what the value means, so the library relies on inlining everything into one marked function. Rust's RFC 3525 would have the compiler read the value's type, as here. It is open, and its implementation waits on other work in the compiler.
+
+Snello can do it without a change to the language for two reasons. Every generic function is compiled for the types it is given, so the type is always known. And these instructions work on registers of 128 bits, which every function already passes the same way.
+
+### Not here
+
+- **AVX2's and AVX-512's wider forms** of these instructions. They are added only if a measurement against Go needs them, and need an answer to how a wider vector is passed between functions compiled for different processors.
+- **SHA-512 on x86-64.** The instructions exist on few processors, and work on 256 bits.
+- **SHA-1's instructions.** SHA-1 is broken, and `x/crypto` keeps it for old formats alone.
+
+### Constant time
+
+The instructions read no table by a secret, which the usual AES without them does. On arm64, `subtle.WithDataIndependentTiming` sets the processor's timing bit around work on a secret (`22-crypto-subtle.md`).
+
+### Memory safety
+
+Every operation takes and gives values that are `Copy`, and none reads or writes memory. The proof holds no pointer. Nothing allocates, and nothing needs a collector. The one new way a program could go wrong is an instruction the processor lacks, and the proof is what rules it out.
+
+### How it is tested
+
+- **Each operation against a plain reference** in Snello, on random values and the vectors of FIPS 197, FIPS 180-4 and FIPS 202, on every target that has it.
+- **Each algorithm against an independent implementation, on both processors.** A program writes the algorithm with the instructions, and is run on this machine's processor and, emulated, on the other. Its answers on random keys and data of every size are held to those of Go's standard library, which the tests already run on: `crypto/aes` for AES, `crypto/sha256`, `crypto/sha512` and `crypto/sha3` for the hashes, `hash/crc32` for the checksums, and AES-GCM for the carry-less multiplication. It is a tool of the tests alone, and nothing of it is in the library or in a program.
+- **Each way of forging a proof,** above, refused at its line.
+- **The machine code, on the six targets.** In a program that uses every set, each such instruction lies in a function compiled for it, and a loop of a package outside the standard library has its rounds in place with no call.
+- **The other path, by emulation.** On x86-64, under qemu's Nehalem, which has none of these instructions. On arm64, under its Cortex-A72 for SHA-512 and SHA-3. Every arm64 processor that qemu 10.0.13 offers in user mode has AES, PMULL and SHA-256, so for those the test answers the program's `getauxval` with each bit of a pair cleared in turn.
+- **SHA-256 and AES-GCM in Snello,** beside Go's `crypto` on 64 bytes, 1 KB and 64 KB, every row behind reported first.
+- **`hash/crc32`** at every length it is measured at now, before and after.
+
+### References
+
+- Arm, *Architecture Reference Manual for A-profile*: FEAT_AES, FEAT_PMULL, FEAT_SHA256, FEAT_SHA512 and FEAT_SHA3. Intel, *Software Developer's Manual*, volume 2: AESENC, PCLMULQDQ and SHA256RNDS2.
+- NIST, FIPS 197, FIPS 180-4 and FIPS 202.
+- Levien, [Towards fearless SIMD, 7 years later](https://linebender.org/blog/towards-fearless-simd/): a value as evidence of what the processor has.
+- Rust, [RFC 3525](https://github.com/rust-lang/rfcs/pull/3525), struct target features, and [its implementation](https://github.com/rust-lang/rust/pull/129881).
+- Microsoft, [IsProcessorFeaturePresent](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocessorfeaturepresent).
 
 ## Memory safety and no collector
 

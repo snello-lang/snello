@@ -66,7 +66,7 @@ func (e *Emitter) crcCall(x *ast.CallExpr, key string) value {
 
 	if !e.state[fn] {
 		e.state[fn] = true
-		e.features[group] = true
+		e.features[group] = crcGroups[group]
 		link := e.helperLinkage()
 		put(&e.helpers, "define ", link, result, " @", fn, "(", params, ")", group, e.section, e.group(fn, link, false), " {\n")
 		e.helpers.WriteString(crcBody(name, arch))

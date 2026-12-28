@@ -211,6 +211,10 @@ func (e *Emitter) simdCall(x *ast.CallExpr, name string) value {
 		return e.laneShuffle(args[0], args[1])
 	}
 
+	if op, ok := aesOps[name]; ok {
+		return e.aesCall(op, args)
+	}
+
 	if strings.HasPrefix(name, "mask") {
 		return e.maskOp(name, params, args, at)
 	}

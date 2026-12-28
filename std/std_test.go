@@ -7,6 +7,7 @@ package std_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/aes"
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
@@ -32,6 +33,7 @@ import (
 	"github.com/snello-lang/snello/compiler/importer"
 	"github.com/snello-lang/snello/compiler/llvm"
 	"github.com/snello-lang/snello/compiler/lower"
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/parser"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/stack"
@@ -724,6 +726,147 @@ func main() {
 }
 `
 
+// aesProbe is AES written with package simd's instructions: it answers
+// each line of its input, a key and a block in hexadecimal, with the
+// block encrypted under the key and the block decrypted under it; or
+// says once that the processor has no instructions for AES.
+const aesProbe = `package main
+
+import (
+	"bufio"
+	"encoding/hex"
+	"fmt"
+	"math/bits"
+	"os"
+	"simd"
+	"strings"
+)
+
+// blockSize is how many bytes a block is, and wordSize how many a word
+// of the key schedule is.
+const blockSize = 16
+const wordSize = 4
+
+// A cipher is AES with the keys of its rounds, encryption's in order and
+// decryption's from the last to the first.
+struct cipher {
+	aes     simd.AES
+	encrypt []simd.Vector<u8, 16>
+	decrypt []simd.Vector<u8, 16>
+}
+
+// seal returns the block encrypted.
+func (c ref cipher) seal(block simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	last := len(c.encrypt) - 1
+	var state = block.Xor(c.encrypt[0])
+	for round := 1; round < last; round++ {
+		state = c.aes.EncryptRound(state, c.encrypt[round])
+	}
+
+	return c.aes.EncryptLastRound(state, c.encrypt[last])
+}
+
+// open returns the block decrypted.
+func (c ref cipher) open(block simd.Vector<u8, 16>) simd.Vector<u8, 16> {
+	last := len(c.decrypt) - 1
+	var state = block.Xor(c.decrypt[0])
+	for round := 1; round < last; round++ {
+		state = c.aes.DecryptRound(state, c.decrypt[round])
+	}
+
+	return c.aes.DecryptLastRound(state, c.decrypt[last])
+}
+
+// newCipher makes the round keys from key, FIPS 197 section 5.2, the
+// bytes of a word substituted by the last round of encryption.
+func newCipher(aes simd.AES, key ref []u8) cipher {
+	keyWords := len(key) / wordSize
+	var words = []u32{}
+	for i := 0; i < keyWords; i++ {
+		words.Push(u32(key[4*i]) | u32(key[4*i+1])<<8 | u32(key[4*i+2])<<16 | u32(key[4*i+3])<<24)
+	}
+
+	var constant u32 = 1
+	for i := keyWords; i < 4*(keyWords+7); i++ {
+		var word = words[i-1]
+		if i%keyWords == 0 {
+			word = bits.RotateLeft32(substituted(aes, word), -8) ^ constant
+			constant = u32(double(u8(constant)))
+		} else if keyWords > 6 && i%keyWords == 4 {
+			word = substituted(aes, word)
+		}
+
+		words.Push(words[i-keyWords] ^ word)
+	}
+
+	var encrypt = []simd.Vector<u8, 16>{}
+	for i := 0; i < len(words); i += 4 {
+		encrypt.Push(simd.Vector<u32, 4>.FromArray([4]u32{words[i], words[i+1], words[i+2], words[i+3]}).As<u8, 16>())
+	}
+
+	var decrypt = []simd.Vector<u8, 16>{}
+	last := len(encrypt) - 1
+	for i := last; i >= 0; i-- {
+		decrypt.Push(if i == 0 || i == last { encrypt[i] } else { aes.InverseMixColumns(encrypt[i]) })
+	}
+
+	return cipher{aes: aes, encrypt: encrypt, decrypt: decrypt}
+}
+
+// substituted returns the word with each byte through the S-box.
+func substituted(aes simd.AES, word u32) u32 {
+	columns := simd.Vector<u32, 4>.Splat(word).As<u8, 16>()
+	return aes.EncryptLastRound(columns, simd.Vector<u8, 16>.Splat(0)).As<u32, 4>()[0]
+}
+
+// double returns a times x in AES's field.
+func double(a u8) u8 {
+	return a<<1 ^ (a>>7)*0x1b
+}
+
+func main() {
+	aes := simd.AES.Detect() ?? {
+		fmt.Println("` + noAES + `")
+		return
+	}
+
+	in := os.Stdin()
+	sc := bufio.NewScanner(mut in)
+	for sc.Scan() {
+		line := string(sc.Bytes())
+		fields := strings.Fields(ref line)
+		made := newCipher(aes, ref (hex.DecodeString(ref fields[0]) ?? []u8{}))
+		block := simd.Vector<u8, blockSize>.Load(hex.DecodeString(ref fields[1]) ?? []u8{}, 0) ?? simd.Vector<u8, blockSize>.Splat(0)
+		sealed := made.seal(block).ToArray()
+		opened := made.open(block).ToArray()
+		fmt.Println(hex.EncodeToString(ref sealed[:]), hex.EncodeToString(ref opened[:]))
+	}
+}
+`
+
+// noAES is what aesProbe answers where the processor has no
+// instructions for AES.
+const noAES = "none"
+
+// The example of FIPS 197, appendix B, as aesProbe is asked it, a key and
+// a block, and how its answer begins, the block encrypted.
+const (
+	aesExample       = "2b7e151628aed2a6abf7158809cf4f3c 3243f6a8885a308d313198a2e0370734"
+	aesExampleSealed = "3925841d02dc09fbdc118597196a0b32"
+)
+
+// hiddenCapabilities answers a program's question of the processor with
+// the bits of HIDDEN, which the build of it names, cleared.
+const hiddenCapabilities = `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <sys/auxv.h>
+unsigned long getauxval(unsigned long kind) {
+    unsigned long (*real)(unsigned long) = (unsigned long (*)(unsigned long))dlsym(RTLD_NEXT, "getauxval");
+    unsigned long value = real(kind);
+    return kind == AT_HWCAP ? value & ~(HIDDEN) : value;
+}
+`
+
 // rangeProbe answers each line of its input: c NAME with the ranges
 // CategoryRanges gives, s NAME with ScriptRanges', each LOW-HIGH in
 // hexadecimal or none, and fold with every code point SimpleFold moves,
@@ -1293,6 +1436,34 @@ func buildProgram(t *testing.T, dir, name, src string, debug bool) string {
 	}
 
 	bin, out, err := llvm.Build(dir, name, module, platform.Host(), debug, lower.Bindings(info, libs)...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	return bin
+}
+
+// buildProgramFor is buildProgram for target, the host or another.
+func buildProgramFor(t *testing.T, target platform.Target, dir, name, src string, debug bool) string {
+	t.Helper()
+	source := filepath.Join(dir, name+".snello")
+	if err := os.WriteFile(source, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	info := &types.Info{}
+	imp, prog, err := importer.LoadProgramFrom(importer.Load{Names: []string{source}, Target: target}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	libs := lower.Libraries(imp.Packages())
+	module, err := llvm.EmitFiles(llvm.Config{Debug: debug, Arch: target.Arch, OS: target.OS}, prog.Files, prog.Syntax, info, libs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin, out, err := llvm.Build(dir, name, module, target, debug, lower.Bindings(info, libs)...)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -1894,11 +2065,12 @@ func normAnswers(t *testing.T, input string) []string {
 	return answers(t, buildProgram(t, t.TempDir(), "norm", normProbe, false), input)
 }
 
-// answers runs the binary bin on input and returns what it printed, a
-// line each.
-func answers(t *testing.T, bin, input string) []string {
+// answers runs the binary bin on input, under the command runner when
+// one is given, and returns what it printed, a line each.
+func answers(t *testing.T, bin, input string, runner ...string) []string {
 	t.Helper()
-	cmd := testproc.Command(bin)
+	command := append(slices.Clone(runner), bin)
+	cmd := testproc.Command(command[0], command[1:]...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {
@@ -2842,6 +3014,134 @@ func TestCRC32Tables(t *testing.T) {
 
 		if len(words) != want {
 			t.Errorf("%s has %d words, want %d", c.name, len(words), want)
+		}
+	}
+}
+
+// TestAES holds AES written with package simd's instructions to Go's
+// crypto/aes, through aesProbe, in a release and a debug build, for this
+// machine's processor and, where the machine can run its programs, for
+// the other, whose instructions differ: random blocks encrypted and decrypted under random keys of each size, and the
+// examples of FIPS 197, appendices B and C, to what the standard gives.
+func TestAES(t *testing.T) {
+	type example struct{ key, block, sealed string } // sealed is empty for a random one, which the standard says nothing of
+	examples := []example{
+		{"2b7e151628aed2a6abf7158809cf4f3c", "3243f6a8885a308d313198a2e0370734", "3925841d02dc09fbdc118597196a0b32"},
+		{"000102030405060708090a0b0c0d0e0f", "00112233445566778899aabbccddeeff", "69c4e0d86a7b0430d8cdb78070b4c55a"},
+		{"000102030405060708090a0b0c0d0e0f1011121314151617", "00112233445566778899aabbccddeeff", "dda97ca4864cdfe06eaf70a0ec0d7191"},
+		{"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "00112233445566778899aabbccddeeff", "8ea2b7ca516745bfeafc49904b496089"},
+	}
+
+	r := rand.NewChaCha8([32]byte{1})
+	for _, size := range []int{16, 24, 32} {
+		for range 2000 {
+			drawn := make([]byte, size+aes.BlockSize)
+			r.Read(drawn)
+			examples = append(examples, example{key: hex.EncodeToString(drawn[:size]), block: hex.EncodeToString(drawn[size:])})
+		}
+	}
+
+	lines, want := make([]string, len(examples)), make([]string, len(examples))
+	for i, x := range examples {
+		key, _ := hex.DecodeString(x.key)
+		block, _ := hex.DecodeString(x.block)
+		c, err := aes.NewCipher(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		sealed, opened := make([]byte, aes.BlockSize), make([]byte, aes.BlockSize)
+		c.Encrypt(sealed, block)
+		c.Decrypt(opened, block)
+		lines[i], want[i] = x.key+" "+x.block, hex.EncodeToString(sealed)+" "+hex.EncodeToString(opened)
+		if x.sealed != "" {
+			want[i] = x.sealed + " " + hex.EncodeToString(opened)
+		}
+	}
+
+	host := platform.Host()
+	other := platform.Target{OS: host.OS, Arch: map[string]string{platform.ARM64: platform.AMD64, platform.AMD64: platform.ARM64}[host.Arch]}
+	for _, target := range []platform.Target{host, other} {
+		for _, debug := range []bool{false, true} {
+			t.Run(target.String()+map[bool]string{true: "/debug"}[debug], func(t *testing.T) {
+				var runner []string
+				if target != host {
+					runner = testproc.Runner(target)
+					if err := native.CheckTarget(llvm.Compiler(), target); err != nil || runner == nil {
+						t.Skipf("no program for %s is built and run here: %v", target, err)
+					}
+				}
+
+				got := answers(t, buildProgramFor(t, target, t.TempDir(), "aes", aesProbe, debug), strings.Join(lines, "\n")+"\n", runner...)
+				if slices.Equal(got, []string{noAES}) {
+					t.Skip("the processor has no instructions for AES")
+				}
+
+				if len(got) != len(want) {
+					t.Fatalf("the probe answered %d of %d blocks", len(got), len(want))
+				}
+
+				bad := 0
+				for i := range want {
+					if got[i] != want[i] {
+						if bad++; bad <= 10 {
+							t.Errorf("key and block %s: got %s, want %s", lines[i], got[i], want[i])
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestWithoutAESOnAMD64 runs one program built for x86-64 on a processor
+// without AES's instructions and on one with them, each emulated: on the
+// first it takes the other path, where an instruction run without asking
+// would stop it.
+func TestWithoutAESOnAMD64(t *testing.T) {
+	target := platform.Target{OS: platform.Linux, Arch: platform.AMD64}
+	runner := testproc.Runner(target)
+	if err := native.CheckTarget(llvm.Compiler(), target); err != nil || runner == nil {
+		t.Skipf("no program for %s is built and emulated here: %v", target, err)
+	}
+
+	if target == platform.Host() {
+		runner = []string{runner[0], "-L", "/"} // the target's system files are the machine's own
+	}
+
+	bin := buildProgramFor(t, target, t.TempDir(), "aes", aesProbe, false)
+	for _, c := range []struct{ processor, want string }{{"Nehalem", noAES}, {"Westmere", aesExampleSealed}} {
+		got := answers(t, bin, aesExample+"\n", append(slices.Clone(runner), "-cpu", c.processor)...)
+		if len(got) != 1 || !strings.HasPrefix(got[0], c.want) {
+			t.Errorf("on %s: the probe answered %q, want %q", c.processor, got, c.want)
+		}
+	}
+}
+
+// TestWithoutAESOnARM64 tells a program on arm64, whose emulated
+// processors all have the instructions, that the processor lacks AES's,
+// or carry-less multiplication, which the compiler counts among them: it
+// takes the other path for want of either.
+func TestWithoutAESOnARM64(t *testing.T) {
+	target := platform.Target{OS: platform.Linux, Arch: platform.ARM64}
+	if target != platform.Host() {
+		t.Skipf("needs %s", target)
+	}
+
+	bin := buildProgramFor(t, target, t.TempDir(), "aes", aesProbe, false)
+	source := filepath.Join(t.TempDir(), "hide.c")
+	if err := os.WriteFile(source, []byte(hiddenCapabilities), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, hidden := range []string{"HWCAP_AES", "HWCAP_PMULL"} {
+		hiding := filepath.Join(t.TempDir(), "hide.so")
+		if out, err := exec.Command(llvm.Compiler(), "-shared", "-fPIC", "-DHIDDEN="+hidden, "-o", hiding, source).CombinedOutput(); err != nil {
+			t.Fatalf("building the library that hides %s: %v\n%s", hidden, err, out)
+		}
+
+		if got := answers(t, bin, aesExample+"\n", "env", "LD_PRELOAD="+hiding); !slices.Equal(got, []string{noAES}) {
+			t.Errorf("with %s hidden: the probe answered %q, want %q", hidden, got, noAES)
 		}
 	}
 }

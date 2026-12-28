@@ -110,14 +110,18 @@
 //
 // # The processors
 //
-// Every operation runs on every processor Snello builds for: arm64's
-// NEON, and x86-64 from the level every Snello build for it names,
-// x86-64-v2, which Intel's processors have had since 2008 and AMD's
-// since 2011, their low-power ones since 2013. Each gives the same lanes
-// for the same inputs, a float's sum included; the one thing not
+// Every operation of a vector runs on every processor Snello builds
+// for: arm64's NEON, and x86-64 from the level every Snello build for it
+// names, x86-64-v2, which Intel's processors have had since 2008 and
+// AMD's since 2011, their low-power ones since 2013. Each gives the same
+// lanes for the same inputs, a float's sum included; the one thing not
 // specified is which of a zero and a negative zero, equal as they are,
 // the least or the greatest of float lanes is, which may differ between
 // processors and between builds.
+//
+// The instructions for AES are not on every processor. A program asks
+// for them, AES.Detect, and has their operations as methods of the AES
+// it is given, or None.
 //
 // # Prefetch
 //
