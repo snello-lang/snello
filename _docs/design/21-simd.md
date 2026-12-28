@@ -336,15 +336,22 @@ Snello needs no new syntax for it, and one trait, `Opaque`, that any package may
 
 ### Measured
 
-`bench/crypto`: SHA-256 and AES-128-GCM written in Snello on these types, eight blocks at a time for GCM, beside Go's `crypto/sha256` and `crypto/cipher`, whose loops are assembly. Nanoseconds a message, the least of eight runs, the two programs in turn.
+`bench/crypto`: SHA-256 and AES-128-GCM written in Snello on these types, beside Go's `crypto/sha256` and `crypto/cipher`, whose loops are assembly. Nanoseconds a message, the median of eight runs, the two programs in turn.
 
 | Message | SHA-256, Snello | Go | AES-128-GCM, Snello | Go |
 |---|---|---|---|---|
-| 64 bytes | 80 | 192 | 142 | 170 |
-| 1 KB | 470 | 589 | 234 | 679 |
-| 64 KB | 26,752 | 27,293 | 13,575 | 35,613 |
+| 64 bytes | 48 | 58 | 22 | 82 |
+| 1 KB | 437 | 450 | 135 | 205 |
+| 64 KB | 26,660 | 27,135 | 8,625 | 9,801 |
 
-On an Apple M1, 8 cores, in Docker's Linux on arm64, clang 19.1.7, Go 1.27.2. No row is behind. CI's Linux runners write the same table for x86-64 to the summary of their `bench` job.
+On an Apple M1, 8 cores, macOS, clang 22.1.8, Go 1.27.5. Every row is ahead. CI's Linux runners write the same table, for arm64 and for x86-64, to the summary of their `bench` job. The two are timed on macOS itself and not in a virtual machine on it: in Docker's, on the same processor, a loop of the same instructions takes 50 ns for eight blocks where it takes 16 on macOS, and the forms of the loop come out in another order.
+
+The loop that seals eight blocks at a time is written for each processor, in `crypto_arm64.snello` and `crypto_amd64.snello`; the rest is shared.
+
+- **On x86-64 the hash goes between the rounds.** The eight blocks before are hashed while the next eight are encrypted: a multiplication holds its unit of the processor for longer than a round does, and the rounds run beside it.
+- **On arm64 the hash follows the rounds.** A server processor such as the Neoverse N2 does two vector operations a cycle whichever they are, so the loop with the fewest operations is the fastest, and between the rounds the hash costs eight more a turn.
+- **On both the steps are written out.** A loop over the rounds that is left a loop keeps the round's key apart from the instruction, one operation more a block and a round on arm64, and a loop over the blocks keeps the eight states in memory.
+- **On both the count is added in the order it is encrypted in,** while it does not carry out of its last byte, which spares a shuffle a block.
 
 ### Constant time
 

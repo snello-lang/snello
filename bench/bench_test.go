@@ -25,7 +25,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ const runs = 10
 
 // timed are the programs that time themselves and print the timings on
 // their last line, which varies from run to run and is not compared.
-var timed = map[string]bool{"tasks": true, "memory": true, "variadic": true, "json": true, "iterators": true, "maphash": true, "files": true, "calls": true, "crypto": true, "crypto_rounds": true, "crypto_stitched": true}
+var timed = map[string]bool{"tasks": true, "memory": true, "variadic": true, "json": true, "iterators": true, "maphash": true, "files": true, "calls": true, "crypto": true}
 
 // TestBenchmarks builds every program here in Snello and in Go, checks
 // that they print the same, and when SNELLO_BENCH is set times them
@@ -64,14 +63,12 @@ func TestBenchmarks(t *testing.T) {
 	timing := os.Getenv("SNELLO_BENCH") != ""
 	dir := t.TempDir()
 	var m *measure.Measurer
-	names := programs
 	if timing {
 		m = measure.New(t)
-		names = append(slices.Clone(programs), "crypto_rounds", "crypto_stitched")
 	}
 
 	var rows []string
-	for _, name := range names {
+	for _, name := range programs {
 		bins := map[string]string{
 			"snello": buildSnello(t, dir, name),
 			"go":     buildGo(t, dir, name),
@@ -140,7 +137,7 @@ func TestNoCollector(t *testing.T) {
 	peaks := make(map[int]int64)
 	for _, n := range []int{1, 2000, 10000} {
 		variant := strings.Replace(string(src), "const rounds = 2000", "const rounds = "+strconv.Itoa(n), 1)
-		bin := buildSnelloSource(t, t.TempDir(), "memory", []byte(variant))
+		bin := buildSnelloSource(t, t.TempDir(), "memory", []string{"memory.snello"}, [][]byte{[]byte(variant)})
 		peaks[n] = run(t, m, bin).peak
 	}
 
@@ -306,25 +303,37 @@ func megabytes(n int64) string {
 	return strconv.FormatInt(n>>20, 10) + " MB"
 }
 
-// buildSnello builds name.snello into dir.
+// buildSnello builds name.snello into dir, with the program's file for
+// this machine's processor, name_arm64.snello, where it has one.
 func buildSnello(t *testing.T, dir, name string) string {
 	t.Helper()
-	src, err := os.ReadFile(name + ".snello")
-	if err != nil {
-		t.Fatal(err)
+	files := []string{name + ".snello"}
+	own := name + "_" + platform.Host().Arch + ".snello"
+	if _, err := os.Stat(own); err == nil {
+		files = append(files, own)
 	}
 
-	return buildSnelloSource(t, dir, name, src)
+	srcs := make([][]byte, len(files))
+	for i, file := range files {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		srcs[i] = src
+	}
+
+	return buildSnelloSource(t, dir, name, files, srcs)
 }
 
-// buildSnelloSource builds src, as the program name, into dir, as
+// buildSnelloSource builds srcs, the files of the program name, into dir, as
 // snello build builds a program: its own module, linked with the
 // objects of the standard packages its code calls, read from the cache
 // a build keeps them in. The suite times what a developer ships.
-func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
+func buildSnelloSource(t *testing.T, dir, name string, files []string, srcs [][]byte) string {
 	t.Helper()
 	info := &types.Info{}
-	load := importer.Load{Names: []string{name + ".snello"}, Srcs: [][]byte{src}, Standalone: true, Exports: llvm.StdExports(platform.Host())}
+	load := importer.Load{Names: files, Srcs: srcs, Standalone: true, Exports: llvm.StdExports(platform.Host())}
 	imp, prog, err := importer.LoadProgramFrom(load, info)
 	if err != nil {
 		t.Fatal(err)
@@ -348,8 +357,7 @@ func buildSnelloSource(t *testing.T, dir, name string, src []byte) string {
 func buildGo(t *testing.T, dir, name string) string {
 	t.Helper()
 	bin := filepath.Join(dir, platform.Host().Executable(name+"-go"))
-	source, _, _ := strings.Cut(name, "_") // the variants of a program are compared with the one Go program
-	if out, err := exec.Command("go", "build", "-o", bin, source+".go").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, name+".go").CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", name, err, out)
 	}
 
