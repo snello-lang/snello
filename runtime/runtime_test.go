@@ -2624,9 +2624,9 @@ func symbolLine(line string) (name, section string) {
 // for the main task rather than starting a thread, so the main task
 // runs again within a few tens of milliseconds of each sleep's end,
 // within a second in all on a loaded machine, with the workers as many
-// as the cores; at most one more, where three signals in a row found
-// no point to leave at, as on a thread the system left unrun on a
-// loaded runner, and the monitor started a thread as before. The probe
+// as the cores; at most one more, where a thread answered three times
+// that it was at no point to leave at, or the system left it unrun for
+// silent_limit, and the monitor started a thread. The probe
 // gives an added worker a spinner of its own, so every wake finds every
 // worker held: each must find a task preempted since the wake before, or
 // the one worker added since it.
@@ -2677,6 +2677,84 @@ func TestPreempted(t *testing.T) {
 		}
 
 		preemptedBefore, workersBefore = preemptedThen, workersThen
+	}
+}
+
+// TestPreemptedUnanswered holds what the monitor makes of a thread that
+// does not answer it. On every core a task computes with the signal
+// blocked, so that its thread is silent as one the system does not run
+// is on a loaded machine. Silent for a short while, no worker is added,
+// and the main task runs once a thread answers and leaves its task; a
+// machine that itself holds the threads back can lengthen the silence,
+// so one run of three is enough. Silent for good, a worker is added.
+func TestPreemptedUnanswered(t *testing.T) {
+	if !opensCode() || runtime.GOOS == windowsOS {
+		t.Skip("the probes' compiler cannot open code to preemption, or the system preempts without a signal")
+	}
+
+	probe := `#include "internal.h"
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+static int64_t silent_ms;
+static _Atomic int64_t held;
+static void mask(int how) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGURG);
+    pthread_sigmask(how, &set, NULL);
+}
+` + probeOpen + `static void spin(void *arg) {
+    (void)arg;
+    mask(SIG_BLOCK);
+    atomic_fetch_add(&held, 1);
+    int64_t start = sn_time_mono();
+    while (silent_ms < 0 || sn_time_mono() - start < silent_ms * 1000000) {
+    }
+
+    mask(SIG_UNBLOCK);
+    volatile int64_t x = 0;
+    for (;;) {
+        x++;
+    }
+}
+int main(int argc, char **argv) {
+    sn_init(argc, argv);
+    silent_ms = atoi(argv[1]);
+    for (int64_t i = 0; i < sn_cores(); i++) {
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
+    }
+
+    do { // the last worker is held only once the main task has left it
+        sn_sleep(1000000);
+    } while (atomic_load(&held) < sn_cores());
+
+    printf("%lld\n", (long long)(sn_sched_workers() - sn_cores()));
+    return 0;
+}
+`
+	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
+	added := func(silent string) string {
+		out, err := runProbe(bin, silent)
+		if err != nil {
+			t.Fatalf("silent for %s ms: %v\n%s", silent, err, out)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+
+	const short = "80" // less than silent_limit, and long enough for three looks that ask
+	workers := added(short)
+	for try := 1; try < 3 && workers != "0"; try++ {
+		workers = added(short)
+	}
+
+	if workers != "0" {
+		t.Errorf("threads silent for %s ms: %s workers added, want none: a thread that has not answered is not blocked", short, workers)
+	}
+
+	if added("-1") == "0" {
+		t.Error("threads silent for good: no worker added, want one for the main task to run on")
 	}
 }
 

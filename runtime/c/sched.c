@@ -273,11 +273,15 @@ static _Atomic int64_t worker_idle_ms = 10000;
 // task switches to the scheduler from and has its registers put back
 // on; context_most bounds what the system saved, the vector unit's
 // state included. A task is preempted only in the code section
-// (snello.h, SN_OPEN_CODE). A worker still on one task after
-// preempt_tries attempts is blocked in a system call or a bound
-// function, which no signal frees, and gets a thread started beside it
-// as before.
-enum { preempt_tries = 3, landing_bytes = 16 << 10, signal_stack_bytes = 64 << 10, context_most = 8 << 10 };
+// (snello.h, SN_OPEN_CODE). A worker whose thread has answered
+// preempt_answers times that it is at no such point is blocked in a
+// system call or a bound function, which no signal frees, and gets a
+// thread started beside it. A thread that does not answer is one the
+// system has not run since it was asked, on a loaded machine, and is
+// asked again; only one silent for silent_limit, its signals blocked by
+// a bound function, counts as blocked too.
+static const int64_t silent_limit = 100000000; // 100 ms
+enum { preempt_answers = 3, landing_bytes = 16 << 10, signal_stack_bytes = 64 << 10, context_most = 8 << 10 };
 
 #if defined(_WIN32)
 // The thread's information block, where the system keeps the stack's
@@ -976,8 +980,10 @@ typedef struct worker {
     _Atomic(pthread_t) thread; // for the monitor to signal, written by the thread as it starts
 #endif
     _Atomic(struct preempt_block *) spare; // a block the monitor keeps ready, which the preemption takes
-    int preempt_tries;                     // attempts since the worker last switched, the monitor's
+    _Atomic int answers;                   // the times its thread, asked, could not leave the task it is on
+    int64_t asked_at;                      // when it was first asked to leave that task, 0 for not yet, the monitor's
 #if defined(_WIN32)
+    bool landed;             // its thread was set to leave the task, and may not have run since, the monitor's
     bool stained;            // the room below holds the registers of a task that works on a secret
     uint8_t *restoring_room; // room for a context of the thread's own, which a preempted task's registers are put
                              // back from, off its block
@@ -3916,16 +3922,20 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
         return;
     }
 
-    if (w == NULL || t == NULL || self_runner == NULL || self_runner->sched_sp == NULL ||
-        !preempt_safe(context_pc(uc)) || (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
-        errno = saved;
+    if (w == NULL) {
+        return;
+    }
+
+    if (t == NULL || self_runner == NULL || self_runner->sched_sp == NULL || !preempt_safe(context_pc(uc)) ||
+        (atomic_load(&t->state) & ~WOKEN) != RUNNING) {
+        atomic_fetch_add_explicit(&w->answers, 1, memory_order_relaxed);
         return;
     }
 
     if (b == NULL) {
         b = atomic_exchange(&w->spare, NULL); // the monitor keeps one ready for the worker
         if (b == NULL) {
-            errno = saved;
+            atomic_fetch_add_explicit(&w->answers, 1, memory_order_relaxed);
             return;
         }
 
@@ -3933,6 +3943,7 @@ SN_HELD_STATIC static void preempt_handler(int sig, siginfo_t *info, void *conte
     } // save below fails: the monitor makes a new spare
 
     if (!context_save(b, uc)) {
+        atomic_fetch_add_explicit(&w->answers, 1, memory_order_relaxed);
         errno = saved;
         return;
     }
@@ -4139,9 +4150,14 @@ SN_HELD_STATIC static void preempt_land(task *t) {
 // a context that runs preempt_land on the landing stack, and resumes
 // the thread; otherwise the thread goes on as it was. The task is read
 // while the thread is suspended: its record is freed on that thread
-// alone, after it has switched away.
+// alone, after it has switched away. A suspended thread answers at once,
+// whether or not the system was running it, but one set to land leaves
+// its task only once it is run, and is not asked again before.
 SN_HELD_STATIC static void preempt_worker(worker *w) {
-    w->preempt_tries++; // an attempt, whether or not it can be made: a worker never asked would never get a thread
+    if (w->landed) {
+        return;
+    }
+
     HANDLE thread = atomic_load(&w->thread);
     uint8_t *teb = atomic_load(&w->teb);
     if (thread == NULL || !preempt_spare(w) || SuspendThread(thread) == (DWORD)-1) {
@@ -4177,6 +4193,7 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
         }
 
         ResumeThread(thread);
+        atomic_fetch_add_explicit(&w->answers, 1, memory_order_relaxed);
         return;
     }
 
@@ -4224,7 +4241,9 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
     teb_set_bounds(teb, (sn_stack_bounds){ top, b->landing, b->landing });
     if (!SetThreadContext(thread, &land)) { // the thread goes on as it was
         teb_set_bounds(teb, b->bounds);
+        atomic_fetch_add_explicit(&w->answers, 1, memory_order_relaxed);
     } else {
+        w->landed = true;
         // The block is the task's now; the one it kept from an earlier
         // preemption, if it kept one, is the worker's next.
         atomic_store(&w->spare, atomic_exchange_explicit(&t->preempt, b, memory_order_relaxed));
@@ -4269,7 +4288,6 @@ SN_HELD bool sn_fault_call(void *context, sn_fault_landing fn, uintptr_t arg) {
 // preempt_worker asks the worker's thread to leave its task: a block is
 // made ready for the handler, and the thread is signalled.
 SN_HELD_STATIC static void preempt_worker(worker *w) {
-    w->preempt_tries++; // an attempt, whether or not it can be made: a worker never asked would never get a thread
     pthread_t thread = atomic_load(&w->thread);
     if (thread != 0 && preempt_spare(w)) { // a worker added has its thread once the thread has started
         pthread_kill(thread, preempt_signal);
@@ -4311,11 +4329,12 @@ SN_HELD_STATIC static void preempt_worker(worker *w) {
 // below: a signal to the thread on Linux and macOS, a suspension on
 // Windows, which leaves the task at a safe point, and the worker runs
 // the queued task. A task blocked in a system call or a bound function
-// is at no safe point and never will be; when every worker has been
-// asked preempt_tries times and stays, the monitor starts another
-// worker, up to workers_per_core a core, which takes the queued task,
-// and the system shares the processors between the threads. An added
-// worker is not ended: it waits when idle as the others do.
+// is at no safe point and never will be; when every worker has
+// answered so preempt_answers times, or not at all for silent_limit,
+// the monitor starts another worker, up to workers_per_core a core,
+// which takes the queued task, and the system shares the processors
+// between the threads. An added worker is not ended: it waits when idle
+// as the others do.
 static sn_mutex monitor_mu = SN_MUTEX_INIT;
 static sn_cond monitor_cond = SN_COND_INIT;
 
@@ -4532,8 +4551,8 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
         int n = workers_now();
         int64_t queued = queued_now();
         bool held = atomic_load(&hot.idle) == 0 && n < workers_most; // every worker busy, and room for one more
-        bool tried = true;  // and every one asked preempt_tries times to leave its task, to no avail: blocked, not
-                            // computing, which no signal frees
+        bool tried = true;  // and every one asked to leave its task, to no avail: blocked, not computing, which no
+                            // signal frees
         bool stuck = false; // some worker held on one task, whose queue no push woke a sleeping worker for
         int blocked_now = 0;
         for (int i = 0; i < n; i++) {
@@ -4550,7 +4569,11 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
             moved = move_next(&workers[i], &switches[i]) || moved;
             if (switches[i] != before || moved_at[i] == 0) {
                 moved_at[i] = now;
-                workers[i].preempt_tries = 0;
+                workers[i].asked_at = 0;
+                atomic_store_explicit(&workers[i].answers, 0, memory_order_relaxed);
+#if defined(_WIN32)
+                workers[i].landed = false;
+#endif
             }
 
             bool on = now - moved_at[i] >= held_limit;
@@ -4558,12 +4581,19 @@ SN_HELD_STATIC static void *monitor_main(void *arg) {
                                                                         // and the call's own rule hands its tasks on
             held = held && on && !blocked;
             stuck = stuck || on;
-            if (on && !blocked && queued > 0 && workers[i].preempt_tries < preempt_tries) {
+            int64_t asked_at = workers[i].asked_at;
+            bool stays = atomic_load_explicit(&workers[i].answers, memory_order_relaxed) >= preempt_answers ||
+                         (asked_at != 0 && now - asked_at >= silent_limit);
+            if (on && !blocked && queued > 0 && !stays) {
+                if (asked_at == 0) {
+                    workers[i].asked_at = now;
+                }
+
                 preempt_worker(&workers[i]); // leaves its task at a safe point, or not: the next look sees which
                 moved = true;
             }
 
-            tried = tried && workers[i].preempt_tries >= preempt_tries;
+            tried = tried && stays;
             uint64_t calls = atomic_load_explicit(&workers[i].blocks, memory_order_relaxed);
             if (blocked) {
                 bool fresh = calls != seen_blocks[i];
