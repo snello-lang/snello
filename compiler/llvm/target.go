@@ -106,9 +106,10 @@ func Targeted(module []byte) ([]byte, error) {
 }
 
 // withFeatures fills each group of the module that holds a feature's
-// mark, a loop's that runs an instruction the target may lack (crc.go),
-// with the target's attributes and the feature added to the target's
-// features, and rest after them, the attributes every group holds.
+// mark, that of the functions compiled for instructions the target may
+// lack (instructions.go), with the target's attributes and the feature
+// added to the target's features, and rest after them, the attributes
+// every group holds.
 func withFeatures(module []byte, attrs, rest string) []byte {
 	mark := []byte(`"snello-target"="unset" ` + featureMark + `="`)
 	for {

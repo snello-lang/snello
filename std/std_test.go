@@ -47,6 +47,16 @@ import (
 	"github.com/snello-lang/snello/std"
 )
 
+// A cryptoCase is a line of cryptoProbe's input and its answer.
+type cryptoCase struct{ line, want string }
+
+// A processor is one a program is run on, emulated: its name to qemu, and
+// the kinds of cryptoProbe's lines it has the instructions for.
+type processor struct {
+	name  string
+	kinds []string
+}
+
 // answerer is a Snello program that reads a question a line, the
 // letter of a function of the library and its input's bytes in
 // hexadecimal, and answers each with one line: what the function
@@ -731,14 +741,14 @@ func main() {
 `
 
 // cryptoProbe is AES, AES-GCM, SHA-256, SHA-512 and SHA3-256 written with
-// package simd's instructions, and the checksums of hash/crc32. It answers each line of its input, whose
-// first word is one of the kinds below and whose others are in
-// hexadecimal, with what Go's function of the kind gives; or says that
-// the processor has no instructions for it. aes takes a key and a block,
-// and gives the block encrypted and decrypted; gcm a key, a nonce and a
-// text, and gives the text sealed; the hashes take a message; and crc32 one too,
-// and gives its checksum by each polynomial, which it has on any
-// processor.
+// package simd's instructions, and the checksums of hash/crc32. It
+// answers each line of its input, whose first word is one of the kinds
+// below and whose others are in hexadecimal, with what Go's function of
+// the kind gives; or says that the processor has no instructions for it.
+// aes takes a key and a block, and gives the block encrypted and
+// decrypted; gcm a key, a nonce and a text, and gives the text sealed;
+// the hashes take a message; and crc32 one too, and gives its checksum by
+// each polynomial, which it has on any processor.
 const cryptoProbe = `package main
 
 import (
@@ -895,7 +905,6 @@ func substituted(aes simd.AES, word u32) u32 {
 func double(a u8) u8 {
 	return a<<1 ^ (a>>7)*0x1b
 }
-
 
 // gcm returns the text sealed under c and nonce, NIST SP 800-38D, with no
 // other data: a block at a time, the tag at the end.
@@ -3334,9 +3343,6 @@ func TestCRC32Tables(t *testing.T) {
 	}
 }
 
-// A cryptoCase is a line of cryptoProbe's input and its answer.
-type cryptoCase struct{ line, want string }
-
 // kind returns the first word of the case's line.
 func (c cryptoCase) kind() string {
 	kind, _, _ := strings.Cut(c.line, " ")
@@ -3527,11 +3533,31 @@ func kindsAnswered(t *testing.T, bin string, runner ...string) []string {
 }
 
 // TestInstructionsOnAMD64 runs one program built for x86-64 on processors
-// with none of the instructions, with AES's alone and with all x86-64 has,
-// each emulated: it takes the other path where they are lacking, where an
-// instruction run without asking would stop it.
+// with none of the instructions, with AES's alone and with all x86-64 has.
 func TestInstructionsOnAMD64(t *testing.T) {
-	target := platform.Target{OS: platform.Linux, Arch: platform.AMD64}
+	onProcessors(t, platform.Target{OS: platform.Linux, Arch: platform.AMD64}, []processor{
+		{"Nehalem", []string{"crc32"}},
+		{"Westmere", []string{"aes", "gcm", "crc32"}},
+		{"max", []string{"aes", "gcm", "sha256", "crc32"}},
+	})
+}
+
+// TestInstructionsOnARM64 runs one program built for arm64 on processors
+// without the instructions of SHA-512 and SHA-3 and with all arm64 has.
+// Every processor qemu emulates has the others, which
+// TestInstructionsHidden takes away.
+func TestInstructionsOnARM64(t *testing.T) {
+	onProcessors(t, platform.Target{OS: platform.Linux, Arch: platform.ARM64}, []processor{
+		{"cortex-a72", []string{"aes", "gcm", "sha256", "crc32"}},
+		{"max", []string{"aes", "gcm", "sha256", "sha512", "sha3", "crc32"}},
+	})
+}
+
+// onProcessors runs cryptoProbe built for target on each of the
+// processors, emulated: it takes the other path where the instructions
+// are lacking, where one run without asking would stop it.
+func onProcessors(t *testing.T, target platform.Target, processors []processor) {
+	t.Helper()
 	runner := testproc.Runner(target)
 	if err := native.CheckTarget(llvm.Compiler(), target); err != nil || runner == nil {
 		t.Skipf("no program for %s is built and emulated here: %v", target, err)
@@ -3542,26 +3568,19 @@ func TestInstructionsOnAMD64(t *testing.T) {
 	}
 
 	bin := buildProgramFor(t, target, t.TempDir(), "crypto", cryptoProbe, false)
-	for _, c := range []struct {
-		processor string
-		want      []string
-	}{
-		{"Nehalem", []string{"crc32"}},
-		{"Westmere", []string{"aes", "gcm", "crc32"}},
-		{"max", []string{"aes", "gcm", "sha256", "crc32"}},
-	} {
-		got := kindsAnswered(t, bin, append(slices.Clone(runner), "-cpu", c.processor)...)
-		if !slices.Equal(got, c.want) {
-			t.Errorf("on %s: the program had instructions for %q, want %q", c.processor, got, c.want)
+	for _, p := range processors {
+		if got := kindsAnswered(t, bin, append(slices.Clone(runner), "-cpu", p.name)...); !slices.Equal(got, p.kinds) {
+			t.Errorf("on %s: the program had instructions for %q, want %q", p.name, got, p.kinds)
 		}
 	}
 }
 
-// TestInstructionsOnARM64 tells a program on arm64, whose processors that
+// TestInstructionsHidden tells a program on arm64, whose processors that
 // run the tests have the instructions, that the processor lacks one the
-// compiler counts among those of a proof: it takes the other path for want
-// of any of them. With none hidden it has those the system lists.
-func TestInstructionsOnARM64(t *testing.T) {
+// compiler counts among those of a proof, or all of them: it takes the
+// other path for want of any. With none hidden it has those the system
+// lists.
+func TestInstructionsHidden(t *testing.T) {
 	target := platform.Target{OS: platform.Linux, Arch: platform.ARM64}
 	if target != platform.Host() {
 		t.Skipf("needs %s", target)
@@ -3613,6 +3632,7 @@ func TestInstructionsOnARM64(t *testing.T) {
 		{"HWCAP_SHA3", []string{"sha512", "sha3"}},
 		{"HWCAP_SHA512", []string{"sha512", "sha3"}},
 		{"HWCAP_CRC32", nil},
+		{"HWCAP_AES | HWCAP_PMULL | HWCAP_SHA1 | HWCAP_SHA2 | HWCAP_SHA3 | HWCAP_SHA512 | HWCAP_CRC32", []string{"aes", "gcm", "sha256", "sha512", "sha3"}},
 	} {
 		hiding := filepath.Join(t.TempDir(), "hide.so")
 		if out, err := exec.Command(llvm.Compiler(), "-shared", "-fPIC", "-DHIDDEN="+c.hidden, "-o", hiding, source).CombinedOutput(); err != nil {

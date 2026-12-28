@@ -1,6 +1,6 @@
 # SIMD vector types
 
-Status: built: the package, its lowering and its tests, `Prefetch`, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why. Of the processor's cryptographic instructions, AES's are built and the others designed.
+Status: built: the package, its lowering and its tests, `Prefetch`, and the moves out of the runtime's C, the searches of a string and a byte slice and UTF-8 validation, with `encoding/hex` and `encoding/base64` on vectors. This note is the design of the standard library's `simd` package; where building it changes a decision, the section will say so and why. The processor's cryptographic instructions are built too.
 
 **Contents**
 
@@ -208,7 +208,7 @@ func encryptByInstructions(aes simd.AES, key ref roundKeys, blocks mut []byte) {
 
 **The rule.** A function is compiled for a set of instructions when a parameter, its receiver or a variable it captures is one of these values, a borrow of one, or a struct that holds either. Having the value means the processor has the instructions, so the function is safe to run wherever it can be called.
 
-Nothing is added to the language: no attribute, no keyword and no unsafe call. The rule changes the speed of a function and never what it computes.
+No attribute, no keyword and no unsafe call is added to the language. The rule changes the speed of a function and never what it computes.
 
 - **A struct counts, at any depth,** so a cipher keeps its proof beside its keys, `struct cipher { aes simd.AES; keys roundKeys }`, and its methods are compiled for it.
 - **An option, a slice, a map and an enum do not count,** since each may hold no value.
@@ -217,9 +217,9 @@ Nothing is added to the language: no attribute, no keyword and no unsafe call. T
 
 ### The proof cannot be made any other way
 
-Each type is a struct with one field, `asked [0]func()`, that is not exported. A function type has no zero value, so neither has the struct, and only the type's `Detect` gives the field a value. The array is of no functions, so it takes no memory, and the struct is still `Copy`. The two proofs of `hash/crc32` are plain structs without the field: no other package can name them, so nothing needs refusing.
+Each type is a struct with no fields that implements `Opaque`, `struct AES impl Copy, Opaque {}`, so only `simd` makes one, and only in the type's `Detect` ([Opaque structs](00-syntax-conventions.md#opaque-structs)). It takes no memory and is `Copy`. The two proofs of `hash/crc32` are plain structs: no other package can name them, so nothing needs refusing.
 
-A type of this shape, declared in one package and used from another, was tried against the compiler. Each of these is refused by a rule the language already has: a declaration without a value, `simd.AES{}`, `make([]simd.AES, 1)`, a read of a map's missing key, and a conversion from a struct of the same shape. Reflection builds no value of another package's struct whose fields it cannot name. Copies, a field, an option, a package variable and a closure given to `spawn` all work.
+Each other way to one is refused when the program is compiled: a declaration without a value, `simd.AES{}`, `make([]simd.AES, 1)`, a read of a map's missing key, a conversion from a struct of the same shape, and a reflecting function that would build one. Copies, a field, an option, a package variable and a closure given to `spawn` all work.
 
 **Across tasks.** The proof is `Copy` and `Send`, and a package variable may hold it. The system reports what every core of the machine has, so an answer holds on whichever core a task moves to.
 
@@ -284,7 +284,7 @@ Two runs of a C program on an Apple M1, in Docker's Linux on arm64, clang 19.1.7
 
 **No function is marked to be inlined always for this,** unlike the rest of `simd`. LLVM obeys that mark even when the caller is not compiled for the instructions. Tried with clang 19.1.7, it wrote `aese` into a function that was not, and such a function may run before the processor is asked.
 
-**On a processor that has no such instructions,** `Detect` is a constant `None`, and the body of an operation, which nothing can reach, is a trap.
+**On a processor that has no such instructions,** the runtime never says it has them, so `Detect` gives `None`, and the body of an operation, which nothing can reach, is a trap.
 
 **The runtime asks the processor once,** at start-up, in `runtime/c/cpu.c`, before any task runs.
 
@@ -299,16 +299,23 @@ One feature of LLVM's may cover two of Arm's: `+aes` is AES and PMULL, `+sha2` i
 
 **`hash/crc32` is written on it.** The folding is on `simd.CarrylessMultiply`. The CRC instructions are the methods of two proofs of the package's own, one for each polynomial, not exported, since `hash/crc32` is already the way to use them. Both meet one trait, so the loops, a chain and three side by side, are written once and compiled for each. The 400 lines of the backend that wrote the loops in LLVM's language are gone.
 
-The move was kept because no length is slower. The least of four runs, old and new in turn, at 17 lengths from a byte to 64 KB, in nanoseconds:
+The move costs at most 0.6 ns at any length to 4 KB, and nothing that can be measured past it. In nanoseconds, the median of 21 runs, old and new in turn:
 
 | Bytes | IEEE before | after | Castagnoli before | after |
 |---|---|---|---|---|
-| 1 | 4.0 | 3.2 | 4.0 | 3.4 |
-| 16 | 8.4 | 8.1 | 8.4 | 8.1 |
-| 64 | 14.4 | 13.9 | 14.4 | 13.9 |
-| 504 | 36.9 | 35.0 | 36.6 | 35.2 |
-| 4,032 | 185 | 179 | 185 | 180 |
-| 65,536 | 2,923 | 2,923 | 2,919 | 2,925 |
+| 1 | 3.5 | 2.9 | 3.5 | 2.9 |
+| 16 | 2.9 | 3.2 | 3.2 | 2.9 |
+| 64 | 9.0 | 8.3 | 8.9 | 8.3 |
+| 128 | 15.9 | 15.9 | 15.9 | 15.9 |
+| 504 | 29.3 | 29.6 | 29.3 | 29.9 |
+| 1,024 | 60.7 | 59.6 | 60.3 | 59.8 |
+| 1,500 | 115.6 | 115.7 | 115.2 | 115.5 |
+| 4,032 | 170.6 | 170.8 | 170.6 | 170.6 |
+| 65,536 | 2,766 | 2,768 | 2,766 | 2,768 |
+
+The most a length here is slower by is 0.6 ns, at 504 bytes by Castagnoli's, and 64 KB is within 0.1%. Each checksum goes on from the one before, so that each call waits on the last. Timed as calls that do not wait on one another, a length of 100 or 128 bytes takes one of two times up to 40% apart, before and after alike and by one polynomial and not the other, though their machine code is the same but for the instruction: the processor overlaps the calls, and how well depends on more than the code.
+
+A debug build keeps the speed too, 10.5 ns for 64 bytes where it took 11.2 and 2,767 for 64 KB where it took 2,785, since a slice's bounds are tested in place there (`07-lowering.md`). By a call at each step, 504 bytes took 8.6 times as long, and 64 KB 11 times.
 
 On the machine above. The same programs built for x86-64 and run on it under Rosetta 2, indicative only, are within the runs' own spread of 3%. Two things keep them there. The bytes left are a slice made shorter at each step, so the compiler proves every load is inside it and checks none. And a chain carries its CRC in 64 bits, as x86-64's instruction does: carried in 32, it was widened at each step, and 4 KB took a tenth longer.
 
@@ -319,7 +326,7 @@ On the machine above. The same programs built for x86-64 and run on it under Ros
 - **Whole algorithms in the backend,** as `hash/crc32`'s loops were. Each new algorithm would be the compiler's work, and a library could write none.
 - **A value as evidence** is the idea of Rust's `fearless_simd` library. There the compiler does not know what the value means, so the library relies on inlining everything into one marked function. Rust's RFC 3525 would have the compiler read the value's type, as here. It is open, and its implementation waits on other work in the compiler.
 
-Snello can do it without a change to the language for two reasons. Every generic function is compiled for the types it is given, so the type is always known. And these instructions work on registers of 128 bits, which every function already passes the same way.
+Snello needs no new syntax for it, and one trait, `Opaque`, that any package may use, for two reasons. Every generic function is compiled for the types it is given, so the type is always known. And these instructions work on registers of 128 bits, which every function already passes the same way.
 
 ### Not here
 
@@ -353,7 +360,8 @@ Every operation takes and gives values that are `Copy`, and none reads or writes
 - **Each algorithm against an independent implementation, on both processors.** A program writes the algorithm with the instructions, and is run on this machine's processor and, emulated, on the other. Its answers on random keys and data of every size are held to those of Go's standard library, which the tests already run on: `crypto/aes` for AES, `crypto/sha256`, `crypto/sha512` and `crypto/sha3` for the hashes, `hash/crc32` for the checksums, and AES-GCM for the carry-less multiplication. It is a tool of the tests alone, and nothing of it is in the library or in a program.
 - **Each way of forging a proof,** above, refused at its line.
 - **The machine code, on the six targets.** In a program that uses every set, each such instruction lies in a function compiled for it, and a loop of a package outside the standard library has its rounds in place with no call.
-- **The other path, by emulation.** On x86-64, under qemu's Nehalem, which has none of these instructions. On arm64, under its Cortex-A72 for SHA-512 and SHA-3. Every arm64 processor that qemu 10.0.13 offers in user mode has AES, PMULL and SHA-256, so for those the test answers the program's `getauxval` with each bit of a pair cleared in turn.
+- **The other path, by emulation.** On x86-64, under qemu's Nehalem, which has none of these instructions, and its Westmere, which has AES and PCLMULQDQ alone. On arm64, under its Cortex-A72, which lacks SHA-512 and SHA-3. Every arm64 processor that qemu 10.0.13 offers in user mode has AES, PMULL and SHA-256, so for those the test answers the program's `getauxval` with each bit of a pair cleared in turn, and then with all of them cleared.
+- **What the runtime says of the processor,** held to what the system lists: `/proc/cpuinfo` on Linux and `sysctl` on macOS. A set of instructions the runtime missed would cost a program its speed and change no answer, so no other test would see it. Windows gives no such list, so there the test asks only for the sets that every processor Windows 11 runs on has.
 - **SHA-256 and AES-GCM in Snello,** beside Go's `crypto` on 64 bytes, 1 KB and 64 KB, every row behind reported first.
 - **`hash/crc32`** at every length it is measured at now, before and after.
 
