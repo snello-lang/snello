@@ -18,14 +18,7 @@ package simd
 // TwoRounds, the words of the first eight the block's own and Schedule's
 // after them, each with the round's constants added; state + before ends
 // the block.
-struct SHA512 impl Copy {
-	// asked makes the compiler refuse SHA512{} and a variable declared
-	// without a value, so that Detect is the only way to a SHA512. It
-	// does so because a function type has no zero value, and neither has a
-	// struct that holds one. It is an array of no functions, so it takes
-	// no memory.
-	asked [0]func()
-}
+struct SHA512 impl Copy, Opaque {}
 
 // SHA512.Detect returns a SHA512 when the processor has the instructions,
 // and None when it does not. The processor was asked once, when the
@@ -35,7 +28,7 @@ func SHA512.Detect() SHA512? {
 		return None
 	}
 
-	return Some(SHA512{asked: [0]func(){}})
+	return Some(SHA512{})
 }
 
 // TwoRounds returns state after two rounds of SHA-512, words holding the

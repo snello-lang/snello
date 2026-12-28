@@ -726,6 +726,11 @@ func (w *reachWalk) walkParts(key *ast.Ident, sub map[*TypeParam]Type, pkg *Pack
 			return true
 		}
 
+		if opaqueElsewhere(of, pkg) { // refused with no field to name, since the loop may build one
+			w.report(w.where() + of.String() + " is Opaque, so only package " + named.obj.pkg.name + " builds one or reads its fields" + opaqueUse(named))
+			return true
+		}
+
 		for i, f := range st.fields {
 			if !w.reachable(f, of, pkg, opener) {
 				return true

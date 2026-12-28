@@ -15,14 +15,7 @@ package simd
 //
 // A function that takes one is compiled for the instruction, as one that
 // takes an AES is; what AES says of loops, copies and tasks holds here.
-struct CarrylessMultiply impl Copy {
-	// asked makes the compiler refuse CarrylessMultiply{} and a variable declared
-	// without a value, so that Detect is the only way to a CarrylessMultiply. It
-	// does so because a function type has no zero value, and neither has a
-	// struct that holds one. It is an array of no functions, so it takes
-	// no memory.
-	asked [0]func()
-}
+struct CarrylessMultiply impl Copy, Opaque {}
 
 // CarrylessMultiply.Detect returns a CarrylessMultiply when the processor
 // has the instruction, and None when it does not. The processor was asked
@@ -32,7 +25,7 @@ func CarrylessMultiply.Detect() CarrylessMultiply? {
 		return None
 	}
 
-	return Some(CarrylessMultiply{asked: [0]func(){}})
+	return Some(CarrylessMultiply{})
 }
 
 // Low returns the 128 bits of lane 0 of a times lane 0 of b, with no

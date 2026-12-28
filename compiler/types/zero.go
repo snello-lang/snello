@@ -51,7 +51,12 @@ func (c *Checker) zeroDecl(d *ast.VarDecl, t Type) {
 		return
 	}
 
-	c.errorf(d.Names[0].Pos(), "cannot declare "+d.Names[0].Name+" without a value: "+t.String()+" has no zero value; give it one, or declare it "+optionOf(t))
+	from := ""
+	if maker := makerOf(t); maker != "" && opaqueElsewhere(t, c.pkg) {
+		from = " from " + maker
+	}
+
+	c.errorf(d.Names[0].Pos(), "cannot declare "+d.Names[0].Name+" without a value: "+noZero(t)+"; give it one"+from+", or declare it "+optionOf(t))
 }
 
 // zeroFields refuses a struct literal that leaves out a field whose
@@ -75,7 +80,7 @@ func (c *Checker) zeroFields(e *ast.CompositeLit, t Type, st *Struct) {
 		}
 
 		if !hasZero(f.typ) {
-			c.errorf(e.Lbrace, "missing field "+f.name+" in a "+t.String()+" literal: "+f.typ.String()+" has no zero value; name it, or give it a default in "+t.String())
+			c.errorf(e.Lbrace, "missing field "+f.name+" in a "+t.String()+" literal: "+noZero(f.typ)+"; name it, or give it a default in "+t.String())
 			continue
 		}
 
@@ -117,7 +122,7 @@ func (c *Checker) zeroConversion(e *ast.CallExpr, from, to Type) {
 
 	for _, t := range []Type{to, from} {
 		if !hasOwnZeroGiven(t) {
-			c.errorf(e.Args[0].Pos(), "cannot convert "+from.String()+" to "+to.String()+": "+t.String()+" has no zero value, so it converts to and from no other type")
+			c.errorf(e.Args[0].Pos(), "cannot convert "+from.String()+" to "+to.String()+": "+noZero(t)+", so it converts to and from no other type")
 			return
 		}
 	}
@@ -127,7 +132,7 @@ func (c *Checker) zeroConversion(e *ast.CallExpr, from, to Type) {
 // element has no zero value for the rest.
 func (c *Checker) zeroArray(e *ast.CompositeLit, t Type, a *Array) {
 	if int64(len(e.Elts)) < a.len && !hasZero(a.elem) {
-		c.errorf(e.Lbrace, "too few elements for "+t.String()+": "+strconv.Itoa(len(e.Elts))+" of "+strconv.FormatInt(a.len, 10)+", and "+a.elem.String()+" has no zero value for the rest")
+		c.errorf(e.Lbrace, "too few elements for "+t.String()+": "+strconv.Itoa(len(e.Elts))+" of "+strconv.FormatInt(a.len, 10)+", and "+noZero(a.elem)+" for the rest")
 	}
 }
 
@@ -143,14 +148,14 @@ func (c *Checker) zeroMake(e *ast.CallExpr, t Type) {
 		return
 	}
 
-	c.errorf(e.Args[1].Pos(), "make cannot fill a "+t.String()+": "+s.elem.String()+" has no zero value; use make("+t.String()+", 0, n) and Push")
+	c.errorf(e.Args[1].Pos(), "make cannot fill a "+t.String()+": "+noZero(s.elem)+"; use make("+t.String()+", 0, n) and Push")
 }
 
 // zeroRead refuses reading m[k] when the map's values have no zero
 // value for a key the map does not hold.
 func (c *Checker) zeroRead(e *ast.IndexExpr, m *Map) {
 	if !hasZero(m.value) {
-		c.errorf(e.Pos(), "cannot read "+exprText(e)+": "+m.value.String()+" has no zero value for a key the map does not hold; use "+exprText(e.X)+".Get("+exprText(e.Index)+")")
+		c.errorf(e.Pos(), "cannot read "+exprText(e)+": "+noZero(m.value)+" for a key the map does not hold; use "+exprText(e.X)+".Get("+exprText(e.Index)+")")
 	}
 }
 
@@ -160,6 +165,6 @@ func (c *Checker) zeroRead(e *ast.IndexExpr, m *Map) {
 // part.
 func (c *Checker) zeroWrite(e *ast.IndexExpr, m *Map) {
 	if !hasZero(m.value) {
-		c.errorf(e.Pos(), "cannot write through "+exprText(e)+": "+m.value.String()+" has no zero value for a key the map does not hold; use "+exprText(e.X)+".GetMut("+exprText(e.Index)+")")
+		c.errorf(e.Pos(), "cannot write through "+exprText(e)+": "+noZero(m.value)+" for a key the map does not hold; use "+exprText(e.X)+".GetMut("+exprText(e.Index)+")")
 	}
 }

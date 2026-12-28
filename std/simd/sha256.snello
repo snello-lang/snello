@@ -24,14 +24,7 @@ package simd
 //	}
 //
 //	state = state + before
-struct SHA256 impl Copy {
-	// asked makes the compiler refuse SHA256{} and a variable declared
-	// without a value, so that Detect is the only way to a SHA256. It
-	// does so because a function type has no zero value, and neither has a
-	// struct that holds one. It is an array of no functions, so it takes
-	// no memory.
-	asked [0]func()
-}
+struct SHA256 impl Copy, Opaque {}
 
 // SHA256.Detect returns a SHA256 when the processor has the instructions,
 // and None when it does not. The processor was asked once, when the
@@ -41,7 +34,7 @@ func SHA256.Detect() SHA256? {
 		return None
 	}
 
-	return Some(SHA256{asked: [0]func(){}})
+	return Some(SHA256{})
 }
 
 // FourRounds returns state after four rounds of SHA-256, words holding

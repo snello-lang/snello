@@ -485,7 +485,7 @@ A conversion `T(x)` gives the value of `x`, one expression, as a value of type `
 - **Between types of identical underlying types**, not both number types: a declared type and its underlying type, `Celsius(21.5)`, `f64(c)`; two types declared over identical types; two structs whose fields have the same names and identical types, in order. The conversion gives the value itself under the other type, which moves a value that is not Copy ([Moves](08-ownership.md#moves)). When the two types differ and either has no zero value but for the defaults it declares and its type parameters, it is refused, `has no zero value, so it converts to and from no other type`; a generic type is converted to with its type arguments, `Pair<int>((1, 2))`.
 - **Between `string` and `[]byte`**, both ways, which copies the bytes into a new value and leaves the operand with its owner, an implementation giving the new value the operand's bytes in place of a copy where no code reads the operand after the conversion, which no program can tell apart; and **from a `rune` or a `[]rune` to a `string`**, its UTF-8, a value that is not a code point written as U+FFFD. An integer of a type other than `rune` does not convert to a string, `cannot convert int to string`, and a string does not convert to `[]rune`, whose runes `s.Runes()` gives.
 
-A borrow of a Copy value converts as the value it reads. A conversion of a borrow of a value that is not Copy, `ref x` or `mut x`, gives a *view*, a borrow of the same kind of the same value as the other type, lending what the operand lends and owning nothing. Reading a value of a declared type as its underlying type is any package's, `string(ref name)`, `[]int(ref ids)`; seeing a borrowed value as a declared type, and a `mut` view of a declared type as another, are the declaring package's alone, `cannot convert ref string to json.Name: only package json, which declares Name, may see a value as one` ([why](../design/00-syntax-conventions.md#traits)).
+A borrow of a Copy value converts as the value it reads. A conversion of a borrow of a value that is not Copy, `ref x` or `mut x`, gives a *view*, a borrow of the same kind of the same value as the other type, lending what the operand lends and owning nothing. Reading a value of a declared type as its underlying type is any package's, `string(ref name)`, `[]int(ref ids)`; seeing a borrowed value as a declared type, and a `mut` view of a declared type as another, are the declaring package's alone, `cannot convert ref string to json.Name: only package json, which declares Name, may see a value as one`. A borrowed `Opaque` struct is seen as another type by its own package alone, by `ref` as by `mut` ([Opaque structs](09-traits-and-generics.md#opaque-structs)) ([why](../design/00-syntax-conventions.md#traits)).
 
 Every other conversion is refused, `cannot convert State to int`; a trait type is no conversion's target, `cannot convert Circle to Shape`, since an assignment makes a trait value ([Assignability](#assignability)).
 
@@ -567,10 +567,11 @@ These types have none:
 
 - a pointer `*T`, a borrow `ref T` or `mut T`, a channel type, a function type and a trait type;
 - a type that implements `Drop` ([Types that implement Drop](08-ownership.md#types-that-implement-drop));
+- a struct that implements `Opaque` ([Opaque structs](09-traits-and-generics.md#opaque-structs));
 - a type parameter;
 - a struct with a field that declares a default ([Default field values](#default-field-values));
 - an enum with no variants;
-- an array, a tuple or a struct with a part of a type that has none, an enum whose first variant has a field of one, and a `Result` whose error type has none.
+- an array of any length, zero included, whose element type has none, a tuple or a struct with a part of a type that has none, an enum whose first variant has a field of one, and a `Result` whose error type has none.
 
 Every way of making a zero value refuses a type without one, with what to write instead:
 
@@ -603,6 +604,7 @@ func zeros(m map[string]*int) {
 	var p *int // ERROR "cannot declare p without a value: *int has no zero value; give it one, or declare it *int?"
 	var held Held // ERROR "cannot declare held without a value: Held has no zero value"
 	var pair (int, *int) // ERROR "cannot declare pair without a value: (int, *int) has no zero value"
+	var none [0]*int // ERROR "cannot declare none without a value: [0]*int has no zero value"
 	b := Box{} // ERROR "missing field p in a Box literal: *int has no zero value"
 	a, c := 1, 2
 	arr := [3]*int{&a, &c} // ERROR "too few elements for [3]*int: 2 of 3, and *int has no zero value for the rest"

@@ -299,6 +299,7 @@ func TestUniverse(t *testing.T) {
 		{"Err", "*types.Variant", ""},
 		{"Send", "*types.TypeName", "Send"},
 		{"Reflect", "*types.TypeName", "Reflect"},
+		{"Opaque", "*types.TypeName", "Opaque"},
 		{"Index", "*types.TypeName", "Index"},
 		{"IndexMut", "*types.TypeName", "IndexMut"},
 		{"Lookup", "*types.TypeName", "Lookup"},
@@ -340,8 +341,8 @@ func TestUniverse(t *testing.T) {
 		t.Error("byte and u8 are not identical")
 	}
 
-	if n := Universe.Len(); n != 68 {
-		t.Errorf("universe has %d names, want 68: 20 types, 3 constants, 14 builtins, 7 variants, 24 traits", n)
+	if n := Universe.Len(); n != 69 {
+		t.Errorf("universe has %d names, want 69: 20 types, 3 constants, 14 builtins, 7 variants, 25 traits", n)
 	}
 }
 

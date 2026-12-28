@@ -1406,6 +1406,7 @@ func (c *Checker) checkImpls(f *ast.File) {
 
 		reported := c.inherit(n, d.Name.Pos(), c.closedNames(n))
 		seen := make(map[*Trait]bool)
+		opaqueRefused := false
 		var sealedOwners []*Trait // the traits n was refused an unexported requirement of, each reported once
 		for j, t := range d.Impls {
 			listed := n.impls[j]
@@ -1430,6 +1431,11 @@ func (c *Checker) checkImpls(f *ast.File) {
 
 			if listed.Refines(AttributeTrait) && (n.tparams != nil || !constType(n)) { // an attribute is a constant, which only these types have
 				c.errorf(t.Pos(), n.obj.name+" cannot be an attribute: an attribute is a constant, a number, a string, a bool or a struct of them, and not generic")
+				continue
+			}
+
+			if listed.Refines(OpaqueTrait) && (opaqueRefused || c.checkOpaque(n, t.Pos())) {
+				opaqueRefused = true // one mistake, one message, however many of the traits refine Opaque
 				continue
 			}
 

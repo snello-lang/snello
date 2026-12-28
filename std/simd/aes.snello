@@ -26,14 +26,7 @@ package simd
 //
 // These are the steps of FIPS 197 and no cipher: a program encrypts with
 // a cipher that also authenticates, x/crypto/aead's.
-struct AES impl Copy {
-	// asked makes the compiler refuse AES{} and a variable declared
-	// without a value, so that Detect is the only way to an AES. It
-	// does so because a function type has no zero value, and neither has a
-	// struct that holds one. It is an array of no functions, so it takes
-	// no memory.
-	asked [0]func()
-}
+struct AES impl Copy, Opaque {}
 
 // AES.Detect returns an AES when the processor has the instructions, and
 // None when it does not. The processor was asked once, when the program
@@ -43,7 +36,7 @@ func AES.Detect() AES? {
 		return None
 	}
 
-	return Some(AES{asked: [0]func(){}})
+	return Some(AES{})
 }
 
 // EncryptRound returns state after a round of encryption: ShiftRows,

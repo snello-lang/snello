@@ -266,13 +266,12 @@ func TestInstructionsStayApart(t *testing.T) {
 func TestProofsAreNotForged(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"a declaration", "var a simd.AES\n\t_ = a", "has no zero value"},
-		{"an empty literal", "a := simd.AES{}\n\t_ = a", "missing field asked"},
-		{"a literal", "a := simd.AES{asked: [0]func(){}}\n\t_ = a", "asked of simd.AES is not exported"},
+		{"an empty literal", "a := simd.AES{}\n\t_ = a", "it is Opaque, so only package simd makes one"},
 		{"make", "a := make([]simd.AES, 1)\n\t_ = a", "make cannot fill a []simd.AES"},
 		{"an array", "a := [1]simd.AES{}\n\t_ = a", "too few elements"},
 		{"a missing key", "m := make(map[int]simd.AES)\n\ta := m[1]\n\t_ = a", "cannot read m[1]"},
-		{"a conversion", "a := simd.AES(mine{asked: [0]func(){}})\n\t_ = a", "cannot convert mine to simd.AES"},
-		{"reflection", "a := build<simd.AES>(other)\n\t_ = a", "is not exported"},
+		{"a conversion", "a := simd.AES(mine{})\n\t_ = a", "cannot convert mine to simd.AES"},
+		{"reflection", "a := build<simd.AES>(other)\n\t_ = a", "simd.AES is Opaque"},
 	} {
 		for _, p := range proofs {
 			if p.path != types.SimdPath {
@@ -288,7 +287,7 @@ func TestProofsAreNotForged(t *testing.T) {
 // being given one in the way name says, and wants it refused with want.
 func forge(t *testing.T, name, body, want string) {
 	t.Helper()
-	src := "package main\n\nimport \"simd\"\n\nstruct mine impl Copy { asked [0]func() }\n\n" +
+	src := "package main\n\nimport \"simd\"\n\nstruct mine impl Copy {}\n\n" +
 		"func other() {}\n\nfunc build<T>(f func()) T {\n\t_ = f\n\treturn match T {\n\t\tstruct => T{ for f := range fields(T) { [f]: f.default ?? panicked<f.type>() } },\n\t\t_ => refuse(\"no struct\"),\n\t}\n}\n\n" +
 		"func panicked<T>() T { return panicked<T>() }\n\nfunc main() {\n\t" + body + "\n}\n"
 	f, file, err := parser.ParseFile("forged.snello", []byte(src))

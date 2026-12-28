@@ -21,7 +21,9 @@ trait stepper: Copy {
 
 // A castagnoli says the processor has the CRC instructions for
 // Castagnoli's polynomial, and its methods are those instructions:
-// SSE4.2's on x86-64, and CRC32C's on arm64. Only Detect makes one.
+// SSE4.2's on x86-64, and CRC32C's on arm64. Only Detect makes one. The
+// compiler holds other packages to that for an exported proof, which is
+// Opaque; this one no other package can name.
 struct castagnoli impl Copy, stepper {}
 
 // castagnoli.Detect returns a castagnoli when the processor has the
