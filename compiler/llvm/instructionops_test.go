@@ -213,6 +213,13 @@ func TestOperationsInPlace(t *testing.T) {
 					}
 
 					for _, instruction := range want {
+						if debug && instruction == "pmull2" {
+							// A debug build may move the upper halves down
+							// and multiply them as the lower ones: which of
+							// the two is the compiler's choice there.
+							instruction = "pmull2|pmull"
+						}
+
 						runs := func(name string) bool {
 							return found["sn__"+c.function+" "+name] || everywhere && found[name]
 						}
