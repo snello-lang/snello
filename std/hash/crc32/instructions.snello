@@ -1,0 +1,155 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package crc32
+
+// A stepper takes bytes into an uninverted CRC by the processor's CRC
+// instructions, one to a width, the first byte of the data in its low
+// bits. Eight bytes are taken into a CRC widened to 64 bits, and give
+// one, as x86-64's instruction does: a chain of them is never widened
+// again. The value is the proof that the processor has them, as a
+// simd.AES is of AES's: a function that takes one is compiled for the
+// instructions, and there each method is one of them.
+trait stepper: Copy {
+	// Step64, Step32, Step16 and Step8 return the CRC after the data.
+	func (by Self) Step64(crc u64, data u64) u64
+	func (by Self) Step32(crc u32, data u32) u32
+	func (by Self) Step16(crc u32, data u16) u32
+	func (by Self) Step8(crc u32, data u8) u32
+}
+
+// A castagnoli says the processor has the CRC instructions for
+// Castagnoli's polynomial, and its methods are those instructions:
+// SSE4.2's on x86-64, and CRC32C's on arm64. Only Detect makes one.
+struct castagnoli impl Copy, stepper {}
+
+// castagnoli.Detect returns a castagnoli when the processor has the
+// instructions, and None when it does not. The processor was asked
+// once, when the program started.
+func castagnoli.Detect() castagnoli? {
+	if !hasInstructions() {
+		return None
+	}
+
+	return Some(castagnoli{})
+}
+
+// Step64 takes eight bytes into the CRC, widened to 64 bits.
+func (by castagnoli) Step64(crc u64, data u64) u64 {
+	return castagnoliStep64(crc, data)
+}
+
+// Step32 takes four bytes into the CRC.
+func (by castagnoli) Step32(crc u32, data u32) u32 {
+	return castagnoliStep32(crc, data)
+}
+
+// Step16 takes two bytes into the CRC.
+func (by castagnoli) Step16(crc u32, data u16) u32 {
+	return castagnoliStep16(crc, data)
+}
+
+// Step8 takes a byte into the CRC.
+func (by castagnoli) Step8(crc u32, data u8) u32 {
+	return castagnoliStep8(crc, data)
+}
+
+// The functions below are the methods' instructions, which the compiler
+// writes in place of the call.
+func castagnoliStep64(crc u64, data u64) u64
+func castagnoliStep32(crc u32, data u32) u32
+func castagnoliStep16(crc u32, data u16) u32
+func castagnoliStep8(crc u32, data u8) u32
+
+// hasInstructions reports whether the processor has the CRC
+// instructions, which the runtime read at start-up. The runtime
+// provides it.
+func hasInstructions() bool
+
+// chained returns the uninverted CRC of data from the uninverted crc:
+// three long chains side by side while the buffer holds them, then three
+// short ones, and one chain over what is left. The joins are the tables
+// of the stepper's polynomial that carry a CRC past a chain.
+func chained<S: stepper>(by S, crc u32, data ref []byte, longJoin ref [1024]u32, shortJoin ref [1024]u32) u32 {
+	var sum = crc
+	var left = data
+	for len(left) >= 3*longChain {
+		first, second, third := threeChains(by, sum, left, longChain)
+		sum = joinThree(first, second, third, longJoin)
+		left = left[3*longChain:]
+	}
+
+	for len(left) >= 3*shortChain {
+		first, second, third := threeChains(by, sum, left, shortChain)
+		sum = joinThree(first, second, third, shortJoin)
+		left = left[3*shortChain:]
+	}
+
+	return oneChain(by, sum, left)
+}
+
+// threeChains returns the uninverted CRCs of the three chains of length
+// bytes data begins with, one after another, the first from crc and the
+// others from zero. They are taken side by side: the processor overlaps
+// the chains' instructions, which in one chain each wait on the one
+// before.
+func threeChains<S: stepper>(by S, crc u32, data ref []byte, length int) (u32, u32, u32) {
+	var first = u64(crc)
+	var second u64 = 0
+	var third u64 = 0
+	var a = data[:length]
+	var b = data[length : 2*length]
+	var c = data[2*length : 3*length]
+	for len(a) >= chainStep {
+		first = by.Step64(by.Step64(by.Step64(first, word(a, 0)), word(a, 8)), word(a, 16))
+		second = by.Step64(by.Step64(by.Step64(second, word(b, 0)), word(b, 8)), word(b, 16))
+		third = by.Step64(by.Step64(by.Step64(third, word(c, 0)), word(c, 8)), word(c, 16))
+		a = a[chainStep:]
+		b = b[chainStep:]
+		c = c[chainStep:]
+	}
+
+	return (u32(first), u32(second), u32(third))
+}
+
+// oneChain returns the uninverted CRC of data from the uninverted crc,
+// each instruction waiting on the one before: eight bytes a step, then
+// four, two and one.
+func oneChain<S: stepper>(by S, crc u32, data ref []byte) u32 {
+	var wide = u64(crc)
+	var left = data
+	for len(left) >= 16 {
+		wide = by.Step64(by.Step64(wide, word(left, 0)), word(left, 8))
+		left = left[16:]
+	}
+
+	if len(left) >= 8 {
+		wide = by.Step64(wide, word(left, 0))
+		left = left[8:]
+	}
+
+	var sum = u32(wide)
+	if len(left) >= 4 {
+		sum = by.Step32(sum, u32(left[0])|u32(left[1])<<8|u32(left[2])<<16|u32(left[3])<<24)
+		left = left[4:]
+	}
+
+	if len(left) >= 2 {
+		sum = by.Step16(sum, u16(left[0])|u16(left[1])<<8)
+		left = left[2:]
+	}
+
+	if len(left) == 1 {
+		sum = by.Step8(sum, left[0])
+	}
+
+	return sum
+}
+
+// word returns the eight bytes of data from at, the first in the low
+// bits.
+func word(data ref []byte, at int) u64 {
+	b := data[at : at+8]
+	return u64(b[0]) | u64(b[1])<<8 | u64(b[2])<<16 | u64(b[3])<<24 | u64(b[4])<<32 | u64(b[5])<<40 | u64(b[6])<<48 | u64(b[7])<<56
+}

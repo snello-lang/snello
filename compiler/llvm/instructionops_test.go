@@ -14,6 +14,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/lower"
 	"github.com/snello-lang/snello/compiler/platform"
+	"github.com/snello-lang/snello/compiler/types"
 	"github.com/snello-lang/snello/std"
 )
 
@@ -121,32 +122,46 @@ var operationInstructions = []struct {
 	{"bitClear", []string{"bcax"}, nil},
 }
 
+// crcProgram computes both checksums, which reaches every loop of
+// hash/crc32 the target has.
+const crcProgram = "package main\nimport (\n\t\"fmt\"\n\t\"hash/crc32\"\n)\nfunc main() {\n\tdata := make([]byte, 5000)\n\tfmt.Println(crc32.ChecksumIEEE(ref data), crc32.Checksum(ref data, crc32.Castagnoli))\n}\n"
+
+// crcInstructions are the instructions hash/crc32 runs on each processor:
+// the CRC's of each width, both polynomials' on arm64 and Castagnoli's on
+// x86-64, whose IEEE checksum is folded by carry-less multiplication.
+var crcInstructions = map[string][]string{
+	platform.ARM64: {"crc32x", "crc32w", "crc32h", "crc32b", "crc32cx", "crc32cw", "crc32ch", "crc32cb"},
+	platform.AMD64: {"crc32q", "crc32l", "crc32w", "crc32b", "pclmul"},
+}
+
 // The instruction a line of assembly holds, of those a proof stands for;
-// and the declaration, in package simd, of a function that stands for
-// one.
+// and the declaration, in a package with proofs, of a function that stands
+// for one.
 var (
-	provenInstruction = regexp.MustCompile(`^\s+(pclmul|(?:pmull2?|sha256h2?|sha256su[01]|sha256rnds2|sha256msg[12]|sha512h2?|sha512su[01]|eor3|rax1|xar|bcax)\b)`)
-	standsForOne      = regexp.MustCompile(`(?m)^func ((?:aes|carryless|sha256|sha512)\w+)\(.*[^{]$`)
+	provenInstruction = regexp.MustCompile(`^\s+(pclmul|(?:pmull2?|sha256h2?|sha256su[01]|sha256rnds2|sha256msg[12]|sha512h2?|sha512su[01]|eor3|rax1|xar|bcax|crc32c?[xwhbql])\b)`)
+	standsForOne      = regexp.MustCompile(`(?m)^func ((?:aes|carryless|sha256|sha512|ieee|castagnoli)\w+)\(.*[^{]$`)
 )
 
-// Each function package simd declares without a body for an instruction
+// Each function a package declares without a body for an instruction
 // is one the backend writes, and each the backend writes is one the
 // lowering leaves to it.
 func TestOperationsDeclared(t *testing.T) {
-	files, err := fs.Glob(std.Sources, "simd/*.snello")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	declared := map[string]bool{}
-	for _, name := range files {
-		src, err := fs.ReadFile(std.Sources, name)
+	for _, path := range []string{types.SimdPath, crcPath} {
+		files, err := fs.Glob(std.Sources, path+"/*.snello")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		for _, m := range standsForOne.FindAllStringSubmatch(string(src), -1) {
-			declared["simd."+m[1]] = true
+		for _, name := range files {
+			src, err := fs.ReadFile(std.Sources, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, m := range standsForOne.FindAllStringSubmatch(string(src), -1) {
+				declared[path+"."+m[1]] = true
+			}
 		}
 	}
 
@@ -158,7 +173,7 @@ func TestOperationsDeclared(t *testing.T) {
 
 	for key := range operations {
 		if !declared[key] {
-			t.Errorf("the backend writes %s, which package simd does not declare", key)
+			t.Errorf("the backend writes %s, which no package declares", key)
 		}
 
 		if !lower.InstructionOp(key) {
@@ -185,29 +200,8 @@ func TestOperationsInPlace(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				compiled := map[string]bool{}
-				for _, d := range definedIn.FindAllStringSubmatch(string(module), -1) {
-					compiled[d[1]] = d[2] != funcAttrs[1:]
-				}
-
 				everywhere := target == platform.Target{OS: platform.Darwin, Arch: platform.ARM64}
-				within, found := "", map[string]bool{}
-				for _, line := range strings.Split(instructionsAssembly(t, module, target, debug), "\n") {
-					if l := functionLabel.FindStringSubmatch(line); l != nil {
-						within = l[1]
-					}
-
-					instruction := provenInstruction.FindStringSubmatch(line)
-					if instruction == nil {
-						continue
-					}
-
-					found[within+" "+instruction[1]], found[instruction[1]] = true, true
-					if !compiled[within] && !everywhere {
-						t.Errorf("%s runs %s and is not compiled for it", within, strings.TrimSpace(line))
-					}
-				}
-
+				found := instructionsRun(t, module, target, debug)
 				for _, c := range operationInstructions {
 					want := c.amd64
 					if target.Arch == platform.ARM64 {
@@ -229,6 +223,57 @@ func TestOperationsInPlace(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// instructionsRun returns the instructions of proofs the module runs, each
+// alone and after the name of the function that runs it, and reports one
+// in a function that is compiled for the target alone and may lack it. On
+// x86-64 none lacks SSE4.2's CRC instruction, which the level programs are
+// built for has.
+func instructionsRun(t *testing.T, module []byte, target platform.Target, debug bool) map[string]bool {
+	t.Helper()
+	compiled := map[string]bool{}
+	for _, d := range definedIn.FindAllStringSubmatch(string(module), -1) {
+		compiled[d[1]] = d[2] != funcAttrs[1:]
+	}
+
+	everywhere := target == platform.Target{OS: platform.Darwin, Arch: platform.ARM64}
+	within, found := "", map[string]bool{}
+	for _, line := range strings.Split(instructionsAssembly(t, module, target, debug), "\n") {
+		if l := functionLabel.FindStringSubmatch(line); l != nil {
+			within = l[1]
+		}
+
+		instruction := provenInstruction.FindStringSubmatch(line)
+		if instruction == nil {
+			continue
+		}
+
+		found[within+" "+instruction[1]], found[instruction[1]] = true, true
+		had := everywhere || target.Arch == platform.AMD64 && strings.HasPrefix(instruction[1], "crc32")
+		if !compiled[within] && !had {
+			t.Errorf("%s: %s runs %s and is not compiled for it", target, within, strings.TrimSpace(line))
+		}
+	}
+
+	return found
+}
+
+// hash/crc32 runs the processor's instructions of every width, in
+// functions compiled for them alone, on every target.
+func TestCRCInPlace(t *testing.T) {
+	if _, err := exec.LookPath(Compiler()); err != nil {
+		t.Skip("no clang")
+	}
+
+	for _, target := range instructionTargets {
+		found := instructionsRun(t, emitFor(t, crcProgram, target), target, false)
+		for _, instruction := range crcInstructions[target.Arch] {
+			if !found[instruction] {
+				t.Errorf("%s: hash/crc32 does not run %s", target, instruction)
+			}
 		}
 	}
 }

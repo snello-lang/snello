@@ -176,7 +176,7 @@ The map's probe of a group of slots stays in the runtime: it is the map's own la
 
 ## The processor's cryptographic instructions
 
-Status: the mechanism, the five types and `Vector.RotateLeft` are built. The move of `hash/crc32` is designed, not built.
+Status: built.
 
 ### What they are for
 
@@ -217,7 +217,7 @@ Nothing is added to the language: no attribute, no keyword and no unsafe call. T
 
 ### The proof cannot be made any other way
 
-Each type is a struct with one field, `asked [0]func()`, that is not exported. It takes no memory. A function type has no zero value, so neither has the struct, and it is still `Copy`.
+Each type is a struct with one field, `asked [0]func()`, that is not exported. A function type has no zero value, so neither has the struct, and only the type's `Detect` gives the field a value. The array is of no functions, so it takes no memory, and the struct is still `Copy`. The two proofs of `hash/crc32` are plain structs without the field: no other package can name them, so nothing needs refusing.
 
 A type of this shape, declared in one package and used from another, was tried against the compiler. Each of these is refused by a rule the language already has: a declaration without a value, `simd.AES{}`, `make([]simd.AES, 1)`, a read of a map's missing key, and a conversion from a struct of the same shape. Reflection builds no value of another package's struct whose fields it cannot name. Copies, a field, an option, a package variable and a closure given to `spawn` all work.
 
@@ -274,7 +274,7 @@ Two runs of a C program on an Apple M1, in Docker's Linux on arm64, clang 19.1.7
 
 ### How it is built
 
-**One table in the backend** (`compiler/llvm/instructions.go`) names, for each type, the feature LLVM compiles for on each processor. `writeBody` looks through the types of the parameters, the receiver and the captured variables. It gives the function the attribute group of the features it finds, one group for each set of features in use. The groups are filled for the target as `hash/crc32`'s are now (`target.go`). A part of a function moved out of it because it is seldom run keeps its group.
+**One table in the backend** (`compiler/llvm/instructions.go`) names, for each type, the feature LLVM compiles for on each processor. `writeBody` looks through the types of the parameters, the receiver and the captured variables. It gives the function the attribute group of the features it finds, one group for each set of features in use. The groups are filled with the target's attributes once the module is written (`target.go`). A part of a function moved out of it because it is seldom run keeps its group.
 
 **On macOS on arm64 every function is compiled for them already,** since clang's default there is the M1, which has all five. Naming a feature the target has changes nothing, so the backend does not look.
 
@@ -297,13 +297,26 @@ Two runs of a C program on an Apple M1, in Docker's Linux on arm64, clang 19.1.7
 
 One feature of LLVM's may cover two of Arm's: `+aes` is AES and PMULL, `+sha2` is SHA-1 and SHA-256, and `+sha3` is SHA-512 and SHA-3. LLVM may use either of a pair in a function compiled for it, so `Detect` gives a value only when the processor has both.
 
-**`hash/crc32` moves onto it.** The loops are written in Snello: the folding on `simd.CarrylessMultiply`, and the CRC instructions on a proof of the package's own, not exported, since `hash/crc32` is already the way to use them. `compiler/llvm/crc.go`, 400 lines that write LLVM's language by hand, is removed. The move is kept only if no length is slower than it is now.
+**`hash/crc32` is written on it.** The folding is on `simd.CarrylessMultiply`. The CRC instructions are the methods of two proofs of the package's own, one for each polynomial, not exported, since `hash/crc32` is already the way to use them. Both meet one trait, so the loops, a chain and three side by side, are written once and compiled for each. The 400 lines of the backend that wrote the loops in LLVM's language are gone.
+
+The move was kept because no length is slower. The least of four runs, old and new in turn, at 17 lengths from a byte to 64 KB, in nanoseconds:
+
+| Bytes | IEEE before | after | Castagnoli before | after |
+|---|---|---|---|---|
+| 1 | 4.0 | 3.2 | 4.0 | 3.4 |
+| 16 | 8.4 | 8.1 | 8.4 | 8.1 |
+| 64 | 14.4 | 13.9 | 14.4 | 13.9 |
+| 504 | 36.9 | 35.0 | 36.6 | 35.2 |
+| 4,032 | 185 | 179 | 185 | 180 |
+| 65,536 | 2,923 | 2,923 | 2,919 | 2,925 |
+
+On the machine above. The same programs built for x86-64 and run on it under Rosetta 2, indicative only, are within the runs' own spread of 3%. Two things keep them there. The bytes left are a slice made shorter at each step, so the compiler proves every load is inside it and checks none. And a chain carries its CRC in 64 bits, as x86-64's instruction does: carried in 32, it was widened at each step, and 4 KB took a tenth longer.
 
 ### Other designs considered
 
 - **An attribute on the function,** Rust's `#[target_feature]`. It adds a word to the language, and does not show that anyone asked: calling such a function from one without the attribute is `unsafe`.
 - **A question and free functions,** Go's `archsimd.X86` beside `AESEncryptOneRound`. Nothing ties the two, so a program that forgets to ask compiles, and stops on another machine.
-- **Whole algorithms in the backend,** as `hash/crc32`'s loops are. Each new algorithm would be the compiler's work, and a library could write none.
+- **Whole algorithms in the backend,** as `hash/crc32`'s loops were. Each new algorithm would be the compiler's work, and a library could write none.
 - **A value as evidence** is the idea of Rust's `fearless_simd` library. There the compiler does not know what the value means, so the library relies on inlining everything into one marked function. Rust's RFC 3525 would have the compiler read the value's type, as here. It is open, and its implementation waits on other work in the compiler.
 
 Snello can do it without a change to the language for two reasons. Every generic function is compiled for the types it is given, so the type is always known. And these instructions work on registers of 128 bits, which every function already passes the same way.

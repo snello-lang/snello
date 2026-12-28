@@ -275,6 +275,10 @@ func TestProofsAreNotForged(t *testing.T) {
 		{"reflection", "a := build<simd.AES>(other)\n\t_ = a", "is not exported"},
 	} {
 		for _, p := range proofs {
+			if p.path != types.SimdPath {
+				continue // a program cannot name it
+			}
+
 			forge(t, strings.ReplaceAll(c.name+" of simd.AES", "simd.AES", "simd."+p.name), strings.ReplaceAll(c.body, "simd.AES", "simd."+p.name), strings.ReplaceAll(c.want, "simd.AES", "simd."+p.name))
 		}
 	}
@@ -314,6 +318,9 @@ func TestInstructionFeatures(t *testing.T) {
 		{sha256Instructions | sha512Instructions | sha3Instructions, platform.ARM64, "+sha2,+sha3"},
 		{sha256Instructions | sha512Instructions, platform.AMD64, "+sha"},
 		{sha512Instructions | sha3Instructions, platform.AMD64, ""},
+		{ieeeInstructions | castagnoliInstructions, platform.ARM64, "+crc"},
+		{ieeeInstructions, platform.AMD64, ""},
+		{castagnoliInstructions, platform.AMD64, "+sse4.2,+crc32"},
 	} {
 		if got := c.set.features(c.arch); got != c.want {
 			t.Errorf("features(%d, %s) = %q, want %q", c.set, c.arch, got, c.want)
@@ -346,4 +353,29 @@ func instructionsAssembly(t *testing.T, module []byte, target platform.Target, d
 	}
 
 	return string(out)
+}
+
+// emitFor emits src, a program of one file, for target, its files and
+// the standard library's chosen for that platform, as a build for it
+// chooses them.
+func emitFor(t *testing.T, src string, target platform.Target) []byte {
+	t.Helper()
+	f, file, err := parser.ParseFile("probe.snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info := &types.Info{}
+	imp := importer.NewImporter(info)
+	imp.Target = target
+	if _, err := (&types.Config{Importer: imp}).Check("", file, f, info); err != nil {
+		t.Fatal(err)
+	}
+
+	module, err := Emit(Config{OS: target.OS, Arch: target.Arch}, file, f, info, libraries(imp)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return module
 }

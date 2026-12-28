@@ -37,6 +37,10 @@ import "io"
 const shortChain = 168
 const longChain = 1344
 
+// chainStep is how many bytes a step of three chains takes from each: a
+// chain is a whole number of them.
+const chainStep = 24
+
 // A Polynomial is the divisor a CRC-32 is the remainder by: the IEEE
 // polynomial, 0x04c11db7, or Castagnoli's, 0x1edc6f41, each read from
 // the low bit of a byte, as every format that carries one reads it.
@@ -122,27 +126,14 @@ func slicing(crc u32, tables ref [2048]u32, data ref []byte) u32 {
 	return ^sum
 }
 
-// castagnoliByInstructions returns the uninverted Castagnoli CRC of
-// data from the uninverted crc by the CRC instructions, as both
-// processors have them: three long chains side by side while the
-// buffer holds them, then three short ones, and one chain over what is
-// left. Each processor's file declares the loops.
-func castagnoliByInstructions(crc u32, data ref []byte) u32 {
-	sum := crc
-	at := 0
-	for len(data)-at >= 3*longChain {
-		first, second, third := castagnoliThree(sum, 0, 0, data[at:at+3*longChain], longChain)
-		sum = joinThree(first, second, third, ref castagnoliLongJoin)
-		at += 3 * longChain
+// updateCastagnoli returns the CRC-32 by Castagnoli's polynomial of the
+// bytes crc is the checksum of followed by data: by the CRC instructions
+// where the processor has them, and the tables where it does not.
+func updateCastagnoli(crc u32, data ref []byte) u32 {
+	return match castagnoli.Detect() {
+		Some(by) => ^chained(by, ^crc, data, ref castagnoliLongJoin, ref castagnoliShortJoin),
+		None => slicing(crc, ref castagnoliSlicing, data),
 	}
-
-	for len(data)-at >= 3*shortChain {
-		first, second, third := castagnoliThree(sum, 0, 0, data[at:at+3*shortChain], shortChain)
-		sum = joinThree(first, second, third, ref castagnoliShortJoin)
-		at += 3 * shortChain
-	}
-
-	return castagnoliInstructions(sum, data[at:])
 }
 
 // joinThree returns the uninverted CRC of three chains one after

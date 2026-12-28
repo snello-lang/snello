@@ -122,33 +122,17 @@ func main() {
 	}
 }
 
-// CRCLoop names hash/crc32's loops over the processor's instructions
-// and nothing else of the package or of another.
-func TestCRCLoop(t *testing.T) {
-	for _, key := range []string{"hash/crc32.ieeeInstructions", "hash/crc32.castagnoliInstructions", "hash/crc32.ieeeThree", "hash/crc32.castagnoliThree", "hash/crc32.ieeeFolding"} {
-		if !CRCLoop(key) {
-			t.Errorf("%s is not a loop the backend writes", key)
-		}
-	}
-
-	for _, key := range []string{"hash/crc32.Checksum", "hash/crc32.slicing", "hash/crc32.hasInstructions", "crc32.ieeeThree", "hash/fnv.ieeeThree"} {
-		if CRCLoop(key) {
-			t.Errorf("%s is taken for a loop the backend writes", key)
-		}
-	}
-}
-
 // InstructionOp names the functions that stand for the instructions a
 // processor may lack, and neither the methods that call them, the
 // questions of the processor nor another package's of those names.
 func TestInstructionOp(t *testing.T) {
-	for _, key := range []string{"simd.aesEncryptRound", "simd.carrylessLowHigh", "simd.sha256FourRounds", "simd.sha512Schedule"} {
+	for _, key := range []string{"simd.aesEncryptRound", "simd.carrylessLowHigh", "simd.sha256FourRounds", "simd.sha512Schedule", "hash/crc32.ieeeStep64", "hash/crc32.castagnoliStep8"} {
 		if !InstructionOp(key) {
 			t.Errorf("%s is not an instruction the backend writes", key)
 		}
 	}
 
-	for _, key := range []string{"simd.EncryptRound", "simd.hasAES", "simd.vectorAdd", "simd.sha256State", "aead.aesEncryptRound"} {
+	for _, key := range []string{"simd.EncryptRound", "simd.hasAES", "simd.vectorAdd", "simd.sha256State", "aead.aesEncryptRound", "hash/crc32.slicing", "hash/crc32.hasInstructions", "hash/fnv.ieeeStep64"} {
 		if InstructionOp(key) {
 			t.Errorf("%s is taken for an instruction the backend writes", key)
 		}

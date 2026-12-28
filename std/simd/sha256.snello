@@ -25,7 +25,12 @@ package simd
 //
 //	state = state + before
 struct SHA256 impl Copy {
-	asked [0]func() // holds nothing: a function has no zero value, so neither has a SHA256, which only Detect makes
+	// asked makes the compiler refuse SHA256{} and a variable declared
+	// without a value, so that Detect is the only way to a SHA256. It
+	// does so because a function type has no zero value, and neither has a
+	// struct that holds one. It is an array of no functions, so it takes
+	// no memory.
+	asked [0]func()
 }
 
 // SHA256.Detect returns a SHA256 when the processor has the instructions,

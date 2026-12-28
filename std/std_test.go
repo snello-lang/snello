@@ -731,18 +731,21 @@ func main() {
 `
 
 // cryptoProbe is AES, AES-GCM, SHA-256, SHA-512 and SHA3-256 written with
-// package simd's instructions. It answers each line of its input, whose
+// package simd's instructions, and the checksums of hash/crc32. It answers each line of its input, whose
 // first word is one of the kinds below and whose others are in
 // hexadecimal, with what Go's function of the kind gives; or says that
 // the processor has no instructions for it. aes takes a key and a block,
 // and gives the block encrypted and decrypted; gcm a key, a nonce and a
-// text, and gives the text sealed; the hashes take a message.
+// text, and gives the text sealed; the hashes take a message; and crc32 one too,
+// and gives its checksum by each polynomial, which it has on any
+// processor.
 const cryptoProbe = `package main
 
 import (
 	"bufio"
 	"encoding/hex"
 	"fmt"
+	"hash/crc32"
 	"math/bits"
 	"os"
 	"simd"
@@ -1149,6 +1152,7 @@ func answer(words ref []ref string) string {
 			Some(sha) => hex.EncodeToString(ref sumSHA3(sha, ref message)),
 			None => none,
 		},
+		"crc32" => fmt.Sprintf("%08x %08x", crc32.ChecksumIEEE(ref message), crc32.Checksum(ref message, crc32.Castagnoli)),
 		_ => "unknown",
 	}
 }
@@ -3342,13 +3346,17 @@ func (c cryptoCase) kind() string {
 // cryptoExamples holds a case of each kind that a standard gives: FIPS 197,
 // appendix B, whose decryption is Go's; the second of the GCM
 // specification's; and the digests of the message abc, which FIPS 180-4
-// and FIPS 202 give.
+// and FIPS 202 give; and the checksums of the digits 1 to 9, by which the
+// two CRCs are told from others, and of the digits many times over, which
+// are Go's.
 var cryptoExamples = []cryptoCase{
 	{"aes 2b7e151628aed2a6abf7158809cf4f3c 3243f6a8885a308d313198a2e0370734", "3925841d02dc09fbdc118597196a0b32 " + openedAES("2b7e151628aed2a6abf7158809cf4f3c", "3243f6a8885a308d313198a2e0370734")},
 	{"gcm 00000000000000000000000000000000 000000000000000000000000 00000000000000000000000000000000", "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"},
 	{"sha256 616263", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
 	{"sha512 616263", "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"},
 	{"sha3 616263", "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"},
+	{"crc32 313233343536373839", "cbf43926 e3069283"},
+	checksums([]byte(strings.Repeat("123456789", 16))), // long enough for the folding by carry-less multiplication
 }
 
 // openedAES returns the block decrypted under key by Go's crypto/aes, all
@@ -3409,10 +3417,24 @@ func cryptoCases(t *testing.T) []cryptoCase {
 		cases = append(cases,
 			cryptoCase{fmt.Sprintf("sha256 %x", message), hex.EncodeToString(short[:])},
 			cryptoCase{fmt.Sprintf("sha512 %x", message), hex.EncodeToString(long[:])},
-			cryptoCase{fmt.Sprintf("sha3 %x", message), hex.EncodeToString(third[:])})
+			cryptoCase{fmt.Sprintf("sha3 %x", message), hex.EncodeToString(third[:])},
+			checksums(message))
+	}
+
+	for _, size := range []int{503, 504, 505, 1021, 4031, 4032, 4600, 16384} { // either side of three chains, short and long
+		cases = append(cases, checksums(drawn(size)))
 	}
 
 	return cases
+}
+
+// checksums returns the case of the message's checksums, Go's hash/crc32
+// answering.
+func checksums(message []byte) cryptoCase {
+	return cryptoCase{
+		fmt.Sprintf("crc32 %x", message),
+		fmt.Sprintf("%08x %08x", crc32.ChecksumIEEE(message), crc32.Checksum(message, crc32.MakeTable(crc32.Castagnoli))),
+	}
 }
 
 // answersTo returns what the probe bin answers the cases, run under runner.
@@ -3433,7 +3455,7 @@ func answersTo(t *testing.T, bin string, cases []cryptoCase, runner ...string) [
 }
 
 // TestCrypto holds AES, AES-GCM, SHA-256, SHA-512 and SHA3-256 written with
-// package simd's instructions to Go's crypto packages and to the
+// package simd's instructions, and hash/crc32, to Go's packages and to the
 // standards' examples, through cryptoProbe, in a release and a debug
 // build, for this machine's processor and, where the machine can run its
 // programs, for the other, whose instructions differ.
@@ -3492,7 +3514,10 @@ func kindsAnswered(t *testing.T, bin string, runner ...string) []string {
 		}
 
 		c := cryptoExamples[i]
-		kinds = append(kinds, c.kind())
+		if !slices.Contains(kinds, c.kind()) {
+			kinds = append(kinds, c.kind())
+		}
+
 		if got != c.want {
 			t.Errorf("%s: got %s, want %s", c.line, got, c.want)
 		}
@@ -3521,9 +3546,9 @@ func TestInstructionsOnAMD64(t *testing.T) {
 		processor string
 		want      []string
 	}{
-		{"Nehalem", nil},
-		{"Westmere", []string{"aes", "gcm"}},
-		{"max", []string{"aes", "gcm", "sha256"}},
+		{"Nehalem", []string{"crc32"}},
+		{"Westmere", []string{"aes", "gcm", "crc32"}},
+		{"max", []string{"aes", "gcm", "sha256", "crc32"}},
 	} {
 		got := kindsAnswered(t, bin, append(slices.Clone(runner), "-cpu", c.processor)...)
 		if !slices.Equal(got, c.want) {
@@ -3572,6 +3597,7 @@ func TestInstructionsOnARM64(t *testing.T) {
 		}
 	}
 
+	whole = append(whole, "crc32") // by the tables for want of the instructions
 	if got := kindsAnswered(t, bin); !slices.Equal(got, whole) {
 		t.Errorf("the program had instructions for %q, and the system lists those of %q", got, whole)
 	}
@@ -3586,6 +3612,7 @@ func TestInstructionsOnARM64(t *testing.T) {
 		{"HWCAP_SHA2", []string{"sha256"}},
 		{"HWCAP_SHA3", []string{"sha512", "sha3"}},
 		{"HWCAP_SHA512", []string{"sha512", "sha3"}},
+		{"HWCAP_CRC32", nil},
 	} {
 		hiding := filepath.Join(t.TempDir(), "hide.so")
 		if out, err := exec.Command(llvm.Compiler(), "-shared", "-fPIC", "-DHIDDEN="+c.hidden, "-o", hiding, source).CombinedOutput(); err != nil {

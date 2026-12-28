@@ -44,7 +44,19 @@ var operations = map[string]operation{
 	"simd.sha256Schedule":       sha256Schedule,
 	"simd.sha512TwoRounds":      sha512TwoRounds,
 	"simd.sha512Schedule":       sha512Schedule,
+
+	"hash/crc32.ieeeStep64":       crcStep("crc32", 64),
+	"hash/crc32.ieeeStep32":       crcStep("crc32", 32),
+	"hash/crc32.ieeeStep16":       crcStep("crc32", 16),
+	"hash/crc32.ieeeStep8":        crcStep("crc32", 8),
+	"hash/crc32.castagnoliStep64": crcStep("crc32c", 64),
+	"hash/crc32.castagnoliStep32": crcStep("crc32c", 32),
+	"hash/crc32.castagnoliStep16": crcStep("crc32c", 16),
+	"hash/crc32.castagnoliStep8":  crcStep("crc32c", 8),
 }
+
+// crcLetters are the letters arm64 names a CRC instruction's width by.
+var crcLetters = map[int]string{64: "x", 32: "w", 16: "h", 8: "b"}
 
 // instructionCall writes the call x of the function key, an operation of
 // a proof, as its instructions.
@@ -174,6 +186,34 @@ func sha512Schedule(e *Emitter, args []value, result string) value {
 
 	begun := e.intrinsic("llvm.aarch64.crypto.sha512su0", lanes64IR, args[0], args[1])
 	return e.intrinsic("llvm.aarch64.crypto.sha512su1", lanes64IR, begun, args[4], e.straddle(args[2], args[3]))
+}
+
+// crcStep returns the operation that takes width bits into a CRC, which
+// is 32 bits, but for the 64-bit form widened to as many, as x86-64's
+// takes and gives it. arm64 has an instruction for each of its two
+// polynomials, name, whose CRC is always 32 bits, and which takes what is
+// narrower than them widened; x86-64 has Castagnoli's alone.
+func crcStep(name string, width int) operation {
+	return func(e *Emitter, args []value, result string) value {
+		crc, data := args[0], args[1]
+		if !e.onARM() {
+			return e.intrinsic("llvm.x86.sse42.crc32."+strconv.Itoa(max(width, 32))+"."+strconv.Itoa(width), result, crc, data)
+		}
+
+		switch {
+		case width == 64:
+			crc = e.op("trunc "+crc.typed()+" to i32", "i32")
+		case width < 32:
+			data = e.op("zext "+data.typed()+" to i32", "i32")
+		}
+
+		sum := e.intrinsic("llvm.aarch64."+name+crcLetters[width], "i32", crc, data)
+		if width == 64 {
+			return e.op("zext "+sum.typed()+" to "+result, result)
+		}
+
+		return sum
+	}
 }
 
 // straddle writes the vector of a's second lane and b's first.

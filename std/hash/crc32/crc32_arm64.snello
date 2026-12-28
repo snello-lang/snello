@@ -8,66 +8,51 @@ package crc32
 // is the checksum of followed by data: by the CRC instructions where
 // the processor has them, and the tables where it does not.
 func updateIEEE(crc u32, data ref []byte) u32 {
-	return match {
-		hasInstructions() => ^ieeeByInstructions(^crc, data),
-		_ => slicing(crc, ref ieeeSlicing, data),
+	return match ieee.Detect() {
+		Some(by) => ^chained(by, ^crc, data, ref ieeeLongJoin, ref ieeeShortJoin),
+		None => slicing(crc, ref ieeeSlicing, data),
 	}
 }
 
-// updateCastagnoli returns the CRC-32 by Castagnoli's polynomial of the
-// bytes crc is the checksum of followed by data, as updateIEEE does by
-// the IEEE polynomial.
-func updateCastagnoli(crc u32, data ref []byte) u32 {
-	return match {
-		hasInstructions() => ^castagnoliByInstructions(^crc, data),
-		_ => slicing(crc, ref castagnoliSlicing, data),
+// An ieee says the processor has the CRC instructions for the IEEE
+// polynomial, and its methods are those instructions: CRC32's on arm64.
+// x86-64 has none for it.
+struct ieee impl Copy, stepper {}
+
+// ieee.Detect returns an ieee when the processor has the instructions,
+// and None when it does not. The processor was asked once, when the
+// program started.
+func ieee.Detect() ieee? {
+	if !hasInstructions() {
+		return None
 	}
+
+	return Some(ieee{})
 }
 
-// ieeeByInstructions returns the uninverted IEEE CRC of data from the
-// uninverted crc by the CRC instructions: three long chains side by
-// side while the buffer holds them, then three short ones, and one
-// chain over what is left.
-func ieeeByInstructions(crc u32, data ref []byte) u32 {
-	sum := crc
-	at := 0
-	for len(data)-at >= 3*longChain {
-		first, second, third := ieeeThree(sum, 0, 0, data[at:at+3*longChain], longChain)
-		sum = joinThree(first, second, third, ref ieeeLongJoin)
-		at += 3 * longChain
-	}
-
-	for len(data)-at >= 3*shortChain {
-		first, second, third := ieeeThree(sum, 0, 0, data[at:at+3*shortChain], shortChain)
-		sum = joinThree(first, second, third, ref ieeeShortJoin)
-		at += 3 * shortChain
-	}
-
-	return ieeeInstructions(sum, data[at:])
+// Step64 takes eight bytes into the CRC, widened to 64 bits.
+func (by ieee) Step64(crc u64, data u64) u64 {
+	return ieeeStep64(crc, data)
 }
 
-// ieeeInstructions returns the uninverted CRC-32 by the IEEE
-// polynomial of data from the uninverted crc, by one chain of the CRC
-// instructions: sixteen bytes a step, then eight, four, two and one.
-// The compiler writes it, compiled for the instructions, which a
-// processor that lacks them never runs.
-func ieeeInstructions(crc u32, data ref []byte) u32
+// Step32 takes four bytes into the CRC.
+func (by ieee) Step32(crc u32, data u32) u32 {
+	return ieeeStep32(crc, data)
+}
 
-// castagnoliInstructions is ieeeInstructions by Castagnoli's
-// polynomial. The compiler writes it.
-func castagnoliInstructions(crc u32, data ref []byte) u32
+// Step16 takes two bytes into the CRC.
+func (by ieee) Step16(crc u32, data u16) u32 {
+	return ieeeStep16(crc, data)
+}
 
-// ieeeThree returns the uninverted IEEE CRCs of the three chains of
-// length bytes data holds, one after another, from first, second and
-// third, by three chains of the CRC instructions side by side, which
-// the processor overlaps. The compiler writes it.
-func ieeeThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
+// Step8 takes a byte into the CRC.
+func (by ieee) Step8(crc u32, data u8) u32 {
+	return ieeeStep8(crc, data)
+}
 
-// castagnoliThree is ieeeThree by Castagnoli's polynomial. The compiler
-// writes it.
-func castagnoliThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
-
-// hasInstructions reports whether the processor has the CRC
-// instructions, which the runtime read at start-up. The runtime
-// provides it.
-func hasInstructions() bool
+// The functions below are the methods' instructions, which the compiler
+// writes in place of the call.
+func ieeeStep64(crc u64, data u64) u64
+func ieeeStep32(crc u32, data u32) u32
+func ieeeStep16(crc u32, data u16) u32
+func ieeeStep8(crc u32, data u8) u32

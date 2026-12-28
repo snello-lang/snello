@@ -19,7 +19,12 @@ package simd
 // after them, each with the round's constants added; state + before ends
 // the block.
 struct SHA512 impl Copy {
-	asked [0]func() // holds nothing: a function has no zero value, so neither has a SHA512, which only Detect makes
+	// asked makes the compiler refuse SHA512{} and a variable declared
+	// without a value, so that Detect is the only way to a SHA512. It
+	// does so because a function type has no zero value, and neither has a
+	// struct that holds one. It is an array of no functions, so it takes
+	// no memory.
+	asked [0]func()
 }
 
 // SHA512.Detect returns a SHA512 when the processor has the instructions,

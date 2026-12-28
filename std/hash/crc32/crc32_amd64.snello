@@ -4,10 +4,26 @@
 
 package crc32
 
+import "simd"
+
 // The shortest buffer the IEEE checksum is folded over, four lanes of
 // 16 bytes, and the bytes a fold takes at a time after them.
 const foldStart = 64
 const foldStep = 16
+
+// The constants of the IEEE checksum's folding by carry-less
+// multiplication, those that spare the reversal of the bytes: the pair
+// that folds a lane 64 bytes on, the pair that folds it 16 bytes on, the
+// last fold to 32 bits, and Barrett's reduction's quotient and
+// polynomial; and the low 32 bits of a word.
+const foldBy64Low u64 = 0x154442bd4
+const foldBy64High u64 = 0x1c6e41596
+const foldBy16Low u64 = 0x1751997d0
+const foldBy16High u64 = 0x0ccaa009e
+const foldTo32 u64 = 0x163cd6124
+const barrettLow u64 = 0x1db710641
+const barrettHigh u64 = 0x1f7011641
+const lowWord u64 = 0xffffffff
 
 // updateIEEE returns the CRC-32 by the IEEE polynomial of the bytes crc
 // is the checksum of followed by data: by carry-less multiplication
@@ -15,53 +31,81 @@ const foldStep = 16
 // it, and the tables over the rest and where it does not. The
 // processor has no instruction for the IEEE polynomial.
 func updateIEEE(crc u32, data ref []byte) u32 {
-	if hasCarrylessMultiply() && len(data) >= foldStart {
-		folded := len(data) - len(data)%foldStep
-		sum := ^ieeeFolding(^crc, data[:folded])
-		return slicing(sum, ref ieeeSlicing, data[folded:])
+	if len(data) >= foldStart {
+		if by := simd.CarrylessMultiply.Detect() {
+			whole := len(data) - len(data)%foldStep
+			sum := ^folded(by, ^crc, data[:whole])
+			return slicing(sum, ref ieeeSlicing, data[whole:])
+		}
 	}
 
 	return slicing(crc, ref ieeeSlicing, data)
 }
 
-// updateCastagnoli returns the CRC-32 by Castagnoli's polynomial of the
-// bytes crc is the checksum of followed by data: by SSE4.2's CRC
-// instruction where the processor has it, and the tables where it
-// does not.
-func updateCastagnoli(crc u32, data ref []byte) u32 {
-	return match {
-		hasInstructions() => ^castagnoliByInstructions(^crc, data),
-		_ => slicing(crc, ref castagnoliSlicing, data),
+// folded returns the uninverted IEEE CRC of data, 64 bytes or more and a
+// multiple of 16, from the uninverted crc: four lanes of 16 bytes folded
+// 64 bytes on at a time by carry-less multiplication, then folded into
+// one, which is folded 16 bytes on to the end and reduced to 32 bits by
+// Barrett's method.
+func folded(by simd.CarrylessMultiply, crc u32, data ref []byte) u32 {
+	by64 := simd.Vector<u64, 2>.FromArray([2]u64{foldBy64Low, foldBy64High})
+	by16 := simd.Vector<u64, 2>.FromArray([2]u64{foldBy16Low, foldBy16High})
+	head := data[:foldStart]
+	var first = lane(head, 0).Xor(simd.Vector<u64, 2>.FromArray([2]u64{u64(crc), 0}))
+	var second = lane(head, 16)
+	var third = lane(head, 32)
+	var fourth = lane(head, 48)
+	var left = data[foldStart:]
+	for len(left) >= foldStart {
+		first = fold(by, first, by64).Xor(lane(left, 0))
+		second = fold(by, second, by64).Xor(lane(left, 16))
+		third = fold(by, third, by64).Xor(lane(left, 32))
+		fourth = fold(by, fourth, by64).Xor(lane(left, 48))
+		left = left[foldStart:]
 	}
+
+	var sum = fold(by, first, by16).Xor(second)
+	sum = fold(by, sum, by16).Xor(third)
+	sum = fold(by, sum, by16).Xor(fourth)
+	for len(left) >= foldStep {
+		sum = fold(by, sum, by16).Xor(lane(left, 0))
+		left = left[foldStep:]
+	}
+
+	return reduced(by, sum, by16)
 }
 
-// castagnoliInstructions returns the uninverted CRC-32 by Castagnoli's
-// polynomial of data from the uninverted crc, by one chain of SSE4.2's
-// CRC instruction: sixteen bytes a step, then eight, four, two and one.
-// The compiler writes it, compiled for SSE4.2, which a processor that
-// lacks it never runs.
-func castagnoliInstructions(crc u32, data ref []byte) u32
+// fold returns the lane x carried on by the distance of the constants by
+// it is folded with: each half times its constant, exclusive-ored.
+func fold(by simd.CarrylessMultiply, x simd.Vector<u64, 2>, constants simd.Vector<u64, 2>) simd.Vector<u64, 2> {
+	return by.Low(x, constants).Xor(by.High(x, constants))
+}
 
-// castagnoliThree returns the uninverted Castagnoli CRCs of the three
-// chains of length bytes data holds, one after another, from first,
-// second and third, by three chains of SSE4.2's CRC instruction side by
-// side, which the processor overlaps. The compiler writes it.
-func castagnoliThree(first, second, third u32, data ref []byte, length int) (u32, u32, u32)
+// reduced returns the 32 bits left of the lane x.
+func reduced(by simd.CarrylessMultiply, x simd.Vector<u64, 2>, by16 simd.Vector<u64, 2>) u32 {
+	zero := simd.Vector<u64, 2>.Splat(0)
+	low := simd.Vector<u64, 2>.Splat(lowWord)
 
-// ieeeFolding returns the uninverted IEEE CRC of data, 64 bytes or
-// more and a multiple of 16, from the uninverted crc: four lanes of 16
-// bytes folded 64 bytes on at a time by carry-less multiplication, then
-// folded into one, which is folded 16 bytes on to the end and reduced
-// to 32 bits by Barrett's method. The compiler writes it, compiled for
-// carry-less multiplication.
-func ieeeFolding(crc u32, data ref []byte) u32
+	// The 128 bits to 64: the low half times the fold's high constant,
+	// exclusive-ored with the high half moved down.
+	_, high := x.Interleave(zero)
+	half := high.Xor(by.LowHigh(x, by16))
 
-// hasInstructions reports whether the processor has SSE4.2's CRC
-// instruction, which the runtime read at start-up. The runtime provides
-// it.
-func hasInstructions() bool
+	// To 32: the low 32 bits times the last fold, exclusive-ored with the
+	// rest moved down four bytes.
+	fourOn := simd.Vector<u8, 16>.FromArray([16]u8{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255}) // 255 gives a zero
+	rest := half.As<u8, 16>().Shuffle(fourOn).As<u64, 2>()
+	left := by.Low(half.And(low), simd.Vector<u64, 2>.Splat(foldTo32)).Xor(rest)
 
-// hasCarrylessMultiply reports whether the processor has carry-less
-// multiplication and SSE4.1, which the runtime read at start-up. The
-// runtime provides it.
-func hasCarrylessMultiply() bool
+	// Barrett's reduction: the quotient's estimate times the polynomial,
+	// exclusive-ored in, leaves the remainder in the second word.
+	barrett := simd.Vector<u64, 2>.FromArray([2]u64{barrettLow, barrettHigh})
+	quotient := by.LowHigh(left.And(low), barrett).And(low)
+	return u32(by.Low(quotient, barrett).Xor(left)[0] >> 32)
+}
+
+// lane returns the sixteen bytes of data from at.
+func lane(data ref []byte, at int) simd.Vector<u64, 2> {
+	bytes := simd.Vector<u8, 16>.Load(data, at) ?? simd.Vector<u8, 16>.Splat(0) // never the zeros: a caller's data holds sixteen from there
+	return bytes.As<u64, 2>()
+}

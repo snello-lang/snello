@@ -15,9 +15,10 @@ import (
 )
 
 // The instructions a processor may lack, and the functions compiled for
-// them. Package simd has a type for each set of instructions, a proof,
-// whose value exists only where the processor was asked and has them
-// (std/simd/aes.snello). A function that holds a proof, in a parameter,
+// them. The library has a type for each set of instructions, a proof,
+// whose value exists only where the processor was asked and has them:
+// package simd's for a program to use (std/simd/aes.snello), and
+// hash/crc32's own. A function that holds a proof, in a parameter,
 // its receiver or a variable it captures, runs only where there is one,
 // so it is compiled for the proof's instructions, in an attribute group
 // that adds their feature to the target's; and there a method of the
@@ -34,35 +35,44 @@ const (
 	sha256Instructions
 	sha512Instructions
 	sha3Instructions
+	ieeeInstructions
+	castagnoliInstructions
 )
 
-// proofs are the types of package simd whose value says the processor
-// has a set of instructions, in the order their features are written.
-var proofs = []proof{
-	{"AES", aesInstructions, "aes", "+aes", "+aes"},
-	{"CarrylessMultiply", carrylessInstructions, "carryless", "+pclmul", "+aes"},
-	{"SHA256", sha256Instructions, "sha256", "+sha", "+sha2"},
-	{"SHA512", sha512Instructions, "sha512", "", "+sha3"},
-	{"SHA3", sha3Instructions, "sha3", "", "+sha3"},
-}
+// crcPath is the import path of the package with proofs of its own, for
+// the CRC instructions.
+const crcPath = "hash/crc32"
 
-// instructionGroups is the number before the first group of a set of
-// instructions: the group of the set s is numbered instructionGroups + s,
-// past the module's own, 0, and the groups of hash/crc32's loops, which
-// are numbered from 1 (crc.go).
-var instructionGroups = len(crcGroups)
+// featureMark names the attribute that holds the features of a group of
+// functions compiled for instructions the target may lack, until Targeted
+// fills the group with the target's attributes and them (target.go).
+const featureMark = "\"snello-features\""
+
+// proofs are the types of the library whose value says the processor has
+// a set of instructions, in the order their features are written.
+var proofs = []proof{
+	{types.SimdPath, "AES", aesInstructions, "aes", "+aes", "+aes"},
+	{types.SimdPath, "CarrylessMultiply", carrylessInstructions, "carryless", "+pclmul", "+aes"},
+	{types.SimdPath, "SHA256", sha256Instructions, "sha256", "+sha", "+sha2"},
+	{types.SimdPath, "SHA512", sha512Instructions, "sha512", "", "+sha3"},
+	{types.SimdPath, "SHA3", sha3Instructions, "sha3", "", "+sha3"},
+	{crcPath, "ieee", ieeeInstructions, "ieee", "", "+crc"},
+	{crcPath, "castagnoli", castagnoliInstructions, "castagnoli", "+sse4.2,+crc32", "+crc"}, // crc32 is a feature of its own beside SSE4.2, as clang's -msse4.2 names both
+}
 
 // An instructionSet is a set of instructions a processor may lack, a
 // bit for each proof's.
 type instructionSet uint8
 
-// A proof is what the backend knows of a type of package simd that says
-// the processor has a set of instructions: its name; the set; the prefix
-// of the package's functions without a body that are its methods'
-// instructions, aesEncryptRound the method EncryptRound's; and the
-// feature the instructions are to LLVM on x86-64 and on arm64, or none
-// where the processor has no such instructions.
+// A proof is what the backend knows of a type of the library that says
+// the processor has a set of instructions: its package's path and its
+// name; the set; the prefix of the package's functions without a body
+// that are its methods' instructions, aesEncryptRound the method
+// EncryptRound's; and the feature the instructions are to LLVM on
+// x86-64 and on arm64, or none where the processor has no such
+// instructions.
 type proof struct {
+	path   string
 	name   string
 	set    instructionSet
 	prefix string
@@ -73,12 +83,12 @@ type proof struct {
 // proofOf returns the proof the named type n is, if it is one.
 func proofOf(n *types.Named) (proof, bool) {
 	obj := n.Obj()
-	if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != types.SimdPath {
+	if obj == nil || obj.Pkg() == nil {
 		return proof{}, false
 	}
 
 	for _, p := range proofs {
-		if p.name == obj.Name() {
+		if p.name == obj.Name() && p.path == obj.Pkg().Path() {
 			return p, true
 		}
 	}
@@ -154,14 +164,15 @@ func (e *Emitter) provenWithin(t types.Type) instructionSet {
 
 // instructionAttrs returns the reference to the attribute group of a
 // function compiled for set, the module's own for none, and notes that
-// the module needs the group.
+// the module needs the group. The set is the group's number, the module's
+// own being 0.
 func (e *Emitter) instructionAttrs(set instructionSet) string {
 	features := set.features(hostArch(e.cfg.Arch))
 	if features == "" {
 		return funcAttrs
 	}
 
-	group := " #" + strconv.Itoa(instructionGroups+int(set))
+	group := " #" + strconv.Itoa(int(set))
 	e.features[group] = features
 	return group
 }
@@ -201,7 +212,7 @@ func (e *Emitter) proofCall(x *ast.CallExpr, sel *ast.SelectorExpr, recv *types.
 		return unit, false
 	}
 
-	op, ok := operations[types.SimdPath+"."+p.prefix+sel.Sel.Name]
+	op, ok := operations[p.path+"."+p.prefix+sel.Sel.Name]
 	if !ok {
 		return unit, false // a method that is no instruction
 	}

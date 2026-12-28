@@ -181,12 +181,8 @@ var instructionOps = map[string]bool{
 	"simd.aesEncryptRound": true, "simd.aesEncryptLastRound": true, "simd.aesDecryptRound": true, "simd.aesDecryptLastRound": true, "simd.aesInverseMixColumns": true,
 	"simd.carrylessLow": true, "simd.carrylessHigh": true, "simd.carrylessLowHigh": true,
 	"simd.sha256FourRounds": true, "simd.sha256Schedule": true, "simd.sha512TwoRounds": true, "simd.sha512Schedule": true,
-}
-
-// crcLoops are the keys of the loops of hash/crc32 the backend writes.
-var crcLoops = map[string]bool{
-	"hash/crc32.ieeeInstructions": true, "hash/crc32.castagnoliInstructions": true,
-	"hash/crc32.ieeeThree": true, "hash/crc32.castagnoliThree": true, "hash/crc32.ieeeFolding": true,
+	"hash/crc32.ieeeStep64": true, "hash/crc32.ieeeStep32": true, "hash/crc32.ieeeStep16": true, "hash/crc32.ieeeStep8": true,
+	"hash/crc32.castagnoliStep64": true, "hash/crc32.castagnoliStep32": true, "hash/crc32.castagnoliStep16": true, "hash/crc32.castagnoliStep8": true,
 }
 
 // lowered names the library functions the compiler writes, by import
@@ -212,8 +208,7 @@ var crcLoops = map[string]bool{
 // them, crypto/secret.kept.
 // The functions of math/bits are written too, each as an instruction,
 // and BitOp and WideOp read their names; so are the float bits of math,
-// each a copy, which FloatBits reads, and the loops of hash/crc32,
-// which CRCLoop reads.
+// each a copy, which FloatBits reads.
 var lowered = map[string]bool{
 	"fmt.Println": true, "fmt.Printf": true, "fmt.Sprint": true, "fmt.Sprintf": true,
 	"fmt.Fprint": true, "fmt.Fprintln": true, "fmt.Fprintf": true, "fmt.rawFormat": true, "fmt.rawPiece": true, "fmt.rawArg": true, "os.Exit": true,
@@ -771,18 +766,6 @@ func BitOp(key string) (op string, width int, ok bool) {
 	return "", 0, false
 }
 
-// CRCLoop reports whether key names a loop of hash/crc32 over the
-// processor's CRC instructions or its carry-less multiplication, which
-// the backend writes as a function of its own compiled for the
-// instructions' feature: ieeeInstructions and castagnoliInstructions,
-// one chain of the CRC instructions; ieeeThree and castagnoliThree,
-// three chains side by side; ieeeFolding, four lanes folded by
-// carry-less multiplication.
-// Each is declared in the package's file of the processor it is for.
-func CRCLoop(key string) bool {
-	return crcLoops[key]
-}
-
 // WideOp reads the key of a function of math/bits on two words at once,
 // which the backend writes in place of the call as the processor's
 // instructions, Add64, Sub64 or Mul64, the sum and carry, difference and
@@ -894,7 +877,7 @@ func inPlace(key string) bool {
 	_, wide := WideOp(key)
 	_, _, float := FloatBits(key)
 	_, instruction := FloatInstruction(key)
-	return bit || wide || float || instruction || crcLoops[key]
+	return bit || wide || float || instruction
 }
 
 // Links returns the system libraries the bindings link, each once, in
