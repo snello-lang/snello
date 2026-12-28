@@ -5,6 +5,7 @@
 package llvm
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -68,10 +69,17 @@ func main() { b := Box{name: "a".Clone()}; old := replace(mut b.name, "b".Clone(
 	}
 }
 
+// refusedSlice is a debug build's refusal of a slice expression: the last
+// of its tests, for the negative length of a slice released, and the
+// block a failed one goes to, which calls the runtime and does not
+// return.
+var refusedSlice = regexp.MustCompile(`icmp slt i64 %\S+, 0[^\n]*\n[^\n]*or i1 [^\n]*\n[^\n]*br i1 [^\n]*label %slice\.bad[^\n]*\n+slice\.bad\S*:\n[^\n]*@sn_slice_sub\([^\n]*\n\s*unreachable`)
+
 // TestSliceInline writes a slice expression in a release build in
-// place, tested against the length and ending in sn_slice_bounds, and a
-// debug build's through the runtime, which also checks the value was
-// not released.
+// place, tested against the length and ending in sn_slice_bounds. A debug
+// build also checks that the value was not released: a string's through
+// the runtime, and a slice's in place, the runtime called on the path
+// that fails alone.
 func TestSliceInline(t *testing.T) {
 	body := irFunction(t, emitSource(t, subSlices), "sn_main")
 	if strings.Contains(body, "@sn_substr(") || strings.Contains(body, "@sn_slice_sub(") || strings.Count(body, "call void @sn_slice_bounds(") != 4 {
@@ -83,8 +91,14 @@ func TestSliceInline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if body := irFunction(t, string(debug), "sn_main"); !strings.Contains(body, "@sn_substr(") || !strings.Contains(body, "@sn_slice_sub(") {
-		t.Errorf("a debug build's slicing does not go through the runtime:\n%s", body)
+	body = irFunction(t, string(debug), "sn_main")
+	if !strings.Contains(body, "@sn_substr(") {
+		t.Errorf("a debug build's slicing of a string does not go through the runtime:\n%s", body)
+	}
+
+	calls := strings.Count(body, "@sn_slice_sub(")
+	if calls == 0 || len(refusedSlice.FindAllString(body, -1)) != calls {
+		t.Errorf("a debug build does not test every slicing of a slice in place, a negative length among the tests, and call the runtime for one that fails alone:\n%s", body)
 	}
 }
 
