@@ -401,6 +401,28 @@ var (
 // written from, checked in so that the tests read it offline.
 var ucd = filepath.Join("..", "resources", "ucd", "18.0.0")
 
+// objectsDir holds the runtime's objects the probes are linked with, and
+// compiledRuntimes their paths by the command that compiled them. No test
+// here runs beside another, so nothing guards them.
+var (
+	objectsDir       string
+	compiledRuntimes = map[string][]string{}
+)
+
+// TestMain gives the runtime's objects a directory for the whole run.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "snello-runtime")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	objectsDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 // TestTrapFlags gives the sanitizer's options in trap mode when TrapEnv
 // says TrapOn, and none when it is unset or says anything else, as a
 // user's build leaves it.
@@ -5212,8 +5234,9 @@ func buildProbeAs(t *testing.T, dir, src string, mode ...string) string {
 	bin := probePath(dir)
 	args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off"}
 	args = append(append(append(args, systemProbeFlags()...), mode...), TrapFlags()...)
+	objects := runtimeObjects(t, cc, args)
 	args = append(args, "-o", bin, filepath.Join(dir, "probe.c"))
-	args = append(append(args, Paths(dir)...), systemProbeSources(t, dir)...)
+	args = append(append(args, objects...), systemProbeSources(t, dir)...)
 	if runtime.GOOS != windowsOS {
 		args = append(args, posixProbeLibs...)
 	}
@@ -5222,6 +5245,44 @@ func buildProbeAs(t *testing.T, dir, src string, mode ...string) string {
 	}
 
 	return bin
+}
+
+// runtimeObjects returns the runtime's objects as cc compiles them with
+// args. They are compiled once for each args and linked into every probe
+// that asks for the same, since the runtime takes far longer to compile
+// than a probe.
+func runtimeObjects(t *testing.T, cc string, args []string) []string {
+	t.Helper()
+	key := strings.Join(append([]string{cc}, args...), " ")
+	if objects := compiledRuntimes[key]; objects != nil {
+		return objects
+	}
+
+	dir := filepath.Join(objectsDir, strconv.Itoa(len(compiledRuntimes)))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, data := range Files() {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	paths := Paths(dir)
+	compile := exec.Command(cc, append(append(slices.Clone(args), "-Wno-unused-command-line-argument", "-c"), paths...)...) // args hold the link's options too
+	compile.Dir = dir                                                                                                       // where the objects are written
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	objects := make([]string, len(paths))
+	for i, path := range paths {
+		objects[i] = strings.TrimSuffix(path, ".c") + ".o"
+	}
+
+	compiledRuntimes[key] = objects
+	return objects
 }
 
 // runProbe runs the probe bin with args and returns what it wrote, its
