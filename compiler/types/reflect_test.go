@@ -85,6 +85,8 @@ func TestReflectionErrors(t *testing.T) {
 		{"func f<T>(v mut T) { match T { struct => { for f := range fields(T) { consume(take(mut v.[f])) } }, _ => {} } }", "cannot take v.[f]: f.type has no zero value to leave behind; replace(mut v.[f], value) leaves value in its place"},
 		{"func f<T>() { match T { struct => { for f := range fields(T) { break } }, _ => {} } }", "break cannot leave a loop over a type's parts"},
 		{"func f<T>() { match T { struct => { for f := range fields(T) { defer print(1) } }, _ => {} } }", "defer cannot be inside a loop over a type's parts"},
+		{"func f<T>() T? { return match T { struct => Some(T{}), _ => None } }", "a value of T is built from its fields, T{ for f := range fields(T) { [f]: value } }"},
+		{"func f<T>() T? { match T { enum => { for c := range variants(T) { return Some(c()) } }, _ => {} }; return None }", "the variant c is built from its fields"},
 		{"func f<T>() T? { return match T { struct => Some(T{x: 1}), _ => None } }", "a value of T is built from its fields, T{ for f := range fields(T) { [f]: value } }"},
 		{"func f<T>() T? { return match T { struct => Some(T{ for f := range fields(T) { zero<f.type>() ?? return None } }), _ => None } }", "a value of T is built from its fields"},
 		{"func f<T>(v ref T) { match T { enum => match v { for c := range variants(T) => {}, _ => {} }, _ => {} } }", "a match written once for each variant has that arm alone"},

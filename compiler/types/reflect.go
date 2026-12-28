@@ -726,8 +726,8 @@ func (c *Checker) selectParts(body *ast.BlockStmt) {
 // It is a loop for the move and borrow passes, since the backend writes
 // the value once per field.
 func (c *Checker) partsLit(e *ast.CompositeLit, tp *TypeParam) operand {
-	elt, ok := e.Elts[0].(*ast.PartsElt)
-	if len(e.Elts) != 1 || !ok || elt.Key == nil {
+	elt, ok := firstPartsElt(e.Elts)
+	if !ok || elt.Key == nil {
 		c.errorf(e.Lbrace, "a value of "+tp.obj.name+" is built from its fields, "+tp.obj.name+"{ for f := range fields("+tp.obj.name+") { [f]: value } }, one loop and nothing beside it")
 		c.looseElements(e.Elts)
 		return invalidOperand
@@ -888,14 +888,14 @@ func (c *Checker) variantBuild(e *ast.CallExpr, p *Part) operand {
 	return operand{value, p.of, nil, nil}
 }
 
-// firstPartsElt returns the one argument of a call when it is a loop
-// over a type's parts.
-func firstPartsElt(args []ast.Expr) (*ast.PartsElt, bool) {
-	if len(args) != 1 {
+// firstPartsElt returns the one element of a literal, or argument of a
+// call, when it is a loop over a type's parts.
+func firstPartsElt(elts []ast.Expr) (*ast.PartsElt, bool) {
+	if len(elts) != 1 {
 		return nil, false
 	}
 
-	elt, ok := args[0].(*ast.PartsElt)
+	elt, ok := elts[0].(*ast.PartsElt)
 	return elt, ok
 }
 
