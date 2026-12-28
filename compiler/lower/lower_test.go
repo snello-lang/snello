@@ -138,18 +138,34 @@ func TestCRCLoop(t *testing.T) {
 	}
 }
 
+// InstructionOp names the functions that stand for the instructions a
+// processor may lack, and neither the methods that call them, the
+// questions of the processor nor another package's of those names.
+func TestInstructionOp(t *testing.T) {
+	for _, key := range []string{"simd.aesEncryptRound", "simd.carrylessLowHigh", "simd.sha256FourRounds", "simd.sha512Schedule"} {
+		if !InstructionOp(key) {
+			t.Errorf("%s is not an instruction the backend writes", key)
+		}
+	}
+
+	for _, key := range []string{"simd.EncryptRound", "simd.hasAES", "simd.vectorAdd", "simd.sha256State", "aead.aesEncryptRound"} {
+		if InstructionOp(key) {
+			t.Errorf("%s is taken for an instruction the backend writes", key)
+		}
+	}
+}
+
 // SimdOp names the functions of package simd without a body, each a
-// vector or a mask operation, a prefetch or an instruction of AES, and
-// neither simd's own methods and functions nor another package's of
-// those names.
+// vector or a mask operation or a prefetch, and neither simd's own
+// methods and functions nor another package's of those names.
 func TestSimdOp(t *testing.T) {
-	for _, key := range []string{"simd.vectorAdd", "simd.vectorShuffle", "simd.vectorAs", "simd.maskBits", "simd.maskSelect", "simd.prefetchRead", "simd.aesEncryptRound"} {
+	for _, key := range []string{"simd.vectorAdd", "simd.vectorShuffle", "simd.vectorAs", "simd.maskBits", "simd.maskSelect", "simd.prefetchRead"} {
 		if !SimdOp(key) {
 			t.Errorf("%s is not an operation the backend writes", key)
 		}
 	}
 
-	for _, key := range []string{"simd.Splat", "simd.EncryptRound", "simd.hasAES", "simd.Load", "simd.Prefetch", "simd.Vector", "simd.Mask", "sync.vectorAdd", "x/simd.maskBits", "simdx.vectorAdd", "x/simd.prefetchRead", "aead.aesEncryptRound"} {
+	for _, key := range []string{"simd.Splat", "simd.Load", "simd.Prefetch", "simd.Vector", "simd.Mask", "sync.vectorAdd", "x/simd.maskBits", "simdx.vectorAdd", "x/simd.prefetchRead", "simd.aesEncryptRound"} {
 		if SimdOp(key) {
 			t.Errorf("%s is taken for an operation the backend writes", key)
 		}

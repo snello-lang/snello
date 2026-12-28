@@ -1,0 +1,21 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd
+
+// sha256State returns the state of the words a to h in arm64's order: a
+// to d, and e to h.
+func sha256State(words [8]u32) SHA256State {
+	return SHA256State{
+		first: Vector<u32, 4>.FromArray([4]u32{words[0], words[1], words[2], words[3]}),
+		second: Vector<u32, 4>.FromArray([4]u32{words[4], words[5], words[6], words[7]}),
+	}
+}
+
+// sha256Words returns the words a to h of the state.
+func sha256Words(state SHA256State) [8]u32 {
+	first := state.first.ToArray()
+	second := state.second.ToArray()
+	return [8]u32{first[0], first[1], first[2], first[3], second[0], second[1], second[2], second[3]}
+}

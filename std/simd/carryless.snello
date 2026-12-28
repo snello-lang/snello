@@ -1,0 +1,61 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package simd
+
+// A CarrylessMultiply says the processor multiplies with no carries, and
+// its methods are that instruction: PCLMULQDQ on x86-64, FEAT_PMULL on
+// arm64. A program has one only by asking, CarrylessMultiply.Detect.
+//
+// A product with no carries is that of two polynomials over one bit, the
+// multiplication of GHASH, the half of AES-GCM that authenticates, and
+// of a CRC computed many bytes at a time: the partial products are
+// exclusive-ored where a multiplication of integers adds them.
+//
+// A function that takes one is compiled for the instruction, as one that
+// takes an AES is; what AES says of loops, copies and tasks holds here.
+struct CarrylessMultiply impl Copy {
+	asked [0]func() // holds nothing: a function has no zero value, so neither has a CarrylessMultiply, which only Detect makes
+}
+
+// CarrylessMultiply.Detect returns a CarrylessMultiply when the processor
+// has the instruction, and None when it does not. The processor was asked
+// once, when the program started.
+func CarrylessMultiply.Detect() CarrylessMultiply? {
+	if !hasCarrylessMultiply() {
+		return None
+	}
+
+	return Some(CarrylessMultiply{asked: [0]func(){}})
+}
+
+// Low returns the 128 bits of lane 0 of a times lane 0 of b, with no
+// carries, the low half in lane 0.
+func (c CarrylessMultiply) Low(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
+	return carrylessLow(a, b)
+}
+
+// High returns the 128 bits of lane 1 of a times lane 1 of b, with no
+// carries, the low half in lane 0.
+func (c CarrylessMultiply) High(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
+	return carrylessHigh(a, b)
+}
+
+// LowHigh returns the 128 bits of lane 0 of a times lane 1 of b, with no
+// carries, the low half in lane 0. Lane 1 of a times lane 0 of b is
+// LowHigh(b, a), since the product does not depend on the order.
+func (c CarrylessMultiply) LowHigh(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
+	return carrylessLowHigh(a, b)
+}
+
+// hasCarrylessMultiply reports whether the processor has the
+// instruction, which the runtime read at start-up. The runtime provides
+// it.
+func hasCarrylessMultiply() bool
+
+// The functions below are the methods' instructions, which the compiler
+// writes as it writes AES's.
+func carrylessLow(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2>
+func carrylessHigh(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2>
+func carrylessLowHigh(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2>

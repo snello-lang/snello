@@ -668,6 +668,10 @@ void sn_crypto__secret_leave(void);          // and it ends, with what else its 
 bool sn_hash__crc32_hasInstructions(void);
 bool sn_hash__crc32_hasCarrylessMultiply(void);
 bool sn_simd_hasAES(void);
+bool sn_simd_hasCarrylessMultiply(void);
+bool sn_simd_hasSHA256(void);
+bool sn_simd_hasSHA512(void);
+bool sn_simd_hasSHA3(void);
 sn_string sn_io_reason(int64_t code);
 int64_t sn_io_kindOf(int64_t code);
 extern sn_slice sn_os_Args; // the command line, as a slice of sn_string

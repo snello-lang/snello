@@ -176,6 +176,13 @@ func CheckPrefixes(libraries []Library) error {
 	return nil
 }
 
+// instructionOps are the functions InstructionOp names.
+var instructionOps = map[string]bool{
+	"simd.aesEncryptRound": true, "simd.aesEncryptLastRound": true, "simd.aesDecryptRound": true, "simd.aesDecryptLastRound": true, "simd.aesInverseMixColumns": true,
+	"simd.carrylessLow": true, "simd.carrylessHigh": true, "simd.carrylessLowHigh": true,
+	"simd.sha256FourRounds": true, "simd.sha256Schedule": true, "simd.sha512TwoRounds": true, "simd.sha512Schedule": true,
+}
+
 // crcLoops are the keys of the loops of hash/crc32 the backend writes.
 var crcLoops = map[string]bool{
 	"hash/crc32.ieeeInstructions": true, "hash/crc32.castagnoliInstructions": true,
@@ -704,7 +711,7 @@ func Key(fn *types.Func) string {
 	}
 
 	key := fn.Pkg().Path() + "." + fn.Name()
-	if inPlace(key) || lowered[key] || SimdOp(key) {
+	if inPlace(key) || lowered[key] || SimdOp(key) || InstructionOp(key) {
 		return key
 	}
 
@@ -713,11 +720,19 @@ func Key(fn *types.Func) string {
 
 // SimdOp reports whether key names a function of package simd without a
 // body, which the backend writes in place of the call as the
-// processor's instructions: each is named vector, mask, prefetch or aes
-// and what it does, vectorAdd, maskBits, prefetchRead, aesEncryptRound.
+// processor's instructions: each is named vector, mask or prefetch and
+// what it does, vectorAdd, maskBits, prefetchRead.
 func SimdOp(key string) bool {
 	name, found := strings.CutPrefix(key, types.SimdPath+".")
-	return found && (strings.HasPrefix(name, "vector") || strings.HasPrefix(name, "mask") || strings.HasPrefix(name, "prefetch") || strings.HasPrefix(name, "aes"))
+	return found && (strings.HasPrefix(name, "vector") || strings.HasPrefix(name, "mask") || strings.HasPrefix(name, "prefetch"))
+}
+
+// InstructionOp reports whether key names a function without a body that
+// stands for an instruction a processor may lack, which the backend
+// writes in place of the call: a method of a proof calls each, a value of
+// package simd that says the processor has it.
+func InstructionOp(key string) bool {
+	return instructionOps[key]
 }
 
 // BitOp reads the key of a function of math/bits, which the backend

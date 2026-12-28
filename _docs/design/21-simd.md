@@ -176,7 +176,7 @@ The map's probe of a group of slots stays in the runtime: it is the map's own la
 
 ## The processor's cryptographic instructions
 
-Status: the mechanism and `simd.AES` are built. The other four types, `Vector.RotateLeft` and the move of `hash/crc32` are designed, not built.
+Status: the mechanism, the five types and `Vector.RotateLeft` are built. The move of `hash/crc32` is designed, not built.
 
 ### What they are for
 
@@ -280,6 +280,8 @@ Two runs of a C program on an Apple M1, in Docker's Linux on arm64, clang 19.1.7
 
 **The backend writes an operation in place of its call** in a function compiled for its instructions, so neither a release nor a debug build has a call for each round. Anywhere else the operation is an ordinary call of the method, which is itself compiled for them.
 
+**arm64's rounds of SHA-256 copy the half of the state that is read, not the one that is written.** Its two instructions each read both halves as they were and write over one, so one half is copied for every four rounds. LLVM copies the half the first instruction writes over, and the rounds then wait on the copy: 64 KB take 29.6 µs where they take 26.8 with the other half copied, as Go's assembly does. The backend writes that copy itself, by an empty line of assembly LLVM cannot see through.
+
 **No function is marked to be inlined always for this,** unlike the rest of `simd`. LLVM obeys that mark even when the caller is not compiled for the instructions. Tried with clang 19.1.7, it wrote `aese` into a function that was not, and such a function may run before the processor is asked.
 
 **On a processor that has no such instructions,** `Detect` is a constant `None`, and the body of an operation, which nothing can reach, is a trap.
@@ -311,6 +313,18 @@ Snello can do it without a change to the language for two reasons. Every generic
 - **AVX2's and AVX-512's wider forms** of these instructions. They are added only if a measurement against Go needs them, and need an answer to how a wider vector is passed between functions compiled for different processors.
 - **SHA-512 on x86-64.** The instructions exist on few processors, and work on 256 bits.
 - **SHA-1's instructions.** SHA-1 is broken, and `x/crypto` keeps it for old formats alone.
+
+### Measured
+
+`bench/crypto`: SHA-256 and AES-128-GCM written in Snello on these types, eight blocks at a time for GCM, beside Go's `crypto/sha256` and `crypto/cipher`, whose loops are assembly. Nanoseconds a message, the least of eight runs, the two programs in turn.
+
+| Message | SHA-256, Snello | Go | AES-128-GCM, Snello | Go |
+|---|---|---|---|---|
+| 64 bytes | 80 | 192 | 142 | 170 |
+| 1 KB | 470 | 589 | 234 | 679 |
+| 64 KB | 26,752 | 27,293 | 13,575 | 35,613 |
+
+On an Apple M1, 8 cores, in Docker's Linux on arm64, clang 19.1.7, Go 1.27.2. No row is behind. CI's Linux runners write the same table for x86-64 to the summary of their `bench` job.
 
 ### Constant time
 

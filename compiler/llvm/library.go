@@ -45,6 +45,10 @@ func (e *Emitter) libraryCall(x *ast.CallExpr, key string) value {
 		return e.crcCall(x, key)
 	}
 
+	if lower.InstructionOp(key) {
+		return e.instructionCall(x, key)
+	}
+
 	if lower.SimdOp(key) {
 		return e.simdCall(x, strings.TrimPrefix(key, "simd."))
 	}

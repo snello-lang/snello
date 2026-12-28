@@ -158,11 +158,12 @@ var (
 )
 
 // A function is compiled for the instructions of a proof it holds, in a
-// parameter, its receiver, a borrow, a struct within a struct or
-// that borrows one, its own type's among them, an instance's type or a field of it, or a capture, and so is the cold part of one; one that
-// holds an option or a slice of proofs, or asks for itself, is compiled
-// for the target alone. In the first, no round is a call; in the
-// second, each is.
+// parameter, its receiver, a borrow, a struct within a struct or one that
+// borrows it, a struct that borrows its own type among them, an
+// instance's type or a field of it, or a capture, and so is the cold part
+// of one; one that holds an option or a slice of proofs, or asks for
+// itself, is compiled for the target alone. In the first, no round is a
+// call; in the second, each is.
 func TestInstructionGroups(t *testing.T) {
 	for _, target := range instructionTargets {
 		for _, debug := range []bool{false, true} {
@@ -261,7 +262,7 @@ func TestInstructionsStayApart(t *testing.T) {
 }
 
 // A program makes no proof of its own: each way of making a value of a
-// type without being given one is refused.
+// type without being given one is refused, for each proof.
 func TestProofsAreNotForged(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"a declaration", "var a simd.AES\n\t_ = a", "has no zero value"},
@@ -273,18 +274,27 @@ func TestProofsAreNotForged(t *testing.T) {
 		{"a conversion", "a := simd.AES(mine{asked: [0]func(){}})\n\t_ = a", "cannot convert mine to simd.AES"},
 		{"reflection", "a := build<simd.AES>(other)\n\t_ = a", "is not exported"},
 	} {
-		src := "package main\n\nimport \"simd\"\n\nstruct mine impl Copy { asked [0]func() }\n\n" +
-			"func other() {}\n\nfunc build<T>(f func()) T {\n\t_ = f\n\treturn match T {\n\t\tstruct => T{ for f := range fields(T) { [f]: f.default ?? panicked<f.type>() } },\n\t\t_ => refuse(\"no struct\"),\n\t}\n}\n\n" +
-			"func panicked<T>() T { return panicked<T>() }\n\nfunc main() {\n\t" + c.body + "\n}\n"
-		f, file, err := parser.ParseFile("forged.snello", []byte(src))
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+		for _, p := range proofs {
+			forge(t, strings.ReplaceAll(c.name+" of simd.AES", "simd.AES", "simd."+p.name), strings.ReplaceAll(c.body, "simd.AES", "simd."+p.name), strings.ReplaceAll(c.want, "simd.AES", "simd."+p.name))
 		}
+	}
+}
 
-		info := &types.Info{}
-		if _, err := (&types.Config{Importer: importer.NewImporter(info)}).Check("", file, f, info); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: got %v, want an error with %q", c.name, err, c.want)
-		}
+// forge checks a program whose main is body, which makes a proof without
+// being given one in the way name says, and wants it refused with want.
+func forge(t *testing.T, name, body, want string) {
+	t.Helper()
+	src := "package main\n\nimport \"simd\"\n\nstruct mine impl Copy { asked [0]func() }\n\n" +
+		"func other() {}\n\nfunc build<T>(f func()) T {\n\t_ = f\n\treturn match T {\n\t\tstruct => T{ for f := range fields(T) { [f]: f.default ?? panicked<f.type>() } },\n\t\t_ => refuse(\"no struct\"),\n\t}\n}\n\n" +
+		"func panicked<T>() T { return panicked<T>() }\n\nfunc main() {\n\t" + body + "\n}\n"
+	f, file, err := parser.ParseFile("forged.snello", []byte(src))
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+
+	info := &types.Info{}
+	if _, err := (&types.Config{Importer: importer.NewImporter(info)}).Check("", file, f, info); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%s: got %v, want an error with %q", name, err, want)
 	}
 }
 
@@ -299,6 +309,11 @@ func TestInstructionFeatures(t *testing.T) {
 		{0, platform.ARM64, ""},
 		{aesInstructions, platform.ARM64, "+aes"},
 		{aesInstructions, platform.AMD64, "+aes"},
+		{aesInstructions | carrylessInstructions, platform.ARM64, "+aes"},
+		{aesInstructions | carrylessInstructions, platform.AMD64, "+aes,+pclmul"},
+		{sha256Instructions | sha512Instructions | sha3Instructions, platform.ARM64, "+sha2,+sha3"},
+		{sha256Instructions | sha512Instructions, platform.AMD64, "+sha"},
+		{sha512Instructions | sha3Instructions, platform.AMD64, ""},
 	} {
 		if got := c.set.features(c.arch); got != c.want {
 			t.Errorf("features(%d, %s) = %q, want %q", c.set, c.arch, got, c.want)

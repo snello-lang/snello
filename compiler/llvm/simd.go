@@ -211,10 +211,6 @@ func (e *Emitter) simdCall(x *ast.CallExpr, name string) value {
 		return e.laneShuffle(args[0], args[1])
 	}
 
-	if op, ok := aesOps[name]; ok {
-		return e.aesCall(op, args)
-	}
-
 	if strings.HasPrefix(name, "mask") {
 		return e.maskOp(name, params, args, at)
 	}
@@ -289,6 +285,8 @@ func (e *Emitter) laneOp(name string, params []types.Type, args []value, at toke
 		return e.laneBitwise(s, name, args)
 	case "vectorShiftLeft", "vectorShiftRight":
 		return e.laneShift(s, name == "vectorShiftLeft", args, at)
+	case "vectorRotateLeft":
+		return e.laneRotate(s, args, at)
 	case "vectorEqual", "vectorNotEqual", "vectorLess", "vectorLessEqual":
 		return e.laneCompare(s, name, args)
 	case "vectorReduceSum", "vectorReduceMin", "vectorReduceMax":
@@ -401,6 +399,22 @@ func (e *Emitter) laneShift(s vectorShape, left bool, args []value, at token.Pos
 
 	shifted := e.op(op+" "+v+" "+args[0].s+", "+by, v)
 	return e.op("select i1 "+inRange.s+", "+shifted.typed()+", "+v+" zeroinitializer", v)
+}
+
+// laneRotate writes a rotation of each integer lane left by the count, a
+// funnel shift of the lane with itself, which takes the count modulo the
+// lane's width: a count below 0, whose low bits are what is left of the
+// width, turns right by as much.
+func (e *Emitter) laneRotate(s vectorShape, args []value, at token.Pos) value {
+	if s.float {
+		e.unsupported(at, "a rotation of float lanes: simd rotates integer lanes")
+		return args[0]
+	}
+
+	v, fn := s.ir(), "llvm.fshl."+s.suffix()
+	low := e.op("and "+args[1].typed()+", "+strconv.Itoa(s.bits-1), "i64")
+	e.declare(fn, "declare "+v+" @"+fn+"("+v+", "+v+", "+v+")")
+	return e.op("call "+v+" @"+fn+"("+args[0].typed()+", "+args[0].typed()+", "+v+" "+e.laneSplat(s, low)+")", v)
 }
 
 // laneSplat writes a count, below the lane's width, as a vector of it in

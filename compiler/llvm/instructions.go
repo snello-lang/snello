@@ -30,16 +30,20 @@ import (
 // every feature the function is.
 const (
 	aesInstructions instructionSet = 1 << iota
-
-	// lanesIR is the IR type x86-64's AES intrinsics take the sixteen
-	// bytes of a state or a key as.
-	lanesIR = "<2 x i64>"
+	carrylessInstructions
+	sha256Instructions
+	sha512Instructions
+	sha3Instructions
 )
 
 // proofs are the types of package simd whose value says the processor
 // has a set of instructions, in the order their features are written.
 var proofs = []proof{
 	{"AES", aesInstructions, "aes", "+aes", "+aes"},
+	{"CarrylessMultiply", carrylessInstructions, "carryless", "+pclmul", "+aes"},
+	{"SHA256", sha256Instructions, "sha256", "+sha", "+sha2"},
+	{"SHA512", sha512Instructions, "sha512", "", "+sha3"},
+	{"SHA3", sha3Instructions, "sha3", "", "+sha3"},
 }
 
 // instructionGroups is the number before the first group of a set of
@@ -47,26 +51,6 @@ var proofs = []proof{
 // past the module's own, 0, and the groups of hash/crc32's loops, which
 // are numbered from 1 (crc.go).
 var instructionGroups = len(crcGroups)
-
-// aesOps are the instructions of AES, by the function of package simd
-// that stands for each.
-var aesOps = map[string]aesOp{
-	"aesEncryptRound":      {amd64: "aesenc", substitute: "aese", mix: "aesmc"},
-	"aesEncryptLastRound":  {amd64: "aesenclast", substitute: "aese"},
-	"aesDecryptRound":      {amd64: "aesdec", substitute: "aesd", mix: "aesimc"},
-	"aesDecryptLastRound":  {amd64: "aesdeclast", substitute: "aesd"},
-	"aesInverseMixColumns": {amd64: "aesimc", mix: "aesimc"},
-}
-
-// An aesOp is an instruction of AES as each processor has it: x86-64's
-// one; and arm64's two, the one that adds a key, moves the rows and
-// substitutes the bytes, and the one that mixes the columns, either
-// empty when the operation has no such step.
-type aesOp struct {
-	amd64      string
-	substitute string
-	mix        string
-}
 
 // An instructionSet is a set of instructions a processor may lack, a
 // bit for each proof's.
@@ -76,7 +60,8 @@ type instructionSet uint8
 // the processor has a set of instructions: its name; the set; the prefix
 // of the package's functions without a body that are its methods'
 // instructions, aesEncryptRound the method EncryptRound's; and the
-// feature the instructions are to LLVM on x86-64 and on arm64.
+// feature the instructions are to LLVM on x86-64 and on arm64, or none
+// where the processor has no such instructions.
 type proof struct {
 	name   string
 	set    instructionSet
@@ -194,10 +179,13 @@ func (set instructionSet) features(arch string) string {
 			continue
 		}
 
+		feature := p.amd64
 		if arch == platform.ARM64 {
-			features = append(features, p.arm64)
-		} else {
-			features = append(features, p.amd64)
+			feature = p.arm64
+		}
+
+		if feature != "" && !slices.Contains(features, feature) { // two sets may be one feature
+			features = append(features, feature)
 		}
 	}
 
@@ -213,55 +201,11 @@ func (e *Emitter) proofCall(x *ast.CallExpr, sel *ast.SelectorExpr, recv *types.
 		return unit, false
 	}
 
-	op, ok := aesOps[p.prefix+sel.Sel.Name]
+	op, ok := operations[types.SimdPath+"."+p.prefix+sel.Sel.Name]
 	if !ok {
 		return unit, false // a method that is no instruction
 	}
 
 	_, values := e.callOperands(sel.X, x.Args, false, sig)
-	return e.aesCall(op, values[1:]), true // the proof itself is asked for nothing
-}
-
-// aesCall writes the instruction of AES op on args, the state and the
-// round's key, or a key alone. The two processors split a round
-// differently: x86-64's adds the round's key last, as the function does,
-// and arm64's adds a key first. So arm64's is given a key of zeros and
-// the round's own is added after it, which LLVM joins to the next
-// round's instruction in place of the zeros.
-func (e *Emitter) aesCall(op aesOp, args []value) value {
-	if hostArch(e.cfg.Arch) != platform.ARM64 {
-		return e.op("bitcast "+e.bytesCall("llvm.x86.aesni."+op.amd64, lanesIR, args).typed()+" to "+bytesIR, bytesIR)
-	}
-
-	state := args[0]
-	if op.substitute != "" {
-		state = e.bytesCall("llvm.aarch64.crypto."+op.substitute, bytesIR, []value{state, {bytesIR, "zeroinitializer"}})
-	}
-
-	if op.mix != "" {
-		state = e.bytesCall("llvm.aarch64.crypto."+op.mix, bytesIR, []value{state})
-	}
-
-	if op.substitute == "" {
-		return state // no round, and so no key to add
-	}
-
-	return e.op("xor "+state.typed()+", "+args[1].s, bytesIR)
-}
-
-// bytesCall writes a call of the intrinsic name on vectors of sixteen
-// bytes, each given as the IR type of the same width lanes, which the
-// intrinsic returns too.
-func (e *Emitter) bytesCall(name, lanes string, args []value) value {
-	params, given := make([]string, len(args)), make([]string, len(args))
-	for i, a := range args {
-		if lanes != bytesIR {
-			a = e.op("bitcast "+a.typed()+" to "+lanes, lanes)
-		}
-
-		params[i], given[i] = lanes, a.typed()
-	}
-
-	e.declare(name, "declare "+lanes+" @"+name+"("+strings.Join(params, ", ")+")")
-	return e.op("call "+lanes+" @"+name+"("+strings.Join(given, ", ")+")", lanes)
+	return op(e, values[1:], e.irType(e.typeOf(x), x.Pos())), true // the proof itself is asked for nothing
 }
