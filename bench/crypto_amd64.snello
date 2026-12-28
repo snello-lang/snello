@@ -1,0 +1,81 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import "simd"
+
+// sealEights seals the whole runs of eight blocks of text into out, and
+// returns how many bytes it sealed and their hash.
+//
+// Each eight are encrypted while the eight before them are hashed, a
+// product between two rounds: the two use different units of the
+// processor, and a multiplication takes its unit for longer than a round
+// does. The rounds and the products are written out, not looped over, so
+// that the states stay in registers.
+func (s ref sealer) sealEights(blocks mut counter, text ref []u8, out mut []u8) (int, simd.Vector<u64, 2>) {
+	var hash = simd.Vector<u64, 2>.Splat(0)
+	var at = 0
+	zero := simd.Vector<u8, 16>.Splat(0)
+	var sealed = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero} // the last eight blocks, not hashed yet
+	for at+lanes*cipherBlock <= len(text) {
+		from := text[at : at+lanes*cipherBlock]
+		into := mut out[at : at+lanes*cipherBlock]
+		var states = blocks.Eight()
+		s.whiten(mut states)
+		if at == 0 { // nothing to hash yet
+			encryptRound(s.aes, mut states, s.keys[1])
+			encryptRound(s.aes, mut states, s.keys[2])
+			encryptRound(s.aes, mut states, s.keys[3])
+			encryptRound(s.aes, mut states, s.keys[4])
+			encryptRound(s.aes, mut states, s.keys[5])
+			encryptRound(s.aes, mut states, s.keys[6])
+			encryptRound(s.aes, mut states, s.keys[7])
+			encryptRound(s.aes, mut states, s.keys[8])
+			encryptRound(s.aes, mut states, s.keys[9])
+		} else {
+			var sum = newProducts()
+			encryptRound(s.aes, mut states, s.keys[1])
+			sum.Add(ref s, reversed(sealed[0]).Xor(hash), 7)
+			encryptRound(s.aes, mut states, s.keys[2])
+			sum.Add(ref s, reversed(sealed[1]), 6)
+			encryptRound(s.aes, mut states, s.keys[3])
+			sum.Add(ref s, reversed(sealed[2]), 5)
+			encryptRound(s.aes, mut states, s.keys[4])
+			sum.Add(ref s, reversed(sealed[3]), 4)
+			encryptRound(s.aes, mut states, s.keys[5])
+			sum.Add(ref s, reversed(sealed[4]), 3)
+			encryptRound(s.aes, mut states, s.keys[6])
+			sum.Add(ref s, reversed(sealed[5]), 2)
+			encryptRound(s.aes, mut states, s.keys[7])
+			sum.Add(ref s, reversed(sealed[6]), 1)
+			encryptRound(s.aes, mut states, s.keys[8])
+			sum.Add(ref s, reversed(sealed[7]), 0)
+			encryptRound(s.aes, mut states, s.keys[9])
+			hash = sum.Reduced(s.carryless)
+		}
+
+		for i := 0; i < lanes; i++ {
+			sealed[i] = s.aes.EncryptLastRound(states[i], s.keys[cipherRounds].Xor(simd.Vector<u8, 16>.Load(from, i*cipherBlock) ?? break))
+			_ = sealed[i].Store(into, i*cipherBlock)
+		}
+
+		at += lanes * cipherBlock
+	}
+
+	if at > 0 {
+		var sum = newProducts()
+		sum.Add(ref s, reversed(sealed[0]).Xor(hash), 7)
+		sum.Add(ref s, reversed(sealed[1]), 6)
+		sum.Add(ref s, reversed(sealed[2]), 5)
+		sum.Add(ref s, reversed(sealed[3]), 4)
+		sum.Add(ref s, reversed(sealed[4]), 3)
+		sum.Add(ref s, reversed(sealed[5]), 2)
+		sum.Add(ref s, reversed(sealed[6]), 1)
+		sum.Add(ref s, reversed(sealed[7]), 0)
+		hash = sum.Reduced(s.carryless)
+	}
+
+	return (at, hash)
+}

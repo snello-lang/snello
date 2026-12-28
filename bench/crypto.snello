@@ -286,108 +286,71 @@ func counterBlock(start simd.Vector<u32, 4>, count u32) simd.Vector<u32, 4> {
 	return start.Xor(simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, count}).As<u8, 16>().Shuffle(order).As<u32, 4>())
 }
 
+// A counter gives the blocks a message is encrypted with: the nonce and a
+// count.
+struct counter {
+	start simd.Vector<u32, 4> // the nonce, with no count
+	next  simd.Vector<u32, 4> // the block of count, as it is encrypted
+	count u32
+}
+
+// Next returns the next block.
+func (c mut counter) Next() simd.Vector<u8, 16> {
+	block := c.next
+	c.count++
+	c.next = counterBlock(c.start, c.count)
+	return block.As<u8, 16>()
+}
+
+// Eight returns the next eight blocks. While no count carries out of its
+// last byte, which ends the block, one is added there to the block itself.
+func (c mut counter) Eight() [8]simd.Vector<u8, 16> {
+	one := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, 1 << 24})
+	zero := simd.Vector<u8, 16>.Splat(0)
+	var blocks = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero}
+	if c.count&0xff < u32(0x100-lanes) {
+		for i := 0; i < lanes; i++ {
+			blocks[i] = c.next.As<u8, 16>()
+			c.next = c.next + one
+		}
+	} else {
+		for i := 0; i < lanes; i++ {
+			blocks[i] = counterBlock(c.start, c.count+u32(i)).As<u8, 16>()
+		}
+
+		c.next = counterBlock(c.start, c.count+u32(lanes))
+	}
+
+	c.count += u32(lanes)
+	return blocks
+}
+
+// whiten adds the first round's key to each of the eight states.
+func (s ref sealer) whiten(states mut [8]simd.Vector<u8, 16>) {
+	for i := 0; i < lanes; i++ {
+		states[i] = states[i].Xor(s.keys[0])
+	}
+}
+
 // Seal encrypts text under nonce into out, as long as text, and returns
 // the tag. There is no other data to authenticate.
 //
-// Eight blocks are encrypted at a time, and the eight before them are
-// hashed between their rounds: the two use different units of the
-// processor, which run at once. The rounds and the products are written
-// out, not looped over, so that every state stays in a register.
+// The runs of eight blocks are sealed by sealEights, which each processor
+// has a file for, and what is left a block at a time.
 func (s ref sealer) Seal(nonce ref [12]u8, text ref []u8, out mut []u8) simd.Vector<u8, 16> {
-	var start = [16]u8{}
+	var first = [16]u8{}
 	for i, b := range nonce {
-		start[i] = b
+		first[i] = b
 	}
 
-	first := simd.Vector<u8, 16>.FromArray(start).As<u32, 4>()
-	one := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, 1 << 24}) // in the last byte, where the count ends
-	mask := encrypt(s.aes, ref s.keys, counterBlock(first, 1).As<u8, 16>())
-	var count u32 = 2
-	var next = counterBlock(first, count) // the block of count, as it is encrypted
-	var hash = simd.Vector<u64, 2>.Splat(0)
-	var at = 0
-	zero := simd.Vector<u8, 16>.Splat(0)
-	var sealed = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero} // the last eight blocks, not hashed yet
-	for at+lanes*cipherBlock <= len(text) {
-		from := text[at : at+lanes*cipherBlock]
-		into := mut out[at : at+lanes*cipherBlock]
-		var states = [8]simd.Vector<u8, 16>{zero, zero, zero, zero, zero, zero, zero, zero}
-		if count&0xff < u32(0x100-lanes) { // no count carries out of its last byte
-			for i := 0; i < lanes; i++ {
-				states[i] = next.As<u8, 16>()
-				next = next + one
-			}
-		} else {
-			for i := 0; i < lanes; i++ {
-				states[i] = counterBlock(first, count+u32(i)).As<u8, 16>()
-			}
-
-			next = counterBlock(first, count+u32(lanes))
-		}
-
-		count += u32(lanes)
-		for i := 0; i < lanes; i++ {
-			states[i] = states[i].Xor(s.keys[0])
-		}
-
-		if at == 0 { // nothing to hash yet
-			encryptRound(s.aes, mut states, s.keys[1])
-			encryptRound(s.aes, mut states, s.keys[2])
-			encryptRound(s.aes, mut states, s.keys[3])
-			encryptRound(s.aes, mut states, s.keys[4])
-			encryptRound(s.aes, mut states, s.keys[5])
-			encryptRound(s.aes, mut states, s.keys[6])
-			encryptRound(s.aes, mut states, s.keys[7])
-			encryptRound(s.aes, mut states, s.keys[8])
-			encryptRound(s.aes, mut states, s.keys[9])
-		} else {
-			var sum = newProducts()
-			encryptRound(s.aes, mut states, s.keys[1])
-			sum.Add(ref s, reversed(sealed[0]).Xor(hash), 7)
-			encryptRound(s.aes, mut states, s.keys[2])
-			sum.Add(ref s, reversed(sealed[1]), 6)
-			encryptRound(s.aes, mut states, s.keys[3])
-			sum.Add(ref s, reversed(sealed[2]), 5)
-			encryptRound(s.aes, mut states, s.keys[4])
-			sum.Add(ref s, reversed(sealed[3]), 4)
-			encryptRound(s.aes, mut states, s.keys[5])
-			sum.Add(ref s, reversed(sealed[4]), 3)
-			encryptRound(s.aes, mut states, s.keys[6])
-			sum.Add(ref s, reversed(sealed[5]), 2)
-			encryptRound(s.aes, mut states, s.keys[7])
-			sum.Add(ref s, reversed(sealed[6]), 1)
-			encryptRound(s.aes, mut states, s.keys[8])
-			sum.Add(ref s, reversed(sealed[7]), 0)
-			encryptRound(s.aes, mut states, s.keys[9])
-			hash = sum.Reduced(s.carryless)
-		}
-
-		for i := 0; i < lanes; i++ {
-			sealed[i] = s.aes.EncryptLastRound(states[i], s.keys[cipherRounds].Xor(simd.Vector<u8, 16>.Load(from, i*cipherBlock) ?? break))
-			_ = sealed[i].Store(into, i*cipherBlock)
-		}
-
-		at += lanes * cipherBlock
-	}
-
-	if at > 0 {
-		var sum = newProducts()
-		sum.Add(ref s, reversed(sealed[0]).Xor(hash), 7)
-		sum.Add(ref s, reversed(sealed[1]), 6)
-		sum.Add(ref s, reversed(sealed[2]), 5)
-		sum.Add(ref s, reversed(sealed[3]), 4)
-		sum.Add(ref s, reversed(sealed[4]), 3)
-		sum.Add(ref s, reversed(sealed[5]), 2)
-		sum.Add(ref s, reversed(sealed[6]), 1)
-		sum.Add(ref s, reversed(sealed[7]), 0)
-		hash = sum.Reduced(s.carryless)
-	}
-
+	start := simd.Vector<u8, 16>.FromArray(first).As<u32, 4>()
+	var blocks = counter{start: start, next: counterBlock(start, 1), count: 1}
+	mask := encrypt(s.aes, ref s.keys, blocks.Next())
+	sealed, eights := s.sealEights(mut blocks, text, mut out)
+	var at = sealed
+	var hash = eights
 	for at+cipherBlock <= len(text) {
-		stream := encrypt(s.aes, ref s.keys, next.As<u8, 16>())
-		count++
-		next = counterBlock(first, count)
-		block := stream.Xor(simd.Vector<u8, 16>.Load(text, at) ?? break)
+		block := encrypt(s.aes, ref s.keys, blocks.Next()).Xor(simd.Vector<u8, 16>.Load(text, at) ?? break)
 		_ = block.Store(out, at)
 		hash = s.multiplied(hash.Xor(reversed(block)))
 		at += cipherBlock
@@ -399,7 +362,7 @@ func (s ref sealer) Seal(nonce ref [12]u8, text ref []u8, out mut []u8) simd.Vec
 			last[i] = b
 		}
 
-		stream := encrypt(s.aes, ref s.keys, next.As<u8, 16>()).ToArray()
+		stream := encrypt(s.aes, ref s.keys, blocks.Next()).ToArray()
 		for i := 0; i < len(text)-at; i++ {
 			last[i] ^= stream[i]
 			out[at+i] = last[i]
