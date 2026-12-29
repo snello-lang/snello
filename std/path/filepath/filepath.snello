@@ -93,6 +93,8 @@ func Base(p ref string) ref string {
 // "C:\\", or is a share's or a device's path, "\\\\server\\share". A path
 // that starts with a separator alone, "\\temp", is not absolute on
 // Windows: it is on the current drive. p is only read.
+//
+//	fmt.Println(filepath.IsAbs("bin/snello")) // false
 func IsAbs(p ref string) bool {
 	return isAbs(p)
 }
@@ -111,12 +113,18 @@ func Dir(p ref string) string {
 // Windows a drive's letter and colon, "C:", a share,
 // "\\\\server\\share", or a device's path, "\\\\?\\C:"; the empty string
 // on every other system, and for a path with no volume.
+//
+//	p := "notes.txt"
+//	fmt.Println(filepath.VolumeName(ref p) == "") // true (C:\notes.txt on Windows gives C:)
 func VolumeName(p ref string) ref string {
 	return volumeName(p)
 }
 
 // IsSeparator reports whether the byte c separates the elements of a
 // path: a slash, and on Windows a backslash too.
+//
+//	fmt.Println(filepath.IsSeparator('/')) // true
+//	fmt.Println(filepath.IsSeparator('a')) // false
 func IsSeparator(c byte) bool {
 	return isSeparator(c)
 }

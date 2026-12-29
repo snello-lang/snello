@@ -86,6 +86,9 @@ func SearchBy<T>(xs ref []T, cmp func(ref T) Ordering) int {
 // element type: whether no element is less than the one before it. xs
 // is only read, once, from the start, up to the first element out of
 // order.
+//
+//	fmt.Println(sort.IsSorted(ref []int{1, 2, 2, 5})) // true
+//	fmt.Println(sort.IsSorted(ref []int{3, 1}))       // false
 func IsSorted<T: Ord>(xs ref []T) bool {
 	for i := 1; i < len(xs); i++ {
 		if xs[i].Cmp(xs[i-1]) == Less {

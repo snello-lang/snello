@@ -22,11 +22,20 @@
 package builtin
 
 // true and false are the two values of bool.
+//
+//	done := false
+//	fmt.Println(done, !done) // false true
 const true bool = true
 const false bool = false
 
 // bool is the type of a condition, true or false: what a comparison
 // gives and what if, for and && take. It is Copy, Eq and Hash.
+//
+//	name := "gopher"
+//	long := len(name) > 5
+//	fmt.Println(long)                         // true
+//	fmt.Println(long && name.HasPrefix("x"))  // false
+//	fmt.Println(!long || name.HasPrefix("g")) // true
 type bool bool
 
 // string is immutable text, UTF-8 bytes with a length. It is Eq, Ord,
@@ -47,61 +56,117 @@ type string string
 // integer type it is Copy, Eq, Ord and Hash and implements Add, Sub,
 // Mul, Div, Rem and Neg; arithmetic wraps on overflow, and division by
 // zero panics. CheckedAdd and its kin report an overflow instead.
+//
+//	var x i8 = 127
+//	fmt.Println(x + 1)           // -128 (it wrapped)
+//	fmt.Println(x.CheckedAdd(1)) // None
+//	fmt.Println(int(x) + 1)      // 128
 type i8 i8
 
 // i16 is the signed integer of 16 bits, from -32768 to 32767, with the
 // traits and the wrapping arithmetic of i8.
+//
+//	var x i16 = 32767
+//	fmt.Println(x + 1)      // -32768 (it wrapped)
+//	fmt.Println(int(x) + 1) // 32768
 type i16 i16
 
 // i32 is the signed integer of 32 bits, with the traits and the
 // wrapping arithmetic of i8.
+//
+//	var x i32 = 7
+//	fmt.Println(x / 2, x % 2) // 3 1
+//	fmt.Println(f64(x) / 2)   // 3.5
 type i32 i32
 
 // i64 is the signed integer of 64 bits, with the traits and the
 // wrapping arithmetic of i8; int has its width.
+//
+//	var size i64 = 5 << 30
+//	fmt.Println(size)            // 5368709120
+//	fmt.Println(int(size) >> 30) // 5
 type i64 i64
 
 // u8 is the unsigned integer of 8 bits, from 0 to 255, with the traits
 // and the wrapping arithmetic of i8: 255 + 1 is 0. byte is its other
 // name.
+//
+//	var x u8 = 255
+//	fmt.Println(x + 1)           // 0 (it wrapped)
+//	fmt.Println(x.CheckedAdd(1)) // None
+//	fmt.Println(x & 0x0f)        // 15
 type u8 u8
 
 // u16 is the unsigned integer of 16 bits, from 0 to 65535, with the
 // traits and the wrapping arithmetic of i8.
+//
+//	var port u16 = 8080
+//	fmt.Println(port >> 8, port & 0xff) // 31 144 (its two bytes)
 type u16 u16
 
 // u32 is the unsigned integer of 32 bits, with the traits and the
 // wrapping arithmetic of i8.
+//
+//	var color u32 = 0xff8800
+//	fmt.Println(color >> 16 & 0xff) // 255 (the red of it)
 type u32 u32
 
 // u64 is the unsigned integer of 64 bits, with the traits and the
 // wrapping arithmetic of i8: the type of a hash.
+//
+//	var flags u64 = 1 << 63
+//	fmt.Println(flags)          // 9223372036854775808
+//	fmt.Println(flags & 1 == 0) // true
 type u64 u64
 
 // int is the signed integer of 64 bits: the type of len and cap, of an
 // index, and of an integer literal with nothing to say otherwise. It
 // has the traits and the wrapping arithmetic of i8, and a converted
 // value is written int(x).
+//
+//	n := 10
+//	fmt.Println(n / 4)      // 2 (the rest is dropped)
+//	fmt.Println(n % 4)      // 2
+//	fmt.Println(f64(n) / 4) // 2.5
+//	fmt.Println(int(2.9))   // 2
 type int int
 
 // uint is the unsigned integer of 64 bits, with the traits and the
 // wrapping arithmetic of i8.
+//
+//	var n uint = 10
+//	fmt.Println(n / 3, n % 3)     // 3 1
+//	fmt.Println(n.CheckedSub(11)) // None (n - 11 would wrap)
 type uint uint
 
 // byte is u8 under another name, the same type: the element of []byte
 // and the type of s[i] on a string. A character literal of one ASCII
 // character, 'a', is a byte where a byte is wanted.
+//
+//	s := "Go"
+//	c := s[0]
+//	fmt.Println(c)           // 71 (a byte prints as its number)
+//	fmt.Println(c == 'G')    // true
+//	fmt.Println(c.IsUpper()) // true
 type byte u8
 
 // rune is i32 under another name, the same type: a Unicode code point,
 // the type of a character literal 'x' with nothing to say otherwise,
 // and what a range over a string gives.
+//
+//	r := 'é'
+//	fmt.Println(r)         // 233 (a rune prints as its number)
+//	fmt.Println(string(r)) // é
 type rune i32
 
 // f32 is the IEEE 754 binary floating-point number of 32 bits, Copy,
 // Eq and Ord, with the arithmetic traits. It is not Hash, so it is no
 // map key, since a NaN equals nothing. Division by zero gives an
 // infinity or a NaN, never a panic.
+//
+//	var x f32 = 0.5
+//	fmt.Println(x * 3)         // 1.5
+//	fmt.Println(f64(x) + 0.25) // 0.75
 type f32 f32
 
 // f64 is the IEEE 754 binary floating-point number of 64 bits, the
@@ -110,6 +175,12 @@ type f32 f32
 // gives an infinity or a NaN, never a panic. A NaN equals nothing,
 // itself included; math.IsNaN tests for one. It is not Hash, so it is
 // no map key: an entry keyed by a NaN could never be found again.
+//
+//	zero := 0.0
+//	nan := zero / zero
+//	fmt.Println(1.0 / 2)                     // 0.5
+//	fmt.Println(1 / zero)                    // +Inf
+//	fmt.Println(nan == nan, math.IsNaN(nan)) // false true
 type f64 f64
 
 // any marks the variadic parameter of a printing function the
@@ -124,6 +195,9 @@ type f64 f64
 // fmt.Args, which the compiler builds at each call. In this file it also stands for what fields, variants
 // and attr take and give, forms the compiler writes out in the same way.
 // A program cannot name any anywhere else.
+//
+//	fmt.Println("port", 8080, true)     // port 8080 true
+//	fmt.Println([]int{1, 2}, Some(3.5)) // [1 2] Some(3.5)
 type any any
 
 // An Option<T>, written T?, is a value of T or nothing: Some(v) or
@@ -135,8 +209,19 @@ type any any
 // how a borrow says absence, since no borrow is nil. An Option owns
 // its value: taking it apart moves the value out.
 //
-//	port := cfg.Get("port") ?? return Err(missing("port"))
-//	if v := m.Get(ref key) { use(v) }
+//	func half(n int) int? {
+//		return if n%2 == 0 { Some(n / 2) } else { None }
+//	}
+//
+//	fmt.Println(half(8), half(3)) // Some(4) None
+//	fmt.Println(half(3) ?? 0)     // 0 (the value to use when there is none)
+//	if h := half(8) {
+//		fmt.Println("half is", h) // half is 4
+//	}
+//	match half(3) {
+//		Some(h) => fmt.Println(h),
+//		None => fmt.Println("odd"), // odd
+//	}
 enum Option<T> {
 	Some(v T)
 	None
@@ -148,10 +233,21 @@ enum Option<T> {
 // or handles it with a match. E is any type; the library's is io.Error,
 // and a type implementing Error prints as its message.
 //
-//	n := strconv.Atoi(ref text)?
-//	match os.Open(ref path) {
-//		Ok(f) => read(f),
-//		Err(e) => fmt.Println("open:", e),
+//	func age(text ref string) Result<int, string> {
+//		n := strconv.Atoi(text) ?? return Err("not a number")
+//		return Ok(n)
+//	}
+//
+//	func nextAge(text ref string) Result<int, string> {
+//		n := age(text)? // an Err returns from nextAge here
+//		return Ok(n + 1)
+//	}
+//
+//	fmt.Println(nextAge("41"))     // Ok(42)
+//	fmt.Println(nextAge("x") ?? 0) // 0
+//	match nextAge("x") {
+//		Ok(n) => fmt.Println(n),
+//		Err(e) => fmt.Println("error:", e), // error: not a number
 //	}
 enum Result<T, E> {
 	Ok(v T)
@@ -161,6 +257,10 @@ enum Result<T, E> {
 // An Ordering is what Cmp returns: how the receiver stands to the
 // argument, Less when it goes before it, Equal, or Greater when it goes
 // after it.
+//
+//	n := 3
+//	fmt.Println(n.Cmp(5))     // Less
+//	fmt.Println("b".Cmp("a")) // Greater
 enum Ordering {
 	Less
 	Equal
@@ -182,6 +282,12 @@ enum Ordering {
 // through a mut, whose number stays the slice's to change. Two slices
 // do not compare with ==. The methods of a slice are documented in this
 // file.
+//
+//	xs := []int{3, 1, 2}
+//	xs.Push(4)
+//	xs[0] = 9
+//	fmt.Println(xs, len(xs)) // [9 1 2 4] 4
+//	fmt.Println(xs[1:3])     // [1 2]
 
 // [N]T is an array: N values of T, its length a constant. var gives N
 // zero values, a literal lists them in order, [3]int{1, 2}, leaving the
@@ -189,6 +295,12 @@ enum Ordering {
 // An array is copied whole on assignment, so a struct of arrays is
 // Copy when its elements are, and len and cap are its length. It is not
 // a slice: it is not sliced, pushed to or ranged over.
+//
+//	var counts [3]int
+//	before := counts // the whole array, copied
+//	counts[1] = 5
+//	fmt.Println(counts) // [0 5 0]
+//	fmt.Println(before) // [0 0 0]
 
 // map[K]V is a map: one value of V for each key of K, which is Eq and
 // Hash. It owns its keys and values. Either may be a borrow,
@@ -202,6 +314,13 @@ enum Ordering {
 // range walks them in the order they were inserted, the order a map
 // prints in. Two maps do not compare with ==. The methods of a map are
 // documented in this file.
+//
+//	ages := map[string]int{"ada": 36}
+//	ages["alan"] = 41
+//	ages["ada"] += 1
+//	fmt.Println(ages["ada"], len(ages)) // 37 2
+//	fmt.Println(ages["grace"])          // 0 (no such key)
+//	fmt.Println(ages.Contains("grace")) // false
 
 // chan T is a channel of T, the way tasks hand values to each other:
 // c <- v sends v, moving it, and <-c receives one, owned. A chan<- T
@@ -211,11 +330,34 @@ enum Ordering {
 // channel ends when its last sending handle is dropped: a receiver then
 // sees None once the values already sent are taken. The methods of a
 // channel are documented in this file.
+//
+//	func squares(n int, out chan<- int) {
+//		for i := 1; i <= n; i++ {
+//			out <- i * i
+//		}
+//	} // out is dropped here, and the channel ends
+//
+//	results := make(chan int)
+//	spawn squares(3, results.Clone())
+//	var in <-chan int = results // the task alone sends from here on
+//	for v := range in {
+//		fmt.Println(v) // 1, then 4, then 9
+//	}
 
 // *T is an owned pointer: the one owner of a T on the heap, made by
 // &expr, which moves the value there. It is how a type holds a value of
 // itself, a list's next node or a tree's children, and it is lent as
 // what it holds: a *Node fits a ref Node parameter.
+//
+//	struct Node {
+//		value int
+//		next  *Node?
+//	}
+//
+//	list := Node{value: 1, next: Some(&Node{value: 2, next: None})}
+//	if next := ref list.next {
+//		fmt.Println(list.value, next.value) // 1 2
+//	}
 
 // ref T is a shared borrow of a T: lent to read for as long as the
 // borrow is used, while its owner keeps it. It is written at the
@@ -223,6 +365,18 @@ enum Ordering {
 // number of ref borrows of a value may live at once, and nothing may
 // change the value while one does. A borrow lives inside one function,
 // is never sent, and is stored or returned as keep says.
+//
+//	func total(xs ref []int) int {
+//		sum := 0
+//		for _, x := range xs {
+//			sum += x
+//		}
+//		return sum
+//	}
+//
+//	xs := []int{1, 2, 3}
+//	fmt.Println(total(ref xs)) // 6
+//	fmt.Println(xs)            // [1 2 3] (only lent, so still here)
 
 // mut T is an exclusive borrow of a T: lent to change for as long as
 // the borrow is used, while its owner keeps it. It is written at the
@@ -231,6 +385,12 @@ enum Ordering {
 // receiver take no keyword. While a value is borrowed mut, nothing else
 // may look at it, its owner included. A borrow lives inside one
 // function, is never sent, and is stored or returned as keep says.
+//
+//	func addOne(xs mut []int) { xs.Push(1) }
+//
+//	xs := []int{5}
+//	addOne(mut xs)
+//	fmt.Println(xs) // [5 1]
 
 // keep before a parameter says that what is lent there may still be used
 // after the call returns: func add(words mut []ref string, keep w ref
@@ -240,6 +400,13 @@ enum Ordering {
 // used. Without the word the loan ends with the call, but for a borrow
 // returned from the receiver or from the only borrowed parameter, which
 // needs none. It makes nothing live longer.
+//
+//	func longest(keep a, b ref string) ref string {
+//		return if len(a) >= len(b) { a } else { b }
+//	}
+//
+//	first, second := "tea", "coffee"
+//	fmt.Println(longest(ref first, ref second)) // coffee
 
 // x? yields the value inside x and returns early with the absent or
 // failed case when there is none. The function's result type says
@@ -248,22 +415,63 @@ enum Ordering {
 // whose error type is the function's, or has a place in it: the one
 // variant of the function's error enum whose only field has its type,
 // or a trait value when the function returns Result<T, Error>.
+//
+//	func sum(a, b ref string) Result<int, strconv.Error> {
+//		x := strconv.Atoi(a)? // an Err ends sum here
+//		y := strconv.Atoi(b)?
+//		return Ok(x + y)
+//	}
+//
+//	fmt.Println(sum("2", "3"))         // Ok(5)
+//	fmt.Println(sum("2", "x").IsErr()) // true
 
 // x ?? y yields the value inside x when it is Some or Ok, and otherwise
 // evaluates y: an expression of the inside's type, or a return, break
 // or continue, or a block ending in one. n := cur ?? break. It sits
 // below every other operator and groups to the right.
+//
+//	func port(text ref string) string {
+//		n := strconv.Atoi(text) ?? return "no port"
+//		return fmt.Sprint("port ", n)
+//	}
+//
+//	fmt.Println(strconv.Atoi("x") ?? 8080) // 8080
+//	fmt.Println(port("443"))               // port 443
+//	fmt.Println(port("x"))                 // no port
 
 // ch <- v sends v on the channel ch, moving it: after the send, v is
 // gone from the sender, and the receiver owns it.
+//
+//	ch := make(chan int, 2)
+//	ch <- 7
+//	ch <- 8
+//	fmt.Println(len(ch)) // 2
 
 // <-ch receives a value from the channel ch, owned by the receiver: an
 // optional, None once the channel has ended and the values already sent
 // are taken. A bare <-ch discards what it receives.
+//
+//	ch := make(chan int, 1)
+//	ch <- 7
+//	fmt.Println(<-ch) // Some(7)
+//	var in <-chan int = ch // no sending handle is left, so the channel ends
+//	fmt.Println(<-in)      // None
 
 // xs ...T, a function's last parameter, takes any number of arguments,
 // which the function owns, as a slice; xs ...ref T borrows them for the
 // call. f(a, xs...) passes a slice on as the arguments.
+//
+//	func sum(xs ...int) int {
+//		total := 0
+//		for _, x := range xs {
+//			total += x
+//		}
+//		return total
+//	}
+//
+//	more := []int{4, 5}
+//	fmt.Println(sum(1, 2, 3)) // 6
+//	fmt.Println(sum(more...)) // 9
 
 // @A, after what it is about, attaches the attribute A to it: a
 // constant of a type that lists Attribute, after a field's type and
@@ -271,6 +479,24 @@ enum Ordering {
 // a struct's or an enum's name, its type parameters and what it lists,
 // before its body. A function that reflects on the type at compile time
 // reads it: encoding/json's @json.Name("port").
+//
+//	type Usage string impl Attribute
+//
+//	struct Options { Port int = 8080 @Usage("the port to listen on") }
+//	func help<T>() {
+//		match T {
+//			struct => {
+//				for f := range fields(T) {
+//					if u := attr(f, Usage) {
+//						fmt.Println(f.name, string(u)) // Port the port to listen on
+//					}
+//				}
+//			},
+//			_ => {},
+//		}
+//	}
+//
+//	help<Options>()
 
 // package begins every file, package name: the package the file is a
 // part of. A directory is one package, of its .snello files those a
@@ -288,6 +514,10 @@ enum Ordering {
 // the top level of a file or inside a function: const KB = 1 << 10.
 // The compiler refuses one its type cannot hold, and a package's
 // constants may be declared in any order.
+//
+//	const KB = 1 << 10
+//	const MB = KB * KB
+//	fmt.Println(KB, MB) // 1024 1048576
 
 // var declares variables with a type written out, var x, y int = 1, 2.
 // One declared without a value starts at its type's zero value. A type
@@ -298,22 +528,56 @@ enum Ordering {
 // var p *int?. A struct with field defaults is made with them, T{},
 // and not declared without a value.
 // := declares one and infers its type from the value.
+//
+//	var x, y int = 1, 2
+//	var total int      // starts at 0
+//	var names []string // starts empty
+//	fmt.Println(x, y, total, len(names)) // 1 2 0 0
 
 // type Name T declares a new type whose values are made as T's are but
 // which is a type of its own: a value of one is not one of the other,
 // and a conversion, Name(x), makes one from the other. It is the only
 // thing type declares.
+//
+//	type Celsius f64
+//
+//	boiling := Celsius(100)
+//	fmt.Println(boiling)            // 100
+//	fmt.Println(f64(boiling) + 0.5) // 100.5
 
 // struct Name { fields } declares a struct: its fields, each a name and
 // a type, one a line or separated by ;, and the traits it implements,
 // listed after impl. A literal names its fields, Node{value: v}, or
 // gives every field in order, Vec3{1, 2, 3}, and a field may declare a
 // default, port int = 8080, which a literal that leaves it out takes.
+//
+//	struct Server {
+//		host string
+//		port int = 8080
+//	}
+//
+//	s := Server{host: "localhost"}
+//	fmt.Println(s.host, s.port) // localhost 8080
 
 // enum Name { variants } declares an enum: a value is one of its
 // variants, each a name with fields or none, Connecting(attempt int)
 // and Closed. A match takes it apart and covers every variant. An enum
 // is not a number: it has no iota and no conversion to int.
+//
+//	enum State {
+//		Idle
+//		Connecting(attempt int)
+//	}
+//
+//	func describe(s State) string {
+//		return match s {
+//			Idle => "idle",
+//			Connecting(n) => fmt.Sprint("attempt ", n),
+//		}
+//	}
+//
+//	fmt.Println(describe(Idle))          // idle
+//	fmt.Println(describe(Connecting(2))) // attempt 2
 
 // trait Name { members } declares a trait: the methods a type that
 // implements it has, written with Self as the receiver's type, default
@@ -321,6 +585,21 @@ enum Ordering {
 // Loud: Shape. A trait used as a type is a value of any type that
 // implements it, and as a bound, T: Shape, it says what a type
 // parameter can do.
+//
+//	trait Shape {
+//		func (s ref Self) Area() f64
+//		func (s ref Self) Describe() string { // a default
+//			return fmt.Sprint("area ", s.Area())
+//		}
+//	}
+//
+//	struct Square impl Shape { side f64 }
+//	func (s ref Square) Area() f64 { return s.side * s.side }
+//	func twice<T: Shape>(s ref T) f64 { return 2 * s.Area() }
+//
+//	sq := Square{side: 3}
+//	fmt.Println(sq.Describe())  // area 9
+//	fmt.Println(twice(ref sq))  // 18
 
 // impl, in a type's declaration, lists the traits the type implements,
 // after its name and its type parameters, or after the type it is
@@ -328,32 +607,89 @@ enum Ordering {
 // impl fmt.Stringer. A type implements exactly the traits it lists, and
 // the compiler checks that it has every method each requires, with the
 // signature the trait gives it.
+//
+//	struct Point impl Copy, Eq { x, y int }
+//
+//	p := Point{x: 1, y: 2}
+//	q := p              // Copy: p is still usable
+//	fmt.Println(p == q) // true (Eq)
 
 // Self, inside a trait, stands for whatever type implements it: func
 // (s ref Self) Area() f64.
+//
+//	trait Doubled {
+//		func (s ref Self) Doubled() Self
+//	}
+//
+//	struct Meters impl Doubled { n int }
+//	func (m ref Meters) Doubled() Meters { return Meters{n: m.n * 2} }
+//
+//	m := Meters{n: 4}
+//	fmt.Println(m.Doubled().n) // 8
 
 // super.M(args), inside a method, a trait's or a type's own, calls the
 // next definition of M in the resolution order with the method's own
 // receiver: an override that adds to the method it replaces rather than
 // starting over.
+//
+//	trait Greeter {
+//		func (g ref Self) Greet() string { return "hello" }
+//	}
+//
+//	struct Polite impl Greeter {}
+//	func (p ref Polite) Greet() string { return super.Greet() + ", and welcome" }
+//
+//	p := Polite{}
+//	fmt.Println(p.Greet()) // hello, and welcome
 
 // func declares a function: its parameters, each a name and a type, ref
 // or mut before the type for a borrow, and its results. A method has a
 // receiver before its name, func (c mut Canvas) Add(s Shape), and
 // func(...) { ... } is a function literal, a value.
+//
+//	struct Counter { n int }
+//	func (c mut Counter) Add(n int) { c.n += n }
+//	func apply(x int, f func(int) int) int { return f(x) }
+//
+//	c := Counter{n: 1}
+//	c.Add(4)
+//	fmt.Println(c.n)                                         // 5
+//	fmt.Println(apply(3, func(x int) int { return x * 10 })) // 30
 
 // return ends the function and gives its result, return x, several as a
 // tuple, return (min, rest). The deferred calls run after the result is
 // computed.
+//
+//	func divide(a, b int) (int, int) { return (a / b, a % b) }
+//
+//	quotient, rest := divide(17, 5)
+//	fmt.Println(quotient, rest) // 3 2
 
 // if runs its block when its condition holds, written with no
 // parentheses, and the else after it otherwise. if x := f(); x > 0 {
 // starts with a statement, and if x := opt { binds the value an
 // optional holds and skips the block when there is none. An if used as
 // an expression has an else.
+//
+//	n := 7
+//	if n > 5 {
+//		fmt.Println("big") // big
+//	}
+//	if at := "a:b".Index(":") {
+//		fmt.Println("colon at", at) // colon at 1
+//	}
+//	size := if n > 100 { "large" } else { "small" }
+//	fmt.Println(size) // small
 
 // else follows an if's block: the block or the if that runs when the
 // condition does not hold.
+//
+//	n := 0
+//	if n > 0 {
+//		fmt.Println("positive")
+//	} else {
+//		fmt.Println("not positive") // not positive
+//	}
 
 // match x { arms } compares the value against each arm's pattern in
 // order and runs the first that fits, an arm written pattern => body, a
@@ -366,10 +702,36 @@ enum Ordering {
 // cover every type, and a type no arm takes is refused where the
 // function is used with it. It is an expression when every arm yields a
 // value.
+//
+//	enum Shape {
+//		Circle(r int)
+//		Rect(w int, h int)
+//	}
+//
+//	func area(s Shape) int {
+//		return match s {
+//			Circle(r) => 3 * r * r,
+//			Rect(w, h) => w * h,
+//		}
+//	}
+//
+//	n := 42
+//	size := match { n < 10 => "small", n < 100 => "medium", _ => "large" }
+//	fmt.Println(area(Rect(2, 5))) // 10
+//	fmt.Println(size)             // medium
 
 // for loops: for { forever, for cond { while a condition holds, for i :=
 // 0; i < n; i += 1 { with a counter, and with range over a slice, a map,
 // a string, a channel or an iterator.
+//
+//	sum := 0
+//	for i := 1; i <= 3; i++ {
+//		sum += i
+//	}
+//	for sum < 100 {
+//		sum *= 2
+//	}
+//	fmt.Println(sum) // 192
 
 // range, in a for, walks a value: for i, x := range xs a slice's
 // indexes and elements, for k, v := range m a map's keys and values in
@@ -379,13 +741,43 @@ enum Ordering {
 // parameter T, in its arm struct, for f := range fields(T) a struct's
 // fields, and in its arm enum, variants(T) an enum's variants, written
 // out once for each.
+//
+//	for i, x := range []string{"a", "b"} {
+//		fmt.Println(i, x)
+//	}
+//	for k, v := range map[string]int{"one": 1, "two": 2} {
+//		fmt.Println(k, v)
+//	}
+//	// Output:
+//	// 0 a
+//	// 1 b
+//	// one 1
+//	// two 2
 
 // break ends the innermost loop, wherever it stands inside it: a match
 // or a select is not a loop and does not catch it.
+//
+//	first := 0
+//	for _, x := range []int{3, 8, 12} {
+//		if x > 5 {
+//			first = x
+//			break
+//		}
+//	}
+//	fmt.Println(first) // 8
 
 // continue goes to the next iteration of the innermost loop, wherever it
 // stands inside it: a match or a select is not a loop and does not catch
 // it.
+//
+//	sum := 0
+//	for i := 1; i <= 5; i++ {
+//		if i%2 == 0 {
+//			continue
+//		}
+//		sum += i
+//	}
+//	fmt.Println(sum) // 9 (1 + 3 + 5)
 
 // spawn f(x) starts a task running the call, on the language's own
 // scheduler, and goes on. The arguments, and the variables a closure
@@ -394,6 +786,13 @@ enum Ordering {
 // a borrow. As a statement it gives nothing back; where a value is
 // wanted, it gives a task.Handle<T>, whose Join waits for the task and
 // returns its result, or the panic that ended it.
+//
+//	func square(n int) int { return n * n }
+//
+//	a := spawn square(3)
+//	b := spawn square(4)
+//	fmt.Println(a.Join().Ok() ?? 0) // 9
+//	fmt.Println(b.Join().Ok() ?? 0) // 16
 
 // defer f(x) runs the call when the enclosing function ends, by a
 // return, after the result is computed, or by a panic. The arguments
@@ -401,19 +800,57 @@ enum Ordering {
 // parameter, or a field of one, is read as it is when the call runs, as
 // is a receiver lent, defer log.lines.Push(x). Several deferred calls run
 // last first.
+//
+//	func work() {
+//		defer fmt.Println("closed")
+//		defer fmt.Println("flushed")
+//		fmt.Println("working")
+//	}
+//
+//	work()
+//	// Output:
+//	// working
+//	// flushed
+//	// closed
 
 // select { cases } waits for the first of several channel operations
 // that can proceed and runs that case; with a default it does not wait.
 // When several are ready at once, one is chosen at random, so a busy
 // channel cannot starve the others.
+//
+//	numbers := make(chan int, 1)
+//	words := make(chan string, 1)
+//	numbers <- 7
+//	select {
+//	case n := <-numbers:
+//		fmt.Println("number", n) // number Some(7)
+//	case w := <-words:
+//		fmt.Println("word", w)
+//	}
 
 // case, in a select, is a channel operation that may be chosen: a
 // receive, got := <-ch, which binds the optional the receive yields, a
 // bare receive, or a send, ch <- v, with the statements that run when
 // it is.
+//
+//	queue := make(chan int, 1)
+//	select {
+//	case queue <- 7:
+//		fmt.Println("sent") // sent
+//	default:
+//		fmt.Println("full")
+//	}
 
 // default, in a select, runs when no case can proceed, so that the
 // select does not wait.
+//
+//	queue := make(chan int, 1)
+//	select {
+//	case n := <-queue:
+//		fmt.Println("got", n)
+//	default:
+//		fmt.Println("nothing yet") // nothing yet
+//	}
 
 // switch is reserved and means nothing: the language has no switch
 // statement. match does its work, on a value or, written with no value,
@@ -429,6 +866,14 @@ enum Ordering {
 // variable cannot be named it, since one is made on first use and
 // nothing can use it; and as a pattern it matches anything and binds
 // nothing, the arm a match that covers no other case ends with.
+//
+//	pair := (1, "one")
+//	_, name := pair
+//	fmt.Println(name) // one
+//	match 7 {
+//		0 => fmt.Println("zero"),
+//		_ => fmt.Println("something else"), // something else
+//	}
 
 // pattern, in a match arm, says which values the arm takes: a literal,
 // '+'; a range, both ends included, '0'..='9'; a variant, binding its
@@ -440,6 +885,17 @@ enum Ordering {
 // int or Point, a form of one, []E or E?, alternatives, i8 | i16, a
 // trait, any type that implements it, or a kind, struct or enum, and
 // takes no guard, since a type is matched by what it is.
+//
+//	func kind(c byte) string {
+//		return match c {
+//			'0'..='9' => "digit",
+//			'+' | '-' => "sign",
+//			other if other.IsLetter() => "letter",
+//			_ => "other",
+//		}
+//	}
+//
+//	fmt.Println(kind('7'), kind('-'), kind('x'), kind('?')) // digit sign letter other
 
 // Copy marks a type whose values are copied on assignment and when
 // passed, rather than moved: the numbers, bool, a struct or enum that
@@ -454,23 +910,51 @@ trait Copy {}
 // costs an allocation for each string, slice or map it holds. A struct
 // or enum that lists Clone has it derived from its fields when every
 // field is Clone; a type may write its own.
+//
+//	struct User impl Clone { name string }
+//
+//	a := User{name: "ada"}
+//	b := a.Clone()
+//	b.name = "alan"
+//	fmt.Println(a.name, b.name) // ada alan
 trait Clone { func (s ref Self) Clone() Self }
 
 // Eq compares two values for equality, behind == and !=, lending both.
 // A struct or enum that lists Eq has it derived from its fields; a
 // type that writes Eq and lists Hash writes Hash too, since equal
 // values must hash alike.
+//
+//	struct Point impl Eq { x, y int }
+//
+//	p := Point{x: 1, y: 2}
+//	fmt.Println(p == Point{x: 1, y: 2}) // true
+//	fmt.Println(p != Point{x: 1, y: 3}) // true
 trait Eq { func (s ref Self) Eq(o ref Self) bool }
 
-// Ord orders values, behind <, <=, > and >=, and refines Eq: Cmp says
-// whether the receiver is Less, Equal or Greater than o, lending both.
+// Ord orders values, and refines Eq: Cmp says whether the receiver is
+// Less, Equal or Greater than o, lending both. Numbers, text and the
+// types declared over them are also compared with <, <=, > and >=; a
+// struct or an enum is compared with Cmp alone.
 // A derived Cmp compares field by field, in declaration order. Sort
 // orders a slice of an Ord type.
+//
+//	struct Version impl Ord { major, minor int }
+//
+//	old := Version{major: 1, minor: 9}
+//	new := Version{major: 2, minor: 0}
+//	fmt.Println(old.Cmp(ref new))         // Less
+//	fmt.Println(new.Cmp(ref old) == Less) // false
 trait Ord: Eq { func (s ref Self) Cmp(o ref Self) Ordering }
 
 // Hash gives a value's hash, a u64, for a map key, and refines Eq:
 // equal values give equal hashes. A map's key type must implement
 // Hash; a struct or enum that lists it has it derived from its fields.
+//
+//	struct Point impl Hash { x, y int }
+//
+//	names := map[Point]string{}
+//	names[Point{x: 0, y: 0}] = "origin"
+//	fmt.Println(names[Point{x: 0, y: 0}]) // origin
 trait Hash: Eq { func (s ref Self) Hash() u64 }
 
 // Drop runs when a value goes out of scope, on every path out of its
@@ -478,11 +962,28 @@ trait Hash: Eq { func (s ref Self) Hash() u64 }
 // handle gives up its count. Drop is lent the value mut, once, just
 // before its memory is freed. A type with a Drop method cannot be
 // Copy, and a program never calls Drop itself.
+//
+//	struct Conn impl Drop { name string }
+//	func (c mut Conn) Drop() { fmt.Println("closed", c.name) }
+//	func work() {
+//		c := Conn{name: "db"}
+//		fmt.Println("using", c.name) // using db
+//	} // prints: closed db
 trait Drop { func (s mut Self) Drop() }
 
 // Error marks an error type: Error returns its message, a new string,
 // lending the value. A value of a type implementing Error prints as
 // its message wherever a value is printed, inside an Err(...) as well.
+//
+//	enum LoadError impl Error {
+//		Missing(name string)
+//	}
+//
+//	func (e ref LoadError) Error() string {
+//		return match e { Missing(name) => "no file " + name }
+//	}
+//
+//	fmt.Println(Missing("app.conf")) // no file app.conf
 trait Error {
 	func (s ref Self) Error() string
 
@@ -493,33 +994,79 @@ trait Error {
 	// message after a colon and a space, and ? passes an error into
 	// the one variant of the function's error enum holding its type,
 	// or into a trait value when the function returns Result<T, Error>.
+	//
+	//	struct ReadError impl Error, Clone {}
+	//	func (e ref ReadError) Error() string { return "disk is gone" }
+	//	struct LoadError impl Error { cause ReadError }
+	//	func (e ref LoadError) Error() string { return "load failed" }
+	//	func (e ref LoadError) Source() Error? { return Some(e.cause.Clone()) }
+	//
+	//	e := LoadError{cause: ReadError{}}
+	//	fmt.Printf("%v\n", e)  // load failed
+	//	fmt.Printf("%+v\n", e) // load failed: disk is gone
 	func (s ref Self) Source() Error?
 }
 
 // Add is the trait behind + on a declared type: a + b calls a.Add(b),
 // taking both operands by value. The numbers implement it; + on two
 // strings joins them into a new one.
+//
+//	struct Vec impl Add { x, y int }
+//	func (a Vec) Add(b Vec) Vec { return Vec{x: a.x + b.x, y: a.y + b.y} }
+//
+//	v := Vec{x: 1, y: 2} + Vec{x: 10, y: 20}
+//	fmt.Println(v.x, v.y) // 11 22
 trait Add { func (a Self) Add(o Self) Self }
 
 // Sub is the trait behind binary - on a declared type: a - b calls
 // a.Sub(b), taking both operands by value.
+//
+//	struct Vec impl Sub { x, y int }
+//	func (a Vec) Sub(b Vec) Vec { return Vec{x: a.x - b.x, y: a.y - b.y} }
+//
+//	v := Vec{x: 10, y: 20} - Vec{x: 1, y: 2}
+//	fmt.Println(v.x, v.y) // 9 18
 trait Sub { func (a Self) Sub(o Self) Self }
 
 // Mul is the trait behind * on a declared type: a * b calls a.Mul(b),
 // taking both operands by value.
+//
+//	struct Ratio impl Mul { num, den int }
+//	func (a Ratio) Mul(b Ratio) Ratio { return Ratio{num: a.num * b.num, den: a.den * b.den} }
+//
+//	r := Ratio{num: 1, den: 2} * Ratio{num: 3, den: 4}
+//	fmt.Println(r.num, r.den) // 3 8
 trait Mul { func (a Self) Mul(o Self) Self }
 
 // Div is the trait behind / on a declared type: a / b calls a.Div(b),
 // taking both operands by value. An integer divided by zero panics.
+//
+//	struct Ratio impl Div { num, den int }
+//	func (a Ratio) Div(b Ratio) Ratio { return Ratio{num: a.num * b.den, den: a.den * b.num} }
+//
+//	r := Ratio{num: 1, den: 2} / Ratio{num: 3, den: 4}
+//	fmt.Println(r.num, r.den) // 4 6
 trait Div { func (a Self) Div(o Self) Self }
 
 // Rem is the trait behind % on a declared type: a % b calls a.Rem(b),
 // taking both operands by value; an integer's remainder has the sign
 // of a.
+//
+//	struct Minutes impl Rem { n int }
+//	func (a Minutes) Rem(b Minutes) Minutes { return Minutes{n: a.n % b.n} }
+//
+//	left := Minutes{n: 135} % Minutes{n: 60}
+//	fmt.Println(left.n) // 15
 trait Rem { func (a Self) Rem(o Self) Self }
 
 // Neg is the trait behind unary - on a declared type: -a calls
 // a.Neg(), taking the operand by value.
+//
+//	struct Vec impl Neg { x, y int }
+//	func (a Vec) Neg() Vec { return Vec{x: -a.x, y: -a.y} }
+//
+//	v := -Vec{x: 1, y: -2}
+//	fmt.Println(v.x, v.y) // -1 2
 trait Neg { func (a Self) Neg() Self }
 
 // Index is the trait behind c[k] on a struct or an enum whose key always
@@ -527,6 +1074,12 @@ trait Neg { func (a Self) Neg() Self }
 // read as a slice's element is, a Copy one copied and any other lent.
 // A slice, a map and a string keep their own index and list none of the
 // index traits. A type lists Index or Lookup, never both.
+//
+//	struct Week impl Index<int, string> { days []string }
+//	func (w ref Week) Index(i int) ref string { return ref w.days[i % len(w.days)] }
+//
+//	w := Week{days: []string{"mon", "tue", "wed"}}
+//	fmt.Println(w[1], w[3]) // tue mon
 trait Index<K, V> { func (c ref Self) Index(k K) ref V }
 
 // IndexMut refines Index with the method c[k] goes through where it is
@@ -534,17 +1087,53 @@ trait Index<K, V> { func (c ref Self) Index(k K) ref V }
 // on it and mut c[k]. c[k] = v evaluates k, then v, then calls IndexMut;
 // c[k] op= v evaluates k and v, then calls IndexMut once. V is not a
 // borrow.
+//
+//	struct Row impl IndexMut<int, int> { cells []int }
+//	func (r ref Row) Index(i int) ref int { return ref r.cells[i] }
+//	func (r mut Row) IndexMut(i int) mut int { return mut r.cells[i] }
+//
+//	r := Row{cells: []int{1, 2, 3}}
+//	r[0] = 10
+//	r[1] += 5
+//	fmt.Println(r[0], r[1], r[2]) // 10 7 3
 trait IndexMut<K, V>: Index<K, V> { func (c mut Self) IndexMut(k K) mut V }
 
 // Lookup is the trait behind c[k] on a struct or an enum whose key may
 // have no element: c[k] is the option c.Get(k), read as one, as in
 // d[i] ?? fallback and if v := d[i] { ... }. It is no place: c[k] = v
 // is refused, and the container's own method inserts.
+//
+//	struct Phones impl Lookup<int, string> { names []string }
+//	func (p ref Phones) Get(i int) ref string? {
+//		if i < 0 || i >= len(p.names) {
+//			return None
+//		}
+//		return Some(ref p.names[i])
+//	}
+//
+//	p := Phones{names: []string{"ada"}}
+//	fmt.Println(p[0] ?? "nobody") // ada
+//	fmt.Println(p[7] ?? "nobody") // nobody
 trait Lookup<K, V> { func (c ref Self) Get(k K) ref V? }
 
 // LookupMut refines Lookup with GetMut, which mut c[k] calls: the option
 // of a mut borrow of the element, as in if v := mut d[i] { *v = x }. V is
 // not a borrow.
+//
+//	struct Scores impl LookupMut<int, int> { points []int }
+//	func (s ref Scores) Get(i int) ref int? {
+//		return if i < len(s.points) { Some(ref s.points[i]) } else { None }
+//	}
+//
+//	func (s mut Scores) GetMut(i int) mut int? {
+//		return if i < len(s.points) { Some(mut s.points[i]) } else { None }
+//	}
+//
+//	s := Scores{points: []int{1, 2}}
+//	if v := mut s[0] {
+//		*v = 50
+//	}
+//	fmt.Println(s.points) // [50 2]
 trait LookupMut<K, V>: Lookup<K, V> { func (c mut Self) GetMut(k K) mut V? }
 
 // Send marks a type whose values may cross from one task to another:
@@ -557,6 +1146,11 @@ trait LookupMut<K, V>: Lookup<K, V> { func (c mut Self) GetMut(k K) mut V? }
 // is Send only when the trait refines Send, trait Job: Send; and a type
 // parameter only when bounded by it, T: Send. A type that holds a
 // local field is not Send.
+//
+//	func total(xs []int) int { return xs[0] + xs[1] }
+//
+//	h := spawn total([]int{1, 2}) // a slice of int is Send: it moves into the task
+//	fmt.Println(h.Join().Ok() ?? 0) // 3
 trait Send {}
 
 // Word marks the types one instruction of the processor reads and
@@ -592,6 +1186,18 @@ trait Word {}
 // them. Without it, a function reaches the fields its own package can
 // name, so a type of another package that keeps a field to itself is
 // neither read nor built by reflection.
+//
+//	struct Point impl Reflect { x int; y int }
+//	func names<T>() string {
+//		out := ""
+//		match T {
+//			struct => { for f := range fields(T) { out = out + f.name + " " } },
+//			_ => {},
+//		}
+//		return out
+//	}
+//
+//	fmt.Println(names<Point>()) // x y
 trait Reflect {}
 
 // Opaque keeps the making of a struct to its own package, so that
@@ -617,6 +1223,25 @@ trait Opaque {}
 // fields is written by its name, @json.OmitEmpty. Any package declares
 // its own; a reflecting function reads them with attr, when the
 // program is compiled, and nothing of them is kept when it runs.
+//
+//	type Usage string impl Attribute
+//
+//	struct Options { Port int = 8080 @Usage("the port to listen on") }
+//	func help<T>() {
+//		match T {
+//			struct => {
+//				for f := range fields(T) {
+//					match attr(f, Usage) {
+//						Some(u) => fmt.Println(f.name, string(u)),
+//						None => {},
+//					}
+//				}
+//			},
+//			_ => {},
+//		}
+//	}
+//
+//	help<Options>() // prints: Port the port to listen on
 trait Attribute {}
 
 // FieldAttribute is Attribute limited to fields: a type that lists it
@@ -649,6 +1274,11 @@ trait TypeAttribute: Attribute {}
 // payload is words at a fixed offset; hold it in a struct, an option or
 // a tuple there. A value below the struct's own alignment changes
 // nothing. Alignment alone: no packing, no reordering of fields.
+//
+//	struct Shard @Align(64) { hits int }
+//
+//	shards := []Shard{Shard{hits: 1}, Shard{hits: 2}} // each on its own 64 bytes
+//	fmt.Println(shards[1].hits) // 2
 type Align int impl TypeAttribute
 
 // CacheLine is the Align that puts a struct on a cache line of its own,
@@ -676,6 +1306,9 @@ func len(x any) int
 // cap returns the capacity of x, a slice, an array or a channel: how
 // many elements a slice holds before a Push must grow it, or how many
 // values a channel buffers before a send blocks.
+//
+//	xs := make([]int, 0, 16)
+//	fmt.Println(len(xs), cap(xs)) // 0 16
 func cap(x any) int
 
 // make returns a new value of the type given as its first argument: a
@@ -708,7 +1341,9 @@ func take<T>(place mut T) T
 // take works only for a type with a zero value to leave behind, and
 // the place is never empty. It allocates nothing.
 //
-//	old := replace(mut s.lock, sync.NewMutex(0))
+//	level := 1
+//	old := replace(mut level, 5)
+//	fmt.Println(old, level) // 1 5
 func replace<T>(place mut T, v T) T
 
 // close is no function: a channel ends when its last sending handle is
@@ -725,6 +1360,9 @@ func replace<T>(place mut T, v T) T
 // between them and no newline after them: print("n=", n, "\n"). It is
 // for programs that import nothing and for a quick look while
 // debugging; fmt is the library's way to print.
+//
+//	n := 3
+//	print("n=", n, "\n") // n=3
 func print(args ...ref any)
 
 // fields gives the fields of a type to a loop, for f := range
@@ -736,7 +1374,19 @@ func print(args ...ref any)
 // it is no value, and nothing of it is kept when the program runs, so
 // a loop over fields costs what the code written out by hand would.
 //
-//	for f := range fields(T) { out.WriteString(f.name) }
+//	struct Point { x int; y int }
+//	func show<T>(v ref T) {
+//		match T {
+//			struct => {
+//				for f := range fields(T) {
+//					fmt.Println(f.name, v.[f]) // x 1, then y 2
+//				}
+//			},
+//			_ => {},
+//		}
+//	}
+//
+//	show(ref Point{x: 1, y: 2})
 func fields(t any) any
 
 // variants gives the variants of an enum to a loop, for c := range
@@ -746,6 +1396,20 @@ func fields(t any) any
 // range fields(c) { value }) builds it. As with fields, the compiler
 // writes the loop or the arms out, and nothing of it is kept when the
 // program runs.
+//
+//	enum Color { Red; Green }
+//	func names<T>() {
+//		match T {
+//			enum => {
+//				for c := range variants(T) {
+//					fmt.Println(c.name) // Red, then Green
+//				}
+//			},
+//			_ => {},
+//		}
+//	}
+//
+//	names<Color>()
 func variants(t any) any
 
 // attr gives the attribute of type A written on x, an A?: Some of it,
@@ -755,7 +1419,20 @@ func variants(t any) any
 // constant in each copy of the loop and each instance of the
 // function, and nothing of it is kept when the program runs.
 //
-//	if attr(f, json.Skip).IsNone() { write(ref v.[f]) }
+//	struct Secret impl Attribute {}
+//	struct Login { user string; password string @Secret }
+//	func show<T>() {
+//		match T {
+//			struct => {
+//				for f := range fields(T) {
+//					fmt.Println(f.name, attr(f, Secret).IsSome()) // user false, then password true
+//				}
+//			},
+//			_ => {},
+//		}
+//	}
+//
+//	show<Login>()
 func attr(x any, a any) any
 
 // refuse refuses the program when it is compiled, with msg, where the
@@ -780,7 +1457,9 @@ func refuse(msg ref string) Never
 // type of the others. On floats a NaN among them makes the result NaN,
 // and -0 is less than +0.
 //
-//	lo := min(x, y, 0)
+//	x, y := 4, 9
+//	fmt.Println(min(x, y))    // 4
+//	fmt.Println(min(x, y, 0)) // 0
 func min<T>(a T, b T, rest ...T) T
 
 // max returns the greatest of two or more numbers of one type, a, b and
@@ -788,7 +1467,9 @@ func min<T>(a T, b T, rest ...T) T
 // type of the others. On floats a NaN among them makes the result NaN,
 // and +0 is greater than -0.
 //
-//	n := max(len(xs), 1)
+//	x, y := 4, 9
+//	fmt.Println(max(x, y))     // 9
+//	fmt.Println(max(x, y, 20)) // 20
 func max<T>(a T, b T, rest ...T) T
 
 // Push adds v at the end of the slice, which owns it from then on. The
@@ -796,48 +1477,80 @@ func max<T>(a T, b T, rest ...T) T
 // costs constant time amortized; a growth moves the elements to a new
 // block, which ends any borrow of them.
 //
-//	xs.Push(4)
+//	xs := []int{1, 2}
+//	xs.Push(3)
+//	fmt.Println(xs) // [1 2 3]
 func (xs mut []T) Push(v T)
 
 // Pop removes the last element and returns it, owned, or None when the
 // slice is empty. It keeps the slice's memory.
 //
-//	if v := xs.Pop() { use(v) }
+//	xs := []int{1, 2}
+//	fmt.Println(xs.Pop()) // Some(2)
+//	fmt.Println(xs.Pop()) // Some(1)
+//	fmt.Println(xs.Pop()) // None
 func (xs mut []T) Pop() T?
 
 // Insert adds v at index i, which the slice owns from then on, shifting
 // the elements from i on up by one, which costs time linear in their
 // number; i may be len(xs), which is a Push. An index past that, or
 // below zero, panics.
+//
+//	xs := []int{1, 3}
+//	xs.Insert(1, 2)
+//	fmt.Println(xs) // [1 2 3]
 func (xs mut []T) Insert(i int, v T)
 
 // Remove removes the element at index i and returns it, owned, shifting
 // the elements after it down by one, which costs time linear in their
 // number. An index out of range panics.
+//
+//	xs := []int{7, 8, 9}
+//	fmt.Println(xs.Remove(1)) // 8
+//	fmt.Println(xs)           // [7 9]
 func (xs mut []T) Remove(i int) T
 
 // RemoveValue removes the first element equal to v, lent, dropping it,
 // and reports whether there was one; the elements after it shift down
 // by one. The element type must be Eq, and the search is linear.
+//
+//	xs := []int{7, 8, 7}
+//	fmt.Println(xs.RemoveValue(ref 7)) // true
+//	fmt.Println(xs)                    // [8 7]
+//	fmt.Println(xs.RemoveValue(ref 5)) // false
 func (xs mut []T) RemoveValue(v ref T) bool
 
 // Contains reports whether an element equals v, lent, by a linear
 // search. The element type must be Eq.
 //
-//	if xs.Contains(ref 3) { ... }
+//	xs := []int{1, 2, 3}
+//	fmt.Println(xs.Contains(ref 3)) // true
+//	fmt.Println(xs.Contains(ref 9)) // false
 func (xs ref []T) Contains(v ref T) bool
 
 // Clear removes every element, dropping each, and keeps the memory for
 // the next Push: the length is zero and the capacity is as it was.
+//
+//	xs := []int{1, 2, 3}
+//	xs.Clear()
+//	fmt.Println(xs, cap(xs) >= 3) // [] true (the room is kept)
 func (xs mut []T) Clear()
 
 // Swap exchanges the elements at indexes i and j, moving each into the
 // other's place without a copy, so it works for elements that are not
 // Copy; an index out of range panics.
+//
+//	xs := []int{1, 2, 3}
+//	xs.Swap(0, 2)
+//	fmt.Println(xs) // [3 2 1]
 func (xs mut []T) Swap(i, j int)
 
 // Reverse reverses the order of the elements in place, allocating
 // nothing.
+//
+//	xs := []int{1, 2, 3, 4}
+//	xs.Reverse()
+//	fmt.Println(xs) // [4 3 2 1]
 func (xs mut []T) Reverse()
 
 // Sort orders the elements in place, least first by Cmp. The element
@@ -845,7 +1558,9 @@ func (xs mut []T) Reverse()
 // order, takes O(n log n) comparisons, n for input already sorted or
 // reversed, and allocates a buffer of half the slice while it runs.
 //
+//	xs := []int{3, 1, 2}
 //	xs.Sort()
+//	fmt.Println(xs) // [1 2 3]
 func (xs mut []T) Sort()
 
 // SortBy orders the elements in place by less, which is lent each pair
@@ -854,38 +1569,64 @@ func (xs mut []T) Sort()
 // elements in an unspecified order, every one of them still there
 // once.
 //
-//	people.SortBy(func(a ref Person, b ref Person) bool { return a.age < b.age })
+//	words := []string{"banana", "fig", "apple"}
+//	words.SortBy(func(a ref string, b ref string) bool { return len(a) < len(b) })
+//	fmt.Println(words) // [fig apple banana]
 func (xs mut []T) SortBy(less func(a ref T, b ref T) bool)
 
 // Clone returns a new slice with a clone of every element, which the
 // caller owns, allocated at the slice's length. The element type must
 // be Clone.
+//
+//	xs := []int{1, 2}
+//	ys := xs.Clone()
+//	ys.Push(3)
+//	fmt.Println(xs, ys) // [1 2] [1 2 3]
 func (xs ref []T) Clone() []T
 
 // Extend appends a clone of every element of ys, growing the slice once
 // to its new length: a Clone the element's type writes runs for each,
 // and an element with none, a number or a struct of them, is copied as
 // its bytes at once. The element type must be Clone; ys is lent.
+//
+//	xs := []int{1, 2}
+//	more := []int{3, 4}
+//	xs.Extend(ref more)
+//	fmt.Println(xs) // [1 2 3 4]
 func (xs mut []T) Extend(ys ref []T)
 
 // Index returns the position of the first element equal to v, lent, or
 // None when there is none, by a linear search. The element type must
 // be Eq.
+//
+//	xs := []int{5, 6, 7}
+//	fmt.Println(xs.Index(ref 6)) // Some(1)
+//	fmt.Println(xs.Index(ref 9)) // None
 func (xs ref []T) Index(v ref T) int?
 
 // First lends the first element, or None when the slice is empty. The
 // borrow lives as long as the slice's.
+//
+//	xs := []int{5, 6, 7}
+//	fmt.Println(xs.First()) // Some(5)
 func (xs ref []T) First() ref T?
 
 // Last lends the last element, or None when the slice is empty. The
 // borrow lives as long as the slice's.
 //
-//	top := stack.Last() ?? return None
+//	xs := []int{5, 6, 7}
+//	fmt.Println(xs.Last()) // Some(7)
+//	empty := []int{}
+//	fmt.Println(empty.Last()) // None
 func (xs ref []T) Last() ref T?
 
 // Truncate drops the elements from index n on and keeps the memory; an
 // n at or past the length leaves the slice as it is, and an n of zero
 // or less empties it.
+//
+//	xs := []int{1, 2, 3, 4}
+//	xs.Truncate(2)
+//	fmt.Println(xs) // [1 2]
 func (xs mut []T) Truncate(n int)
 
 // Copy copies as many elements of src as the slice holds to its start,
@@ -895,7 +1636,9 @@ func (xs mut []T) Truncate(n int)
 // duplicated; src is lent, and the borrow checker keeps it apart from
 // the slice, so the two never overlap.
 //
-//	n := buf.Copy(line.Bytes())
+//	xs := []int{0, 0, 0}
+//	n := xs.Copy(ref []int{7, 8})
+//	fmt.Println(n, xs) // 2 [7 8 0]
 func (xs mut []T) Copy(src ref []T) int
 
 // CopyWithin moves the elements from index lo up to hi to the start of
@@ -904,7 +1647,9 @@ func (xs mut []T) Copy(src ref []T) int
 // could not take panics as that expression does. The element type must
 // be Copy.
 //
-//	buf.CopyWithin(start, end)
+//	xs := []int{1, 2, 3, 4, 5}
+//	xs.CopyWithin(3, 5)
+//	fmt.Println(xs) // [4 5 3 4 5]
 func (xs mut []T) CopyWithin(lo, hi int)
 
 // Grow makes room for n more elements beyond the length, in at most one
@@ -912,127 +1657,234 @@ func (xs mut []T) CopyWithin(lo, hi int)
 // A sub-slice, which lends the elements of its slice, cannot grow and
 // panics, as Push on one does.
 //
-//	out.Grow(len(s))
+//	xs := []int{1}
+//	xs.Grow(100)
+//	fmt.Println(len(xs), cap(xs) >= 101) // 1 true
 func (xs mut []T) Grow(n int)
 
 // Equal reports whether the two byte slices, b and o, both lent, hold
 // the same bytes.
+//
+//	b := []byte("go")
+//	fmt.Println(b.Equal("go".Bytes())) // true
+//	fmt.Println(b.Equal("Go".Bytes())) // false
 func (b ref []byte) Equal(o ref []byte) bool
 
 // Find returns the offset of the first run of bytes equal to t, lent,
 // or None when there is none; an empty t is found at 0. Index finds
 // one byte, as it finds one element of any slice.
+//
+//	b := []byte("a--b--c")
+//	fmt.Println(b.Find("--".Bytes())) // Some(1)
+//	fmt.Println(b.Find("+".Bytes()))  // None
 func (b ref []byte) Find(t ref []byte) int?
 
 // FindLast returns the offset of the last run of bytes equal to t,
 // lent, or None when there is none; an empty t is found at len(b).
+//
+//	b := []byte("a--b--c")
+//	fmt.Println(b.FindLast("--".Bytes())) // Some(4)
 func (b ref []byte) FindLast(t ref []byte) int?
 
 // Count returns how many runs of bytes equal to t, lent, b holds, none
 // overlapping; an empty t counts one more than the UTF-8 sequences in
 // b, as the string's Count does.
+//
+//	b := []byte("a--b--c")
+//	fmt.Println(b.Count("--".Bytes())) // 2
 func (b ref []byte) Count(t ref []byte) int
 
 // HasPrefix reports whether b starts with the bytes of t, lent.
+//
+//	b := []byte("GET /home")
+//	fmt.Println(b.HasPrefix("GET ".Bytes())) // true
 func (b ref []byte) HasPrefix(t ref []byte) bool
 
 // HasSuffix reports whether b ends with the bytes of t, lent.
+//
+//	b := []byte("notes.txt")
+//	fmt.Println(b.HasSuffix(".txt".Bytes())) // true
 func (b ref []byte) HasSuffix(t ref []byte) bool
 
 // Trim lends the bytes of b without the white space at either end, the
 // runes unicode.IsSpace reports, read as UTF-8; the borrow is b's.
+//
+//	b := []byte("  go \n")
+//	fmt.Println(b.Trim().Text()) // go
 func (b ref []byte) Trim() ref []byte
 
 // TrimSpace lends the bytes of b without the white space at either
 // end, as Trim does.
+//
+//	b := []byte("  go \n")
+//	fmt.Println(b.TrimSpace().Text()) // go
 func (b ref []byte) TrimSpace() ref []byte
 
 // TrimPrefix lends the bytes of b after the prefix p, lent, or all of b
 // when b does not start with p.
+//
+//	b := []byte("--all")
+//	fmt.Println(b.TrimPrefix("--".Bytes()).Text()) // all
+//	fmt.Println(b.TrimPrefix("+".Bytes()).Text())  // --all
 func (b ref []byte) TrimPrefix(p ref []byte) ref []byte
 
 // TrimSuffix lends the bytes of b before the suffix p, lent, or all of
 // b when b does not end with p.
+//
+//	b := []byte("notes.txt")
+//	fmt.Println(b.TrimSuffix(".txt".Bytes()).Text()) // notes
 func (b ref []byte) TrimSuffix(p ref []byte) ref []byte
 
 // ToUpper returns a new slice with every letter of b, read as UTF-8,
 // in upper case, as the string's ToUpper maps it; a byte that is not
 // UTF-8 becomes the replacement rune U+FFFD, as it does there.
+//
+//	b := []byte("go")
+//	fmt.Println(b.ToUpper().Text()) // GO
 func (b ref []byte) ToUpper() []byte
 
 // ToLower returns a new slice with every letter of b, read as UTF-8,
 // in lower case, as the string's ToLower maps it; a byte that is not
 // UTF-8 becomes the replacement rune U+FFFD, as in ToUpper.
+//
+//	b := []byte("GO")
+//	fmt.Println(b.ToLower().Text()) // go
 func (b ref []byte) ToLower() []byte
 
 // Fields lends the runs of b between white space, the runes
 // unicode.IsSpace reports, read as UTF-8, as a slice of views into b;
 // nothing is copied.
+//
+//	b := []byte("  go  build ")
+//	for _, word := range b.Fields() {
+//		fmt.Println(word.Text()) // go, then build
+//	}
 func (b ref []byte) Fields() []ref []byte
 
 // Lines lends the lines of b, each without its newline and a carriage
 // return before it, as a slice of views into b; a last line without a
 // newline is a line, whole to a carriage return that ends it, and a
 // trailing newline makes no empty one.
+//
+//	b := []byte("one\ntwo\n")
+//	for _, line := range b.Lines() {
+//		fmt.Println(line.Text()) // one, then two
+//	}
 func (b ref []byte) Lines() []ref []byte
 
 // Split lends the runs of b between each sep, lent, as a slice of
 // views into b; an empty sep splits after every UTF-8 sequence.
+//
+//	b := []byte("a,b")
+//	for _, part := range b.Split(",".Bytes()) {
+//		fmt.Println(part.Text()) // a, then b
+//	}
 func (b ref []byte) Split(sep ref []byte) []ref []byte
 
 // SplitN is Split giving at most n views, the last holding the rest;
 // an n of zero or less gives none.
+//
+//	b := []byte("k=v=w")
+//	for _, part := range b.SplitN("=".Bytes(), 2) {
+//		fmt.Println(part.Text()) // k, then v=w
+//	}
 func (b ref []byte) SplitN(sep ref []byte, n int) []ref []byte
 
 // SplitOnce lends the bytes before and after the first sep, lent, or
 // returns None when b holds no sep.
+//
+//	b := []byte("port=80")
+//	if (key, value) := b.SplitOnce("=".Bytes()) {
+//		fmt.Println(key.Text(), value.Text()) // port 80
+//	}
 func (b ref []byte) SplitOnce(sep ref []byte) (ref []byte, ref []byte)?
 
 // SplitAfter lends the pieces of b cut after each sep, lent, each piece
 // but the last ending with sep, as the string's SplitAfter cuts.
+//
+//	b := []byte("a,b")
+//	for _, part := range b.SplitAfter(",".Bytes()) {
+//		fmt.Println(part.Text()) // a,, then b
+//	}
 func (b ref []byte) SplitAfter(sep ref []byte) []ref []byte
 
 // SplitAfterN is SplitAfter giving at most n views, the last holding
 // the rest; an n of zero or less gives none.
+//
+//	b := []byte("a,b,c")
+//	for _, part := range b.SplitAfterN(",".Bytes(), 2) {
+//		fmt.Println(part.Text()) // a,, then b,c
+//	}
 func (b ref []byte) SplitAfterN(sep ref []byte, n int) []ref []byte
 
 // ContainsAny reports whether any rune of chars, read as UTF-8, is in
 // b, read the same way.
+//
+//	b := []byte("a+b")
+//	fmt.Println(b.ContainsAny("+-".Bytes())) // true
 func (b ref []byte) ContainsAny(chars ref []byte) bool
 
 // IndexAny returns the offset of the first rune of b that is one of the
 // runes of chars, both read as UTF-8, or None when there is none; a
 // byte that is not UTF-8 reads as U+FFFD on both sides.
+//
+//	b := []byte("key: value")
+//	fmt.Println(b.IndexAny("=:".Bytes())) // Some(3)
 func (b ref []byte) IndexAny(chars ref []byte) int?
 
 // LastIndexAny returns the offset of the last rune of b that is one of
 // the runes of chars, or None when there is none.
+//
+//	b := []byte("a/b\\c")
+//	fmt.Println(b.LastIndexAny("/\\".Bytes())) // Some(3)
 func (b ref []byte) LastIndexAny(chars ref []byte) int?
 
 // TrimLeft lends b without the runes at its start that are in cutset,
 // both read as UTF-8; an empty cutset trims nothing.
+//
+//	b := []byte("--all--")
+//	fmt.Println(b.TrimLeft("-".Bytes()).Text()) // all--
 func (b ref []byte) TrimLeft(cutset ref []byte) ref []byte
 
 // TrimRight lends b without the runes at its end that are in cutset.
+//
+//	b := []byte("--all--")
+//	fmt.Println(b.TrimRight("-".Bytes()).Text()) // --all
 func (b ref []byte) TrimRight(cutset ref []byte) ref []byte
 
 // TrimAny lends b without the runes at either end that are in cutset:
 // TrimLeft and TrimRight in one.
+//
+//	b := []byte("--all--")
+//	fmt.Println(b.TrimAny("-".Bytes()).Text()) // all
 func (b ref []byte) TrimAny(cutset ref []byte) ref []byte
 
 // CutPrefix lends the bytes of b after p, lent, at its start, or
 // returns None when b does not start with p.
+//
+//	b := []byte("--all")
+//	if name := b.CutPrefix("--".Bytes()) {
+//		fmt.Println(name.Text()) // all
+//	}
+//	fmt.Println(b.CutPrefix("+".Bytes()).IsNone()) // true
 func (b ref []byte) CutPrefix(p ref []byte) (ref []byte)?
 
 // CutSuffix lends the bytes of b before p, lent, at its end, or returns
 // None when b does not end with p.
+//
+//	b := []byte("notes.txt")
+//	if name := b.CutSuffix(".txt".Bytes()) {
+//		fmt.Println(name.Text()) // notes
+//	}
 func (b ref []byte) CutSuffix(p ref []byte) (ref []byte)?
 
 // Text lends the bytes as a string, with nothing copied: the reverse of
 // a string's Bytes. The borrow is the slice's, so the bytes cannot be
 // changed or freed while the string is in use.
 //
-//	n := strconv.Atoi(buf[0:end].Text())?
+//	b := []byte("42")
+//	fmt.Println(b.Text())                    // 42
+//	fmt.Println(strconv.Atoi(b.Text()) ?? 0) // 42
 func (b ref []byte) Text() ref string
 
 // Get lends the value under k, or None when the key is absent. The
@@ -1040,37 +1892,65 @@ func (b ref []byte) Text() ref string
 // time on average. A read m[k] gives the value or the zero value
 // instead, and changes nothing.
 //
-//	if v := m.Get("port") { use(v) }
+//	ports := map[string]int{"http": 80}
+//	fmt.Println(ports.Get("http")) // Some(80)
+//	fmt.Println(ports.Get("ssh"))  // None
 func (m ref map[K]V) Get(k ref K) ref V?
 
 // GetMut lends the value under k for changing, or None when the key is
 // absent; m[k] = v and m[k] += v make the entry when it is missing.
 //
-//	if n := counts.GetMut(ref word) { *n += 1 }
+//	counts := map[string]int{"go": 1}
+//	if n := counts.GetMut("go") {
+//		*n += 1
+//	}
+//	fmt.Println(counts["go"]) // 2
 func (m mut map[K]V) GetMut(k ref K) mut V?
 
 // Insert puts v under k, which the map owns from then on, dropping the
 // value that was there; a key already present keeps its place in the
 // insertion order a range follows. It costs constant time on average,
 // the map growing when it is full.
+//
+//	ports := map[string]int{"http": 80}
+//	ports.Insert("http", 8080)
+//	ports.Insert("ssh", 22)
+//	fmt.Println(ports["http"], ports["ssh"]) // 8080 22
 func (m mut map[K]V) Insert(k K, v V)
 
 // Remove takes the entry under k out and returns its value, owned, or
 // None when the key is absent; the key is dropped.
+//
+//	ports := map[string]int{"http": 80}
+//	fmt.Println(ports.Remove("http")) // Some(80)
+//	fmt.Println(ports.Remove("http")) // None
 func (m mut map[K]V) Remove(k ref K) V?
 
 // Contains reports whether k has an entry, in constant time on average.
+//
+//	ports := map[string]int{"http": 80}
+//	fmt.Println(ports.Contains("http")) // true
+//	fmt.Println(ports.Contains("ssh"))  // false
 func (m ref map[K]V) Contains(k ref K) bool
 
 // Clone returns a new map with a clone of every key and value, which
 // the caller owns. Both types must be Clone.
+//
+//	a := map[string]int{"x": 1}
+//	b := a.Clone()
+//	b["x"] = 2
+//	fmt.Println(a["x"], b["x"]) // 1 2
 func (m ref map[K]V) Clone() map[K]V
 
 // GetOrInsert lends the value under k for changing, inserting v under k
 // first when the key is absent; when it is present, k and v are
 // dropped. The key is hashed and looked for once.
 //
-//	*counts.GetOrInsert(word.Clone(), 0) += 1
+//	counts := map[string]int{}
+//	for _, word := range "a b a".Fields() {
+//		*counts.GetOrInsert(word.Clone(), 0) += 1
+//	}
+//	fmt.Println(counts["a"], counts["b"]) // 2 1
 func (m mut map[K]V) GetOrInsert(k K, v V) mut V
 
 // Entry lends the first entry at the place i or after it, with its
@@ -1079,6 +1959,12 @@ func (m mut map[K]V) GetOrInsert(k K, v V) mut V
 // the map grows; a place below 0 is 0. A range over the map walks them
 // so; Entry is for a type built over a map that walks them itself, as
 // set's Iter does, from 0 and from each place found plus one.
+//
+//	m := map[string]int{"a": 1, "b": 2}
+//	if (at, key, value) := m.Entry(1) {
+//		fmt.Println(at, key, value) // 1 b 2
+//	}
+//	fmt.Println(m.Entry(2).IsNone()) // true
 func (m ref map[K]V) Entry(i int) (int, ref K, ref V)?
 
 // Retain calls predicate once for each entry, in insertion order, and drops
@@ -1089,7 +1975,9 @@ func (m ref map[K]V) Entry(i int) (int, ref K, ref V)?
 // No key is hashed or compared: an entry dropped is taken out at its
 // place.
 //
+//	counts := map[string]int{"a": 1, "b": 5}
 //	counts.Retain(func(word ref string, n mut int) bool { return *n > 1 })
+//	fmt.Println(len(counts), counts.Contains("b")) // 1 true
 func (m mut map[K]V) Retain(predicate func(ref K, mut V) bool)
 
 // Clone returns another handle on the same channel, of the same
@@ -1104,15 +1992,34 @@ func (m mut map[K]V) Retain(predicate func(ref K, mut V) bool)
 // chan<- T or a ref <-chan T. It allocates nothing: the handles share
 // one channel and its counts of handles.
 //
-//	spawn worker(jobs.Clone())
+//	func work(out chan int) { out <- 42 }
+//
+//	results := make(chan int)
+//	spawn work(results.Clone())
+//	fmt.Println(<-results) // Some(42)
 func (ch ref chan T) Clone() chan T
 
 // Clone returns another handle on the same receive-only channel, to
 // hand to another receiver, as Clone on a chan T does.
+//
+//	ch := make(chan int, 2)
+//	ch <- 1
+//	ch <- 2
+//	var a <-chan int = ch
+//	b := a.Clone()
+//	fmt.Println(<-a, <-b) // Some(1) Some(2) (one channel, two handles)
 func (ch ref <-chan T) Clone() <-chan T
 
 // Clone returns another handle on the same send-only channel, to hand
 // to another sender, as Clone on a chan T does.
+//
+//	func send(n int, out chan<- int) { out <- n }
+//
+//	ch := make(chan int, 2)
+//	var out chan<- int = ch.Clone()
+//	send(1, out.Clone())
+//	send(2, out)
+//	fmt.Println(<-ch, <-ch) // Some(1) Some(2)
 func (ch ref chan<- T) Clone() chan<- T
 
 // Open reports whether a receiving handle on the channel remains: a
@@ -1120,22 +2027,32 @@ func (ch ref chan<- T) Clone() chan<- T
 // sender that wants to stop then asks. A chan T handle receives
 // itself, so Open on one is true; it is for a chan<- T.
 //
-//	for w.Open() {
-//		w <- next()
-//	}
+//	ch := make(chan int, 1)
+//	var out chan<- int = ch.Clone()
+//	fmt.Println(out.Open()) // true
+//	_ = ch                  // the last handle that receives
+//	fmt.Println(out.Open()) // false
 func (ch ref chan<- T) Open() bool
 
 // Open on a chan T is true, since the handle itself receives.
+//
+//	ch := make(chan int)
+//	fmt.Println(ch.Open()) // true
 func (ch ref chan T) Open() bool
 
 // Len returns the length of the string in bytes, as len does, in
 // constant time.
+//
+//	fmt.Println("héllo".Len()) // 6 (é is two bytes)
 func (s ref string) Len() int
 
 // Runes returns the string's runes in a new slice of exactly their
 // number, read as a range over the string reads them: a byte that does
 // not start a valid UTF-8 sequence is U+FFFD. A range over the string
 // itself walks the runes without the slice.
+//
+//	runes := "hé".Runes()
+//	fmt.Println(len(runes), runes) // 2 [104 233]
 func (s ref string) Runes() []rune
 
 // ToUpper returns a new string with every letter in upper case, by
@@ -1150,6 +2067,8 @@ func (s ref string) ToUpper() string
 // Unicode's full case mapping, a capital sigma at the end of a word
 // lowered to ς; a byte that is not valid UTF-8 becomes the replacement
 // rune U+FFFD.
+//
+//	fmt.Println("HÉLLO".ToLower()) // héllo
 func (s ref string) ToLower() string
 
 // Lines lends the lines of the string, split at each newline and
@@ -1158,7 +2077,9 @@ func (s ref string) ToLower() string
 // trailing newline does not make an empty one. A range over them yields each as a ref string into s, with
 // nothing copied but the slice of borrows itself.
 //
-//	for _, line := range text.Lines() { ... }
+//	for _, line := range "one\ntwo\n".Lines() {
+//		fmt.Println(line) // one, then two
+//	}
 func (s ref string) Lines() []ref string
 
 // Fields lends the words of the string, split around runs of white
@@ -1180,38 +2101,55 @@ func (s ref string) Split(sep ref string) []ref string
 // SplitOnce lends what comes before the first sep and what comes
 // after it, or None when sep is not there; both borrow s.
 //
-//	if (k, v) := line.SplitOnce("=") { set(k, v) }
+//	if (key, value) := "port=80".SplitOnce("=") {
+//		fmt.Println(key, value) // port 80
+//	}
+//	fmt.Println("port".SplitOnce("=").IsNone()) // true
 func (s ref string) SplitOnce(sep ref string) (ref string, ref string)?
 
 // Trim lends the string without the white space at either end, the
 // runes Unicode gives the White_Space property, with nothing copied.
 // TrimSpace is the same.
+//
+//	fmt.Println("[" + "  go \n".Trim() + "]") // [go]
 func (s ref string) Trim() ref string
 
 // HasPrefix reports whether the string starts with t; every string
 // starts with "".
+//
+//	fmt.Println("--all".HasPrefix("--")) // true
 func (s ref string) HasPrefix(t ref string) bool
 
 // HasSuffix reports whether the string ends with t; every string ends
 // with "".
+//
+//	fmt.Println("notes.txt".HasSuffix(".txt")) // true
 func (s ref string) HasSuffix(t ref string) bool
 
 // Contains reports whether the string holds t; every string holds "".
+//
+//	fmt.Println("seafood".Contains("foo")) // true
+//	fmt.Println("seafood".Contains("bar")) // false
 func (s ref string) Contains(t ref string) bool
 
 // Index returns the byte offset of the first t in the string, or None
 // when it is not there; an empty t is at 0.
 //
-//	at := path.Index("/") ?? return None
+//	fmt.Println("a/b/c".Index("/")) // Some(1)
+//	fmt.Println("abc".Index("/"))   // None
 func (s ref string) Index(t ref string) int?
 
 // LastIndex returns the byte offset of the last t in the string, or
 // None when it is not there; an empty t is at the length.
+//
+//	fmt.Println("a/b/c".LastIndex("/")) // Some(3)
 func (s ref string) LastIndex(t ref string) int?
 
 // Count returns how many times t occurs in the string without
 // overlapping; an empty t counts the runes plus one, the places
 // between them.
+//
+//	fmt.Println("cheese".Count("e")) // 3
 func (s ref string) Count(t ref string) int
 
 // Replace returns a new string with the first n occurrences of old
@@ -1224,20 +2162,27 @@ func (s ref string) Replace(old ref string, new ref string, n int) string
 // ReplaceAll returns a new string with every occurrence of old
 // replaced by new. An empty old matches before every rune and at the
 // end.
+//
+//	fmt.Println("a-b-c".ReplaceAll("-", "+")) // a+b+c
 func (s ref string) ReplaceAll(old ref string, new ref string) string
 
 // TrimPrefix lends the string without p at its start, or the whole
 // string when it does not start with p, with nothing copied.
+//
+//	fmt.Println("--all".TrimPrefix("--")) // all
+//	fmt.Println("all".TrimPrefix("--"))   // all (nothing to trim)
 func (s ref string) TrimPrefix(p ref string) ref string
 
 // TrimSuffix lends the string without p at its end, or the whole
 // string when it does not end with p, with nothing copied.
 //
-//	name := file.TrimSuffix(".snello")
+//	fmt.Println("main.snello".TrimSuffix(".snello")) // main
 func (s ref string) TrimSuffix(p ref string) ref string
 
 // TrimSpace lends the string without the white space at either end, as
 // Trim does.
+//
+//	fmt.Println("[" + "  go \n".TrimSpace() + "]") // [go]
 func (s ref string) TrimSpace() ref string
 
 // SplitN lends at most n pieces of the string, cut at sep as Split cuts
@@ -1255,10 +2200,15 @@ func (s ref string) SplitAfter(sep ref string) []ref string
 
 // SplitAfterN is SplitAfter giving at most n pieces, the last holding
 // the rest; an n of zero or less gives none.
+//
+//	fmt.Println("a,b,c".SplitAfterN(",", 2)) // [a, b,c]
 func (s ref string) SplitAfterN(sep ref string, n int) []ref string
 
 // ContainsAny reports whether any rune of chars is in the string; no
 // rune of an empty chars is.
+//
+//	fmt.Println("a+b".ContainsAny("+-")) // true
+//	fmt.Println("ab".ContainsAny("+-"))  // false
 func (s ref string) ContainsAny(chars ref string) bool
 
 // IndexAny returns the byte offset of the first rune of the string that
@@ -1271,14 +2221,20 @@ func (s ref string) IndexAny(chars ref string) int?
 
 // LastIndexAny returns the byte offset of the last rune of the string
 // that is one of the runes of chars, or None when there is none.
+//
+//	fmt.Println("a:b=c".LastIndexAny(":=")) // Some(3)
 func (s ref string) LastIndexAny(chars ref string) int?
 
 // IndexByte returns the offset of the first byte c in the string, or
 // None when there is none.
+//
+//	fmt.Println("a/b/c".IndexByte('/')) // Some(1)
 func (s ref string) IndexByte(c byte) int?
 
 // LastIndexByte returns the offset of the last byte c in the string, or
 // None when there is none.
+//
+//	fmt.Println("a/b/c".LastIndexByte('/')) // Some(3)
 func (s ref string) LastIndexByte(c byte) int?
 
 // TrimLeft lends the string without the runes at its start that are in
@@ -1290,6 +2246,8 @@ func (s ref string) TrimLeft(cutset ref string) ref string
 
 // TrimRight lends the string without the runes at its end that are in
 // cutset, with nothing copied.
+//
+//	fmt.Println("--x--".TrimRight("-")) // --x
 func (s ref string) TrimRight(cutset ref string) ref string
 
 // TrimAny lends the string without the runes at either end that are in
@@ -1303,11 +2261,15 @@ func (s ref string) TrimAny(cutset ref string) ref string
 // It is TrimPrefix as a question, the rest or None, where TrimPrefix
 // gives the whole string back when p is not there.
 //
-//	if rest := line.CutPrefix("--") { ... }
+//	fmt.Println("--all".CutPrefix("--")) // Some("all")
+//	fmt.Println("all".CutPrefix("--"))   // None
 func (s ref string) CutPrefix(p ref string) ref string?
 
 // CutSuffix lends the string before p at its end, or returns None when
 // the string does not end with p.
+//
+//	fmt.Println("notes.txt".CutSuffix(".txt")) // Some("notes")
+//	fmt.Println("notes".CutSuffix(".txt"))     // None
 func (s ref string) CutSuffix(p ref string) ref string?
 
 // Bytes lends the bytes of the string as a slice, with nothing copied:
@@ -1315,97 +2277,151 @@ func (s ref string) CutSuffix(p ref string) ref string?
 // writer only reads. The borrow is the string's, so the slice cannot be
 // changed or kept past it.
 //
-//	w.Write(s.Bytes())?
+//	fmt.Println("Go".Bytes()) // [71 111]
 func (s ref string) Bytes() ref []byte
 
 // IsDigit reports whether the byte is an ASCII decimal digit, '0' to
 // '9'. A byte above 127 is no digit; text beyond ASCII is read by its
 // runes.
+//
+//	c := "7"[0]
+//	fmt.Println(c.IsDigit()) // true
 func (c ref byte) IsDigit() bool
 
 // IsSpace reports whether the byte is ASCII white space: a space, a
 // tab, a newline, a carriage return, a vertical tab or a form feed.
+//
+//	c := "\t"[0]
+//	fmt.Println(c.IsSpace()) // true
 func (c ref byte) IsSpace() bool
 
 // IsLetter reports whether the byte is an ASCII letter of either case.
+//
+//	c := "g"[0]
+//	fmt.Println(c.IsLetter()) // true
 func (c ref byte) IsLetter() bool
 
 // IsUpper reports whether the byte is an ASCII upper-case letter, 'A'
 // to 'Z'.
+//
+//	c := "g"[0]
+//	fmt.Println(c.IsUpper()) // false
 func (c ref byte) IsUpper() bool
 
 // IsLower reports whether the byte is an ASCII lower-case letter, 'a'
 // to 'z'.
+//
+//	c := "g"[0]
+//	fmt.Println(c.IsLower()) // true
 func (c ref byte) IsLower() bool
 
 // CheckedAdd returns x + o, or None when the sum does not fit in the
 // type, where + would wrap. Every integer type has it, and CheckedSub
 // and CheckedMul.
 //
-//	total := a.CheckedAdd(b) ?? return Err(overflow())
+//	var x u8 = 250
+//	fmt.Println(x.CheckedAdd(5))  // Some(255)
+//	fmt.Println(x.CheckedAdd(10)) // None
 func (x ref int) CheckedAdd(o int) int?
 
 // CheckedSub returns x - o, or None when the difference does not fit
 // in the type, where - would wrap.
+//
+//	var x u8 = 5
+//	fmt.Println(x.CheckedSub(5)) // Some(0)
+//	fmt.Println(x.CheckedSub(6)) // None
 func (x ref int) CheckedSub(o int) int?
 
 // CheckedMul returns x * o, or None when the product does not fit in
 // the type, where * would wrap.
+//
+//	var x u8 = 100
+//	fmt.Println(x.CheckedMul(2)) // Some(200)
+//	fmt.Println(x.CheckedMul(3)) // None
 func (x ref int) CheckedMul(o int) int?
 
 // Abs returns the magnitude of a signed integer; the type's minimum,
 // whose magnitude does not fit, stays itself, as the arithmetic wraps.
+//
+//	x := -5
+//	fmt.Println(x.Abs()) // 5
 func (x ref int) Abs() int
 
 // Clamp returns the value held between lo and hi: lo when it is less,
 // hi when it is more; hi when lo is more than hi. Every integer type
 // has it.
 //
-//	percent := n.Clamp(0, 100)
+//	x := 130
+//	fmt.Println(x.Clamp(0, 100)) // 100
 func (x ref int) Clamp(lo int, hi int) int
 
 // Eq reports whether the string equals o, byte for byte, behind ==.
 // The numbers and bool have it too, behind ==, taking the other
 // operand by value, as the type is Copy.
+//
+//	s := "go"
+//	fmt.Println(s.Eq("go"), s == "go") // true true
 func (s ref string) Eq(o ref string) bool
 
 // Cmp compares the string with o byte by byte, behind <, and returns
 // Less, Equal or Greater; a prefix comes before the longer string. The
 // numbers and bool have it too.
+//
+//	fmt.Println("apple".Cmp("pear")) // Less
+//	fmt.Println("pear".Cmp("pea"))   // Greater
 func (s ref string) Cmp(o ref string) Ordering
 
 // Hash returns the string's hash, for a map key: equal strings hash
 // alike. The numbers and bool have it too.
+//
+//	fmt.Println("go".Hash() == "go".Hash()) // true
 func (s ref string) Hash() u64
 
 // Clone returns an owned copy of the string, a new allocation the
 // caller owns, as a value to keep beyond the borrow it was read from.
 //
-//	m.Insert(key.Clone(), v)
+//	names := []string{}
+//	for _, word := range "ada alan".Fields() {
+//		names.Push(word.Clone()) // word is a borrow, the clone is owned
+//	}
+//	fmt.Println(names) // [ada alan]
 func (s ref string) Clone() string
 
 // Expect returns the value inside, or panics with msg when there is
 // none. It takes the Option. msg says what was expected, so that the
 // panic explains itself.
 //
-//	f := cfg.Get("file").Expect("the config names a file")
+//	port := Some(80)
+//	fmt.Println(port.Expect("a port")) // 80
 func (o T?) Expect(msg ref string) T
 
 // Unwrap returns the value inside, or panics with "Unwrap on None".
 // It takes the Option. Expect, with a message that says what was
 // expected, reads better.
+//
+//	port := Some(80)
+//	fmt.Println(port.Unwrap()) // 80
 func (o T?) Unwrap() T
 
 // UnwrapOr returns the value inside, or v when there is none; v is
 // built whether or not it is needed, so o ?? v, which builds it only
 // then, is the same thing written shorter. It takes the Option, and
 // drops v when the value is there.
+//
+//	var port int?
+//	fmt.Println(port.UnwrapOr(8080)) // 8080
 func (o T?) UnwrapOr(v T) T
 
 // IsSome reports whether there is a value, without taking it.
+//
+//	port := Some(80)
+//	fmt.Println(port.IsSome()) // true
 func (o ref T?) IsSome() bool
 
 // IsNone reports whether there is no value, without taking the Option.
+//
+//	var port int?
+//	fmt.Println(port.IsNone()) // true
 func (o ref T?) IsNone() bool
 
 // Map applies f to the value when there is one and returns the result
@@ -1413,64 +2429,107 @@ func (o ref T?) IsNone() bool
 // function's name, and U is whatever it gives back. It takes the
 // Option and moves the value into f.
 //
-//	n := s.Index(":").Map(func(i int) int { return i + 1 })
+//	n := Some(4)
+//	fmt.Println(n.Map(func(v int) int { return v * 10 })) // Some(40)
 func (o T?) Map<U>(f func(v T) U) U?
 
 // AndThen returns f of the value inside, itself an Option, or None
 // when there is no value, so that steps that may each find nothing
 // chain without a match. It takes the Option.
+//
+//	func half(n int) int? {
+//		return if n%2 == 0 { Some(n / 2) } else { None }
+//	}
+//
+//	fmt.Println(Some(8).AndThen(half)) // Some(4)
+//	fmt.Println(Some(3).AndThen(half)) // None
 func (o T?) AndThen<U>(f func(v T) U?) U?
 
 // OrElse returns the Option when it holds a value, else what f gives,
 // called only then. It takes the Option.
+//
+//	var port int?
+//	fmt.Println(port.OrElse(func() int? { return Some(8080) })) // Some(8080)
 func (o T?) OrElse(f func() T?) T?
 
 // Expect returns the Ok value, or panics with msg, a colon and the
 // error when the Result is an Err. It takes the Result.
 //
-//	f := os.Open(ref path).Expect("open the config")
+//	fmt.Println(strconv.Atoi("42").Expect("a number")) // 42
 func (r Result<T, E>) Expect(msg ref string) T
 
 // Unwrap returns the Ok value, or panics with "Unwrap on Err", a colon
 // and the error. It takes the Result.
+//
+//	fmt.Println(strconv.Atoi("42").Unwrap()) // 42
 func (r Result<T, E>) Unwrap() T
 
 // UnwrapOr returns the Ok value, or v when the Result is an Err, which
 // is dropped. It takes the Result.
+//
+//	fmt.Println(strconv.Atoi("42").UnwrapOr(0)) // 42
+//	fmt.Println(strconv.Atoi("x").UnwrapOr(0))  // 0
 func (r Result<T, E>) UnwrapOr(v T) T
 
 // IsOk reports whether the Result is an Ok, without taking it.
+//
+//	r := strconv.Atoi("42")
+//	fmt.Println(r.IsOk()) // true
 func (r ref Result<T, E>) IsOk() bool
 
 // IsErr reports whether the Result is an Err, without taking it.
+//
+//	r := strconv.Atoi("x")
+//	fmt.Println(r.IsErr()) // true
 func (r ref Result<T, E>) IsErr() bool
 
 // Map applies f to the Ok value and returns the result as a Result
 // with the same error type; an Err passes through as it is. It takes
 // the Result.
+//
+//	r := strconv.Atoi("4").Map(func(n int) int { return n * 10 })
+//	fmt.Println(r.Ok()) // Some(40)
 func (r Result<T, E>) Map<U>(f func(v T) U) Result<U, E>
 
 // MapErr applies f to the error and returns a Result with the error
 // type f gives back; an Ok passes through as it is. It is how an
 // error of one type becomes one of another before ? passes it up.
 //
-//	r := strconv.Atoi(ref s).MapErr(func(e strconv.Error) string { return e.Error() })
+//	r := strconv.Atoi("x").MapErr(func(e strconv.Error) string { return "not a number" })
+//	fmt.Println(r) // Err("not a number")
 func (r Result<T, E>) MapErr<U>(f func(e E) U) Result<T, U>
 
 // Ok returns the Ok value as an Option, dropping an error, so that a
 // failure is read as no value.
 //
-//	port := strconv.Atoi(ref text).Ok() ?? 80
+//	fmt.Println(strconv.Atoi("80").Ok()) // Some(80)
+//	fmt.Println(strconv.Atoi("x").Ok())  // None
 func (r Result<T, E>) Ok() T?
 
 // Err returns the error as an Option, dropping an Ok value.
+//
+//	fmt.Println(strconv.Atoi("80").Err().IsNone()) // true
 func (r Result<T, E>) Err() E?
 
 // AndThen returns f of the Ok value, itself a Result, or the error as
 // it is, so that steps that may each fail chain without a match. It
 // takes the Result.
+//
+//	func positive(n int) Result<int, string> {
+//		return if n > 0 { Ok(n) } else { Err("not positive") }
+//	}
+//
+//	func parse(text ref string) Result<int, string> {
+//		return Ok(strconv.Atoi(text) ?? return Err("not a number"))
+//	}
+//
+//	fmt.Println(parse("5").AndThen(positive))  // Ok(5)
+//	fmt.Println(parse("-5").AndThen(positive)) // Err("not positive")
 func (r Result<T, E>) AndThen<U>(f func(v T) Result<U, E>) Result<U, E>
 
 // UnwrapOrElse returns the Ok value, or f of the error, called only for
 // an Err. It takes the Result.
+//
+//	n := strconv.Atoi("x").UnwrapOrElse(func(e strconv.Error) int { return -1 })
+//	fmt.Println(n) // -1
 func (r Result<T, E>) UnwrapOrElse(f func(e E) T) T

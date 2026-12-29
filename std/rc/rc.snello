@@ -91,6 +91,10 @@ func New<T>(v T) Rc<T> {
 // String returns the text of the value, as fmt prints it, so that an
 // Rc, and a struct holding one, print as the value they share. It
 // allocates the string it returns.
+//
+//	a := rc.New([]int{1, 2})
+//	fmt.Println(a.String()) // [1 2]
+//	fmt.Println(a)          // [1 2]
 func (r ref Rc<T>) String() string {
 	return fmt.Sprint(r.Get())
 }
@@ -122,6 +126,10 @@ func (r mut Rc<T>) GetMut() mut T? {
 
 // Clone returns another handle on the same value and counts it: the
 // value is not copied and nothing is allocated.
+//
+//	a := rc.New("config".Clone())
+//	b := a.Clone()                        // a second owner of the same string
+//	fmt.Println(b.Get(), a.StrongCount()) // config 2
 func (r ref Rc<T>) Clone() Rc<T> {
 	rawMut<cell<T>, Rc<T>>(r.cell, r).strong++
 	return Rc<T>{cellType: [0]*cell<T>{}, cell: r.cell}
@@ -139,11 +147,20 @@ func (r ref Rc<T>) Downgrade() Weak<T> {
 
 // StrongCount returns how many Rc handles the value has, this one
 // included.
+//
+//	a := rc.New(7)
+//	fmt.Println(a.StrongCount()) // 1
+//	b := a.Clone()
+//	fmt.Println(b.StrongCount()) // 2
 func (r ref Rc<T>) StrongCount() int {
 	return rawMut<cell<T>, Rc<T>>(r.cell, r).strong
 }
 
 // WeakCount returns how many Weak handles the value has.
+//
+//	a := rc.New(7)
+//	link := a.Downgrade()
+//	fmt.Println(a.StrongCount(), a.WeakCount(), link) // 1 1 7
 func (r ref Rc<T>) WeakCount() int {
 	return rawMut<cell<T>, Rc<T>>(r.cell, r).weak
 }
@@ -199,6 +216,12 @@ func (r Rc<T>) TryUnwrap() Result<T, Rc<T>> {
 // String returns the text of the value while it is there, as an Rc
 // prints, and rc.Weak() once it is gone. It allocates the string it
 // returns.
+//
+//	a := rc.New(7)
+//	link := a.Downgrade()
+//	fmt.Println(link.String()) // 7
+//	_ = a                      // the last owner goes
+//	fmt.Println(link.String()) // rc.Weak()
 func (w ref Weak<T>) String() string {
 	c := rawMut<cell<T>, Weak<T>>(w.cell, w)
 	if c.strong == 0 {
@@ -227,6 +250,11 @@ func (w ref Weak<T>) Upgrade() Rc<T>? {
 
 // Clone returns another Weak handle on the same value and counts it;
 // nothing is copied or allocated.
+//
+//	a := rc.New(7)
+//	link := a.Downgrade()
+//	other := link.Clone()
+//	fmt.Println(other, a.WeakCount()) // 7 2
 func (w ref Weak<T>) Clone() Weak<T> {
 	rawMut<cell<T>, Weak<T>>(w.cell, w).weak++
 	return Weak<T>{cellType: [0]*cell<T>{}, cell: w.cell}

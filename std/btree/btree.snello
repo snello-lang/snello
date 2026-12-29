@@ -102,6 +102,13 @@ struct Set<T: Ord> impl fmt.Stringer {
 // value as a pair; it lends the map for as long as it lives, so the map
 // cannot change during the walk. Map.Iter, Map.Range and Map.From make
 // one, and the adapters of iter.Iterator wrap it.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	for k, v := range m.Iter() {
+//		fmt.Println(k, v) // a 1, then b 2
+//	}
 struct Iter<K: Ord, V> impl iter.Iterator<(ref K, ref V)> {
 	m   ref Map<K, V>
 	cur cursor
@@ -110,6 +117,10 @@ struct Iter<K: Ord, V> impl iter.Iterator<(ref K, ref V)> {
 // A SetIter walks a set's values in order, lending each; it lends the
 // set for as long as it lives. Set.Iter, Set.Range and Set.From make
 // one, and the adapters of iter.Iterator wrap it.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Iter().Collect()) // [1 3 5]
 struct SetIter<T: Ord> impl iter.Iterator<ref T> {
 	m   ref Map<T, ()>
 	cur cursor
@@ -160,22 +171,39 @@ struct place impl Copy {
 
 // New returns an empty map of K to V, which allocates nothing until the
 // first Insert.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m) // map[a:1 b:2]
 func New<K: Ord, V>() Map<K, V> {
 	return Map<K, V>{keyType: [0]*K{}, valType: [0]*V{}, root: noNode, height: 0, len: 0}
 }
 
 // NewSet returns an empty set of T, which allocates nothing until the
 // first Insert.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s) // set[1 3 5]
 func NewSet<T: Ord>() Set<T> {
 	return Set<T>{m: New<T, ()>()}
 }
 
 // Len returns how many entries the map holds.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.Len()) // 2
 func (m ref Map<K, V>) Len() int {
 	return m.len
 }
 
 // IsEmpty reports whether the map holds no entry.
+//
+//	m := btree.New<string, int>()
+//	fmt.Println(m.IsEmpty()) // true
 func (m ref Map<K, V>) IsEmpty() bool {
 	return m.len == 0
 }
@@ -250,6 +278,11 @@ func (m mut Map<K, V>) GetMut(k ref K) mut V? {
 }
 
 // Contains reports whether k has an entry, in O(log n) comparisons.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.Contains("a"), m.Contains("z")) // true false
 func (m ref Map<K, V>) Contains(k ref K) bool {
 	return m.find(k).IsSome()
 }
@@ -258,6 +291,12 @@ func (m ref Map<K, V>) Contains(k ref K) bool {
 // None when k is absent; the key is dropped. It costs O(log n)
 // comparisons and, on the way down, a key moved from a sibling or two
 // nodes merged where a node would fall below half full.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.Remove("a")) // Some(1)
+//	fmt.Println(m.Remove("a")) // None
 func (m mut Map<K, V>) Remove(k ref K) V? {
 	if m.len == 0 {
 		return None
@@ -288,6 +327,11 @@ func (m mut Map<K, V>) Remove(k ref K) V? {
 // First lends the least entry, its key and its value, or returns None
 // when the map is empty. The borrows last as long as the map's. It
 // costs O(log n) steps and no comparison.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.First()) // Some((a, 1))
 func (m ref Map<K, V>) First() (ref K, ref V)? {
 	if m.len == 0 {
 		return None
@@ -299,6 +343,11 @@ func (m ref Map<K, V>) First() (ref K, ref V)? {
 
 // Last lends the greatest entry, its key and its value, or returns None
 // when the map is empty. The borrows last as long as the map's.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.Last()) // Some((b, 2))
 func (m ref Map<K, V>) Last() (ref K, ref V)? {
 	if m.len == 0 {
 		return None
@@ -327,6 +376,12 @@ func (m mut Map<K, V>) PopFirst() (K, V)? {
 
 // PopLast takes the greatest entry out and returns its key and value,
 // owned, or None when the map is empty. It costs what PopFirst costs.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m.PopLast()) // Some((b, 2))
+//	fmt.Println(m.Len())     // 1
 func (m mut Map<K, V>) PopLast() (K, V)? {
 	if m.len == 0 {
 		return None
@@ -338,6 +393,12 @@ func (m mut Map<K, V>) PopLast() (K, V)? {
 }
 
 // Clear drops every entry and frees the nodes they were held in.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	m.Clear()
+//	fmt.Println(m.Len()) // 0
 func (m mut Map<K, V>) Clear() {
 	m.dropAll()
 	m.root = noNode
@@ -397,6 +458,11 @@ func (m ref Map<K, V>) From(from ref K) Iter<K, V> {
 // String returns the entries in key order as a new string, written as a
 // map is printed, each key and value by fmt.Sprint: map[a:1 b:2]. It is
 // how fmt prints a Map.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	fmt.Println(m) // map[a:1 b:2]
 func (m ref Map<K, V>) String() string {
 	out := "map["
 	sep := ""
@@ -409,11 +475,18 @@ func (m ref Map<K, V>) String() string {
 }
 
 // Len returns how many values the set holds.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Len()) // 3
 func (s ref Set<T>) Len() int {
 	return s.m.len
 }
 
 // IsEmpty reports whether the set holds no value.
+//
+//	s := btree.NewSet<int>()
+//	fmt.Println(s.IsEmpty()) // true
 func (s ref Set<T>) IsEmpty() bool {
 	return s.m.len == 0
 }
@@ -428,23 +501,40 @@ func (s mut Set<T>) Insert(v T) bool {
 }
 
 // Contains reports whether v is in the set, in O(log n) comparisons.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Contains(ref 3), s.Contains(ref 4)) // true false
 func (s ref Set<T>) Contains(v ref T) bool {
 	return s.m.Contains(v)
 }
 
 // Remove takes v out of the set, dropping the set's value, and reports
 // whether it was there. It costs what Map.Remove costs.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Remove(ref 3)) // true
+//	fmt.Println(s)               // set[1 5]
 func (s mut Set<T>) Remove(v ref T) bool {
 	return s.m.Remove(v).IsSome()
 }
 
 // First lends the least value, or returns None when the set is empty.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.First()) // Some(1)
 func (s ref Set<T>) First() ref T? {
 	k, _ := s.m.First() ?? return None
 	return Some(k)
 }
 
 // Last lends the greatest value, or returns None when the set is empty.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Last()) // Some(5)
 func (s ref Set<T>) Last() ref T? {
 	k, _ := s.m.Last() ?? return None
 	return Some(k)
@@ -452,6 +542,11 @@ func (s ref Set<T>) Last() ref T? {
 
 // PopFirst takes the least value out and returns it, owned, or None
 // when the set is empty.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.PopFirst()) // Some(1)
+//	fmt.Println(s)            // set[3 5]
 func (s mut Set<T>) PopFirst() T? {
 	k, _ := s.m.PopFirst() ?? return None
 	return Some(k)
@@ -459,12 +554,22 @@ func (s mut Set<T>) PopFirst() T? {
 
 // PopLast takes the greatest value out and returns it, owned, or None
 // when the set is empty.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.PopLast()) // Some(5)
+//	fmt.Println(s)           // set[1 3]
 func (s mut Set<T>) PopLast() T? {
 	k, _ := s.m.PopLast() ?? return None
 	return Some(k)
 }
 
 // Clear drops every value and frees the nodes they were held in.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	s.Clear()
+//	fmt.Println(s.Len()) // 0
 func (s mut Set<T>) Clear() {
 	s.m.Clear()
 }
@@ -472,6 +577,12 @@ func (s mut Set<T>) Clear() {
 // Iter returns a walk over every value in order, lending each for as
 // long as the set is lent. A range over the set lent walks through it:
 // for v := range ref s.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	for x := range s.Iter() {
+//		fmt.Println(x) // 1, then 3, then 5
+//	}
 func (s ref Set<T>) Iter() SetIter<T> {
 	c := newCursor()
 	c.start(ref s.m)
@@ -480,6 +591,10 @@ func (s ref Set<T>) Iter() SetIter<T> {
 
 // Range returns a walk over the values at least from and less than to,
 // in order; it is empty when from is not less than to.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.Range(ref 1, ref 5).Collect()) // [1 3]
 func (s ref Set<T>) Range(from ref T, to ref T) SetIter<T> {
 	c := newCursor()
 	if from.Cmp(to) == Less {
@@ -494,6 +609,10 @@ func (s ref Set<T>) Range(from ref T, to ref T) SetIter<T> {
 
 // From returns a walk over the values at least from, in order, to the
 // end of the set.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s.From(ref 2).Collect()) // [3 5]
 func (s ref Set<T>) From(from ref T) SetIter<T> {
 	c := newCursor()
 	c.seek(ref s.m, from)
@@ -503,6 +622,10 @@ func (s ref Set<T>) From(from ref T) SetIter<T> {
 // String returns the values in order as a new string, written as a
 // slice of them is printed, each by fmt.Sprint: set[1 2 3]. It is how
 // fmt prints a Set.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	fmt.Println(s) // set[1 3 5]
 func (s ref Set<T>) String() string {
 	out := "set["
 	sep := ""
@@ -518,6 +641,14 @@ func (s ref Set<T>) String() string {
 // once every entry up to the walk's end has been given. The borrows are
 // of the map, not of the Iter, so they stay good while the walk goes
 // on and for as long as the map is lent.
+//
+//	m := btree.New<string, int>()
+//	_ = m.Insert("b", 2)
+//	_ = m.Insert("a", 1)
+//	it := m.Iter()
+//	fmt.Println(it.Next()) // Some((a, 1))
+//	fmt.Println(it.Next()) // Some((b, 2))
+//	fmt.Println(it.Next()) // None
 func (it mut Iter<K, V>) Next() (ref K, ref V)? {
 	e := it.cur.next(it.m) ?? return None
 	v := rawRef<V, Map<K, V>>(e.vals, e.at, it.m)
@@ -531,6 +662,12 @@ func (it mut Iter<K, V>) Next() (ref K, ref V)? {
 // Next lends the next value of the walk, or None once every value up to
 // the walk's end has been given. The borrow is of the set, not of the
 // SetIter.
+//
+//	s := btree.NewSet<int>()
+//	for _, x := range []int{5, 1, 3} { s.Insert(x) }
+//	it := s.Iter()
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(3)
 func (it mut SetIter<T>) Next() ref T? {
 	e := it.cur.next(it.m) ?? return None
 	if e.inner {

@@ -86,6 +86,11 @@ struct Location impl Clone, Eq, fmt.Stringer {
 
 // A ZoneError says why a zone could not be loaded: its name, and what
 // was wrong with it.
+//
+//	match time.LoadLocation("Europe/Atlantis") {
+//		Ok(zone) => fmt.Println(zone),
+//		Err(e) => fmt.Println(e.Name, e.Kind()), // Europe/Atlantis NotFound
+//	}
 struct ZoneError impl Error, Clone {
 	Name   string
 	kind   ZoneErrorKind
@@ -93,6 +98,13 @@ struct ZoneError impl Error, Clone {
 }
 
 // A ZoneErrorKind says what a ZoneError is.
+//
+//	if e := time.LoadLocation("Europe/Atlantis").Err() {
+//		match e.Kind() {
+//			NotFound => fmt.Println("no such zone"), // no such zone
+//			Invalid => fmt.Println("a broken zone file"),
+//		}
+//	}
 enum ZoneErrorKind impl Copy, Clone, Eq {
 	// NotFound: the database holds no zone of the name, or there is no
 	// database where it was looked for.
@@ -174,6 +186,9 @@ struct ruleDay {
 
 // UTC returns the zone of Coordinated Universal Time, which never
 // changes, named UTC.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.In(ref time.UTC())) // 2023-11-14 22:13:20 +0000 UTC
 func UTC() Location {
 	return utc.Get().Clone()
 }
@@ -194,22 +209,33 @@ func FixedZone(name ref string, offset int) Location {
 // carries itself; a ZoneError of kind Invalid when data is not one.
 // %Q writes its offset, since its name is the program's own and no
 // name of the database's.
+//
+//	fmt.Println(time.LoadLocationFromTZData("Office", "not a zone".Bytes()).IsErr()) // true
 func LoadLocationFromTZData(name ref string, data ref []byte) Result<Location, ZoneError> {
 	return Ok(Location{zone: sync.NewArc(readTZif(name, data, false)?)})
 }
 
 // Name returns the zone's name: the database's, Europe/Paris, Local
 // for a local zone with none, or the name FixedZone was given.
+//
+//	tokyo := time.FixedZone("JST", 9*60*60)
+//	fmt.Println(tokyo.Name()) // JST
 func (l ref Location) Name() string {
 	return l.zone.Get().name.Clone()
 }
 
 // String returns the zone's name.
+//
+//	tokyo := time.FixedZone("JST", 9*60*60)
+//	fmt.Println("in " + tokyo.String()) // in JST
 func (l ref Location) String() string {
 	return l.Name()
 }
 
 // Clone returns the zone, shared.
+//
+//	tokyo := time.FixedZone("JST", 9*60*60)
+//	fmt.Println(tokyo.Clone() == tokyo) // true
 func (l ref Location) Clone() Location {
 	return Location{zone: l.zone.Clone()}
 }
@@ -217,6 +243,9 @@ func (l ref Location) Clone() Location {
 // Eq reports whether two are one zone: the same zone shared, or zones
 // of the database of one name, or fixed zones of one name and one
 // offset, so that FixedZone("UTC", 3600) is not UTC.
+//
+//	fmt.Println(time.FixedZone("UTC", 0) == time.FixedZone("UTC", 3600)) // false
+//	fmt.Println(time.FixedZone("JST", 32400) == time.FixedZone("JST", 32400)) // true
 func (l ref Location) Eq(other ref Location) bool {
 	first, second := l.zone.Get(), other.zone.Get()
 	match {
@@ -229,11 +258,19 @@ func (l ref Location) Eq(other ref Location) bool {
 }
 
 // Error returns the message: the name and what was wrong with it.
+//
+//	if e := time.LoadLocationFromTZData("Office", "junk".Bytes()).Err() {
+//		fmt.Println(e.Error()) // time: zone "Office": not a TZif file
+//	}
 func (e ref ZoneError) Error() string {
 	return "time: zone " + quote(e.Name) + ": " + e.reason
 }
 
 // Kind says what the ZoneError is.
+//
+//	if e := time.LoadLocation("Europe/Atlantis").Err() {
+//		fmt.Println(e.Kind() == time.NotFound) // true
+//	}
 func (e ref ZoneError) Kind() ZoneErrorKind {
 	return e.kind
 }

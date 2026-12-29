@@ -17,12 +17,17 @@ const halfBytes = 8
 const signBit u64 = 1 << 63
 
 // Equal returns whether a and b, integers, are equal.
+//
+//	fmt.Println(subtle.Equal(3, 3).Declassify()) // true
+//	fmt.Println(subtle.Equal(3, 4).Declassify()) // false
 func Equal<T: Copy>(a T, b T) Choice {
 	return isZero(word(a) ^ word(b))
 }
 
 // Less returns whether a is less than b, integers, signed or unsigned
 // as their type is.
+//
+//	fmt.Println(subtle.Less(3, 4).Declassify()) // true
 func Less<T: Copy>(a T, b T) Choice {
 	_, borrow := bits.Sub64(ordered(a), ordered(b), 0)
 	return Choice{mask: barrier(0 - borrow)}

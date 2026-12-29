@@ -346,6 +346,10 @@ var log2Table = [256]f64{
 // x is reduced to 2^k z, z near a c whose logarithm is read from a
 // table, and log(z/c) is a polynomial; near 1 it is a polynomial of x -
 // 1 alone; within 0.52 of a unit in the last place.
+//
+//	fmt.Println(math.Log(1))      // 0
+//	fmt.Println(math.Log(math.E)) // 1
+//	fmt.Println(math.Log(-1))     // NaN
 func Log(x f64) f64 {
 	encoding := Float64bits(x)
 	if encoding-logNearOneLowBits < logNearOneHighBits-logNearOneLowBits {
@@ -376,6 +380,8 @@ func Log(x f64) f64 {
 //
 // It is Log's method with log2(c) in the table, r/ln2 taken in two
 // parts and k added exactly; within 0.55 of a unit in the last place.
+//
+//	fmt.Println(math.Log2(1024)) // 10
 func Log2(x f64) f64 {
 	encoding := Float64bits(x)
 	if encoding-log2NearOneLowBits < log2NearOneHighBits-log2NearOneLowBits {
@@ -433,6 +439,8 @@ func Log2(x f64) f64 {
 //
 // It is Log's two parts before their sum, times 1/ln 10 in two parts,
 // with the leading product exact.
+//
+//	fmt.Println(math.Log10(1000)) // 3
 func Log10(x f64) f64 {
 	encoding := Float64bits(x)
 	high := 0.0
@@ -470,6 +478,9 @@ func Log10(x f64) f64 {
 // Below 1/16 in magnitude it is Log's polynomial near 1 of x itself;
 // above, Log's method on 1 + x, with the rounding of the sum, divided by
 // it, added back.
+//
+//	fmt.Println(math.Log1p(1e-20))   // 1e-20
+//	fmt.Println(math.Log(1 + 1e-20)) // 0 (every digit lost)
 func Log1p(x f64) f64 {
 	encoding := Float64bits(x)
 	magnitude := encoding & magnitudeMask
@@ -519,6 +530,9 @@ func Log1p(x f64) f64 {
 // one whose terms do not cancel there; below 2 the square root and the
 // sum are carried in two parts, products exact by Dekker's method, and
 // the low part joins log1p as its derivative times it.
+//
+//	fmt.Println(math.Acosh(1))   // 0
+//	fmt.Println(math.Acosh(0.5)) // NaN
 func Acosh(x f64) f64 {
 	encoding := Float64bits(x)
 	match {

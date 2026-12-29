@@ -111,6 +111,8 @@ var unfinished = [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 
 
 // ValidRune reports whether r is a code point UTF-8 can hold: 0 to
 // MaxRune, the surrogates U+D800 to U+DFFF left out.
+//
+//	fmt.Println(utf8.ValidRune('é'), utf8.ValidRune(0xD800)) // true false
 func ValidRune(r rune) bool {
 	return RuneLen(r) > 0
 }
@@ -118,18 +120,27 @@ func ValidRune(r rune) bool {
 // RuneStart reports whether b can be the first byte of a rune: any but
 // a continuation byte, 10xxxxxx. Stepping back over the bytes for which
 // it is false finds the start of the rune a byte is in.
+//
+//	s := "é" // two bytes
+//	fmt.Println(utf8.RuneStart(s[0]), utf8.RuneStart(s[1])) // true false
 func RuneStart(b byte) bool {
 	return b&0xC0 != 0x80
 }
 
 // Valid reports whether p is UTF-8 throughout: every rune encoded in
 // its shortest form, and no surrogate. An empty p is valid.
+//
+//	fmt.Println(utf8.Valid("é".Bytes()))         // true
+//	fmt.Println(utf8.Valid(ref []byte{0xff, 0x41})) // false
 func Valid(p ref []byte) bool {
 	return valid(p)
 }
 
 // ValidString reports whether s is UTF-8 throughout, as Valid does for
 // bytes.
+//
+//	fmt.Println(utf8.ValidString("héllo")) // true
+//	fmt.Println(utf8.ValidString("\xff"))  // false
 func ValidString(s ref string) bool {
 	return valid(s.Bytes())
 }
@@ -137,6 +148,8 @@ func ValidString(s ref string) bool {
 // RuneCount returns the number of runes in p, as a range over a string
 // reads them: each byte that starts no valid sequence counts as one
 // rune.
+//
+//	fmt.Println(utf8.RuneCount("héllo".Bytes())) // 5 (in 6 bytes)
 func RuneCount(p ref []byte) int {
 	return count(p)
 }
@@ -153,12 +166,20 @@ func RuneCountInString(s ref string) int {
 // that are no rune's start and read as RuneError whatever follows. It
 // is false only for the start of a rune cut short, which more bytes
 // would complete: what a reader of a stream asks before it decodes.
+//
+//	p := []byte("é") // two bytes
+//	fmt.Println(utf8.FullRune(ref p))    // true
+//	fmt.Println(utf8.FullRune(p[0:1]))   // false (its second byte is still to come)
 func FullRune(p ref []byte) bool {
 	return full(p)
 }
 
 // FullRuneInString reports whether s begins with a whole rune, as
 // FullRune does for bytes.
+//
+//	s := "é" // two bytes
+//	fmt.Println(utf8.FullRuneInString(ref s))  // true
+//	fmt.Println(utf8.FullRuneInString(s[0:1])) // false (its second byte is still to come)
 func FullRuneInString(s ref string) bool {
 	return fullString(s)
 }
@@ -178,6 +199,9 @@ func DecodeRune(p ref []byte) (rune, int) {
 
 // DecodeRuneInString returns the first rune of s and how many bytes it
 // takes, as DecodeRune does for bytes.
+//
+//	r, size := utf8.DecodeRuneInString("éa")
+//	fmt.Println(string(r), size) // é 2
 func DecodeRuneInString(s ref string) (rune, int) {
 	var r rune = RuneError
 	n := decodeString(s, mut r)
@@ -187,6 +211,9 @@ func DecodeRuneInString(s ref string) (rune, int) {
 // DecodeLastRune returns the rune that ends p and how many bytes it
 // takes, one to four: (RuneError, 1) when p does not end with a valid
 // sequence, and (RuneError, 0) when p is empty.
+//
+//	r, size := utf8.DecodeLastRune("aé".Bytes())
+//	fmt.Println(string(r), size) // é 2
 func DecodeLastRune(p ref []byte) (rune, int) {
 	var r rune = RuneError
 	n := decodeLast(p, mut r)
@@ -195,6 +222,9 @@ func DecodeLastRune(p ref []byte) (rune, int) {
 
 // DecodeLastRuneInString returns the rune that ends s and how many
 // bytes it takes, as DecodeLastRune does for bytes.
+//
+//	r, size := utf8.DecodeLastRuneInString("aé")
+//	fmt.Println(string(r), size) // é 2
 func DecodeLastRuneInString(s ref string) (rune, int) {
 	var r rune = RuneError
 	n := decodeLastString(s, mut r)
@@ -270,6 +300,10 @@ func EncodeRune(p mut []byte, r rune) int {
 // AppendRune appends the UTF-8 bytes of r to p, one to four of them,
 // and those of RuneError for a value that is not a code point. p is
 // lent mut and grows as Push grows it.
+//
+//	p := []byte("caf")
+//	utf8.AppendRune(mut p, 'é')
+//	fmt.Println(p.Text()) // café
 func AppendRune(p mut []byte, r rune) {
 	c := r
 	if RuneLen(r) < 0 {

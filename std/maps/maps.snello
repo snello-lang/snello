@@ -15,6 +15,11 @@ import "iter"
 // lending each; it lends the map for as long as it lives, so the map
 // cannot change during the walk. Keys makes one, and the adapters of
 // iter.Iterator wrap it.
+//
+//	ages := map[string]int{"ada": 36, "alan": 41}
+//	for name := range maps.Keys(ref ages) {
+//		fmt.Println(name) // ada, then alan
+//	}
 struct KeysIter<K: Eq + Hash, V> impl iter.Iterator<ref K> {
 	m  ref map[K]V
 	at int
@@ -23,6 +28,13 @@ struct KeysIter<K: Eq + Hash, V> impl iter.Iterator<ref K> {
 // A ValuesIter walks a map's values in the order their keys were
 // inserted, lending each; it lends the map for as long as it lives.
 // Values makes one, and the adapters of iter.Iterator wrap it.
+//
+//	ages := map[string]int{"ada": 36, "alan": 41}
+//	total := 0
+//	for age := range maps.Values(ref ages) {
+//		total += age
+//	}
+//	fmt.Println(total) // 77
 struct ValuesIter<K: Eq + Hash, V> impl iter.Iterator<ref V> {
 	m  ref map[K]V
 	at int
@@ -72,6 +84,11 @@ func FromIter<K: Eq + Hash, V, I: iter.Iterator<(K, V)>>(it mut I) map[K]V {
 // Next lends the next key of the walk, or None once every key has been
 // given. The key is lent from the map, not from the KeysIter, so it stays
 // good while the walk goes on and for as long as the map is lent.
+//
+//	ages := map[string]int{"ada": 36}
+//	keys := maps.Keys(ref ages)
+//	fmt.Println(keys.Next()) // Some("ada")
+//	fmt.Println(keys.Next()) // None
 func (it mut KeysIter<K, V>) Next() ref K? {
 	if (i, k, _) := it.m.Entry(it.at) {
 		it.at = i + 1
@@ -83,6 +100,11 @@ func (it mut KeysIter<K, V>) Next() ref K? {
 
 // Next lends the next value of the walk, or None once every value has
 // been given. The value is lent from the map, not from the ValuesIter.
+//
+//	ages := map[string]int{"ada": 36}
+//	values := maps.Values(ref ages)
+//	fmt.Println(values.Next()) // Some(36)
+//	fmt.Println(values.Next()) // None
 func (it mut ValuesIter<K, V>) Next() ref V? {
 	if (i, _, v) := it.m.Entry(it.at) {
 		it.at = i + 1

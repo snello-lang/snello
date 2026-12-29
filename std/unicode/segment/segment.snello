@@ -94,6 +94,10 @@ const afterPictograph int = 1
 const afterEmojiZWJ int = 2
 
 // A Kind is one of the three kinds of boundary annex 29 defines.
+//
+//	s := "Hi there. Bye."
+//	fmt.Println(segment.Count(segment.Grapheme, ref s)) // 14
+//	fmt.Println(segment.Count(segment.Sentence, ref s)) // 2
 enum Kind impl Copy, Eq {
 	// Grapheme: the boundaries of grapheme clusters.
 	Grapheme
@@ -174,6 +178,14 @@ func Count(k Kind, s ref string) int {
 // IsWord reports whether a piece Words gave is a word, one holding a
 // letter or a number, as an ideograph and a kana are letters; a run of
 // spaces or of punctuation is not. piece is only read.
+//
+//	words := 0
+//	for _, piece := range segment.Words("Hi, you.") {
+//		if segment.IsWord(piece) {
+//			words++
+//		}
+//	}
+//	fmt.Println(words) // 2
 func IsWord(piece ref string) bool {
 	for _, r := range piece {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {

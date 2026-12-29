@@ -80,6 +80,11 @@ const quickAtoiLen int = 18
 // text was not of the kind asked for, the number does not fit the
 // type, or the base is none. It prints as
 // "strconv.Atoi: parsing "4x": invalid syntax".
+//
+//	match strconv.Atoi("12x") {
+//		Ok(n) => fmt.Println(n),
+//		Err(e) => fmt.Println(e.Kind() == strconv.Syntax), // true
+//	}
 struct Error impl Error, Clone {
 	// Func names the function that failed: Atoi, ParseInt, ParseUint,
 	// ParseFloat, ParseFloat32, ParseBool or Unquote.
@@ -97,6 +102,14 @@ struct Error impl Error, Clone {
 
 // A Kind says why a text did not read: a program that must tell the
 // reasons apart asks Error.Kind rather than reading the message.
+//
+//	match strconv.Atoi("99999999999999999999") {
+//		Ok(n) => fmt.Println(n),
+//		Err(e) => match e.Kind() {
+//			strconv.Range => fmt.Println("too large"), // too large
+//			_ => fmt.Println("not a number"),
+//		},
+//	}
 enum Kind impl Copy, Clone, Eq {
 	// Syntax: the text is not of the kind asked for.
 	Syntax
@@ -111,6 +124,10 @@ enum Kind impl Copy, Clone, Eq {
 // Error returns the message: the function, the text in quotes, and the
 // reason, strconv.Atoi: parsing "4x": invalid syntax. It allocates the
 // string it returns.
+//
+//	if e := strconv.Atoi("12x").Err() {
+//		fmt.Println(e.Error()) // strconv.Atoi: parsing "12x": invalid syntax
+//	}
 func (e ref Error) Error() string {
 	quoted := quoteString(e.Text)
 	b := make([]byte, 0, errorPrefix.Len()+e.Func.Len()+errorParsing.Len()+quoted.Len()+errorReason.Len()+e.Msg.Len())
@@ -188,6 +205,8 @@ func Atoi(s ref string) Result<int, Error> {
 
 // Itoa returns n in decimal, with a minus sign when it is negative:
 // Itoa(-120) is "-120". It allocates the string it returns.
+//
+//	fmt.Println(strconv.Itoa(42) + "!") // 42!
 func Itoa(n int) string {
 	return intText(n)
 }
@@ -247,6 +266,9 @@ func FormatInt(n int, base int) string? {
 
 // FormatUint returns n written in the base given, from 2 to 36, as
 // FormatInt writes it, or None for a base that is none.
+//
+//	fmt.Println(strconv.FormatUint(255, 16)) // Some("ff")
+//	fmt.Println(strconv.FormatUint(255, 99)) // None (no such base)
 func FormatUint(n uint, base int) string? {
 	if base < minBase || base > maxBase {
 		return None
@@ -279,6 +301,10 @@ func AppendInt(b mut []byte, n int, base int) bool {
 // AppendUint writes n after the bytes of b, in the base given, from 2
 // to 36, as FormatUint writes it, and reports whether it did: for a
 // base outside that range it writes nothing and returns false.
+//
+//	b := []byte("0x")
+//	fmt.Println(strconv.AppendUint(mut b, 255, 16)) // true
+//	fmt.Println(b.Text())                           // 0xff
 func AppendUint(b mut []byte, n uint, base int) bool {
 	if base < minBase || base > maxBase {
 		return false
@@ -306,6 +332,8 @@ func ParseBool(s ref string) Result<bool, Error> {
 }
 
 // FormatBool returns b as text, "true" or "false".
+//
+//	fmt.Println(strconv.FormatBool(true) + "!") // true!
 func FormatBool(b bool) string {
 	if b {
 		return "true"
@@ -315,6 +343,10 @@ func FormatBool(b bool) string {
 }
 
 // AppendBool writes true or false after the bytes of b.
+//
+//	b := []byte("ok=")
+//	strconv.AppendBool(mut b, true)
+//	fmt.Println(b.Text()) // ok=true
 func AppendBool(b mut []byte, v bool) {
 	b.Extend(FormatBool(v).Bytes())
 }
@@ -332,6 +364,10 @@ func Quote(s ref string) string {
 
 // AppendQuote writes s as a literal in double quotes, as Quote writes
 // it, after the bytes of b.
+//
+//	b := []byte("name=")
+//	strconv.AppendQuote(mut b, "a\tb")
+//	fmt.Println(b.Text()) // name="a\tb"
 func AppendQuote(b mut []byte, s ref string) {
 	b.Extend(Quote(s).Bytes())
 }
@@ -382,6 +418,9 @@ func ParseFloat(s ref string) Result<f64, Error> {
 // ParseFloat's f64 does not always give, since that rounds twice. It
 // returns an Error saying invalid syntax for text that is not a
 // number, and value out of range for a number too large for an f32.
+//
+//	fmt.Println(strconv.ParseFloat32("2.5") ?? 0) // 2.5
+//	fmt.Println(strconv.ParseFloat32("x").IsErr()) // true
 func ParseFloat32(s ref string) Result<f32, Error> {
 	v := f32(0.0)
 	code := parseFloat32(s, mut v)
@@ -420,6 +459,8 @@ func FormatFloat(f f64, prec int) string {
 // with a negative prec the shortest text that reads back as the same
 // f32, so that f32(0.1) is "0.1" rather than the f64's
 // 0.10000000149011612.
+//
+//	fmt.Println(strconv.FormatFloat32(2.5, 2)) // 2.50
 func FormatFloat32(f f32, prec int) string {
 	if prec < 0 {
 		return shortestText(f64(f), true)
@@ -431,6 +472,10 @@ func FormatFloat32(f f32, prec int) string {
 // AppendFloat writes f after the bytes of b, as FormatFloat writes it:
 // prec digits after the point, or the shortest text that reads back
 // as f for a negative prec.
+//
+//	b := []byte("t=")
+//	strconv.AppendFloat(mut b, 36.6, 1)
+//	fmt.Println(b.Text()) // t=36.6
 func AppendFloat(b mut []byte, f f64, prec int) {
 	if prec < 0 {
 		appendFloat(mut b, f, false)
@@ -441,6 +486,10 @@ func AppendFloat(b mut []byte, f f64, prec int) {
 
 // AppendFloat32 writes f after the bytes of b, as FormatFloat32 writes
 // it.
+//
+//	b := []byte("t=")
+//	strconv.AppendFloat32(mut b, 0.5, 2)
+//	fmt.Println(b.Text()) // t=0.50
 func AppendFloat32(b mut []byte, f f32, prec int) {
 	if prec < 0 {
 		appendFloat(mut b, f64(f), true)

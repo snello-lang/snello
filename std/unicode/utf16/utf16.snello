@@ -36,6 +36,9 @@ const byteOrderMarkHigh byte = 0xFE
 const byteOrderMarkLow byte = 0xFF
 
 // An Order is the order a 16-bit unit's two bytes are written in.
+//
+//	fmt.Println(utf16.EncodeBytes("A", utf16.BigEndian, false))    // [0 65]
+//	fmt.Println(utf16.EncodeBytes("A", utf16.LittleEndian, false)) // [65 0]
 enum Order impl Copy, Eq {
 	// BigEndian writes the high byte first, UTF-16BE.
 	BigEndian
@@ -47,6 +50,8 @@ enum Order impl Copy, Eq {
 
 // IsSurrogate reports whether r is a surrogate, U+D800 to U+DFFF, which
 // UTF-16 uses in pairs and which is no rune of its own.
+//
+//	fmt.Println(utf16.IsSurrogate(0xD83D), utf16.IsSurrogate('a')) // true false
 func IsSurrogate(r rune) bool {
 	return r >= highSurrogateMin && r < surrogateEnd
 }
@@ -54,6 +59,8 @@ func IsSurrogate(r rune) bool {
 // RuneLen returns how many 16-bit units r takes, one below U+10000 and
 // two from it on, or -1 for a value that is not a code point or is a
 // surrogate.
+//
+//	fmt.Println(utf16.RuneLen('a'), utf16.RuneLen('😀')) // 1 2
 func RuneLen(r rune) int {
 	if r < 0 || r > maxRune || IsSurrogate(r) {
 		return -1
@@ -95,6 +102,11 @@ func DecodeRune(r1 rune, r2 rune) rune {
 // AppendRune appends the UTF-16 units of r to p, one or two, and
 // U+FFFD's one for a value that is not a code point or is a surrogate.
 // p is lent mut and grows as Push grows it.
+//
+//	units := []u16{}
+//	utf16.AppendRune(mut units, 'a')
+//	utf16.AppendRune(mut units, '😀')
+//	fmt.Println(units) // [97 55357 56832]
 func AppendRune(p mut []u16, r rune) {
 	n := RuneLen(r)
 	if n == 1 {
@@ -148,6 +160,9 @@ func EncodeBytes(s ref string, o Order, bom bool) []byte {
 // o, as a new string in UTF-8. A byte-order mark at the start says the
 // order instead, overriding o, and is dropped; an unpaired surrogate,
 // and a last byte without its pair, read as U+FFFD. p is only read.
+//
+//	data := []byte{0x68, 0x00, 0x69, 0x00}
+//	fmt.Println(utf16.DecodeBytes(ref data, utf16.LittleEndian)) // hi
 func DecodeBytes(p ref []byte, o Order) string {
 	order := o
 	at := 0
@@ -182,6 +197,8 @@ func DecodeBytes(p ref []byte, o Order) string {
 // caller owns: one unit for a rune below U+10000, a surrogate pair for
 // one above it, and U+FFFD's unit for a value that is not a code point
 // or is a surrogate. s is only read.
+//
+//	fmt.Println(utf16.Encode(ref []rune{'a', '😀'})) // [97 55357 56832]
 func Encode(s ref []rune) []u16 {
 	out := []u16{}
 	for _, r := range s {

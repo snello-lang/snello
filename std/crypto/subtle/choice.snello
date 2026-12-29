@@ -13,26 +13,41 @@ const choiceName = "subtle.Choice"
 // an if does not take one, two of them have no ==, and it prints as its
 // type's name. Select, Assign and Swap act by one in constant time, and
 // Declassify gives it as a bool once it is no secret.
+//
+//	same := subtle.Equal(5, 5)
+//	fmt.Println(same.Declassify()) // true
 struct Choice impl Copy, Clone, fmt.Formatter {
 	mask u64 // all ones for true and all zeros for false, which has passed the barrier
 }
 
 // And returns whether both c and other are true.
+//
+//	yes, no := subtle.Equal(1, 1), subtle.Equal(1, 2)
+//	fmt.Println(yes.And(no).Declassify()) // false
 func (c Choice) And(other Choice) Choice {
 	return Choice{mask: c.mask & other.mask}
 }
 
 // Or returns whether c, other or both are true.
+//
+//	yes, no := subtle.Equal(1, 1), subtle.Equal(1, 2)
+//	fmt.Println(yes.Or(no).Declassify()) // true
 func (c Choice) Or(other Choice) Choice {
 	return Choice{mask: c.mask | other.mask}
 }
 
 // Xor returns whether one of c and other is true and not the other.
+//
+//	yes, no := subtle.Equal(1, 1), subtle.Equal(1, 2)
+//	fmt.Println(yes.Xor(no).Declassify()) // true
 func (c Choice) Xor(other Choice) Choice {
 	return Choice{mask: c.mask ^ other.mask}
 }
 
 // Not returns whether c is false.
+//
+//	yes, no := subtle.Equal(1, 1), subtle.Equal(1, 2)
+//	fmt.Println(no.Not().Declassify(), yes.Not().Declassify()) // true false
 func (c Choice) Not() Choice {
 	return Choice{mask: ^c.mask}
 }
@@ -40,12 +55,18 @@ func (c Choice) Not() Choice {
 // Declassify returns c as a bool, which says that it is no secret from
 // here on: whether a token matched, once the answer is to be sent
 // anyway. The program may branch on it, so what it tells is told.
+//
+//	if subtle.Equal(7, 7).Declassify() {
+//		fmt.Println("equal") // equal
+//	}
 func (c Choice) Declassify() bool {
 	return c.mask != 0
 }
 
 // Format writes the type's name, for every verb, so that a secret is not
 // printed by mistake.
+//
+//	fmt.Println(subtle.Equal(7, 7)) // subtle.Choice (not which one it is)
 func (c ref Choice) Format(state mut fmt.State, verb rune) {
 	_ = state.Pad(choiceName)
 }

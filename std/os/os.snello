@@ -147,6 +147,12 @@ var Args []string
 // memory: each call is one system call, or as many as a write of all
 // of its bytes takes, so a program that reads or writes in small
 // pieces wraps the File in a bufio.Reader or a bufio.Writer.
+//
+//	path := os.TempDir() + "/notes"
+//	f := os.Create(path) ?? return
+//	f.WriteString("one\ntwo\n") ?? return
+//	f.Close() ?? return
+//	fmt.Println((os.ReadToString(path) ?? "").Lines()) // [one two]
 struct File impl Drop, io.Reader, io.Writer, io.Seeker, io.ReaderAt, io.WriterAt {
 	fd        int
 	name      string
@@ -174,6 +180,11 @@ type FileMode u32 impl fmt.Stringer
 // name, size, mode and the time it was last changed. Stat and Lstat
 // return one; it owns its name, and it is not updated when the file
 // changes after.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	info := os.Stat(path) ?? return
+//	fmt.Println(info.Name(), info.Size(), info.IsDir()) // notes 5 false
 struct FileInfo {
 	name    string
 	size    i64
@@ -187,6 +198,13 @@ struct FileInfo {
 // name and the kind of file it is, which reading the directory gives
 // without asking about each file. Stat or Lstat of the name says the
 // rest.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.WriteString(dir + "/a.txt", "") ?? return
+//	os.Mkdir(dir + "/sub", 0o755) ?? return
+//	for _, e := range (os.ReadDir(dir) ?? return) {
+//		fmt.Println(e.Name(), e.IsDir()) // a.txt false, then sub true
+//	}
 struct DirEntry {
 	name string
 	typ  FileMode // the bits of its kind alone
@@ -216,6 +234,15 @@ struct OpenOptions {
 // go on, skip the directory just given, or the rest of the one holding
 // the file given, skip everything left, or stop with an error, which
 // WalkDir returns.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.MkdirAll(dir + "/.git/objects", 0o755) ?? return
+//	os.WriteString(dir + "/main.snello", "") ?? return
+//	os.WalkDir(dir, func(path ref string, found Result<ref os.DirEntry, io.Error>) os.Walk {
+//		if path.HasSuffix("/.git") { return os.SkipDir }          // nothing below it is visited
+//		if path.HasSuffix(".snello") { fmt.Println("found one") } // found one
+//		return os.Continue
+//	}) ?? return
 enum Walk {
 	// Continue goes on to the next file.
 	Continue
@@ -251,6 +278,8 @@ func Exit(code int)
 // and the ones online on macOS. It is the count the runtime starts a worker for,
 // so a pool of that many tasks keeps every core busy. The runtime
 // provides it.
+//
+//	fmt.Println(os.Cores() >= 1) // true
 func Cores() int
 
 // Stdin returns a handle on the standard input, open for reading.
@@ -472,6 +501,11 @@ func MkdirTemp(dir ref string, pattern ref string) Result<string, io.Error> {
 // Kind io.NotExist, "remove /x: no such file or directory", and a
 // directory with something in it one of "directory not empty";
 // RemoveAll removes a directory and all it holds.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	fmt.Println(os.Remove(path).IsOk())  // true
+//	fmt.Println(os.Remove(path).IsErr()) // true (it is gone)
 func Remove(path ref string) Result<(), io.Error> {
 	code := remove(path)
 	if code != 0 {
@@ -534,6 +568,11 @@ func Stat(path ref string) Result<FileInfo, io.Error> {
 // of the link itself, whose Mode has ModeSymlink set. For any other
 // file it is Stat. A path that names nothing is an Error of Kind
 // io.NotExist, "lstat /x: no such file or directory".
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.Symlink("/no/such/target", dir + "/link") ?? return
+//	fmt.Println(os.Lstat(dir + "/link").IsOk()) // true (the link itself)
+//	fmt.Println(os.Stat(dir + "/link").IsOk())  // false (what it points at)
 func Lstat(path ref string) Result<FileInfo, io.Error> {
 	var fi FileInfo
 	code := statInto(path, false, mut fi)
@@ -1172,6 +1211,9 @@ func Chdir(path ref string) Result<(), io.Error> {
 // Hostname returns the name the system gives the machine, a string of
 // its own, "build-01" or "laptop.local". It fails only when the system
 // does, "hostname: " and the reason.
+//
+//	name := os.Hostname() ?? "unknown".Clone()
+//	fmt.Println(len(name) > 0) // true
 func Hostname() Result<string, io.Error> {
 	name := ""
 	code := hostname(mut name)
@@ -1184,10 +1226,14 @@ func Hostname() Result<string, io.Error> {
 
 // Getpid returns the number of the program's process, the one ps and
 // kill know it by, and Task Manager on Windows. The runtime provides it.
+//
+//	fmt.Println(os.Getpid() > 0) // true
 func Getpid() int
 
 // Getppid returns the process id of the program's parent, the shell or
 // the program that started it. The runtime provides it.
+//
+//	fmt.Println(os.Getppid() != os.Getpid()) // true
 func Getppid() int
 
 // TempDir returns the directory for temporary files: the TMPDIR of the
@@ -1196,6 +1242,8 @@ func Getppid() int
 // profile, without the separator it ends in. It is not checked to
 // exist, and nothing is made; MkdirTemp makes a directory of one's own
 // under it. The runtime provides it.
+//
+//	fmt.Println(os.Stat(os.TempDir()).IsOk()) // true (a directory to write in)
 func TempDir() string
 
 // Getenv returns the value of the environment variable key, and an
@@ -1255,6 +1303,10 @@ func Setenv(key ref string, value ref string) Result<(), io.Error> {
 // Unsetenv unsets the environment variable key in the program's copy
 // of the environment; key is only read, and one that is not set is
 // nothing to unset. It never fails. The runtime provides it.
+//
+//	os.Setenv("MODE", "debug") ?? return
+//	os.Unsetenv("MODE")
+//	fmt.Println(os.LookupEnv("MODE")) // None
 func Unsetenv(key ref string)
 
 // Environ returns the environment as it is at one moment, a string per
@@ -1272,6 +1324,9 @@ func Environ() []string {
 // Name returns the path the file was opened with, or the name of the
 // stream, /dev/stdout; it is what an Error on the file carries as its
 // Path. It is a borrow of the File's own string, with nothing copied.
+//
+//	f := os.Create(os.TempDir() + "/notes") ?? return
+//	fmt.Println(f.Name().HasSuffix("notes")) // true
 func (f ref File) Name() ref string {
 	return ref f.name
 }
@@ -1303,6 +1358,9 @@ func (f mut File) Read(buf mut []byte) Result<int, io.Error> {
 // write that fails partway, on a disk that filled, has written the
 // Error's Written() bytes, and a file open for reading only fails with
 // none written.
+//
+//	f := os.CreateTemp("", "demo-*") ?? return
+//	fmt.Println(f.Write("hello".Bytes()) ?? 0) // 5
 func (f mut File) Write(buf ref []byte) Result<int, io.Error> {
 	n := 0
 	code := write(f.fd, buf, mut n)
@@ -1354,6 +1412,12 @@ func (f ref File) ReadAt(buf mut []byte, off u64) Result<int, io.Error> {
 // with O_APPEND takes no offset, since every write of it goes to the
 // end, and the systems disagree on which wins: WriteAt fails on it with
 // "invalid use of WriteAt on file opened with O_APPEND".
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	f := os.OpenOptions{Write: true}.Open(path) ?? return
+//	f.WriteAt("J".Bytes(), 0) ?? return
+//	fmt.Println(os.ReadToString(path) ?? "") // Jello
 func (f mut File) WriteAt(buf ref []byte, off u64) Result<int, io.Error> {
 	if f.appending {
 		return Err(io.NewError("write", f.name.Clone(), "invalid use of WriteAt on file opened with O_APPEND", io.Other))
@@ -1401,6 +1465,10 @@ func (f mut File) Seek(pos io.SeekFrom) Result<u64, io.Error> {
 // survives a crash or a loss of power. It is slow, a wait on the
 // device, and is called where that matters, before a rename that
 // makes a file whole.
+//
+//	f := os.CreateTemp("", "demo-*") ?? return
+//	f.WriteString("paid") ?? return
+//	fmt.Println(f.Sync().IsOk()) // true (on the disk now, whatever happens next)
 func (f mut File) Sync() Result<(), io.Error> {
 	code := syncFile(f.fd)
 	if code != 0 {
@@ -1483,24 +1551,38 @@ func (f mut File) Drop() {
 
 // IsDir reports whether m is a directory's mode: whether ModeDir is
 // set.
+//
+//	info := os.Stat(os.TempDir()) ?? return
+//	fmt.Println(info.Mode().IsDir()) // true
 func (m FileMode) IsDir() bool {
 	return m&ModeDir != 0
 }
 
 // IsRegular reports whether m is a regular file's mode: whether no bit
 // of ModeType, no kind, is set.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	info := os.Stat(path) ?? return
+//	fmt.Println(info.Mode().IsRegular()) // true
 func (m FileMode) IsRegular() bool {
 	return m&ModeType == 0
 }
 
 // Perm returns the permissions of m, its low nine bits, with the bits
 // of its kind and of how it runs cleared: 0o755 of drwxr-xr-x.
+//
+//	info := os.Stat(os.TempDir()) ?? return
+//	fmt.Println(info.Mode().Perm().IsDir()) // false (the kind is left out)
 func (m FileMode) Perm() FileMode {
 	return m & ModePerm
 }
 
 // Type returns the bits of m that say what kind of file it is, its
 // bits of ModeType: ModeDir for a directory, 0 for a regular file.
+//
+//	info := os.Stat(os.TempDir()) ?? return
+//	fmt.Println(info.Mode().Type().Perm() == 0) // true (the permissions are left out)
 func (m FileMode) Type() FileMode {
 	return m & ModeType
 }
@@ -1510,6 +1592,8 @@ func (m FileMode) Type() FileMode {
 // constants show, or a dash when none is, then the nine permissions,
 // "drwxr-xr-x", "-rw-r--r--", "Lrwxrwxrwx". It allocates the string
 // it returns.
+//
+//	fmt.Println(os.FileMode(0o644).String()) // -rw-r--r--
 func (m ref FileMode) String() string {
 	bits := u32(*m)
 	buf := []byte{}
@@ -1539,30 +1623,49 @@ func (m ref FileMode) String() string {
 // and on Windows of "C:\tmp\notes.txt" too, or the root for the root.
 // It is a
 // borrow of the FileInfo's own string, with nothing copied.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	fmt.Println((os.Stat(path) ?? return).Name()) // notes
 func (fi ref FileInfo) Name() ref string {
 	return ref fi.name
 }
 
 // Size returns the file's length in bytes; what a directory's is
 // depends on the system.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	fmt.Println((os.Stat(path) ?? return).Size()) // 5
 func (fi ref FileInfo) Size() i64 {
 	return fi.size
 }
 
 // Mode returns the file's kind and permissions; for Lstat of a
 // symbolic link, ModeSymlink is set.
+//
+//	info := os.Stat(os.TempDir()) ?? return
+//	fmt.Println(info.Mode().IsDir(), info.Mode().IsRegular()) // true false
 func (fi ref FileInfo) Mode() FileMode {
 	return fi.mode
 }
 
 // ModTime returns when the file's contents were last changed, as the
 // system records it, to the nanosecond where it keeps that.
+//
+//	path := os.TempDir() + "/notes"
+//	os.WriteString(path, "hello") ?? return
+//	info := os.Stat(path) ?? return
+//	fmt.Println(time.Since(info.ModTime()) < time.Hour) // true (just written)
 func (fi ref FileInfo) ModTime() time.Time {
 	return fi.modTime
 }
 
 // IsDir reports whether the file is a directory, as Mode().IsDir()
 // does.
+//
+//	info := os.Stat(os.TempDir()) ?? return
+//	fmt.Println(info.IsDir()) // true
 func (fi ref FileInfo) IsDir() bool {
 	return fi.mode.IsDir()
 }
@@ -1570,12 +1673,25 @@ func (fi ref FileInfo) IsDir() bool {
 // Name returns the entry's name, the last element of its path, with no
 // directory before it. It is a borrow of the DirEntry's own string,
 // with nothing copied.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.WriteString(dir + "/b", "") ?? return
+//	os.WriteString(dir + "/a", "") ?? return
+//	for _, e := range (os.ReadDir(dir) ?? return) {
+//		fmt.Println(e.Name()) // a, then b
+//	}
 func (e ref DirEntry) Name() ref string {
 	return ref e.name
 }
 
 // IsDir reports whether the entry is a directory. A symbolic link to a
 // directory is not, since it is not followed.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.Mkdir(dir + "/sub", 0o755) ?? return
+//	for _, e := range (os.ReadDir(dir) ?? return) {
+//		fmt.Println(e.IsDir()) // true
+//	}
 func (e ref DirEntry) IsDir() bool {
 	return e.typ.IsDir()
 }
@@ -1584,6 +1700,12 @@ func (e ref DirEntry) IsDir() bool {
 // ModeSymlink for a symbolic link, which is not followed, and none for
 // a regular file. The permissions are not among them; Stat of the
 // name gives those.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	os.WriteString(dir + "/a", "") ?? return
+//	for _, e := range (os.ReadDir(dir) ?? return) {
+//		fmt.Println(e.Type().IsRegular()) // true
+//	}
 func (e ref DirEntry) Type() FileMode {
 	return e.typ
 }

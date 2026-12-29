@@ -6,6 +6,9 @@ package subtle
 
 // Select returns a when choice is true and b when it is false, both
 // integers, with no branch.
+//
+//	larger := subtle.Select(subtle.Less(3, 8), 8, 3)
+//	fmt.Println(larger) // 8
 func Select<T: Copy>(choice Choice, a T, b T) T {
 	return mixed(masked<T>(choice), a, b)
 }
@@ -14,6 +17,10 @@ func Select<T: Copy>(choice Choice, a T, b T) T {
 // it is when choice is false, reading every element of both and writing
 // every element of into either way. Slices of different lengths are left
 // as they are, and the answer is false: a length is no secret.
+//
+//	kept := []int{1, 2}
+//	fmt.Println(subtle.Assign(subtle.Equal(7, 7), mut kept, ref []int{8, 9})) // true
+//	fmt.Println(kept)                                                       // [8 9]
 func Assign<T: Copy>(choice Choice, into mut []T, from ref []T) bool {
 	if len(into) != len(from) {
 		return false

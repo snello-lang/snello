@@ -49,6 +49,11 @@ const combiningClasses int = 256
 const noComposition rune = -1
 
 // A Form is one of the four normalization forms.
+//
+//	accented := "e\u0301" // an e, then its accent
+//	fmt.Println(len(accented))                        // 3
+//	fmt.Println(len(norm.String(norm.NFC, ref accented))) // 2 (one rune, é)
+//	fmt.Println(len(norm.String(norm.NFD, "é")))          // 3 (the two again)
 enum Form impl Copy, Eq {
 	// NFC: canonical decomposition, then canonical composition; the
 	// form most text is written in, and the one to compare by.
@@ -81,6 +86,9 @@ func String(f Form, s ref string) string {
 // String would return it unchanged. s is only read: by the standard's
 // quick check, which reads the string once and allocates nothing, and
 // by normalizing it only when the quick check cannot tell.
+//
+//	fmt.Println(norm.IsNormalString(norm.NFC, "\u00e9"))  // true
+//	fmt.Println(norm.IsNormalString(norm.NFC, "e\u0301")) // false
 func IsNormalString(f Form, s ref string) bool {
 	q := quick(s, f)
 	if q != quickMaybe {

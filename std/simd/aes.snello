@@ -31,6 +31,9 @@ struct AES impl Copy, Opaque {}
 // AES.Detect returns an AES when the processor has the instructions, and
 // None when it does not. The processor was asked once, when the program
 // started, so a call costs a read of the answer.
+//
+//	aes := simd.AES.Detect()
+//	fmt.Println(aes.IsSome()) // true (on a processor with the instructions)
 func AES.Detect() AES? {
 	if !hasAES() {
 		return None
@@ -70,6 +73,12 @@ func (a AES) EncryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u
 // cipher, FIPS 197 section 5.3.5: InvShiftRows, InvSubBytes and
 // InvMixColumns, and key added. Its keys are encryption's from the last
 // to the first, each but the two at the ends through InverseMixColumns.
+//
+//	if aes := simd.AES.Detect() {
+//		block, zero := simd.Vector<u8, 16>.Splat(7), simd.Vector<u8, 16>.Splat(0)
+//		sealed := aes.EncryptLastRound(block, zero)
+//		fmt.Println(aes.DecryptRound(sealed, zero) == aes.InverseMixColumns(block)) // true
+//	}
 func (a AES) DecryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
 	return aesDecryptRound(state, key)
 }
@@ -77,12 +86,24 @@ func (a AES) DecryptRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 1
 // DecryptLastRound returns state after the last round of decryption,
 // which has no InvMixColumns: InvShiftRows and InvSubBytes, and key
 // added.
+//
+//	if aes := simd.AES.Detect() {
+//		block, zero := simd.Vector<u8, 16>.Splat(7), simd.Vector<u8, 16>.Splat(0)
+//		sealed := aes.EncryptLastRound(block, zero)
+//		fmt.Println(aes.DecryptLastRound(sealed, zero) == block) // true
+//	}
 func (a AES) DecryptLastRound(state Vector<u8, 16>, key Vector<u8, 16>) Vector<u8, 16> {
 	return aesDecryptLastRound(state, key)
 }
 
 // InverseMixColumns returns a round key of encryption as DecryptRound
 // takes it: InvMixColumns alone.
+//
+//	if aes := simd.AES.Detect() {
+//		block, zero := simd.Vector<u8, 16>.Splat(7), simd.Vector<u8, 16>.Splat(0)
+//		mixed := aes.EncryptRound(block, zero)
+//		fmt.Println(aes.InverseMixColumns(mixed) == aes.EncryptLastRound(block, zero)) // true
+//	}
 func (a AES) InverseMixColumns(key Vector<u8, 16>) Vector<u8, 16> {
 	return aesInverseMixColumns(key)
 }

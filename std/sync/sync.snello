@@ -143,6 +143,12 @@ struct Sharded<T: Send> impl Opaque {
 
 // A Shards walks the pieces of a Sharded, lending each; it lends the
 // Sharded for as long as it lives. Sharded.Iter makes one.
+//
+//	hits := sync.NewSharded(func() sync.Counter { return sync.NewCounter(0) })
+//	hits.Shard().Add(2)
+//	total := 0
+//	for c := range hits.Iter() { total += c.Load() }
+//	fmt.Println(total) // 2
 struct Shards<T: Send> impl iter.Iterator<ref T> {
 	s ref Sharded<T>
 	i int            // the piece Next gives
@@ -168,6 +174,15 @@ struct Mutex<T: Send> impl Drop {
 // the lock back. Get lends the value: *g.Get() += 1 changes a number,
 // g.Get().Push(v) a slice. A Guard is tied to the lock it came from,
 // as any borrow is, and cannot be stored or sent.
+//
+//	func add(total ref sync.Mutex<int>, n int) {
+//		g := total.Lock()
+//		*g.Get() += n
+//	} // g is dropped here, which gives the lock back
+//
+//	total := sync.NewMutex(1)
+//	add(ref total, 4)
+//	fmt.Println(*total.Lock().Get()) // 5
 struct Guard<T> impl Drop {
 	lock  int
 	value mut T
@@ -191,6 +206,11 @@ struct RwLock<T: Send> impl Drop {
 // A ReadGuard holds a lock for reading and the ref borrow of the value
 // under it, from RwLock.Read until the ReadGuard is dropped, which
 // gives the lock back. Like a Guard it cannot be stored or sent.
+//
+//	ports := sync.NewRwLock([]int{80, 443})
+//	a := ports.Read()
+//	b := ports.Read()                  // readers share the lock
+//	fmt.Println(a.Get(), len(b.Get())) // [80 443] 2
 struct ReadGuard<T> impl Drop {
 	lock  int
 	value ref T
@@ -271,6 +291,12 @@ struct Semaphore impl Clone {
 // A Permit holds units of a Semaphore and gives them back when it is
 // dropped. It owns a handle on the Semaphore, so it moves into the task
 // whose work it bounds.
+//
+//	slots := sync.NewSemaphore(1) ?? return
+//	permit := slots.TryAcquire(1)
+//	fmt.Println(slots.TryAcquire(1).IsNone()) // true (the one unit is out)
+//	_ = permit                                // dropping the permit gives the unit back
+//	fmt.Println(slots.TryAcquire(1).IsSome()) // true
 struct Permit impl Drop {
 	semaphore Semaphore
 	units     int
@@ -387,6 +413,10 @@ func (a ref Arc<T>) Get() ref T {
 // Clone returns another handle on the same value and counts it with one
 // atomic add: the value is not copied and nothing is allocated. The
 // clone may be moved into another task when T is Send.
+//
+//	a := sync.NewArc("config".Clone())
+//	b := a.Clone()                  // another handle on the same value
+//	fmt.Println(b.Get(), a.Count()) // config 2
 func (a ref Arc<T>) Clone() Arc<T> {
 	atomicAdd(mut rawMut<arcCell<T>, Arc<T>>(a.cell, a).count, 1)
 	return Arc<T>{cellType: [0]*arcCell<T>{}, cell: a.cell}
@@ -395,6 +425,11 @@ func (a ref Arc<T>) Clone() Arc<T> {
 // Count returns how many handles the value has, this one included.
 // Another task may clone or drop a handle right after, so the count is
 // a reading, not a promise.
+//
+//	a := sync.NewArc(7)
+//	fmt.Println(a.Count()) // 1
+//	b := a.Clone()
+//	fmt.Println(a.Count(), b.Count()) // 2 2
 func (a ref Arc<T>) Count() i64 {
 	return atomicAdd(mut rawMut<arcCell<T>, Arc<T>>(a.cell, a).count, 0) // read as one step, as the adds that change it write
 }
@@ -426,11 +461,19 @@ func (c ref Counter) Add(d int) int {
 
 // Load returns the count as one step, which no Add or Store tears. It
 // never blocks.
+//
+//	hits := sync.NewCounter(5)
+//	hits.Add(2)
+//	fmt.Println(hits.Load()) // 7
 func (c ref Counter) Load() int {
 	return c.word.Load()
 }
 
 // Store sets the count to v as one step. It never blocks.
+//
+//	hits := sync.NewCounter(5)
+//	hits.Store(0)
+//	fmt.Println(hits.Load()) // 0
 func (c ref Counter) Store(v int) {
 	c.word.Store(v)
 }
@@ -467,6 +510,9 @@ func NewAtomic<T: Send + Clone + Eq>(v T) Atomic<T> {
 // later Store does not change it. For a Word type it is one instruction
 // and never blocks; for any other the copy is made by Clone under the
 // lock, and it blocks while another task holds the lock.
+//
+//	ready := sync.NewAtomic(false)
+//	fmt.Println(ready.Load()) // false
 func (a ref Atomic<T>) Load() T {
 	match T {
 		Word | f32 | f64 => return wordLoad(a),
@@ -477,6 +523,10 @@ func (a ref Atomic<T>) Load() T {
 // Store replaces the value with v, which it takes, owned, and drops the
 // old one. For a Word type it is one instruction and never blocks; for
 // any other it blocks while another task holds the lock.
+//
+//	ready := sync.NewAtomic(false)
+//	ready.Store(true)
+//	fmt.Println(ready.Load()) // true
 func (a ref Atomic<T>) Store(v T) {
 	match T {
 		Word | f32 | f64 => wordStore(a, v),
@@ -621,6 +671,12 @@ func (s ref Sharded<T>) Iter() Shards<T> {
 // Next lends the next piece of the walk, or None once every piece has
 // been given. The piece is lent from the Sharded, not from the Shards,
 // so it stays good while the walk goes on.
+//
+//	hits := sync.NewSharded(func() sync.Counter { return sync.NewCounter(1) })
+//	walk := hits.Iter()
+//	if c := walk.Next() {
+//		fmt.Println(c.Load()) // 1
+//	}
 func (it mut Shards<T>) Next() ref T? {
 	i := it.i
 	if i >= len(it.s.shards) {
@@ -760,6 +816,10 @@ func (l mut RwLock<T>) Drop() {
 
 // Get lends the value under the lock for reading, for as long as the
 // ReadGuard is lent.
+//
+//	ports := sync.NewRwLock([]int{80, 443})
+//	r := ports.Read()
+//	fmt.Println(r.Get()[0], len(r.Get())) // 80 2
 func (g ref ReadGuard<T>) Get() ref T {
 	return g.value
 }
@@ -773,6 +833,11 @@ func (g mut ReadGuard<T>) Drop() {
 
 // NewOnce returns a Once that has run nothing yet. It allocates the
 // lock it runs under.
+//
+//	once := sync.NewOnce()
+//	for i := 0; i < 3; i++ {
+//		once.Do(func() { fmt.Println("set up") }) // set up (once, not three times)
+//	}
 func NewOnce() Once {
 	return Once{done: NewMutex(false)}
 }
@@ -793,6 +858,14 @@ func (o ref Once) Do(f func()) {
 
 // NewWaitGroup returns a WaitGroup counting nothing. It allocates the
 // runtime's counter, which the last handle frees.
+//
+//	wg := sync.NewWaitGroup()
+//	sum := sync.NewArc(sync.NewCounter(0))
+//	for i := 0; i < 3; i++ {
+//		wg.Spawn(func(h sync.Arc<sync.Counter>) { h.Get().Add(2) }, sum.Clone())
+//	}
+//	wg.Wait()
+//	fmt.Println(sum.Get().Load()) // 6
 func NewWaitGroup() WaitGroup {
 	return WaitGroup{counter: NewArc(waitCounter{lock: newLock()})}
 }
@@ -812,12 +885,23 @@ func (w ref WaitGroup) Add(n int) bool {
 
 // Done counts one task out, Add(-1), and reports whether it did: false
 // when the count is zero already.
+//
+//	wg := sync.NewWaitGroup()
+//	wg.Add(1)
+//	fmt.Println(wg.Done()) // true
+//	fmt.Println(wg.Done()) // false (nothing left to count out)
 func (w ref WaitGroup) Done() bool {
 	return count(w.lockHandle(), -1)
 }
 
 // Wait returns once the count is zero, at once when it already is; it
 // blocks, parking the task, until then.
+//
+//	total := sync.NewArc(sync.NewCounter(0))
+//	wg := sync.NewWaitGroup()
+//	wg.Spawn(func(t sync.Arc<sync.Counter>) { t.Get().Add(5) }, total.Clone())
+//	wg.Wait()                       // until the task has ended
+//	fmt.Println(total.Get().Load()) // 5
 func (w ref WaitGroup) Wait() {
 	wait(w.lockHandle())
 }
@@ -926,6 +1010,16 @@ func (c ref Cond) Broadcast() {
 
 // Clone returns another handle on the same Cond, which a task is given
 // before it is spawned; the queue is freed with the last handle.
+//
+//	func open(door sync.Arc<sync.Mutex<bool>>, opened sync.Cond) {
+//		*door.Get().Lock().Get() = true
+//		opened.Signal()
+//	}
+//
+//	door, opened := sync.NewArc(sync.NewMutex(false)), sync.NewCond()
+//	spawn open(door.Clone(), opened.Clone()) // the task signals through its own handle
+//	g := door.Get().Lock()
+//	fmt.Println(opened.WaitWhile(mut g, func(open ref bool) bool { return !*open })) // true
 func (c ref Cond) Clone() Cond {
 	return Cond{line: c.line.Clone()}
 }
@@ -976,6 +1070,12 @@ func (b ref Barrier) Wait() bool? {
 // Clone returns another handle on the same Barrier, which each task of
 // a round is given before it is spawned; the count is freed with the
 // last handle.
+//
+//	b := sync.NewBarrier(2) ?? return
+//	wg := sync.NewWaitGroup()
+//	wg.Spawn(func(b sync.Barrier) { _ = b.Wait() }, b.Clone())
+//	fmt.Println(b.Wait().IsSome()) // true (both have arrived)
+//	wg.Wait()
 func (b ref Barrier) Clone() Barrier {
 	return Barrier{state: b.state.Clone()}
 }
@@ -1044,6 +1144,11 @@ func (s ref Semaphore) TryAcquire(n int) Permit? {
 // Clone returns another handle on the same Semaphore, which a task is
 // given before it is spawned; the count is freed with the last handle,
 // a Permit's included.
+//
+//	slots := sync.NewSemaphore(1) ?? return
+//	same := slots.Clone()
+//	permit := same.TryAcquire(1)
+//	fmt.Println(permit.IsSome(), slots.TryAcquire(1).IsNone()) // true true (the units are shared)
 func (s ref Semaphore) Clone() Semaphore {
 	return Semaphore{state: s.state.Clone()}
 }

@@ -55,6 +55,13 @@ struct Handle<T: Send> {
 // A Panic is the failure of a task whose handle contained it: the
 // message the panic was raised with, index out of range [7] with length
 // 3 for a bug the runtime found, or the text a panic call was given.
+//
+//	func third(xs []int) int { return xs[2] }
+//
+//	h := spawn third([]int{1, 2})
+//	if p := h.Join().Err() {
+//		fmt.Println(p.Message()) // index out of range [2] with length 2
+//	}
 struct Panic {
 	message string
 }
@@ -63,6 +70,14 @@ struct Panic {
 // the Panic that ended it. A task that never ends is never joined: Join
 // waits as a receive on a channel no one sends on does, and the
 // deadlock report says so when nothing else can run.
+//
+//	func square(n int) int { return n * n }
+//
+//	h := spawn square(12)
+//	match h.Join() {
+//		Ok(n) => fmt.Println(n), // 144
+//		Err(p) => fmt.Println("the task failed:", p.Message()),
+//	}
 func (h Handle<T>) Join() Result<T, Panic> {
 	for { // a receive on a task's handle is not cancelled: the task is cancelled with the joiner, and ends
 		if r := <-h.done { // the task holds a sending handle until it has sent: a receive waits for its one value
@@ -123,6 +138,14 @@ func NewGroup() Group {
 // started them. The handle is taken: the group joins the task. A
 // member that panics cancels the others, as it fails: the runtime that
 // catches the panic does it, so that no task stands by each member.
+//
+//	func work(n int, out chan<- int) { out <- n * 10 }
+//
+//	results := make(chan int, 2)
+//	g := task.NewGroup()
+//	g.Add(spawn work(1, results.Clone()))
+//	g.Add(spawn work(2, results.Clone()))
+//	fmt.Println(g.Wait().IsOk(), len(results)) // true 2
 func (g mut Group) Add(h Handle<()>) {
 	adopt(g.scope.handle, ref h.done)
 	g.members.Push(h)
@@ -143,6 +166,12 @@ func (g ref Group) Cancel() {
 // the panic of the first to fail. It takes the group, so a group is
 // waited for once; a group dropped without a Wait leaves its members
 // running, as a handle dropped leaves its task.
+//
+//	func work() { fmt.Println("working") } // working
+//
+//	g := task.NewGroup()
+//	g.Add(spawn work())
+//	fmt.Println(g.Wait().IsOk()) // true
 func (g Group) Wait() Result<(), Panic> {
 	var failed Panic? = None
 	for _, h := range g.members {

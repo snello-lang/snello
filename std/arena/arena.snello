@@ -77,6 +77,13 @@ struct Arena<T> impl fmt.Stringer, LookupMut<Index<T>, T> {
 // Arena.Iter, giving each with its index. It holds a ref borrow of the
 // Arena, so the Arena is not changed while the walk lives; the adapters
 // of iter.Iterator wrap it.
+//
+//	a := arena.New<string>()
+//	_ = a.Insert("one".Clone())
+//	_ = a.Insert("two".Clone())
+//	for i, name := range a.Iter() {
+//		fmt.Println(name, a.Get(i).IsSome()) // one true, then two true
+//	}
 struct Iter<T> impl iter.Iterator<(Index<T>, ref T)> {
 	arena ref Arena<T>
 	next  int
@@ -190,6 +197,11 @@ func (a ref Arena<T>) Iter() Iter<T> {
 
 // Len returns how many values the Arena holds, not counting free
 // slots, in O(1).
+//
+//	a := arena.New<string>()
+//	_ = a.Insert("one".Clone())
+//	_ = a.Insert("two".Clone())
+//	fmt.Println(a.Len()) // 2
 func (a ref Arena<T>) Len() int {
 	return a.count
 }
@@ -198,6 +210,11 @@ func (a ref Arena<T>) Len() int {
 // slots, written as fmt writes each, between arena[ and ], separated by
 // a space: arena[a b c]. It is how fmt prints an Arena, its free slots
 // and generations left out. It allocates the string it returns.
+//
+//	a := arena.New<string>()
+//	_ = a.Insert("one".Clone())
+//	_ = a.Insert("two".Clone())
+//	fmt.Println(a) // arena[one two]
 func (a ref Arena<T>) String() string {
 	out := stringOpen
 	sep := ""
@@ -214,6 +231,14 @@ func (a ref Arena<T>) String() string {
 // Next returns the next value, lent for reading for as long as the
 // Arena is, with the Index that names it, or None once the walk is
 // over. It passes over free slots.
+//
+//	a := arena.New<string>()
+//	_ = a.Insert("one".Clone())
+//	_ = a.Insert("two".Clone())
+//	it := a.Iter()
+//	if (_, name) := it.Next() {
+//		fmt.Println(name) // one
+//	}
 func (it mut Iter<T>) Next() (Index<T>, ref T)? {
 	for it.next < len(it.arena.slots) {
 		i := it.next

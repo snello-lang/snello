@@ -29,6 +29,9 @@ func UserConfigDir() Result<string, io.Error> {
 // .cache under the home when it is unset or empty; on macOS
 // Library/Caches under the home; on Windows the LocalAppData of the
 // environment. It fails as UserConfigDir does.
+//
+//	os.Setenv("XDG_CACHE_HOME", "/home/ada/.cache") ?? return
+//	fmt.Println(os.UserCacheDir() ?? "") // /home/ada/.cache
 func UserCacheDir() Result<string, io.Error> {
 	return xdgDir("XDG_CACHE_HOME", ".cache")
 }

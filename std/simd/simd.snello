@@ -207,6 +207,9 @@ func Vector<T, N>.Load(from ref []T, at int) Vector<T, N>? {
 }
 
 // ToArray returns the lanes as an array, element i lane i.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	fmt.Println(a.ToArray()) // [1 2 3 4]
 func (v Vector<T, N>) ToArray() [N]T {
 	return vectorToArray<T, N>(v)
 }
@@ -228,34 +231,56 @@ func (v Vector<T, N>) Store(into mut []T, at int) bool {
 
 // Index lends lane i, and stops the program at an index past the lanes,
 // as an array's index does; v[i] calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	fmt.Println(a[2]) // 3
 func (v ref Vector<T, N>) Index(i int) ref T {
 	return vectorLane<T, N>(v, i)
 }
 
 // Eq reports whether every lane of v equals o's; a NaN lane equals
 // nothing, itself included. a == b calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a == a, a == b) // true false
 func (v ref Vector<T, N>) Eq(o ref Vector<T, N>) bool {
 	return vectorEqual<T, N>(*v, *o).All()
 }
 
 // Add adds the lanes, an integer lane wrapping; a + b calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println((a + b).ToArray()) // [5 5 5 5]
 func (v Vector<T, N>) Add(o Vector<T, N>) Vector<T, N> {
 	return vectorAdd<T, N>(v, o)
 }
 
 // Sub subtracts o's lanes from v's, an integer lane wrapping; a - b
 // calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println((a - b).ToArray()) // [-3 -1 1 3]
 func (v Vector<T, N>) Sub(o Vector<T, N>) Vector<T, N> {
 	return vectorSub<T, N>(v, o)
 }
 
 // Mul multiplies the lanes, an integer lane wrapping; a * b calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println((a * b).ToArray()) // [4 6 6 4]
 func (v Vector<T, N>) Mul(o Vector<T, N>) Vector<T, N> {
 	return vectorMul<T, N>(v, o)
 }
 
 // Div divides v's lanes by o's, for float lanes alone, since no
 // processor divides integer lanes; a / b calls it.
+//
+//	x := simd.Vector<f32, 4>.FromArray([4]f32{1, 2, 3, 4})
+//	fmt.Println((x / simd.Vector<f32, 4>.Splat(2)).ToArray()) // [0.5 1 1.5 2]
 func (v Vector<T, N>) Div(o Vector<T, N>) Vector<T, N> {
 	return match T {
 		f32 | f64 => vectorDiv<T, N>(v, o),
@@ -264,6 +289,9 @@ func (v Vector<T, N>) Div(o Vector<T, N>) Vector<T, N> {
 }
 
 // Neg negates the lanes, an integer lane wrapping; -v calls it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	fmt.Println((-a).ToArray()) // [-1 -2 -3 -4]
 func (v Vector<T, N>) Neg() Vector<T, N> {
 	return vectorNeg<T, N>(v)
 }
@@ -281,6 +309,10 @@ func (v Vector<T, N>) Min(o Vector<T, N>) Vector<T, N> {
 // Max returns the greater of each pair of lanes, signed or unsigned as
 // the lane type is; of a float lane and a NaN, the float, and of a zero
 // and a negative zero, either.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a.Max(b).ToArray()) // [4 3 3 4]
 func (v Vector<T, N>) Max(o Vector<T, N>) Vector<T, N> {
 	return vectorMax<T, N>(v, o)
 }
@@ -290,6 +322,9 @@ func (v Vector<T, N>) Max(o Vector<T, N>) Vector<T, N> {
 // lane, and -100 + -100 is -128 in an i8 one. Brightness, volume and
 // counts that must not wrap are its work. Wider lanes are refused where
 // the program is compiled, since x86-64 has no instruction for them.
+//
+//	x := simd.Vector<u8, 16>.Splat(200)
+//	fmt.Println(x.AddSaturated(x)[0]) // 255 (not 144, as + gives)
 func (v Vector<T, N>) AddSaturated(o Vector<T, N>) Vector<T, N> {
 	return match T {
 		i8 | u8 | i16 | u16 => vectorAddSaturated<T, N>(v, o),
@@ -300,6 +335,9 @@ func (v Vector<T, N>) AddSaturated(o Vector<T, N>) Vector<T, N> {
 // SubSaturated subtracts o's lanes from v's, a difference past the lane
 // type's ends stopping at the end, for 8- and 16-bit integer lanes: 5 -
 // 10 is 0 in a u8 lane.
+//
+//	x := simd.Vector<u8, 16>.Splat(200)
+//	fmt.Println(x.SubSaturated(simd.Vector<u8, 16>.Splat(201))[0]) // 0 (not 255, as - gives)
 func (v Vector<T, N>) SubSaturated(o Vector<T, N>) Vector<T, N> {
 	return match T {
 		i8 | u8 | i16 | u16 => vectorSubSaturated<T, N>(v, o),
@@ -308,26 +346,41 @@ func (v Vector<T, N>) SubSaturated(o Vector<T, N>) Vector<T, N> {
 }
 
 // And returns the bits set in both lanes of each pair.
+//
+//	x, y := simd.Vector<u8, 16>.Splat(12), simd.Vector<u8, 16>.Splat(10)
+//	fmt.Println(x.And(y)[0]) // 8
 func (v Vector<T, N>) And(o Vector<T, N>) Vector<T, N> {
 	return vectorAnd<T, N>(v, o)
 }
 
 // Or returns the bits set in either lane of each pair.
+//
+//	x, y := simd.Vector<u8, 16>.Splat(12), simd.Vector<u8, 16>.Splat(10)
+//	fmt.Println(x.Or(y)[0]) // 14
 func (v Vector<T, N>) Or(o Vector<T, N>) Vector<T, N> {
 	return vectorOr<T, N>(v, o)
 }
 
 // Xor returns the bits set in one lane of each pair and not the other.
+//
+//	x, y := simd.Vector<u8, 16>.Splat(12), simd.Vector<u8, 16>.Splat(10)
+//	fmt.Println(x.Xor(y)[0]) // 6
 func (v Vector<T, N>) Xor(o Vector<T, N>) Vector<T, N> {
 	return vectorXor<T, N>(v, o)
 }
 
 // AndNot returns the bits set in v's lane and not in o's.
+//
+//	x, y := simd.Vector<u8, 16>.Splat(12), simd.Vector<u8, 16>.Splat(10)
+//	fmt.Println(x.AndNot(y)[0]) // 4
 func (v Vector<T, N>) AndNot(o Vector<T, N>) Vector<T, N> {
 	return vectorAndNot<T, N>(v, o)
 }
 
 // Not returns each lane's bits flipped.
+//
+//	x := simd.Vector<u8, 16>.Splat(12)
+//	fmt.Println(x.Not()[0]) // 243
 func (v Vector<T, N>) Not() Vector<T, N> {
 	return vectorNot<T, N>(v)
 }
@@ -336,6 +389,9 @@ func (v Vector<T, N>) Not() Vector<T, N> {
 // for every lane; a count of the lane's width or more, or below 0, gives
 // zero lanes, as Snello's shifts of integers do. Float lanes are refused
 // where the program is compiled.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	fmt.Println(a.ShiftLeft(3).ToArray()) // [8 16 24 32]
 func (v Vector<T, N>) ShiftLeft(count int) Vector<T, N> {
 	return match T {
 		f32 | f64 => refuse("simd shifts integer lanes alone: a float lane has no bits to shift"),
@@ -347,6 +403,9 @@ func (v Vector<T, N>) ShiftLeft(count int) Vector<T, N> {
 // lane with zeros and a signed one with its sign; a count of the lane's
 // width or more, or below 0, gives zero lanes, or every bit the sign for
 // a signed lane. Float lanes are refused where the program is compiled.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	fmt.Println(a.ShiftRight(1).ToArray()) // [0 1 1 2]
 func (v Vector<T, N>) ShiftRight(count int) Vector<T, N> {
 	return match T {
 		f32 | f64 => refuse("simd shifts integer lanes alone: a float lane has no bits to shift"),
@@ -358,6 +417,9 @@ func (v Vector<T, N>) ShiftRight(count int) Vector<T, N> {
 // leave at the top coming back at the bottom, the same count for every
 // lane; a count past the lane's width goes round again, and one below 0
 // turns right. Float lanes are refused where the program is compiled.
+//
+//	x := simd.Vector<u8, 16>.Splat(0x81)
+//	fmt.Println(x.RotateLeft(4)[0]) // 24 (0x81 becomes 0x18)
 func (v Vector<T, N>) RotateLeft(count int) Vector<T, N> {
 	return match T {
 		f32 | f64 => refuse("simd rotates integer lanes alone: a float lane has no bits to rotate"),
@@ -375,6 +437,10 @@ func (v Vector<T, N>) Equal(o Vector<T, N>) Mask<T, N> {
 
 // NotEqual returns the mask of the lanes not equal to o's, a NaN lane
 // among them.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a.NotEqual(b).ToBits()) // 15 (every lane)
 func (v Vector<T, N>) NotEqual(o Vector<T, N>) Mask<T, N> {
 	return vectorNotEqual<T, N>(v, o)
 }
@@ -389,17 +455,29 @@ func (v Vector<T, N>) Less(o Vector<T, N>) Mask<T, N> {
 }
 
 // LessEqual returns the mask of the lanes less than or equal to o's.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a.LessEqual(b).ToBits()) // 3 (lanes 0 and 1)
 func (v Vector<T, N>) LessEqual(o Vector<T, N>) Mask<T, N> {
 	return vectorLessEqual<T, N>(v, o)
 }
 
 // Greater returns the mask of the lanes greater than o's.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a.Greater(b).ToBits()) // 12 (lanes 2 and 3)
 func (v Vector<T, N>) Greater(o Vector<T, N>) Mask<T, N> {
 	return vectorLess<T, N>(o, v)
 }
 
 // GreaterEqual returns the mask of the lanes greater than or equal to
 // o's.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(a.GreaterEqual(b).ToBits()) // 12 (lanes 2 and 3)
 func (v Vector<T, N>) GreaterEqual(o Vector<T, N>) Mask<T, N> {
 	return vectorLessEqual<T, N>(o, v)
 }
@@ -415,12 +493,18 @@ func (v Vector<T, N>) ReduceSum() T {
 
 // ReduceMin returns the least lane; of float lanes, a NaN is passed
 // over unless every lane is one.
+//
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(b.ReduceMin()) // 1
 func (v Vector<T, N>) ReduceMin() T {
 	return vectorReduceMin<T, N>(v)
 }
 
 // ReduceMax returns the greatest lane; of float lanes, a NaN is passed
 // over unless every lane is one.
+//
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	fmt.Println(b.ReduceMax()) // 4
 func (v Vector<T, N>) ReduceMax() T {
 	return vectorReduceMax<T, N>(v)
 }
@@ -452,6 +536,11 @@ func (v Vector<T, N>) Interleave(o Vector<T, N>) (Vector<T, N>, Vector<T, N>) {
 
 // Deinterleave undoes Interleave: of the lanes of v and then of o, the
 // first vector the even ones, the second the odd ones.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	b := simd.Vector<i32, 4>.FromArray([4]i32{4, 3, 2, 1})
+//	evens, odds := a.Deinterleave(b)
+//	fmt.Println(evens.ToArray(), odds.ToArray()) // [1 3 4 2] [2 4 3 1]
 func (v Vector<T, N>) Deinterleave(o Vector<T, N>) (Vector<T, N>, Vector<T, N>) {
 	return (vectorEvens<T, N>(v, o), vectorOdds<T, N>(v, o))
 }
@@ -470,16 +559,28 @@ func (v Vector<T, N>) As<U: Copy, M: int>() Vector<U, M> {
 
 // A Mask holds a lane true or false for each lane of a Vector<T, N>, as
 // a comparison of two gives it.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	over := a.Greater(simd.Vector<i32, 4>.Splat(2))
+//	fmt.Println(over.Any(), over.Count(), over.FirstSet()) // true 2 Some(2)
 struct Mask<T: Copy, N: int> impl Copy {
 	lanes [N]T
 }
 
 // Any reports whether a lane is true.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	over := a.Greater(simd.Vector<i32, 4>.Splat(2))
+//	fmt.Println(over.Any()) // true
 func (m Mask<T, N>) Any() bool {
 	return maskAny<T, N>(m)
 }
 
 // All reports whether every lane is true.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	over := a.Greater(simd.Vector<i32, 4>.Splat(2))
+//	fmt.Println(over.All()) // false
 func (m Mask<T, N>) All() bool {
 	return maskAll<T, N>(m)
 }
@@ -526,6 +627,10 @@ func (m Mask<T, N>) LastSet() int? {
 }
 
 // Count returns how many lanes are true.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	over := a.Greater(simd.Vector<i32, 4>.Splat(2))
+//	fmt.Println(over.Count()) // 2 (the 3 and the 4)
 func (m Mask<T, N>) Count() int {
 	return bits.OnesCount64(maskBits<T, N>(m))
 }
@@ -540,21 +645,37 @@ func (m Mask<T, N>) Select(a Vector<T, N>, b Vector<T, N>) Vector<T, N> {
 }
 
 // And returns the mask of the lanes true in both.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	low, high := a.Less(simd.Vector<i32, 4>.Splat(4)), a.Greater(simd.Vector<i32, 4>.Splat(1))
+//	fmt.Println(low.And(high).Count()) // 2 (the 2 and the 3)
 func (m Mask<T, N>) And(o Mask<T, N>) Mask<T, N> {
 	return maskAnd<T, N>(m, o)
 }
 
 // Or returns the mask of the lanes true in either.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	low, high := a.Less(simd.Vector<i32, 4>.Splat(4)), a.Greater(simd.Vector<i32, 4>.Splat(1))
+//	fmt.Println(low.Or(high).All()) // true
 func (m Mask<T, N>) Or(o Mask<T, N>) Mask<T, N> {
 	return maskOr<T, N>(m, o)
 }
 
 // Xor returns the mask of the lanes true in one and not the other.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	low, high := a.Less(simd.Vector<i32, 4>.Splat(4)), a.Greater(simd.Vector<i32, 4>.Splat(1))
+//	fmt.Println(low.Xor(high).Count()) // 2 (the 1 and the 4)
 func (m Mask<T, N>) Xor(o Mask<T, N>) Mask<T, N> {
 	return maskXor<T, N>(m, o)
 }
 
 // Not returns the mask of the lanes false in m.
+//
+//	a := simd.Vector<i32, 4>.FromArray([4]i32{1, 2, 3, 4})
+//	over := a.Greater(simd.Vector<i32, 4>.Splat(2))
+//	fmt.Println(over.Not().ToBits()) // 3 (lanes 0 and 1)
 func (m Mask<T, N>) Not() Mask<T, N> {
 	return maskNot<T, N>(m)
 }

@@ -15,29 +15,49 @@ import "iter"
 // and a count instead. Its zero value is N empty slots,
 // buffer.Fixed<string, 16>{}, and it drops what its full slots hold
 // when it is dropped.
+//
+//	var slots buffer.Fixed<string, 4>
+//	_ = slots.Insert(1, "b".Clone())
+//	fmt.Println(slots.Get(1), slots.Get(0)) // Some("b") None
+//	fmt.Println(slots.Count(), slots.Len()) // 1 4
 struct Fixed<T, N: int> impl IndexMut<int, T> {
 	slots [N]T?
 	count int
 }
 
 // Len returns the number of slots, N.
+//
+//	var slots buffer.Fixed<int, 4>
+//	fmt.Println(slots.Len()) // 4
 func (f ref Fixed<T, N>) Len() int {
 	return N
 }
 
 // Count returns the number of full slots.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(3, 7)
+//	fmt.Println(slots.Count()) // 1
 func (f ref Fixed<T, N>) Count() int {
 	return f.count
 }
 
 // IsFull reports whether slot i holds a value: false for a slot past
 // either end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(3, 7)
+//	fmt.Println(slots.IsFull(3), slots.IsFull(0)) // true false
 func (f ref Fixed<T, N>) IsFull(i int) bool {
 	return i >= 0 && i < N && f.slots[i].IsSome()
 }
 
 // Insert moves v into the empty slot i and returns None, or gives v back
 // when the slot is full or past either end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	fmt.Println(slots.Insert(0, 7)) // None (stored)
+//	fmt.Println(slots.Insert(0, 8)) // Some(8) (given back: the slot is full)
 func (f mut Fixed<T, N>) Insert(i int, v T) T? {
 	if i < 0 || i >= N || f.slots[i].IsSome() {
 		return Some(v)
@@ -50,6 +70,11 @@ func (f mut Fixed<T, N>) Insert(i int, v T) T? {
 
 // Take moves the value out of slot i, which is empty after, or returns
 // None when the slot is empty or past either end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	fmt.Println(slots.Take(0)) // Some(7)
+//	fmt.Println(slots.Take(0)) // None
 func (f mut Fixed<T, N>) Take(i int) T? {
 	if !f.IsFull(i) {
 		return None
@@ -62,6 +87,10 @@ func (f mut Fixed<T, N>) Take(i int) T? {
 // Remove moves the value out of slot i, which is empty after: Take for a
 // slot the container's rules say is full, ending the program as f[i]
 // does when it is past either end or empty.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	fmt.Println(slots.Remove(0), slots.Count()) // 7 0
 func (f mut Fixed<T, N>) Remove(i int) T {
 	return match take(mut f.slots[i]) {
 		Some(v) => {
@@ -74,6 +103,10 @@ func (f mut Fixed<T, N>) Remove(i int) T {
 
 // Get lends the value in slot i, or returns None when the slot is empty
 // or past either end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	fmt.Println(slots.Get(0), slots.Get(1)) // Some(7) None
 func (f ref Fixed<T, N>) Get(i int) ref T? {
 	if i < 0 || i >= N {
 		return None
@@ -87,6 +120,13 @@ func (f ref Fixed<T, N>) Get(i int) ref T? {
 
 // GetMut lends the value in slot i for changing, or returns None when
 // the slot is empty or past either end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	if v := slots.GetMut(0) {
+//		*v += 1
+//	}
+//	fmt.Println(slots.Get(0)) // Some(8)
 func (f mut Fixed<T, N>) GetMut(i int) mut T? {
 	if i < 0 || i >= N {
 		return None
@@ -101,6 +141,10 @@ func (f mut Fixed<T, N>) GetMut(i int) mut T? {
 // Index lends the value in slot i, which f[i] reads: an index past
 // either end ends the program as xs[i] past a slice's end does, and so
 // does an empty slot.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	fmt.Println(slots[0]) // 7
 func (f ref Fixed<T, N>) Index(i int) ref T {
 	return match f.slots[i] {
 		Some(v) => v,
@@ -110,6 +154,11 @@ func (f ref Fixed<T, N>) Index(i int) ref T {
 
 // IndexMut lends the value in slot i for changing, which f[i] = v and a
 // mut method called on f[i] go through, ending the program as Index does.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 7)
+//	slots[0] = 9
+//	fmt.Println(slots[0]) // 9
 func (f mut Fixed<T, N>) IndexMut(i int) mut T {
 	return match f.slots[i] {
 		Some(v) => v,
@@ -122,6 +171,11 @@ func (f mut Fixed<T, N>) IndexMut(i int) mut T {
 // false, and moves nothing, when a slot of the first run is empty, one
 // of the second outside the first is full, or either run reaches past
 // the end.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 5)
+//	fmt.Println(slots.Move(0, 3, 1))        // true
+//	fmt.Println(slots.Get(0), slots.Get(3)) // None Some(5)
 func (f mut Fixed<T, N>) Move(from int, to int, n int) bool {
 	if from < 0 || to < 0 || n < 0 || n > N-from || n > N-to {
 		return false
@@ -161,6 +215,12 @@ func (f mut Fixed<T, N>) Move(from int, to int, n int) bool {
 // slots from to of f, and returns true; it returns false, and moves
 // nothing, when a slot of src's run is empty, one of f's is full, or
 // either run reaches past its end. src may hold another number of slots.
+//
+//	var small buffer.Fixed<int, 1>
+//	var large buffer.Fixed<int, 4>
+//	_ = small.Insert(0, 5)
+//	fmt.Println(large.MoveFrom(mut small, 0, 3, 1)) // true
+//	fmt.Println(large.Get(3), small.Count())        // Some(5) 0
 func (f mut Fixed<T, N>) MoveFrom<M: int>(src mut Fixed<T, M>, from int, to int, n int) bool {
 	if from < 0 || to < 0 || n < 0 || n > M-from || n > N-to {
 		return false
@@ -180,6 +240,11 @@ func (f mut Fixed<T, N>) MoveFrom<M: int>(src mut Fixed<T, M>, from int, to int,
 }
 
 // Clear drops what every full slot holds, leaving every slot empty.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(0, 5)
+//	slots.Clear()
+//	fmt.Println(slots.Count()) // 0
 func (f mut Fixed<T, N>) Clear() {
 	for i := 0; i < N && f.count > 0; i++ {
 		if f.slots[i].IsSome() {
@@ -211,6 +276,13 @@ func (f ref Fixed<T, N>) runIs(i int, n int, full bool) bool {
 
 // FixedIter walks the full slots of a Fixed in index order, each with
 // its index, as Full walks a Buffer's.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(1, 10)
+//	_ = slots.Insert(3, 30)
+//	for i, v := range slots.Full() {
+//		fmt.Println(i, v) // 1 10, then 3 30
+//	}
 struct FixedIter<T, N: int> impl iter.Iterator<(int, ref T)> {
 	fixed ref Fixed<T, N>
 	at    int
@@ -218,6 +290,12 @@ struct FixedIter<T, N: int> impl iter.Iterator<(int, ref T)> {
 
 // Next lends the next full slot with its index, or returns None once
 // every one has been given.
+//
+//	var slots buffer.Fixed<int, 4>
+//	_ = slots.Insert(2, 20)
+//	walk := slots.Full()
+//	fmt.Println(walk.Next()) // Some((2, 20))
+//	fmt.Println(walk.Next()) // None
 func (it mut FixedIter<T, N>) Next() (int, ref T)? {
 	for it.at < N {
 		i := it.at

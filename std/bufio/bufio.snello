@@ -260,6 +260,12 @@ func (b mut Writer<W>) WriteString(s ref string) Result<int, io.Error> {
 // WriteByte adds the byte c to the buffer, writing the buffer out first
 // when it is full. Its error is the one Flush meets, or the one kept
 // from an earlier call.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriter(mut out)
+//	w.WriteByte('A') ?? return
+//	w.Flush() ?? return
+//	fmt.Println(w.Get().String()) // A
 func (b mut Writer<W>) WriteByte(c byte) Result<(), io.Error> {
 	if e := b.err {
 		return Err(e.Clone())
@@ -278,6 +284,12 @@ func (b mut Writer<W>) WriteByte(c byte) Result<(), io.Error> {
 // them, into the buffer, and returns how many, one to four; a value
 // that is no code point writes utf8.RuneError. Nothing is allocated;
 // it fails as Write fails.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriter(mut out)
+//	fmt.Println(w.WriteRune('é') ?? 0) // 2
+//	w.Flush() ?? return
+//	fmt.Println(w.Get().String()) // é
 func (b mut Writer<W>) WriteRune(r rune) Result<int, io.Error> {
 	if e := b.err {
 		return Err(e.Clone())
@@ -336,18 +348,34 @@ func (b mut Writer<W>) Flush() Result<(), io.Error> {
 
 // Buffered returns how many bytes the buffer holds that Flush has not
 // written yet.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriter(mut out)
+//	w.WriteString("hello") ?? return
+//	fmt.Println(w.Buffered()) // 5
+//	w.Flush() ?? return
+//	fmt.Println(w.Buffered()) // 0
 func (b ref Writer<W>) Buffered() int {
 	return b.buffered
 }
 
 // Available returns how many bytes the buffer has room for before a
 // write fills it.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriterSize(mut out, 64)
+//	w.WriteString("hello") ?? return
+//	fmt.Println(w.Available()) // 59
 func (b ref Writer<W>) Available() int {
 	return len(b.buf) - b.buffered
 }
 
 // Size returns the size of the buffer: 4096 bytes, or what
 // NewWriterSize was given.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriterSize(mut out, 64)
+//	fmt.Println(w.Size()) // 64
 func (b ref Writer<W>) Size() int {
 	return len(b.buf)
 }
@@ -355,6 +383,14 @@ func (b ref Writer<W>) Size() int {
 // Reset drops the bytes buffered and not written, and the error that
 // stopped the Writer, so it writes again; the Writer keeps the writer it
 // was made with, since it holds the borrow for its life.
+//
+//	var out strings.Builder
+//	w := bufio.NewWriter(mut out)
+//	w.WriteString("dropped") ?? return
+//	w.Reset()
+//	w.WriteString("kept") ?? return
+//	w.Flush() ?? return
+//	fmt.Println(w.Get().String()) // kept
 func (b mut Writer<W>) Reset() {
 	b.buffered = 0
 	b.err = None
@@ -386,6 +422,12 @@ func NewReader<R: io.Reader>(r mut R) Reader<R> {
 // least as large as the buffer, when it holds nothing, is read into
 // directly, with no copy. An error is the one the reader under it
 // returned. It is io.Reader's method.
+//
+//	src := strings.NewReader("hello")
+//	r := bufio.NewReader(mut src)
+//	p := make([]byte, 4)
+//	n := r.Read(mut p) ?? 0
+//	fmt.Println(n, p[0:n].Text()) // 4 hell
 func (r mut Reader<R>) Read(p mut []byte) Result<int, io.Error> {
 	r.lastRuneWidth = nothingToUnread
 	if len(p) == 0 {
@@ -469,6 +511,12 @@ func (r mut Reader<R>) ReadRune() Result<(rune, int)?, io.Error> {
 // after any other call, even one that read nothing, it returns false
 // and changes nothing. It is stricter than UnreadByte, which puts back
 // the last byte after any read.
+//
+//	src := strings.NewReader("éa")
+//	r := bufio.NewReader(mut src)
+//	fmt.Println(r.ReadRune() ?? None) // Some((233, 2))
+//	fmt.Println(r.UnreadRune())       // true
+//	fmt.Println(r.ReadRune() ?? None) // Some((233, 2)) (the same rune again)
 func (r mut Reader<R>) UnreadRune() bool {
 	if r.lastRuneWidth < 0 || r.start < r.lastRuneWidth {
 		return false
@@ -606,11 +654,21 @@ func (r mut Reader<R>) Discard(n int) Result<int, io.Error> {
 
 // Buffered returns how many bytes are read from the reader under it and
 // not handed out yet: what Read gives at once without asking it.
+//
+//	src := strings.NewReader("hello")
+//	r := bufio.NewReader(mut src)
+//	fmt.Println(r.Buffered()) // 0
+//	_ = r.ReadByte()
+//	fmt.Println(r.Buffered()) // 4 (read ahead, and not handed out yet)
 func (r ref Reader<R>) Buffered() int {
 	return r.end - r.start
 }
 
 // Size returns the size of the buffer, 4096 bytes.
+//
+//	src := strings.NewReader("hello")
+//	r := bufio.NewReader(mut src)
+//	fmt.Println(r.Size() >= len("hello")) // true
 func (r ref Reader<R>) Size() int {
 	return len(r.buf)
 }
@@ -618,6 +676,12 @@ func (r ref Reader<R>) Size() int {
 // Reset drops what the buffer holds and forgets what could be unread,
 // so the next read asks the reader under it afresh; the Reader keeps
 // the reader it was made with, since it holds the borrow for its life.
+//
+//	src := strings.NewReader("hello")
+//	r := bufio.NewReader(mut src)
+//	_ = r.ReadByte()
+//	r.Reset()
+//	fmt.Println(r.Buffered()) // 0 (what was read ahead is dropped)
 func (r mut Reader<R>) Reset() {
 	r.start = 0
 	r.end = 0
@@ -631,6 +695,12 @@ func (r mut Reader<R>) Reset() {
 // end of the input leaving it the last. Before any byte was read, and
 // after Peek, UnreadRune or another UnreadByte, it returns false and
 // changes nothing.
+//
+//	src := strings.NewReader("ab")
+//	r := bufio.NewReader(mut src)
+//	fmt.Println(r.ReadByte() ?? None) // Some(97)
+//	fmt.Println(r.UnreadByte())       // true
+//	fmt.Println(r.ReadByte() ?? None) // Some(97) (the same byte again)
 func (r mut Reader<R>) UnreadByte() bool {
 	if r.lastByte < 0 || (r.start == 0 && r.end > 0) {
 		return false
@@ -704,6 +774,12 @@ func NewScannerSplit<R: io.Reader>(r mut R, split func(data ref []byte, atEOF bo
 // newline; at the end of the input a last line without a newline is a
 // line. NewScanner reads the same lines, by a search that resumes where
 // it stopped, so a Scanner of lines is faster than one of ScanLines.
+//
+//	src := strings.NewReader("one\ntwo\n")
+//	s := bufio.NewScannerSplit(mut src, bufio.ScanLines)
+//	for s.Scan() {
+//		fmt.Println(s.Text()) // one, then two
+//	}
 func ScanLines(data ref []byte, atEOF bool) Split? {
 	if i := data.Index(ref newline) {
 		return Some(Split{Start: 0, End: withoutCarriageReturn(data, i), Advance: i + 1})
@@ -721,6 +797,12 @@ func ScanLines(data ref []byte, atEOF bool) Split? {
 // starts no rune counting as part of a word, Advance past the white
 // space that ends it. Words reads the same words, by a search that
 // resumes where it stopped.
+//
+//	src := strings.NewReader("  go   build ")
+//	s := bufio.NewScannerSplit(mut src, bufio.ScanWords)
+//	for s.Scan() {
+//		fmt.Println(s.Text()) // go, then build
+//	}
 func ScanWords(data ref []byte, atEOF bool) Split? {
 	start := 0
 	for start < len(data) {
@@ -756,6 +838,12 @@ func ScanWords(data ref []byte, atEOF bool) Split? {
 // sequence, a byte that starts no rune a token of its own, as a range
 // over a string reads one; a rune cut short by what was read waits for
 // the rest, and at the end of the input is given as the bytes it has.
+//
+//	src := strings.NewReader("hé")
+//	s := bufio.NewScannerSplit(mut src, bufio.ScanRunes)
+//	for s.Scan() {
+//		fmt.Println(s.Text()) // h, then é
+//	}
 func ScanRunes(data ref []byte, atEOF bool) Split? {
 	if len(data) == 0 {
 		return None
@@ -774,6 +862,12 @@ func ScanRunes(data ref []byte, atEOF bool) Split? {
 }
 
 // ScanBytes is the split function of bytes: each token is one byte.
+//
+//	src := strings.NewReader("Go")
+//	s := bufio.NewScannerSplit(mut src, bufio.ScanBytes)
+//	for s.Scan() {
+//		fmt.Println(s.Bytes()) // [71], then [111]
+//	}
 func ScanBytes(data ref []byte, atEOF bool) Split? {
 	if len(data) == 0 {
 		return None
@@ -801,6 +895,14 @@ func (s mut Scanner<R>) Buffer(size int) {
 // is read without its ending, a newline or a carriage return and a
 // newline; a last line without one is a line too. It blocks while the
 // reader under it does, and may grow the buffer, doubling it.
+//
+//	src := strings.NewReader("one\ntwo\n")
+//	lines := bufio.NewScanner(mut src)
+//	count := 0
+//	for lines.Scan() {
+//		count++
+//	}
+//	fmt.Println(count) // 2
 func (s mut Scanner<R>) Scan() bool {
 	for {
 		if s.mode == scanSplit {
@@ -850,6 +952,12 @@ func (s mut Scanner<R>) Scan() bool {
 // it; the bytes are the Scanner's buffer, with no copy, and the borrow
 // lasts as long as the Scanner's, until the next Scan. Before Scan, or
 // after it returned false, it is empty.
+//
+//	src := strings.NewReader("port=80\n")
+//	lines := bufio.NewScanner(mut src)
+//	for lines.Scan() {
+//		fmt.Println(lines.Bytes().HasPrefix("port".Bytes())) // true
+//	}
 func (s ref Scanner<R>) Bytes() ref []byte {
 	end := s.tokenEnd
 	if s.mode == scanLines {
@@ -868,6 +976,14 @@ func (s ref Scanner<R>) Bytes() ref []byte {
 // Text returns the last line Scan read, without its line ending, the
 // last word or the last token, as a new string the caller owns: a copy
 // of Bytes.
+//
+//	src := strings.NewReader("ada\nalan\n")
+//	lines := bufio.NewScanner(mut src)
+//	names := []string{}
+//	for lines.Scan() {
+//		names.Push(lines.Text())
+//	}
+//	fmt.Println(names) // [ada alan]
 func (s ref Scanner<R>) Text() string {
 	return string(s.Bytes())
 }

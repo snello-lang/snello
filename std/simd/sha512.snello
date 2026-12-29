@@ -18,11 +18,19 @@ package simd
 // TwoRounds, the words of the first eight the block's own and Schedule's
 // after them, each with the round's constants added; state + before ends
 // the block.
+//
+//	if sha := simd.SHA512.Detect() {
+//		words := simd.Vector<u64, 2>.Splat(0)
+//		next := sha.TwoRounds(simd.SHA512State.FromArray([8]u64{1, 2, 3, 4, 5, 6, 7, 8}), words)
+//		fmt.Println(next.ToArray()[2]) // 1 (two rounds move the first word two places on)
+//	}
 struct SHA512 impl Copy, Opaque {}
 
 // SHA512.Detect returns a SHA512 when the processor has the instructions,
 // and None when it does not. The processor was asked once, when the
 // program started.
+//
+//	fmt.Println(simd.SHA512.Detect().IsSome()) // true (on a processor with the instructions)
 func SHA512.Detect() SHA512? {
 	if !hasSHA512() {
 		return None
@@ -34,6 +42,12 @@ func SHA512.Detect() SHA512? {
 // TwoRounds returns state after two rounds of SHA-512, words holding the
 // two words of the message schedule the rounds take, the first in lane 0,
 // each with its round's constant added.
+//
+//	if sha := simd.SHA512.Detect() {
+//		state := simd.SHA512State.FromArray([8]u64{1, 2, 3, 4, 5, 6, 7, 8})
+//		next := sha.TwoRounds(state, simd.Vector<u64, 2>.Splat(0))
+//		fmt.Println(next.ToArray()[2], next.ToArray()[3]) // 1 2 (moved two places on)
+//	}
 func (s SHA512) TwoRounds(state SHA512State, words Vector<u64, 2>) SHA512State {
 	return sha512TwoRounds(state, words)
 }
@@ -43,6 +57,13 @@ func (s SHA512) TwoRounds(state SHA512State, words Vector<u64, 2>) SHA512State {
 // hold the sixteen, a is the first, b the second, e the fifth, f the
 // sixth and h the eighth; the third, the fourth and the seventh are not
 // needed.
+//
+//	if sha := simd.SHA512.Detect() {
+//		first := simd.Vector<u64, 2>.FromArray([2]u64{0x6162638000000000, 0}) // the message "abc"
+//		zeros := simd.Vector<u64, 2>.Splat(0)
+//		last := simd.Vector<u64, 2>.FromArray([2]u64{0, 24}) // its length in bits
+//		fmt.Printf("%x\n", sha.Schedule(first, zeros, zeros, zeros, last)[0]) // 6162638000000000
+//	}
 func (s SHA512) Schedule(a Vector<u64, 2>, b Vector<u64, 2>, e Vector<u64, 2>, f Vector<u64, 2>, h Vector<u64, 2>) Vector<u64, 2> {
 	return sha512Schedule(a, b, e, f, h)
 }
@@ -50,6 +71,10 @@ func (s SHA512) Schedule(a Vector<u64, 2>, b Vector<u64, 2>, e Vector<u64, 2>, f
 // A SHA512State is the eight words of a SHA-512 under way: FromArray puts
 // the words in it and ToArray takes them out, once before a message's
 // first block and once after its last.
+//
+//	words := [8]u64{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA512State.FromArray(words)
+//	fmt.Println(state.ToArray()) // [1 2 3 4 5 6 7 8]
 struct SHA512State impl Copy, Add {
 	ab Vector<u64, 2>
 	cd Vector<u64, 2>
@@ -59,6 +84,10 @@ struct SHA512State impl Copy, Add {
 
 // SHA512State.FromArray returns the state of the words a to h, as FIPS
 // 180-4 names them, a the first.
+//
+//	words := [8]u64{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA512State.FromArray(words)
+//	fmt.Println(state.ToArray()[0]) // 1
 func SHA512State.FromArray(words [8]u64) SHA512State {
 	return SHA512State{
 		ab: Vector<u64, 2>.FromArray([2]u64{words[0], words[1]}),
@@ -69,6 +98,10 @@ func SHA512State.FromArray(words [8]u64) SHA512State {
 }
 
 // ToArray returns the words a to h, a the first.
+//
+//	words := [8]u64{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA512State.FromArray(words)
+//	fmt.Println(state.ToArray()) // [1 2 3 4 5 6 7 8]
 func (s SHA512State) ToArray() [8]u64 {
 	ab := s.ab.ToArray()
 	cd := s.cd.ToArray()
@@ -79,6 +112,10 @@ func (s SHA512State) ToArray() [8]u64 {
 
 // Add returns the state whose every word is the sum of s's and o's,
 // wrapping: the end of a block, which adds the state before it.
+//
+//	words := [8]u64{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA512State.FromArray(words)
+//	fmt.Println((state + state).ToArray()) // [2 4 6 8 10 12 14 16]
 func (s SHA512State) Add(o SHA512State) SHA512State {
 	return SHA512State{ab: s.ab + o.ab, cd: s.cd + o.cd, ef: s.ef + o.ef, gh: s.gh + o.gh}
 }

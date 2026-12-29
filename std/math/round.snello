@@ -78,18 +78,24 @@ const halfExponent u64 = 0x3FE
 // Floor(1.5) is 1 and Floor(-1.5) is -2. An infinity, a NaN and a zero
 // are returned as they are. It is the processor's rounding instruction,
 // which the compiler writes in place of the call.
+//
+//	fmt.Println(math.Floor(1.5), math.Floor(-1.5)) // 1 -2
 func Floor(x f64) f64
 
 // Ceil returns the least whole number not below x, exact: Ceil(1.5) is
 // 2 and Ceil(-1.5) is -1. An infinity, a NaN and a zero are returned as
 // they are, and a negative x above -1 gives -0. It is the processor's
 // rounding instruction, which the compiler writes in place of the call.
+//
+//	fmt.Println(math.Ceil(1.5), math.Ceil(-1.5)) // 2 -1
 func Ceil(x f64) f64
 
 // Trunc returns x without its fraction, the whole number toward zero,
 // exact: Trunc(1.5) is 1 and Trunc(-1.5) is -1. An infinity, a NaN and
 // a zero are returned as they are. It is the processor's rounding
 // instruction, which the compiler writes in place of the call.
+//
+//	fmt.Println(math.Trunc(1.5), math.Trunc(-1.5)) // 1 -1
 func Trunc(x f64) f64
 
 // Round returns the whole number nearest x, a half going away from
@@ -100,6 +106,8 @@ func Trunc(x f64) f64
 // It is Trunc(x), one unit further from zero when the fraction it
 // dropped is a half or more: that fraction, which the subtraction gives
 // exactly, doubled and truncated is that unit or a zero of x's sign.
+//
+//	fmt.Println(math.Round(2.4), math.Round(2.5), math.Round(-2.5)) // 2 3 -3
 func Round(x f64) f64 {
 	whole := Trunc(x)
 	if Abs(x) > MaxFloat64 {
@@ -112,6 +120,8 @@ func Round(x f64) f64 {
 // Copysign returns a value with the magnitude of x and the sign of
 // sign, exact: Copysign(3, -1) is -3. It reads the sign bit of sign, so
 // a -0 or a NaN with its sign bit set counts as negative.
+//
+//	fmt.Println(math.Copysign(3, -1)) // -3
 func Copysign(x, sign f64) f64 {
 	return Float64frombits(Float64bits(x)&magnitudeMask | Float64bits(sign)&signBit)
 }
@@ -125,6 +135,8 @@ func Copysign(x, sign f64) f64 {
 // The remainder is worked out on the two significands as integers, by
 // shifting and subtracting one bit of the quotient at a time, a choice
 // with no branch, so no step rounds.
+//
+//	fmt.Println(math.Mod(7, 3), math.Mod(-7, 3)) // 1 -1
 func Mod(x, y f64) f64 {
 	xEncoding := Float64bits(x)
 	sign := xEncoding & signBit
@@ -181,6 +193,9 @@ func Mod(x, y f64) f64 {
 //
 // Mod by 2y brings |x| below 2|y|, and at most two subtractions of |y|
 // then bring it within half of |y|, each exact.
+//
+//	fmt.Println(math.Remainder(5, 3)) // -1 (6 is the nearest multiple of 3)
+//	fmt.Println(math.Mod(5, 3))       // 2
 func Remainder(x, y f64) f64 {
 	xEncoding := Float64bits(x)
 	sign := xEncoding & signBit

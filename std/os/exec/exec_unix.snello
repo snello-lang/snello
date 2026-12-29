@@ -27,6 +27,9 @@ const executableBits os.FileMode = 0o111
 // name with a separator with what is wrong with the file it names: the
 // error of looking it up, or one of Kind io.Permission for a file that
 // may not run, or a directory.
+//
+//	fmt.Println(exec.LookPath("sh").IsOk())              // true
+//	fmt.Println(exec.LookPath("no-such-program").IsOk()) // false
 func LookPath(name ref string) Result<string, io.Error> {
 	if name.Contains("/") {
 		runs(name)?

@@ -39,6 +39,11 @@ struct Set<T: Eq + Hash> impl fmt.Stringer {
 // each; it lends the set for as long as it lives, so the set cannot
 // change during the walk. Set.Iter makes one, and the adapters of
 // iter.Iterator wrap it.
+//
+//	s := set.From([]int{1, 2, 3})
+//	for x := range s.Iter() {
+//		fmt.Println(x) // 1, then 2, then 3
+//	}
 struct Iter<T: Eq + Hash> impl iter.Iterator<ref T> {
 	s  ref Set<T>
 	at int
@@ -46,6 +51,10 @@ struct Iter<T: Eq + Hash> impl iter.Iterator<ref T> {
 
 // New returns an empty set of values of type T, the same set as the
 // zero value.
+//
+//	s := set.New<string>()
+//	fmt.Println(s.Insert("go")) // true
+//	fmt.Println(s.Insert("go")) // false (already there)
 func New<T: Eq + Hash>() Set<T> {
 	return Set<T>{}
 }
@@ -99,12 +108,19 @@ func (s mut Set<T>) Insert(v T) bool {
 
 // Contains reports whether v is in the set. v is only read: one hash
 // and one look-up.
+//
+//	s := set.From([]int{1, 2, 3})
+//	fmt.Println(s.Contains(ref 2), s.Contains(ref 9)) // true false
 func (s ref Set<T>) Contains(v ref T) bool {
 	return s.m.Contains(v)
 }
 
 // Remove takes v out of the set, dropping the set's value, and reports
 // whether it was there. v is only read.
+//
+//	s := set.From([]int{1, 2, 3})
+//	fmt.Println(s.Remove(ref 2)) // true
+//	fmt.Println(s)               // set[1 3]
 func (s mut Set<T>) Remove(v ref T) bool {
 	return s.m.Remove(v).IsSome()
 }
@@ -181,6 +197,10 @@ func (s mut Set<T>) Retain(predicate func(ref T) bool) {
 // subset of every set. It answers false at once when s is the larger,
 // and otherwise costs a look-up in o for each value of s, up to the
 // first o lacks.
+//
+//	s := set.From([]int{1, 2, 3})
+//	few := set.From([]int{1, 2})
+//	fmt.Println(few.IsSubset(ref s), s.IsSubset(ref few)) // true false
 func (s ref Set<T>) IsSubset(o ref Set<T>) bool {
 	if s.Len() > o.Len() {
 		return false
@@ -196,6 +216,10 @@ func (s ref Set<T>) IsSubset(o ref Set<T>) bool {
 }
 
 // IsSuperset reports whether s holds every value of o: o.IsSubset(s).
+//
+//	s := set.From([]int{1, 2, 3})
+//	few := set.From([]int{1, 2})
+//	fmt.Println(s.IsSuperset(ref few)) // true
 func (s ref Set<T>) IsSuperset(o ref Set<T>) bool {
 	return o.IsSubset(s)
 }
@@ -203,6 +227,10 @@ func (s ref Set<T>) IsSuperset(o ref Set<T>) bool {
 // IsDisjoint reports whether s and o hold no value in common; an empty
 // set is disjoint from every set. It costs a look-up in the larger set
 // for each value of the smaller, up to the first shared.
+//
+//	s := set.From([]int{1, 2, 3})
+//	others := set.From([]int{8, 9})
+//	fmt.Println(s.IsDisjoint(ref others)) // true
 func (s ref Set<T>) IsDisjoint(o ref Set<T>) bool {
 	if s.Len() > o.Len() {
 		return o.IsDisjoint(s)
@@ -218,17 +246,27 @@ func (s ref Set<T>) IsDisjoint(o ref Set<T>) bool {
 }
 
 // Len returns how many values the set holds.
+//
+//	s := set.From([]int{1, 2, 3})
+//	fmt.Println(s.Len()) // 3
 func (s ref Set<T>) Len() int {
 	return len(s.m)
 }
 
 // IsEmpty reports whether the set holds no value.
+//
+//	s := set.New<int>()
+//	fmt.Println(s.IsEmpty()) // true
 func (s ref Set<T>) IsEmpty() bool {
 	return len(s.m) == 0
 }
 
 // Clear drops every value, and the memory they were held in with them:
 // the map is replaced by an empty one, and its table goes with it.
+//
+//	s := set.From([]int{1, 2, 3})
+//	s.Clear()
+//	fmt.Println(s.Len()) // 0
 func (s mut Set<T>) Clear() {
 	s.m = map[T](){}
 }
@@ -246,6 +284,9 @@ func (s ref Set<T>) Iter() Iter<T> {
 // String returns the values in insertion order as a new string, written
 // as a slice of them is printed, each by fmt.Sprint: set[a b c]. It is
 // how fmt prints a Set.
+//
+//	s := set.From([]int{1, 2, 3})
+//	fmt.Println(s) // set[1 2 3]
 func (s ref Set<T>) String() string {
 	out := "set["
 	sep := ""
@@ -262,6 +303,11 @@ func (s ref Set<T>) String() string {
 // from the set, not from the Iter, so it stays good while the walk goes
 // on and for as long as the set is lent; nothing is copied. A call
 // steps past the slots of values removed from the set.
+//
+//	s := set.From([]int{1, 2, 3})
+//	it := s.Iter()
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
 func (it mut Iter<T>) Next() ref T? {
 	if (i, v, _) := it.s.m.Entry(it.at) {
 		it.at = i + 1

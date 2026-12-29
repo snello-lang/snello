@@ -95,12 +95,20 @@ struct Args impl Stringer {
 }
 
 // Format lends the format the Args was built from, as it was written.
+//
+//	func info(a fmt.Args) { fmt.Println(a.Format()) } // served %d files
+//
+//	info("served %d files", 3)
 func (a ref Args) Format() ref string {
 	return rawFormat(a)
 }
 
 // String formats the Args into a new string, as Sprintf does: an Args
 // given to Println, or to a verb, prints as its text.
+//
+//	func info(a fmt.Args) { fmt.Println("info: " + a.String()) } // info: served 3 files
+//
+//	info("served %d files", 3)
 func (a ref Args) String() string {
 	return argsText(a)
 }
@@ -155,6 +163,13 @@ trait Formatter {
 // is what the verb prints. It is an io.Writer, so a Format may write
 // into it with Fprintf, and Pad and PadNumber write a text with the
 // width applied.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.Pad("#" + t.name)
+//	}
+//
+//	fmt.Printf("[%6v]\n", Tag{name: "go"}) // [   #go]
 struct State impl io.Writer {
 	out       []byte
 	width     int?
@@ -164,16 +179,38 @@ struct State impl io.Writer {
 }
 
 // Width returns the width the verb gave, 8 for %8v, or None.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteString(ref fmt.Sprint(t.name, " in ", f.Width() ?? 0))
+//	}
+//
+//	fmt.Printf("[%6v]\n", Tag{name: "go"}) // [go in 6]
 func (f ref State) Width() int? {
 	return f.width
 }
 
 // Precision returns the precision the verb gave, 2 for %.2v, or None.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		n := min(f.Precision() ?? len(t.name), len(t.name))
+//		f.WriteString(t.name[0:n])
+//	}
+//
+//	fmt.Printf("[%.1v]\n", Tag{name: "go"}) // [g]
 func (f ref State) Precision() int? {
 	return f.precision
 }
 
 // Minus reports the minus flag, %-8v: a width pads on the right.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteString(if f.Minus() { "left" } else { "right" })
+//	}
+//
+//	fmt.Printf("[%-6v]\n", Tag{name: "go"}) // [left]
 func (f ref State) Minus() bool {
 	return f.minus
 }
@@ -182,27 +219,65 @@ func (f ref State) Minus() bool {
 // after its sign, which PadNumber does. A minus flag overrides it, and
 // so does a precision with %d, %x, %X, %o or %b, whose digits the
 // precision makes up, as for a number; Zero is then false.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteString(if f.Zero() { "zeros" } else { "spaces" })
+//	}
+//
+//	fmt.Printf("[%06d]\n", Tag{name: "go"}) // [zeros]
 func (f ref State) Zero() bool {
 	return f.zero
 }
 
 // Write adds p to the text, whole; it never fails.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		_ = f.Write(t.name.Bytes())
+//	}
+//
+//	fmt.Printf("[%v]\n", Tag{name: "go"}) // [go]
 func (f mut State) Write(p ref []byte) Result<int, io.Error> {
 	f.out.Extend(p)
 	return Ok(len(p))
 }
 
 // WriteString adds s to the text.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteString("#")
+//		f.WriteString(t.name)
+//	}
+//
+//	fmt.Printf("[%v]\n", Tag{name: "go"}) // [#go]
 func (f mut State) WriteString(s ref string) {
 	f.out.Extend(s.Bytes())
 }
 
 // WriteByte adds one byte to the text.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteByte('#')
+//		f.WriteString(t.name)
+//	}
+//
+//	fmt.Printf("[%v]\n", Tag{name: "go"}) // [#go]
 func (f mut State) WriteByte(c byte) {
 	f.out.Push(c)
 }
 
 // WriteRune adds the UTF-8 of r to the text.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.WriteRune('é')
+//		f.WriteString(t.name)
+//	}
+//
+//	fmt.Printf("[%v]\n", Tag{name: "go"}) // [égo]
 func (f mut State) WriteRune(r rune) {
 	utf8.AppendRune(mut f.out, r)
 }
@@ -212,6 +287,13 @@ func (f mut State) WriteRune(r rune) {
 // padded with spaces to the width, counted in characters, on the left,
 // or on the right after a minus; a text already as wide is added
 // whole.
+//
+//	struct Tag impl fmt.Formatter { name string }
+//	func (t ref Tag) Format(f mut fmt.State, verb rune) {
+//		f.Pad(t.name)
+//	}
+//
+//	fmt.Printf("[%5v] [%-5v]\n", Tag{name: "go"}, Tag{name: "go"}) // [   go] [go   ]
 func (f mut State) Pad(s ref string) {
 	text := s
 	count := utf8.RuneCountInString(s)
@@ -231,6 +313,11 @@ func (f mut State) Pad(s ref string) {
 // sign, a leading minus or plus, when the zero flag is set; the
 // precision is not read, since a number's precision is its digits,
 // which the Format writes. A text already as wide is added whole.
+//
+//	struct Cents impl fmt.Formatter { n int }
+//	func (c ref Cents) Format(f mut fmt.State, verb rune) { f.PadNumber(ref strconv.Itoa(c.n)) }
+//
+//	fmt.Printf("[%05d]\n", Cents{n: -42}) // [-0042]
 func (f mut State) PadNumber(s ref string) {
 	count := utf8.RuneCountInString(s)
 	if f.zero {
@@ -284,6 +371,9 @@ func Printf(a Args)
 // Each argument is printed by its own type, which the compiler knows at
 // the call: ...ref any is no value with its type wrapped beside it, but
 // a list the compiler writes the printing of at each call.
+//
+//	s := fmt.Sprint("port ", 8080)
+//	fmt.Println(s) // port 8080
 func Sprint(args ...ref any) string
 
 // Sprintf returns its arguments formatted as the format says, in a new
@@ -303,6 +393,10 @@ func Sprintf(a Args) string
 // Each argument is printed by its own type, which the compiler knows at
 // the call: ...ref any is no value with its type wrapped beside it, but
 // a list the compiler writes the printing of at each call.
+//
+//	var out bytes.Buffer
+//	fmt.Fprint(mut out, "port ", 8080)
+//	fmt.Println(out.String()) // port 8080
 func Fprint<W: io.Writer>(w mut W, args ...ref any)
 
 // Fprintln writes its arguments to w, separated by spaces and ended by

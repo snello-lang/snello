@@ -32,6 +32,9 @@ package signal
 import "fmt"
 
 // A Signal is one of the signals a program is asked to stop by.
+//
+//	stops := []signal.Signal{signal.Interrupt, signal.Terminate}
+//	fmt.Println(stops) // [interrupt terminated]
 enum Signal impl Copy, Clone, Eq, fmt.Stringer {
 	// Interrupt is the terminal's Ctrl-C, SIGINT.
 	Interrupt
@@ -43,6 +46,9 @@ enum Signal impl Copy, Clone, Eq, fmt.Stringer {
 
 // String names the signal as a shell reports it, "interrupt" or
 // "terminated".
+//
+//	s := signal.Terminate
+//	fmt.Println(s.String()) // terminated
 func (s ref Signal) String() string {
 	return match *s {
 		Interrupt => "interrupt".Clone(),

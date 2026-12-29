@@ -35,27 +35,47 @@ const prime64 u64 = 1099511628211
 // A Hash32 is the FNV-1a hash over 32 bits of the bytes written to it
 // so far. It is a plain value, copied as one: a copy goes on from the
 // bytes written before it was made.
+//
+//	h := fnv.New32()
+//	_ = h.Write("he".Bytes())
+//	_ = h.Write("llo".Bytes())
+//	fmt.Println(h.Sum32() == fnv.Sum32("hello".Bytes())) // true
 struct Hash32 impl io.Writer {
 	sum u32
 }
 
 // A Hash64 is the FNV-1a hash over 64 bits of the bytes written to it
 // so far, as a Hash32 is over 32.
+//
+//	h := fnv.New64()
+//	_ = h.Write("he".Bytes())
+//	_ = h.Write("llo".Bytes())
+//	fmt.Println(h.Sum64() == fnv.Sum64("hello".Bytes())) // true
 struct Hash64 impl io.Writer {
 	sum u64
 }
 
 // New32 returns the 32-bit hash of no bytes, ready to be written to.
+//
+//	h := fnv.New32()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum32()) // e40c292c
 func New32() Hash32 {
 	return Hash32{sum: offset32}
 }
 
 // New64 returns the 64-bit hash of no bytes, ready to be written to.
+//
+//	h := fnv.New64()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum64()) // af63dc4c8601ec8c
 func New64() Hash64 {
 	return Hash64{sum: offset64}
 }
 
 // Sum32 returns the 32-bit FNV-1a hash of data.
+//
+//	fmt.Printf("%x\n", fnv.Sum32("a".Bytes())) // e40c292c
 func Sum32(data ref []byte) u32 {
 	h := New32()
 	h.add(data)
@@ -63,6 +83,8 @@ func Sum32(data ref []byte) u32 {
 }
 
 // Sum64 returns the 64-bit FNV-1a hash of data.
+//
+//	fmt.Printf("%x\n", fnv.Sum64("a".Bytes())) // af63dc4c8601ec8c
 func Sum64(data ref []byte) u64 {
 	h := New64()
 	h.add(data)
@@ -71,6 +93,9 @@ func Sum64(data ref []byte) u64 {
 
 // Write takes buf into the hash and returns its length: a hash takes
 // every byte, so it never fails.
+//
+//	h := fnv.New32()
+//	fmt.Println(h.Write("hello".Bytes())) // Ok(5)
 func (h mut Hash32) Write(buf ref []byte) Result<int, io.Error> {
 	h.add(buf)
 	return Ok(len(buf))
@@ -78,17 +103,30 @@ func (h mut Hash32) Write(buf ref []byte) Result<int, io.Error> {
 
 // Sum32 returns the hash of the bytes written so far, and leaves the
 // hash as it is, to take more.
+//
+//	h := fnv.New32()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum32()) // e40c292c
 func (h ref Hash32) Sum32() u32 {
 	return h.sum
 }
 
 // Reset makes the hash the hash of no bytes again.
+//
+//	h := fnv.New32()
+//	_ = h.Write("old".Bytes())
+//	h.Reset()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum32()) // e40c292c
 func (h mut Hash32) Reset() {
 	h.sum = offset32
 }
 
 // Write takes buf into the hash and returns its length: a hash takes
 // every byte, so it never fails.
+//
+//	h := fnv.New64()
+//	fmt.Println(h.Write("hello".Bytes())) // Ok(5)
 func (h mut Hash64) Write(buf ref []byte) Result<int, io.Error> {
 	h.add(buf)
 	return Ok(len(buf))
@@ -96,11 +134,21 @@ func (h mut Hash64) Write(buf ref []byte) Result<int, io.Error> {
 
 // Sum64 returns the hash of the bytes written so far, and leaves the
 // hash as it is, to take more.
+//
+//	h := fnv.New64()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum64()) // af63dc4c8601ec8c
 func (h ref Hash64) Sum64() u64 {
 	return h.sum
 }
 
 // Reset makes the hash the hash of no bytes again.
+//
+//	h := fnv.New64()
+//	_ = h.Write("old".Bytes())
+//	h.Reset()
+//	_ = h.Write("a".Bytes())
+//	fmt.Printf("%x\n", h.Sum64()) // af63dc4c8601ec8c
 func (h mut Hash64) Reset() {
 	h.sum = offset64
 }

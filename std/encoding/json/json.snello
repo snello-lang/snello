@@ -145,6 +145,10 @@ const defaultLimit = 64 << 20
 // Name is the key a field or a variant is written and read under, in
 // place of the name it is declared with: Host string
 // @json.Name("host").
+//
+//	struct Server { Host string @json.Name("host") }
+//
+//	fmt.Println(json.Marshal(ref Server{Host: "a"}) ?? "") // {"host":"a"}
 type Name string impl FieldAttribute, VariantAttribute
 
 // OmitEmpty leaves a field out of the object it is written in when its
@@ -152,6 +156,13 @@ type Name string impl FieldAttribute, VariantAttribute
 // map. A number, a bool and a struct are never empty. Read, a field
 // whose key is missing takes its default, or the empty value it was
 // left out for, so what is written reads back.
+//
+//	struct User {
+//		Name string
+//		Note string @json.OmitEmpty
+//	}
+//
+//	fmt.Println(json.Marshal(ref User{Name: "ada", Note: ""}) ?? "") // {"Name":"ada"}
 struct OmitEmpty impl FieldAttribute {}
 
 // Skip leaves a field out of JSON: it is never written, and read, it
@@ -161,6 +172,13 @@ struct OmitEmpty impl FieldAttribute {}
 // hold, since nothing of it is written or read. On a variant, Skip and
 // OmitEmpty apply to its named fields; an unnamed field keeps its
 // place.
+//
+//	struct Login {
+//		User  string
+//		Token string @json.Skip
+//	}
+//
+//	fmt.Println(json.Marshal(ref Login{User: "ada", Token: "s3"}) ?? "") // {"User":"ada"}
 struct Skip impl FieldAttribute {}
 
 // Tag lays an enum out as an object holding its variant's name under
@@ -170,6 +188,13 @@ struct Skip impl FieldAttribute {}
 // every variant is named, or the program is refused where it is
 // compiled; with Content, the variant's value goes under a key of its
 // own instead. No field is named as the tag.
+//
+//	enum Shape @json.Tag("type") {
+//		Dot
+//		Circle(r int)
+//	}
+//
+//	fmt.Println(json.Marshal(ref Circle(2)) ?? "") // {"type":"Circle","r":2}
 type Tag string impl TypeAttribute
 
 // Content, beside Tag, puts a variant's value under the key Content
@@ -177,6 +202,13 @@ type Tag string impl TypeAttribute
 // writes Circle(r f64) as {"type":"Circle","data":{"r":1.5}}, Pair(int,
 // int) as {"type":"Pair","data":[1,2]}, and Dot as {"type":"Dot"}.
 // Without Tag, the program is refused where it is compiled.
+//
+//	enum Shape @json.Tag("type") @json.Content("data") {
+//		Dot
+//		Circle(r int)
+//	}
+//
+//	fmt.Println(json.Marshal(ref Circle(2)) ?? "") // {"type":"Circle","data":{"r":2}}
 type Content string impl TypeAttribute
 
 // Untagged lays an enum out as its variant's value alone, with no name:
@@ -188,16 +220,34 @@ type Content string impl TypeAttribute
 // 1024 times its length, so that variants holding the enum, nested
 // deep, are refused rather than doubling the time with each level.
 // With Tag or Content, the program is refused where it is compiled.
+//
+//	enum Id @json.Untagged {
+//		Number(int)
+//		Text(string)
+//	}
+//
+//	fmt.Println(json.Marshal(ref []Id{Number(7), Text("x7")}) ?? "") // [7,"x7"]
 struct Untagged impl TypeAttribute {}
 
 // Marshaler is a type that writes its own JSON: MarshalJSON returns the
 // text of one JSON value, which Marshal writes as it is in place of the
 // value's fields, once it has checked the text is one JSON value.
+//
+//	struct Level impl json.Marshaler { n int }
+//	func (l ref Level) MarshalJSON() Result<string, json.Error> { return Ok(fmt.Sprint(l.n * 10)) }
+//
+//	fmt.Println(json.Marshal(ref []Level{{n: 1}, {n: 2}}) ?? "") // [10,20]
 trait Marshaler { func (v ref Self) MarshalJSON() Result<string, Error> }
 
 // Unmarshaler is a type that reads its own JSON: UnmarshalJSON is given
 // the text of the one value read for it, as the input has it, and an
 // offset in the error it returns counts from that text's start.
+//
+//	struct Flag impl json.Unmarshaler { on bool }
+//	func Flag.UnmarshalJSON(text ref string) Result<Flag, json.Error> { return Ok(Flag{on: text == "1"}) }
+//
+//	flags := json.Unmarshal<[]Flag>("[1,0]") ?? return
+//	fmt.Println(flags[0].on, flags[1].on) // true false
 trait Unmarshaler { func UnmarshalJSON(text ref string) Result<Self, Error> }
 
 // An Error says what in the text could not be read, and where: the
@@ -205,6 +255,11 @@ trait Unmarshaler { func UnmarshalJSON(text ref string) Result<Self, Error> }
 // number, which JSON cannot write, with an offset of -1. An Encoder or
 // a Decoder whose writer or reader fails returns one with the failure's
 // message, and keeps the failure itself, which its IoError gives.
+//
+//	match json.Unmarshal<int>("[1") {
+//		Ok(n) => fmt.Println(n),
+//		Err(e) => fmt.Println("bad JSON:", e.Offset() >= 0), // bad JSON: true
+//	}
 struct Error impl Error {
 	at  int
 	msg string
@@ -231,6 +286,10 @@ enum Kind {
 // A Doc is JSON text checked once and indexed, read without a type: a
 // value of it is a Node, which the Doc answers for. It borrows the
 // text, which it copies none of.
+//
+//	doc := json.Parse(`{"user": {"name": "ada", "age": 36}}`) ?? return
+//	name := doc.At(doc.Root(), "/user/name") ?? return
+//	fmt.Println(doc.String(name)) // Some("ada")
 struct Doc {
 	text  ref string
 	nodes []entry
@@ -238,6 +297,10 @@ struct Doc {
 
 // A Node is a value of a Doc, an index into it, which only the Doc it
 // came from answers for: a number a program copies and keeps.
+//
+//	doc := json.Parse(`{"ports": [80, 443]}`) ?? return
+//	ports := doc.Get(doc.Root(), "ports") ?? return // a place in the text, which doc reads
+//	fmt.Println(doc.Len(ports), doc.Text(ports))    // 2 [80, 443]
 struct Node impl Copy, Eq {
 	i int
 }
@@ -245,6 +308,11 @@ struct Node impl Copy, Eq {
 // A Member is one member of an object: its key as the text writes it,
 // between its quotes, the key's node, which Str decodes when it has an
 // escape, and its value.
+//
+//	doc := json.Parse(`{"a": 1, "b": 2}`) ?? return
+//	for m := range doc.Members(doc.Root()) {
+//		fmt.Println(m.Key, doc.Int(m.Value) ?? 0) // a 1, then b 2
+//	}
 struct Member {
 	Key   ref string
 	Name  Node
@@ -253,6 +321,11 @@ struct Member {
 
 // Elements is a loop over an array's elements, in order, and an
 // iter.Iterator of them.
+//
+//	doc := json.Parse(`[80, 443]`) ?? return
+//	for n := range doc.Elements(doc.Root()) {
+//		fmt.Println(doc.Int(n) ?? 0) // 80, then 443
+//	}
 struct Elements impl iter.Iterator<Node> {
 	doc ref Doc
 	at  int
@@ -261,6 +334,11 @@ struct Elements impl iter.Iterator<Node> {
 
 // Members is a loop over an object's members, in the order the text
 // has them, and an iter.Iterator of them.
+//
+//	doc := json.Parse(`{"a": 1, "b": 2}`) ?? return
+//	for m := range doc.Members(doc.Root()) {
+//		fmt.Println(doc.String(m.Name) ?? "", doc.Int(m.Value) ?? 0) // a 1, then b 2
+//	}
 struct Members impl iter.Iterator<Member> {
 	doc ref Doc
 	at  int
@@ -277,6 +355,10 @@ struct Members impl iter.Iterator<Member> {
 // node of a Doc, doc.Value(n). Null is JSON's null, a value the text
 // holds, {"a": null}; a member the text leaves out is no value at all,
 // and Get gives None for it, as Snello gives None for anything absent.
+//
+//	v := json.Unmarshal<json.Value>(`{"port": 80}`) ?? return
+//	v.Set("host".Clone(), json.String("a"))
+//	fmt.Println(json.Marshal(ref v) ?? "") // {"port":80,"host":"a"}
 enum Value {
 	Null
 	Bool(bool)
@@ -289,6 +371,9 @@ enum Value {
 // A Field is one member of an object Value: its key, decoded and owned,
 // and its value. An Object holds its fields in the order the text gave
 // them, a key given twice refused when the text is read.
+//
+//	v := json.Object([]json.Field{{Key: "port", Value: json.Number("80")}})
+//	fmt.Println(json.Marshal(ref v) ?? "") // {"port":80}
 struct Field {
 	Key   string
 	Value Value
@@ -298,6 +383,11 @@ struct Field {
 // Text passes the part of the input it holds through unread, and
 // Marshal writes it back compacted. It owns its text, so it outlives
 // the input; Text.Of makes one from text it checks.
+//
+//	struct Event { Kind string; Body json.Text }
+//
+//	e := json.Unmarshal<Event>(`{"Kind": "add", "Body": {"n": 1}}`) ?? return
+//	fmt.Println(e.Kind, e.Body.JSON()) // add {"n": 1}
 struct Text { text string }
 
 // An Encoder writes values to the writer under it as JSON text, each
@@ -434,6 +524,10 @@ struct entry {
 
 // Error returns the message, with the offset when it has one:
 // json: expected a value at offset 12.
+//
+//	if e := json.Unmarshal<int>("oops").Err() {
+//		fmt.Println(e.Error().HasPrefix("json: ")) // true
+//	}
 func (e ref Error) Error() string {
 	if e.at < 0 {
 		return "json: " + e.msg
@@ -455,6 +549,9 @@ func (e ref Error) Offset() int {
 
 // Error.At returns an error met at the offset at, in the text a type's
 // UnmarshalJSON was given, or -1 for one a MarshalJSON met.
+//
+//	e := json.Error.At(4, "port out of range")
+//	fmt.Println(e.Offset(), e.Error().Contains("port out of range")) // 4 true
 func Error.At(at int, msg string) Error {
 	return Error{at: at, msg: msg}
 }
@@ -546,6 +643,11 @@ func readPrefix<T>(text ref string) Result<(T, int), Error> {
 
 // Unmarshal reads a value of T from JSON text, which holds that value
 // alone, with space around it.
+//
+//	struct Server { Host string; Port int = 8080 }
+//
+//	s := json.Unmarshal<Server>(`{"Host": "a"}`) ?? return
+//	fmt.Println(s.Host, s.Port) // a 8080
 func Unmarshal<T>(text ref string) Result<T, Error> {
 	r := reader{text: text, at: 0, first: false, depth: 0, ends: map[int]int{}}
 	v := readValue<T>(mut r)?
@@ -559,6 +661,10 @@ func Unmarshal<T>(text ref string) Result<T, Error> {
 
 // Parse checks text, one JSON value with space around it, and indexes
 // it: one entry for each value, made in one pass.
+//
+//	doc := json.Parse(`{"port": 80}`) ?? return
+//	port := doc.Get(doc.Root(), "port") ?? return
+//	fmt.Println(doc.Int(port)) // Some(80)
 func Parse(text ref string) Result<Doc, Error> {
 	d := Doc{text: text, nodes: []entry{}}
 	r := reader{text: text, at: 0, first: false, depth: 0, ends: map[int]int{}}
@@ -583,6 +689,9 @@ func (d ref Doc) Root() Node {
 
 // Kind returns the kind of the node n, NullKind for a node of another
 // Doc.
+//
+//	doc := json.Parse("[1, 2]") ?? return
+//	fmt.Println(doc.Kind(doc.Root()) == json.ArrayKind) // true
 func (d ref Doc) Kind(n Node) Kind {
 	if n.i < 0 || n.i >= len(d.nodes) {
 		return NullKind
@@ -593,6 +702,10 @@ func (d ref Doc) Kind(n Node) Kind {
 
 // Text returns the text of the node n as the input has it, with nothing
 // copied, or "" for a node of another Doc.
+//
+//	doc := json.Parse(`{"at": 1.50}`) ?? return
+//	at := doc.Get(doc.Root(), "at") ?? return
+//	fmt.Println(doc.Text(at)) // 1.50 (as it was written)
 func (d ref Doc) Text(n Node) ref string {
 	if n.i < 0 || n.i >= len(d.nodes) {
 		return d.text[0:0]
@@ -604,6 +717,9 @@ func (d ref Doc) Text(n Node) ref string {
 // Bool returns the value of the boolean n, true or false, or None when
 // n is a node of another kind, null among them, or of another Doc. It
 // reads one byte of the text.
+//
+//	doc := json.Parse("true") ?? return
+//	fmt.Println(doc.Bool(doc.Root()), doc.Int(doc.Root())) // Some(true) None
 func (d ref Doc) Bool(n Node) bool? {
 	if d.Kind(n) != BoolKind {
 		return None
@@ -614,6 +730,9 @@ func (d ref Doc) Bool(n Node) bool? {
 
 // Int returns the node's number as an int, or None for a node of
 // another kind or a number an int does not hold.
+//
+//	doc := json.Parse("42") ?? return
+//	fmt.Println(doc.Int(doc.Root())) // Some(42)
 func (d ref Doc) Int(n Node) int? {
 	if d.Kind(n) != NumberKind {
 		return None
@@ -627,6 +746,9 @@ func (d ref Doc) Int(n Node) int? {
 // fraction or an exponent; or None when n is a node of another kind or
 // of another Doc, or a number past the largest f64, which no float
 // holds. It reads the number's text in place and allocates nothing.
+//
+//	doc := json.Parse("2.5") ?? return
+//	fmt.Println(doc.Float(doc.Root())) // Some(2.5)
 func (d ref Doc) Float(n Node) f64? {
 	if d.Kind(n) != NumberKind {
 		return None
@@ -645,6 +767,11 @@ func (d ref Doc) Float(n Node) f64? {
 // It is for reading many strings fast, keys, IDs and names, which
 // rarely hold an escape; String reads any string, at the cost of a
 // copy: doc.StringInPlace(n) ?? return slowPath(doc.String(n)).
+//
+//	doc := json.Parse(`["ada", "a\nb"]`) ?? return
+//	for n := range doc.Elements(doc.Root()) {
+//		fmt.Println(doc.StringInPlace(n)) // Some("ada"), then None
+//	}
 func (d ref Doc) StringInPlace(n Node) ref string? {
 	if d.Kind(n) != StringKind || d.nodes[n.i].escaped {
 		return None
@@ -657,6 +784,9 @@ func (d ref Doc) StringInPlace(n Node) ref string? {
 // escapes decoded, or None for a node that is no string. It copies the
 // value, so the result outlives the Doc and its text; StringInPlace
 // reads a string without an escape with no copy.
+//
+//	doc := json.Parse(`"caf\u00e9"`) ?? return
+//	fmt.Println(doc.String(doc.Root()) ?? "") // café
 func (d ref Doc) String(n Node) string? {
 	if d.Kind(n) != StringKind {
 		return None
@@ -672,6 +802,9 @@ func (d ref Doc) String(n Node) string? {
 
 // Len returns the number of an array's elements or an object's members,
 // or 0 for a node of another kind.
+//
+//	doc := json.Parse("[1, 2, 3]") ?? return
+//	fmt.Println(doc.Len(doc.Root())) // 3
 func (d ref Doc) Len(n Node) int {
 	count := 0
 	for _ := range d.Elements(n) {
@@ -690,6 +823,10 @@ func (d ref Doc) Len(n Node) int {
 // an array of this Doc. It walks the elements before i, each one step
 // in the index, so it takes time in i; a loop over every element is
 // Elements, which takes each in one step.
+//
+//	doc := json.Parse("[80, 443]") ?? return
+//	second := doc.Index(doc.Root(), 1) ?? return
+//	fmt.Println(doc.Int(second)) // Some(443)
 func (d ref Doc) Index(n Node, i int) Node? {
 	k := 0
 	for e := range d.Elements(n) {
@@ -705,6 +842,10 @@ func (d ref Doc) Index(n Node, i int) Node? {
 
 // Get returns the value of the first member of an object whose key is
 // key, or None.
+//
+//	doc := json.Parse(`{"port": 80}`) ?? return
+//	port := doc.Get(doc.Root(), "port") ?? return
+//	fmt.Println(doc.Int(port), doc.Get(doc.Root(), "host").IsNone()) // Some(80) true
 func (d ref Doc) Get(n Node, key ref string) Node? {
 	for m := range d.Members(n) {
 		if !d.nodes[m.Name.i].escaped && m.Key == key || d.nodes[m.Name.i].escaped && (d.String(m.Name) ?? "") == key {
@@ -718,6 +859,10 @@ func (d ref Doc) Get(n Node, key ref string) Node? {
 // At returns the node an RFC 6901 pointer names from n: "" is n, and
 // each /token after it a member's key, ~1 for / and ~0 for ~ in it, or
 // an array's index; None when no node is there.
+//
+//	doc := json.Parse(`{"users": [{"name": "ada"}]}`) ?? return
+//	name := doc.At(doc.Root(), "/users/0/name") ?? return
+//	fmt.Println(doc.String(name)) // Some("ada")
 func (d ref Doc) At(n Node, pointer ref string) Node? {
 	if len(pointer) == 0 {
 		return Some(n)
@@ -751,6 +896,10 @@ func (d ref Doc) At(n Node, pointer ref string) Node? {
 // Decode reads the node n as a value of T, as Unmarshal reads one, from
 // the text in place: an offset in its error counts from the start of
 // the whole text.
+//
+//	doc := json.Parse(`{"ports": [80, 443]}`) ?? return
+//	ports := doc.Get(doc.Root(), "ports") ?? return
+//	fmt.Println(doc.Decode<[]int>(ports) ?? []int{}) // [80 443]
 func (d ref Doc) Decode<T>(n Node) Result<T, Error> {
 	if n.i < 0 || n.i >= len(d.nodes) {
 		return Err(Error{at: -1, msg: "a node of another document"})
@@ -763,6 +912,10 @@ func (d ref Doc) Decode<T>(n Node) Result<T, Error> {
 // Value returns the node n as an owned Value, which outlives the Doc
 // and its text: a number's text kept, an object's members in their
 // order; Null for a node of another Doc.
+//
+//	doc := json.Parse(`{"port": 80}`) ?? return
+//	v := doc.Value(doc.Root()) // owned, so it outlives the text
+//	fmt.Println(v.Len())       // 1
 func (d ref Doc) Value(n Node) Value {
 	return match d.Kind(n) {
 		NullKind => Null,
@@ -794,6 +947,11 @@ func (d ref Doc) Value(n Node) Value {
 
 // Elements returns a loop over the elements of the array n, none for a
 // node of another kind.
+//
+//	doc := json.Parse("[80, 443]") ?? return
+//	for n := range doc.Elements(doc.Root()) {
+//		fmt.Println(doc.Int(n) ?? 0) // 80, then 443
+//	}
 func (d ref Doc) Elements(n Node) Elements {
 	if d.Kind(n) != ArrayKind {
 		return Elements{doc: d, at: 0, end: 0}
@@ -804,6 +962,11 @@ func (d ref Doc) Elements(n Node) Elements {
 
 // Members returns a loop over the members of the object n, none for a
 // node of another kind.
+//
+//	doc := json.Parse(`{"a": 1, "b": 2}`) ?? return
+//	for m := range doc.Members(doc.Root()) {
+//		fmt.Println(doc.String(m.Name) ?? "") // a, then b
+//	}
 func (d ref Doc) Members(n Node) Members {
 	if d.Kind(n) != ObjectKind {
 		return Members{doc: d, at: 0, end: 0}
@@ -814,6 +977,11 @@ func (d ref Doc) Members(n Node) Members {
 
 // Next returns the next element of the array, in the text's order, or
 // None after the last; one step in the index, nothing allocated.
+//
+//	doc := json.Parse("[80, 443]") ?? return
+//	walk := doc.Elements(doc.Root())
+//	first := walk.Next() ?? return
+//	fmt.Println(doc.Int(first)) // Some(80)
 func (e mut Elements) Next() Node? {
 	if e.at >= e.end {
 		return None
@@ -828,6 +996,11 @@ func (e mut Elements) Next() Node? {
 // None after the last: its key lent from the Doc's text as the text has
 // it between the quotes, with any escape not decoded, and the nodes of
 // its key and its value. One step in the index, nothing allocated.
+//
+//	doc := json.Parse(`{"a": 1}`) ?? return
+//	walk := doc.Members(doc.Root())
+//	first := walk.Next() ?? return
+//	fmt.Println(doc.String(first.Name), walk.Next().IsNone()) // Some("a") true
 func (m mut Members) Next() Member? {
 	if m.at >= m.end {
 		return None
@@ -843,6 +1016,9 @@ func (m mut Members) Next() Member? {
 // NullKind for Null, ObjectKind for Object, and so on. A program that
 // reads the value matches on it instead; Kind is for a test or a
 // message.
+//
+//	v := json.Unmarshal<json.Value>("[1, 2]") ?? return
+//	fmt.Println(v.Kind() == json.ArrayKind) // true
 func (v ref Value) Kind() Kind {
 	return match v {
 		Null => NullKind,
@@ -856,6 +1032,9 @@ func (v ref Value) Kind() Kind {
 
 // Len returns the number of an array's elements or an object's members,
 // or 0 for a value of another kind.
+//
+//	v := json.Unmarshal<json.Value>("[1, 2]") ?? return
+//	fmt.Println(v.Len()) // 2
 func (v ref Value) Len() int {
 	return match v {
 		Array(items) => len(items),
@@ -866,6 +1045,10 @@ func (v ref Value) Len() int {
 
 // Get returns the value of the first member of an object whose key is
 // key, or None when it has none or v is no object.
+//
+//	v := json.Unmarshal<json.Value>(`{"port": 80}`) ?? return
+//	port := v.Get("port") ?? return
+//	fmt.Println(port.Int()) // Some(80)
 func (v ref Value) Get(key ref string) ref Value? {
 	match v {
 		Object(fields) => {
@@ -883,6 +1066,10 @@ func (v ref Value) Get(key ref string) ref Value? {
 
 // Index returns the i'th element of an array, or None when it has none
 // or v is no array.
+//
+//	v := json.Unmarshal<json.Value>("[80, 443]") ?? return
+//	second := v.Index(1) ?? return
+//	fmt.Println(second.Int()) // Some(443)
 func (v ref Value) Index(i int) ref Value? {
 	match v {
 		Array(items) => {
@@ -899,6 +1086,10 @@ func (v ref Value) Index(i int) ref Value? {
 // At returns the value an RFC 6901 pointer names in v: "" is v, and
 // each /token after it a member's key, ~1 for / and ~0 for ~ in it, or
 // an array's index; None when no value is there.
+//
+//	v := json.Unmarshal<json.Value>(`{"ports": [80, 443]}`) ?? return
+//	second := v.At("/ports/1") ?? return
+//	fmt.Println(second.Int()) // Some(443)
 func (v ref Value) At(pointer ref string) ref Value? {
 	if len(pointer) == 0 {
 		return Some(v)
@@ -944,6 +1135,9 @@ func (v ref Value) Int() int? {
 // 2.5, -1e-3 or 42: None for a number past what an f64 holds, 1e400,
 // for a Number whose text is no JSON number, and for a value that is
 // no number.
+//
+//	v := json.Unmarshal<json.Value>("2.5") ?? return
+//	fmt.Println(v.Float(), v.Int()) // Some(2.5) None
 func (v ref Value) Float() f64? {
 	return match v {
 		Number(text) => if isNumberText(text) { strconv.ParseFloat(text).Ok() } else { None },
@@ -954,6 +1148,10 @@ func (v ref Value) Float() f64? {
 // Set gives the object's member key the value value: in its place when
 // the object has one, at the end when it has none. It reports whether v
 // is an object, which alone has members.
+//
+//	v := json.Unmarshal<json.Value>(`{"port": 80}`) ?? return
+//	fmt.Println(v.Set("port".Clone(), json.Number("443"))) // true
+//	fmt.Println(json.Marshal(ref v) ?? "")                 // {"port":443}
 func (v mut Value) Set(key string, value Value) bool {
 	match v {
 		Object(fields) => {
@@ -973,6 +1171,10 @@ func (v mut Value) Set(key string, value Value) bool {
 
 // Remove takes the object's first member key out and returns its value,
 // or None when it has none or v is no object.
+//
+//	v := json.Unmarshal<json.Value>(`{"a": 1, "b": 2}`) ?? return
+//	fmt.Println(v.Remove("a").IsSome())    // true
+//	fmt.Println(json.Marshal(ref v) ?? "") // {"b":2}
 func (v mut Value) Remove(key ref string) Value? {
 	match v {
 		Object(fields) => {
@@ -991,6 +1193,9 @@ func (v mut Value) Remove(key ref string) Value? {
 
 // Text.Of returns text as a Text when it is one JSON value, with space
 // around it, or the error that says where it is not.
+//
+//	fmt.Println(json.Text.Of("[1, 2]").IsOk()) // true
+//	fmt.Println(json.Text.Of("[1, 2").IsOk())  // false
 func Text.Of(text ref string) Result<Text, Error> {
 	return Unmarshal<Text>(text)
 }
@@ -998,6 +1203,9 @@ func Text.Of(text ref string) Result<Text, Error> {
 // JSON returns the text the Text holds, lent for as long as the Text
 // is: the one JSON value as the input had it, with the space around it
 // left out, which Marshal writes back compacted.
+//
+//	t := json.Text.Of("[1, 2]") ?? return
+//	fmt.Println(t.JSON()) // [1, 2]
 func (t ref Text) JSON() ref string {
 	return t.text
 }
@@ -1162,12 +1370,25 @@ func (d mut Decoder<R>) Peek() Result<Kind?, Error> {
 
 // BeginArray reads the [ that opens an array, whose elements Decode
 // then reads one by one, until More is false and EndArray reads the ].
+//
+//	input := strings.NewReader("[80, 443]")
+//	dec := json.NewDecoder(mut input)
+//	dec.BeginArray() ?? return
+//	for dec.More() ?? false {
+//		fmt.Println(dec.Decode<int>() ?? None) // Some(80), then Some(443)
+//	}
 func (d mut Decoder<R>) BeginArray() Result<(), Error> {
 	return d.open(beginArray, arrayOpened)
 }
 
 // EndArray reads the ] that closes the array being read, after its
 // last element.
+//
+//	input := strings.NewReader("[80]")
+//	dec := json.NewDecoder(mut input)
+//	dec.BeginArray() ?? return
+//	_ = dec.Decode<int>()
+//	fmt.Println(dec.EndArray().IsOk()) // true
 func (d mut Decoder<R>) EndArray() Result<(), Error> {
 	return d.close(endArray, arrayOpened, elementRead)
 }
@@ -1188,6 +1409,11 @@ func (d mut Decoder<R>) BeginObject() Result<(), Error> {
 
 // EndObject reads the } that closes the object being read, after its
 // last member.
+//
+//	input := strings.NewReader("{}")
+//	dec := json.NewDecoder(mut input)
+//	dec.BeginObject() ?? return
+//	fmt.Println(dec.EndObject().IsOk()) // true
 func (d mut Decoder<R>) EndObject() Result<(), Error> {
 	return d.close(endObject, objectOpened, memberRead)
 }
@@ -1195,6 +1421,12 @@ func (d mut Decoder<R>) EndObject() Result<(), Error> {
 // Key reads the key of the next member of the object being read, its
 // escapes decoded, and returns it; Decode then reads the member's
 // value.
+//
+//	input := strings.NewReader(`{"port": 80}`)
+//	dec := json.NewDecoder(mut input)
+//	dec.BeginObject() ?? return
+//	fmt.Println(dec.Key() ?? "")           // port
+//	fmt.Println(dec.Decode<int>() ?? None) // Some(80)
 func (d mut Decoder<R>) Key() Result<string, Error> {
 	d.separate()?
 	if d.state != objectOpened && d.state != keyDue {
@@ -1229,6 +1461,11 @@ func (d mut Decoder<R>) SetLimit(n int) {
 
 // IoError returns the reader's failure that ended the reading, which
 // every call since has returned, or None.
+//
+//	input := strings.NewReader("80")
+//	dec := json.NewDecoder(mut input)
+//	_ = dec.Decode<int>()
+//	fmt.Println(dec.IoError().IsNone()) // true (the reader did not fail)
 func (d ref Decoder<R>) IoError() ref io.Error? {
 	if f := ref d.err {
 		return Some(f)
@@ -1239,6 +1476,11 @@ func (d ref Decoder<R>) IoError() ref io.Error? {
 
 // Offset returns the offset in the input of the first byte not read
 // yet: the byte after the last value, bracket or key read.
+//
+//	input := strings.NewReader("80 443")
+//	dec := json.NewDecoder(mut input)
+//	_ = dec.Decode<int>()
+//	fmt.Println(dec.Offset()) // 2
 func (d ref Decoder<R>) Offset() int {
 	return d.base + d.start
 }
@@ -1246,6 +1488,11 @@ func (d ref Decoder<R>) Offset() int {
 // Buffered lends the bytes the Decoder read from the reader and has not
 // decoded, which come next in the input: the start of what follows the
 // JSON, when the input goes on in another form.
+//
+//	input := strings.NewReader("[80]rest")
+//	dec := json.NewDecoder(mut input)
+//	_ = dec.Decode<[]int>()
+//	fmt.Println(dec.Buffered().Text()) // rest
 func (d ref Decoder<R>) Buffered() ref []byte {
 	return d.buf[d.start:d.end]
 }

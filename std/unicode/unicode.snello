@@ -41,6 +41,10 @@ const lowerCaseBit byte = 0x20
 
 // A Range is the code points Low to High, both included, as
 // CategoryRanges and ScriptRanges give them.
+//
+//	greek := unicode.Range{Low: 'α', High: 'ω'}
+//	r := 'λ'
+//	fmt.Println(r >= greek.Low && r <= greek.High) // true
 struct Range impl Copy, Eq, Hash {
 	Low  rune
 	High rune
@@ -49,90 +53,124 @@ struct Range impl Copy, Eq, Hash {
 // IsLetter reports whether r is a letter: its general category is one
 // of L's, Lu, Ll, Lt, Lm or Lo, so 'a', 'Ж' and '中' are letters and
 // '1' and '_' are not. The runtime provides it.
+//
+//	fmt.Println(unicode.IsLetter('Ж'), unicode.IsLetter('1')) // true false
 func IsLetter(r rune) bool
 
 // IsTitle reports whether r is a title case letter, general category
 // Lt: a digraph such as ǅ that starts a word in title case. The
 // runtime provides it.
+//
+//	fmt.Println(unicode.IsTitle('ǅ'), unicode.IsTitle('A')) // true false
 func IsTitle(r rune) bool
 
 // IsMark reports whether r is a mark, general category M: a combining
 // accent such as U+0301, a vowel sign. The runtime provides it.
+//
+//	fmt.Println(unicode.IsMark('\u0301'), unicode.IsMark('e')) // true false
 func IsMark(r rune) bool
 
 // IsNumber reports whether r is a number, general category N: a decimal
 // digit, a letter number such as Ⅻ, or another number such as ². The
 // runtime provides it.
+//
+//	fmt.Println(unicode.IsNumber('7'), unicode.IsNumber('Ⅻ'), unicode.IsNumber('x')) // true true false
 func IsNumber(r rune) bool
 
 // IsPunct reports whether r is punctuation, general category P: '.',
 // ',', '!', a dash, a bracket, a quotation mark. The runtime provides
 // it.
+//
+//	fmt.Println(unicode.IsPunct('!'), unicode.IsPunct('+')) // true false
 func IsPunct(r rune) bool
 
 // IsSymbol reports whether r is a symbol, general category S: a math,
 // currency, modifier or other symbol, an emoji among them, such as '+',
 // '$' and '😀'. The runtime provides it.
+//
+//	fmt.Println(unicode.IsSymbol('+'), unicode.IsSymbol('😀'), unicode.IsSymbol('!')) // true true false
 func IsSymbol(r rune) bool
 
 // IsControl reports whether r is a control character, general category
 // Cc: U+0000 to U+001F and U+007F to U+009F, '\n' and '\t' among them.
 // The runtime provides it.
+//
+//	fmt.Println(unicode.IsControl('\n'), unicode.IsControl(' ')) // true false
 func IsControl(r rune) bool
 
 // IsGraphic reports whether r is graphic: a letter, mark, number,
 // punctuation, symbol or space separator, Zs, such as U+00A0, the
 // no-break space. IsPrint is the same with the ASCII space as its one
 // space. The runtime provides it.
+//
+//	fmt.Println(unicode.IsGraphic('a'), unicode.IsGraphic('\u00a0'), unicode.IsGraphic('\n')) // true true false
 func IsGraphic(r rune) bool
 
 // IsPrint reports whether r is printable: a letter, a mark, a number,
 // a punctuation or a symbol, or the ASCII space, and no other space;
 // %q escapes every other rune. The runtime provides it.
+//
+//	fmt.Println(unicode.IsPrint('a'), unicode.IsPrint('\u00a0'), unicode.IsPrint('\n')) // true false false
 func IsPrint(r rune) bool
 
 // IsDigit reports whether r is a decimal digit, general category Nd:
 // '0' to '9', and the digits of every other script, such as '٣'.
 // DigitValue gives its value. The runtime provides it.
+//
+//	fmt.Println(unicode.IsDigit('7'), unicode.IsDigit('٣'), unicode.IsDigit('Ⅻ')) // true true false
 func IsDigit(r rune) bool
 
 // IsSpace reports whether r has Unicode's White_Space property: ' ',
 // '\t', '\n', '\r', '\v', '\f', U+0085, U+00A0 and the spaces and
 // separators past them, the runes strings.Fields splits at and Trim
 // cuts. The runtime provides it.
+//
+//	fmt.Println(unicode.IsSpace('\t'), unicode.IsSpace('_')) // true false
 func IsSpace(r rune) bool
 
 // IsUpper reports whether r is upper case: Unicode's derived property
 // Uppercase, the letters of category Lu and the runes Unicode counts as
 // upper case beside them, such as Ⓐ. Category(r) == "Lu" asks for the
 // letters alone. The runtime provides it.
+//
+//	fmt.Println(unicode.IsUpper('É'), unicode.IsUpper('é')) // true false
 func IsUpper(r rune) bool
 
 // IsLower reports whether r is lower case: Unicode's derived property
 // Lowercase, the letters of category Ll and the runes counted beside
 // them, such as ª and ⓐ. The runtime provides it.
+//
+//	fmt.Println(unicode.IsLower('é'), unicode.IsLower('É')) // true false
 func IsLower(r rune) bool
 
 // IsAlphabetic reports whether r is alphabetic: Unicode's derived
 // property Alphabetic, every letter and the marks and numbers that
 // write words, such as a Devanagari vowel sign or Ⅻ. IsLetter asks for
 // the letters alone. The runtime provides it.
+//
+//	fmt.Println(unicode.IsAlphabetic('Ⅻ'), unicode.IsLetter('Ⅻ')) // true false
 func IsAlphabetic(r rune) bool
 
 // IsEmoji reports whether r has Unicode's Emoji property: 😀 and ❤, and
 // also the digits and # and *, which form keycap emoji. The runtime
 // provides it.
+//
+//	fmt.Println(unicode.IsEmoji('😀'), unicode.IsEmoji('a')) // true false
 func IsEmoji(r rune) bool
 
 // IsIDStart reports whether r can start an identifier, by Unicode's
 // XID_Start, the form of ID_Start that stays closed under NFKC, as
 // annex 31 recommends: a letter of any script, 'a', 'é', 'π', but not
 // a digit or '_'. The runtime provides it.
+//
+//	fmt.Println(unicode.IsIDStart('π'), unicode.IsIDStart('7')) // true false
 func IsIDStart(r rune) bool
 
 // IsIDContinue reports whether r can go on an identifier, by
 // XID_Continue: a letter, a digit, a combining mark or a connector such
 // as '_'. The runtime provides it.
+//
+//	fmt.Println(unicode.IsIDContinue('7'), unicode.IsIDContinue('-')) // true false
 func IsIDContinue(r rune) bool
 
 // DigitValue returns the value of r when it is a decimal digit, 0 to 9,
@@ -155,6 +193,9 @@ func DigitValue(r rune) int? {
 // for '7', 12 for Ⅻ, 0.5 for ½, and 5 for the ideograph 五, whose value
 // Unihan gives. It returns None for a rune with no numeric value, a
 // letter or a space among them.
+//
+//	fmt.Println(unicode.NumericValue('½')) // Some(0.5)
+//	fmt.Println(unicode.NumericValue('x')) // None
 func NumericValue(r rune) f64? {
 	var num i64 = 0
 	var den i64 = 1
@@ -170,17 +211,23 @@ func NumericValue(r rune) f64? {
 // stays ß; strings.ToUpper maps a whole string by the full mapping. A
 // rune with no upper case is returned as it is. The runtime provides
 // it.
+//
+//	fmt.Println(string(unicode.ToUpper('é'))) // É
 func ToUpper(r rune) rune
 
 // ToLower returns r in lower case, by Unicode's simple case mapping,
 // one rune to one: 'A' is 'a'. A rune with no lower case is returned as
 // it is. The runtime provides it.
+//
+//	fmt.Println(string(unicode.ToLower('É'))) // é
 func ToLower(r rune) rune
 
 // ToTitle returns r in title case, by Unicode's simple case mapping,
 // which is the upper case for every rune but the digraphs: ǆ is ǅ, not
 // Ǆ. A rune with no title case is returned as it is. The runtime
 // provides it.
+//
+//	fmt.Println(string(unicode.ToTitle('ǆ'))) // ǅ
 func ToTitle(r rune) rune
 
 // CaseFold returns r's simple case folding, statuses C and S of
@@ -189,23 +236,32 @@ func ToTitle(r rune) rune
 // when they fold to the same rune, 'K', 'k' and the Kelvin sign U+212A
 // among them. strings.EqualIgnoreCase compares whole strings by the
 // full folding, where ß is ss. The runtime provides it.
+//
+//	fmt.Println(unicode.CaseFold('K') == unicode.CaseFold('k')) // true
+//	fmt.Println(unicode.CaseFold('K') == unicode.CaseFold('x')) // false
 func CaseFold(r rune) rune
 
 // Category returns the two letters of r's general category: Lu for an
 // uppercase letter, Nd for a decimal digit, Cn for a code point Unicode
 // has not assigned and for a value that is not a code point. The
 // runtime provides it.
+//
+//	fmt.Println(unicode.Category('A'), unicode.Category('7')) // Lu Nd
 func Category(r rune) string
 
 // Script returns r's script by Unicode's name for it: Latin, Han,
 // Cyrillic, Common for a rune of many scripts such as a digit or '!',
 // Inherited for a mark that takes its letter's, and Unknown for an
 // unassigned code point. The runtime provides it.
+//
+//	fmt.Println(unicode.Script('a'), unicode.Script('中'), unicode.Script('!')) // Latin Han Common
 func Script(r rune) string
 
 // ScriptCode returns r's script by its four-letter code, ISO 15924's:
 // Latn, Hani, Cyrl, Zyyy for Common, Zinh for Inherited, Zzzz for
 // Unknown. The runtime provides it.
+//
+//	fmt.Println(unicode.ScriptCode('a'), unicode.ScriptCode('中')) // Latn Hani
 func ScriptCode(r rune) string
 
 // InScript reports whether r's script is the one named, by its name,

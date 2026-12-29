@@ -110,11 +110,17 @@ func From<T: Ord>(xs []T) Heap<T> {
 }
 
 // Len returns how many elements the heap holds, in O(1).
+//
+//	h := heap.From([]int{3, 1, 2})
+//	fmt.Println(h.Len()) // 3
 func (h ref Heap<T>) Len() int {
 	return len(h.items)
 }
 
 // IsEmpty reports whether the heap holds no element, in O(1).
+//
+//	h := heap.New<int>()
+//	fmt.Println(h.IsEmpty()) // true
 func (h ref Heap<T>) IsEmpty() bool {
 	return len(h.items) == 0
 }
@@ -122,6 +128,10 @@ func (h ref Heap<T>) IsEmpty() bool {
 // Clear drops every element the heap holds and keeps the memory of its
 // slice for the next Push, so that a heap reused in a loop does not
 // allocate again.
+//
+//	h := heap.From([]int{3, 1, 2})
+//	h.Clear()
+//	fmt.Println(h.Len()) // 0
 func (h mut Heap<T>) Clear() {
 	h.items.Clear()
 }
@@ -129,6 +139,10 @@ func (h mut Heap<T>) Clear() {
 // Push adds v to the heap, which takes v, owned, and keeps it until Pop
 // returns it or the heap is dropped. It costs O(log n) comparisons, and
 // an allocation when the heap's slice is full and grows.
+//
+//	h := heap.From([]int{3, 1, 2})
+//	h.Push(0)
+//	fmt.Println(h.Pop()) // Some(0)
 func (h mut Heap<T>) Push(v T) {
 	h.items.Push(v)
 	h.siftUp(len(h.items) - 1)
@@ -264,6 +278,9 @@ func (h ref Heap<T>) Peek() ref T? {
 // Cmp orders a Reverse the other way round from its value: it returns
 // Less when o's value is less than r's, Greater when it is greater, and
 // Equal when they are equal. Both are lent, read only.
+//
+//	small, large := heap.Reverse<int>{V: 1}, heap.Reverse<int>{V: 9}
+//	fmt.Println(small.Cmp(ref large)) // Greater (reversed)
 func (r ref Reverse<T>) Cmp(o ref Reverse<T>) Ordering {
 	return o.V.Cmp(ref r.V)
 }
@@ -271,6 +288,11 @@ func (r ref Reverse<T>) Cmp(o ref Reverse<T>) Ordering {
 // Next hands the next element out, owned, or None once the heap is
 // empty: the last element of the heap's slice, which is O(1) and keeps
 // the rest in order.
+//
+//	h := heap.From([]int{7})
+//	items := h.Drain()
+//	fmt.Println(items.Next()) // Some(7)
+//	fmt.Println(items.Next()) // None
 func (it mut Drain<T>) Next() T? {
 	return it.h.items.Pop()
 }
@@ -283,6 +305,12 @@ func (it mut Drain<T>) Drop() {
 
 // Get lends the least element for changing. The borrow lasts as long as
 // the PeekMut's.
+//
+//	h := heap.From([]int{3, 1, 2})
+//	if top := h.PeekMut() {
+//		*top.Get() = 9 // the 1 becomes a 9
+//	}
+//	fmt.Println(h.Pop()) // Some(2)
 func (p mut PeekMut<T>) Get() mut T {
 	return mut p.h.items[0]
 }

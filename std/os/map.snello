@@ -33,6 +33,11 @@ const eisdir int = 21
 // 8192 is past its end". A program that shares its file with one that
 // cuts it short reads it with ReadAt instead. Windows refuses to cut
 // short a mapped file.
+//
+//	path := os.TempDir() + "/mapped"
+//	os.WriteString(path, "hello world") ?? return
+//	m := os.MapFile(path) ?? return
+//	fmt.Println(m.Len(), m.Bytes()[0:5].Text()) // 11 hello
 struct MappedFile impl Drop {
 	data []byte // a view of the mapping, never freed as a buffer: Drop empties it as it unmaps it
 }
@@ -78,6 +83,11 @@ func (m ref MappedFile) Bytes() ref []byte {
 
 // Len returns how many bytes the file had when it was mapped, the length
 // of Bytes.
+//
+//	path := os.TempDir() + "/mapped"
+//	os.WriteString(path, "hello") ?? return
+//	m := os.MapFile(path) ?? return
+//	fmt.Println(m.Len()) // 5
 func (m ref MappedFile) Len() int {
 	return len(m.data)
 }

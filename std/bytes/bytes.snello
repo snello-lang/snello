@@ -50,12 +50,19 @@ struct Buffer impl io.Writer, io.Reader, fmt.Stringer {
 // then on: the bytes of buf are the first to read, and the writes after
 // them go on the same slice, so its spare capacity is used before the
 // Buffer allocates.
+//
+//	b := bytes.NewBuffer([]byte("hello "))
+//	b.WriteString("world")
+//	fmt.Println(b.String()) // hello world
 func NewBuffer(buf []byte) Buffer {
 	return Buffer{buf: buf, off: 0, lastRead: lastReadNone}
 }
 
 // NewBufferString returns a Buffer holding a copy of the bytes of s,
 // which it only reads: one allocation of len(s) bytes.
+//
+//	b := bytes.NewBufferString("hello")
+//	fmt.Println(b.Len(), b.String()) // 5 hello
 func NewBufferString(s ref string) Buffer {
 	return Buffer{buf: []byte(s), off: 0, lastRead: lastReadNone}
 }
@@ -64,6 +71,9 @@ func NewBufferString(s ref string) Buffer {
 // as nothing else is asked of the Buffer: the borrow keeps the Buffer
 // lent, so the compiler refuses a write or a read while the slice is
 // in use.
+//
+//	b := bytes.NewBufferString("Go")
+//	fmt.Println(b.Bytes()) // [71 111]
 func (b ref Buffer) Bytes() ref []byte {
 	return b.buf[b.off:]
 }
@@ -71,11 +81,19 @@ func (b ref Buffer) Bytes() ref []byte {
 // String returns the bytes not read yet as a new string, which the
 // caller owns: one allocation and a copy. The Buffer keeps the bytes,
 // still to be read.
+//
+//	b := bytes.NewBufferString("hello")
+//	_ = b.ReadByte()
+//	fmt.Println(b.String()) // ello (what is not read yet)
 func (b ref Buffer) String() string {
 	return string(b.buf[b.off:])
 }
 
 // Len returns how many bytes are not read yet.
+//
+//	b := bytes.NewBufferString("hello")
+//	_ = b.ReadByte()
+//	fmt.Println(b.Len()) // 4
 func (b ref Buffer) Len() int {
 	return len(b.buf) - b.off
 }
@@ -83,6 +101,10 @@ func (b ref Buffer) Len() int {
 // Cap returns the capacity of the Buffer's slice: how many bytes it
 // holds without allocating, the bytes already read among them, since
 // dropping them frees room, not capacity.
+//
+//	b := bytes.NewBuffer(make([]byte, 0, 64))
+//	b.WriteString("hello")
+//	fmt.Println(b.Len(), b.Cap()) // 5 64
 func (b ref Buffer) Cap() int {
 	return cap(b.buf)
 }
@@ -100,6 +122,10 @@ func (b ref Buffer) Available() int {
 // a slice's Truncate does: an n at or past Len keeps them all, and an n
 // of zero or less drops them all and empties the Buffer, as Reset
 // does. It ends what UnreadByte and UnreadRune can put back.
+//
+//	b := bytes.NewBufferString("hello")
+//	b.Truncate(2)
+//	fmt.Println(b.String()) // he
 func (b mut Buffer) Truncate(n int) {
 	b.lastRead = lastReadNone
 	if n <= 0 {
@@ -114,6 +140,11 @@ func (b mut Buffer) Truncate(n int) {
 
 // Reset empties the Buffer, read bytes and unread ones, and keeps its
 // memory for what is written next.
+//
+//	b := bytes.NewBufferString("first")
+//	b.Reset()
+//	b.WriteString("second")
+//	fmt.Println(b.String()) // second
 func (b mut Buffer) Reset() {
 	b.buf.Clear()
 	b.off = 0
@@ -138,6 +169,10 @@ func (b mut Buffer) Grow(n int) {
 // Write appends a copy of the bytes of p, which it only reads, and
 // returns their count. A Buffer takes every byte, so it never fails and
 // the result is always Ok(len(p)). It is io.Writer's method.
+//
+//	b := bytes.NewBufferString("a")
+//	n := b.Write("bc".Bytes()) ?? 0
+//	fmt.Println(n, b.String()) // 2 abc
 func (b mut Buffer) Write(p ref []byte) Result<int, io.Error> {
 	b.lastRead = lastReadNone
 	b.dropReadBytes(len(p))
@@ -147,6 +182,10 @@ func (b mut Buffer) Write(p ref []byte) Result<int, io.Error> {
 
 // WriteString appends the bytes of s, which it only reads, in one copy
 // that grows the buffer at most once.
+//
+//	b := bytes.NewBufferString("a")
+//	b.WriteString("bc")
+//	fmt.Println(b.String()) // abc
 func (b mut Buffer) WriteString(s ref string) {
 	b.lastRead = lastReadNone
 	b.dropReadBytes(s.Len())
@@ -155,6 +194,10 @@ func (b mut Buffer) WriteString(s ref string) {
 
 // WriteByte appends the one byte c, as it is: a byte of 0x80 or more is
 // no rune of its own, and WriteRune writes a rune.
+//
+//	b := bytes.NewBufferString("a")
+//	b.WriteByte('!')
+//	fmt.Println(b.String()) // a!
 func (b mut Buffer) WriteByte(c byte) {
 	b.lastRead = lastReadNone
 	b.dropReadBytes(1)
@@ -164,6 +207,10 @@ func (b mut Buffer) WriteByte(c byte) {
 // WriteRune appends the UTF-8 bytes of r, one to four of them, and
 // those of utf8.RuneError, U+FFFD, for a value that is not a code
 // point: a negative one, a surrogate or one past utf8.MaxRune.
+//
+//	b := bytes.NewBufferString("caf")
+//	b.WriteRune('é')
+//	fmt.Println(b.String(), b.Len()) // café 5
 func (b mut Buffer) WriteRune(r rune) {
 	b.lastRead = lastReadNone
 	b.dropReadBytes(utf8.UTFMax)
@@ -174,6 +221,12 @@ func (b mut Buffer) WriteRune(r rune) {
 // and only written to, and returns how many: zero once every byte was
 // read, which is the end of a Buffer, as io.Reader says. It never
 // fails, so the result is always Ok. It is io.Reader's method.
+//
+//	b := bytes.NewBufferString("hello")
+//	p := make([]byte, 4)
+//	n := b.Read(mut p) ?? 0
+//	fmt.Println(n, p.Text())         // 4 hell
+//	fmt.Println(b.Len(), b.String()) // 1 o
 func (b mut Buffer) Read(p mut []byte) Result<int, io.Error> {
 	b.lastRead = lastReadNone
 	if b.Len() == 0 {
@@ -209,6 +262,10 @@ func (b mut Buffer) Next(n int) ref []byte {
 
 // ReadByte reads the next byte and returns it, or None once every byte
 // was read.
+//
+//	b := bytes.NewBufferString("a")
+//	fmt.Println(b.ReadByte()) // Some(97)
+//	fmt.Println(b.ReadByte()) // None
 func (b mut Buffer) ReadByte() byte? {
 	b.lastRead = lastReadNone
 	if b.Len() == 0 {
@@ -245,6 +302,11 @@ func (b mut Buffer) ReadRune() (rune, int)? {
 // ReadRune, so that the next read gives it again, and returns true.
 // After any other call it returns false and changes nothing; a second
 // UnreadRune in a row returns false.
+//
+//	b := bytes.NewBufferString("é!")
+//	fmt.Println(b.ReadRune())   // Some((233, 2))
+//	fmt.Println(b.UnreadRune()) // true
+//	fmt.Println(b.String())     // é!
 func (b mut Buffer) UnreadRune() bool {
 	if b.lastRead == lastReadNone || b.lastRead == lastReadBytes {
 		return false
@@ -260,6 +322,11 @@ func (b mut Buffer) UnreadRune() bool {
 // and returns true. After any other call, a write or Grow among them,
 // it returns false and changes nothing; a second UnreadByte in a row
 // returns false.
+//
+//	b := bytes.NewBufferString("ab")
+//	fmt.Println(b.ReadByte())   // Some(97)
+//	fmt.Println(b.UnreadByte()) // true
+//	fmt.Println(b.String())     // ab
 func (b mut Buffer) UnreadByte() bool {
 	if b.lastRead == lastReadNone {
 		return false
@@ -291,6 +358,11 @@ func (b mut Buffer) ReadBytes(delim byte) ([]byte)? {
 // it read, delim included, as a new string the caller owns; when no
 // delim is left it returns the bytes left, and None once every byte
 // was read. It is ReadBytes giving a string.
+//
+//	b := bytes.NewBufferString("one\ntwo")
+//	fmt.Println(b.ReadString('\n')) // Some("one\n")
+//	fmt.Println(b.ReadString('\n')) // Some("two")
+//	fmt.Println(b.ReadString('\n')) // None
 func (b mut Buffer) ReadString(delim byte) string? {
 	return match b.findLineEnd(delim) {
 		Some(end) => {
