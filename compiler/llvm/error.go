@@ -28,7 +28,7 @@ import (
 // messenger returns the function behind a derived Error(): the value
 // as %v prints it, the stringer of the type's structure, or what its
 // Format writes for a type listing fmt.Formatter, taking the value's
-// address as a ref method does.
+// address.
 func (e *Emitter) messenger(t *types.Named, pos token.Pos) string {
 	if !types.IsFormatter(t) {
 		return e.stringer(t, pos)
