@@ -85,7 +85,7 @@ func (o *regionOracle) findLive() {
 			for g := region(0); g < p.count; g++ {
 				middle := slices.Contains(uses, g) || slices.Contains(p.universal, g)
 				for _, to := range o.next[2*step+1] {
-					middle = middle || o.live[to][g]
+					middle = middle || o.live[to][g] && !o.emptied(step, g)
 				}
 
 				start := middle && !slices.Contains(defines, g) || slices.Contains(uses, g) || slices.Contains(p.universal, g)
@@ -99,6 +99,19 @@ func (o *regionOracle) findLive() {
 			}
 		}
 	}
+}
+
+// emptied reports whether the step ends a block that leaves the variable
+// the region g is of empty: what is dropped further on is not what it
+// held.
+func (o *regionOracle) emptied(step int, g region) bool {
+	b := o.p.steps[step].blockEnd(o.p, step)
+	if b < 0 || !o.p.empties.any {
+		return false
+	}
+
+	v := o.p.nodeOf(g)
+	return v >= 0 && v < len(o.p.form.Vars) && o.p.empties.atEnd(b).has(v)
 }
 
 // holding returns, per point, the regions that hold what from holds at
@@ -257,7 +270,7 @@ func TestRegionOracle(t *testing.T) {
 		conf.Check("", file, f, nil)
 	}
 
-	for _, tt := range slices.Concat(regionFormTests, regionPlaceTests, regionDeferTests, regionCallTests, regionSolveTests, regionRuleTests) {
+	for _, tt := range slices.Concat(regionFormTests, regionPlaceTests, regionDeferTests, regionCallTests, regionSolveTests, regionRuleTests, regionEmptyTests) {
 		checkErrors(t, regionDecls+tt.src)
 	}
 

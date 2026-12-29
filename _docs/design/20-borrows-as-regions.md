@@ -83,10 +83,32 @@ Five things make relations, and nothing else does:
 
 For each body that holds a borrow:
 
-1. **Where a region is live**: at every point from which a value whose type has it may still be used, backwards over the form's blocks.
+1. **Where a region is live**: at every point from which a value whose type has it may still be used, backwards over the form's blocks. A `Drop` that reads what it borrows is a use, where the next section says.
 2. **Solve.** A region holds the points where it is live and those of each region it must outlive. The relations are grouped into strongly connected components and each component is settled once, in order, as Rust's compiler does.
 3. **Find the loans in scope**: forwards from where a loan is made, while its region holds the point and the place lent has not been given another value.
 4. **Check** each read, write, move, borrow and drop against the loans in scope of an overlapping place, by the table of `04-borrows-ref-and-mut.md`, which does not change.
+
+### Where a drop counts as a use
+
+A lock's guard ends the lock in its `Drop`, so the drop at the end of a scope uses what the variable borrows. It does so only where the variable may still hold its value:
+
+```go
+g := m.Lock()
+_ = g            // the guard is dropped here
+h := m.Lock()    // accepted: nothing is dropped at the end of the scope for g
+```
+
+A pass forwards over the form finds, at each point, the variables that are **empty**: the value was moved out on every way there, what it was moved to has taken it, and the variable was given no other. Three things follow.
+
+- **The drop of an empty variable is no use**, at the end of its scope or where it is given another value. After `if early { _ = g }` the guard may still be held, so `m.Lock()` is refused.
+- **Going back into a block, what is live leaves out the regions of the variables empty at its end.** In `if early { _ = g; h := m.Lock() }` the drop that follows the `if` is a use for the other way to it, and not for this one.
+- **A value on its way is held.** In `f(g, m.Lock())` the guard is moved first and dropped by `f`, so the second lock is refused. The same holds of `_, h := g, m.Lock()`, whose blank name drops the guard once both values are made.
+
+A store over a value that is still held drops the old value and then gives the new one, two steps: after `g = n.Lock()` the guard of `m` is gone and `m` may be locked. A temporary that takes the value of an `if` or a `match` holds nothing before it, in a loop's second pass as in its first.
+
+This is the published rule. RFC 2094, "Layer 3: Accommodating dropck", keeps apart where a value may be used later and where it may be dropped later, and Rust's compiler follows a drop back only through the points where the variable may be initialized. As there, a variable moved **in parts** is counted still, whichever parts are left: after `_ = pair.guard`, or a `match` that takes the guard out of an option, what the guard borrowed is free again only at the end of the variable's scope. Moving the whole variable, or an inner block, ends it sooner. So is a variable a closure moves: the closure may do it on one of its paths alone, and then the function drops the value where the variable's scope ends, after what follows the call.
+
+The pass runs only in a body that moves a whole variable whose `Drop` reads what it borrows.
 
 ### Where that refuses, the path-sensitive rules decide
 

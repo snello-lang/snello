@@ -1,0 +1,48 @@
+drop blank of one on the heap
+drop var blank of two on the heap
+end call
+drop call of three on the heap
+inner variable
+drop variable of four on the heap
+slice of 1
+drop slice of five on the heap
+matched match
+drop match of six on the heap
+after seven on the heap
+drop closure of captured on the heap
+called captured on the heap
+called captured on the heap
+drop closure of captured on the heap
+drop both of path on the heap
+drop one of path again on the heap
+changed on the heap
+paths end
+end both
+drop both of path on the heap
+paths end
+drop one of path again on the heap
+drop kept of pass 0 on the heap
+drop kept of pass 1 on the heap
+end then
+drop then of pass 2 on the heap
+own again on the heap
+end else
+drop else of own on the heap
+own again on the heap
+drop kept of pass 2 on the heap
+drop a of x on the heap
+drop b of y on the heap
+1 new x on the heap new y on the heap
+drop old of new x on the heap
+newer x on the heap new
+drop new of new y on the heap
+last
+drop last of newer y on the heap
+drop other of own on the heap
+end result
+drop result of picked on the heap
+drop other of own on the heap
+result fresh
+drop fresh of picked on the heap
+drop result of picked on the heap
+4 10

@@ -61,9 +61,10 @@ type regionPass struct {
 	regionsIn []region // what the steps' spans of regions are runs of
 	flows     []regionFlow
 	loans     []regionLoan
-	endOf     []int // per step, the block it ends and 1, or 0
-	stepOf    []int // per instruction, its step
-	loops     bool  // an edge goes to a block control reaches first from elsewhere
+	endOf     []int     // per step, the block it ends and 1, or 0
+	stepOf    []int     // per instruction, its step
+	loops     bool      // an edge goes to a block control reaches first from elsewhere
+	empties   emptyVars // where a variable moved away holds no value
 
 	universal []region // the regions of the caller's values, live through the body
 	always    bitset   // ... as a set, once every region is numbered
@@ -174,6 +175,10 @@ func (c *Checker) checkRegions(f *Form, sig *Signature) *regionPass {
 
 		for i := f.Blocks[b].From; i < f.Blocks[b].To; i++ {
 			in := &f.Instrs[i]
+			if in.Op == OpMove {
+				p.empties.track(in)
+			}
+
 			if in.Op == OpBorrow && in.Expr != nil {
 				p.lentLater[in.Expr] = true
 			}
@@ -188,6 +193,7 @@ func (c *Checker) checkRegions(f *Form, sig *Signature) *regionPass {
 		}
 	}
 
+	p.empties.find()
 	for _, returns := range [...]bool{false, true} { // the ways out last: a deferred call runs at one wherever the defer stands, and nothing follows one
 		for _, b := range f.order {
 			if returns == (len(f.Blocks[b].Succs) == 0) {
@@ -229,6 +235,7 @@ func (p *regionPass) reset(c *Checker, f *Form, sig *Signature) {
 	clear(p.blocks)
 	p.stepOf = slices.Grow(p.stepOf[:0], len(f.Instrs))[:len(f.Instrs)]
 	p.throughs, p.views = p.throughs[:0], p.views[:0]
+	p.empties.reset(f)
 	clear(p.heads)
 	clear(p.lentLater)
 }
@@ -275,6 +282,7 @@ func (p *regionPass) recordBlock(b int) {
 	p.block = b
 	p.blocks[b].steps.from = len(p.steps)
 	p.begin(blk.Pos)
+	p.empties.begin(b)
 	if b == 0 {
 		p.enter()
 	}
@@ -285,6 +293,14 @@ func (p *regionPass) recordBlock(b int) {
 
 	for i := blk.From; i < blk.To; i++ {
 		p.instruction(i)
+		if p.empties.any {
+			p.empties.step(&p.form.Instrs[i])
+		}
+	}
+
+	p.empties.end(b)
+	if p.empties.leaves(b) {
+		p.begin(p.steps[p.step()].pos) // what the last instruction took is let go of before the way goes on
 	}
 
 	p.endStep()
@@ -810,8 +826,8 @@ func (p *regionPass) closureMade(i int, pos token.Pos) token.Pos {
 }
 
 // stores records a value given to a place: the place is written, what it
-// held is let go of where no other part holds it, and the value is
-// related to the place's type.
+// held is dropped, and let go of where no other part holds it, and the
+// value is related to the place's type.
 func (p *regionPass) stores(i int, in *Instr) {
 	if in.Place.IsTemp() && in.Place.Temp == NoTemp {
 		return
@@ -823,6 +839,7 @@ func (p *regionPass) stores(i int, in *Instr) {
 	}
 
 	p.storesClosure(in, to)
+	dropped := p.dropsOld(i, in, to)
 	item, ranged := p.ranged(in.To)
 	if ranged {
 		p.use(p.place(item).place.node) // an item is lent out of what the loop walks
@@ -834,11 +851,7 @@ func (p *regionPass) stores(i int, in *Instr) {
 		p.use(to.place.node) // reached through what the variable holds
 	}
 
-	if !in.Decl {
-		if to.known && dropRuns(to.typ.typ) {
-			to.typ.every(func(g region) { p.regionsIn = append(p.regionsIn, g) }) // the old value's Drop reads what it borrows
-		}
-
+	if !in.Decl && !dropped {
 		p.access(to.place, accessWrite, in.Expr, exprPos(in.Expr, in.Pos))
 	}
 
@@ -854,6 +867,28 @@ func (p *regionPass) stores(i int, in *Instr) {
 	p.define(p.definedBy(in.Place, to))
 	s := &p.steps[p.step()]
 	s.killed, s.kills = to.place, !strings.Contains(to.place.path, "[]")
+}
+
+// dropsOld records the drop of the value the place of the i-th
+// instruction, a store, holds, when a Drop of it runs that reads what it
+// borrows, and reports whether one does. It is a step of its own before
+// the store's: what the old value borrows is let go of there, and is no
+// part of what the new one does. A temporary holds none before its
+// store: it is given a value once each time it is made, an arm's or a
+// block's, and what it was given in a loop's last pass was taken then.
+func (p *regionPass) dropsOld(i int, in *Instr, to reachedPlace) bool {
+	fresh := in.Decl || in.Place.IsTemp() && in.Place.Path == ""
+	if fresh || !to.known || p.empties.has(in.Place) || !dropRuns(to.typ.typ) {
+		return false
+	}
+
+	to.typ.every(func(g region) { p.regionsIn = append(p.regionsIn, g) })
+	p.access(to.place, accessWrite, in.Expr, exprPos(in.Expr, in.Pos))
+	at := p.steps[p.step()].at
+	p.begin(in.Pos)
+	p.steps[p.step()].at = at
+	p.stepOf[i] = p.step()
+	return true
 }
 
 func (p *regionPass) useOperand(o Operand) {
@@ -983,7 +1018,8 @@ func (p *regionPass) passItem(walked Operand, in *Instr, to reachedPlace) {
 }
 
 // drops records the drop of a variable or a temporary: the storage goes,
-// and a Drop that runs reads what the value borrows.
+// and a Drop that runs reads what the value borrows. None runs for a
+// variable that is empty.
 func (p *regionPass) drops(o Operand, why dropWhy, pos token.Pos) {
 	if o.IsTemp() && o.Temp == NoTemp {
 		return
@@ -991,7 +1027,7 @@ func (p *regionPass) drops(o Operand, why dropWhy, pos token.Pos) {
 
 	r := p.place(o)
 	t := p.nodes[r.place.node].typ
-	if t != nil && dropRuns(t) || o.IsTemp() && p.form.Temps[o.Temp].Named != "" {
+	if t != nil && !p.empties.has(o) && dropRuns(t) || o.IsTemp() && p.form.Temps[o.Temp].Named != "" {
 		p.use(r.place.node)
 	}
 
