@@ -23,11 +23,15 @@ func UserHomeDir() Result<string, io.Error> {
 
 // Getuid returns the id of the user the program runs as, and Getgid the
 // id of its group; on Windows, which has no such ids, each is None.
+//
+//	fmt.Println(os.Getuid().IsSome()) // true
 func Getuid() int? {
 	return Some(getuid())
 }
 
 // Getgid returns the id of the group the program runs as; see Getuid.
+//
+//	fmt.Println(os.Getgid().IsSome()) // true
 func Getgid() int? {
 	return Some(getgid())
 }

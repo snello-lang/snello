@@ -328,6 +328,9 @@ func Pow(x, y f64) f64 {
 // A first guess from dividing the exponent by 3 is taken to 23 bits by
 // a polynomial and to 53 by one step of Halley's iteration; within 0.667
 // of a unit in the last place.
+//
+//	fmt.Println(math.Cbrt(27)) // 3
+//	fmt.Println(math.Cbrt(-8)) // -2
 func Cbrt(x f64) f64 {
 	high := u32(highWord(x))
 	low := lowWord(x)
@@ -372,6 +375,8 @@ func Cbrt(x f64) f64 {
 // The two are scaled into a range where their squares are exact in two
 // parts each, and the sum under the root is taken in that precision;
 // within one unit in the last place.
+//
+//	fmt.Println(math.Hypot(3, 4)) // 5
 func Hypot(p, q f64) f64 {
 	a := p
 	b := q

@@ -192,6 +192,12 @@ trait ReaderAt {
 // length of buf; one that cannot take them all fails with an Error
 // whose Written says how many it took. It leaves the position Read and
 // Write use where it was.
+//
+//	f := os.Create(ref (os.TempDir() + "/records")) ?? return
+//	_ = f.WriteAt("ab".Bytes(), 0)
+//	_ = f.WriteAt("XY".Bytes(), 4) // the gap between holds zero bytes
+//	size := f.Seek(io.End(0)) ?? 0
+//	fmt.Println(size) // 6
 trait WriterAt {
 	func (w mut Self) WriteAt(buf ref []byte, off u64) Result<int, Error>
 }
@@ -201,6 +207,13 @@ trait WriterAt {
 // negative. A position from the start cannot be negative, so it is a
 // u64, and no other way to count holds. It is copied as a number is,
 // and compared with ==.
+//
+//	r := strings.NewReader("hello world")
+//	fmt.Println(r.Seek(io.Start(6)) ?? 0)    // 6
+//	fmt.Println(r.Seek(io.Current(-2)) ?? 0) // 4
+//	fmt.Println(r.Seek(io.End(-5)) ?? 0)     // 6
+//	rest := io.ReadAll(mut r) ?? []byte{}
+//	fmt.Println(rest.Text()) // world
 enum SeekFrom impl Copy, Clone, Eq {
 	// Start is the position counted from the first byte.
 	Start(u64)
@@ -260,6 +273,10 @@ struct Discard impl Writer {}
 // no path, as a short write is not, leaves the path out, "write: short
 // write", and one with no Op is its Msg alone. It allocates the line
 // it returns.
+//
+//	e := io.NewError("open", "app.conf", "permission denied", io.Permission)
+//	fmt.Println(e.Error()) // open app.conf: permission denied
+//	fmt.Println(e)         // open app.conf: permission denied
 func (e ref Error) Error() string {
 	if e.Op.Len() == 0 {
 		return e.Msg.Clone()
@@ -275,6 +292,12 @@ func (e ref Error) Error() string {
 // Kind returns which kind of failure e is, so that a program can tell
 // a missing file or a refused dial from the rest without reading the
 // message: e.Kind() == io.NotExist.
+//
+//	match os.Open("/no/such/file") {
+//		Ok(_) => fmt.Println("opened"),
+//		Err(e) if e.Kind() == io.NotExist => fmt.Println("no such file"), // no such file
+//		Err(e) => fmt.Println(e),
+//	}
 func (e ref Error) Kind() Kind {
 	return e.kind
 }
@@ -285,6 +308,9 @@ func (e ref Error) Kind() Kind {
 // a program that retries writes from buf[e.Written():]. It is 0 for
 // every other failure. A Result holds a count or an Error and not
 // both, so the Error holds the count.
+//
+//	e := io.NewError("write", "", "disk full", io.Other).WithWritten(3)
+//	fmt.Println(e.Written()) // 3 (the bytes that did go out)
 func (e ref Error) Written() int {
 	return e.written
 }
@@ -316,6 +342,8 @@ func NewError(op string, path string, msg string, kind Kind) Error {
 // it was given and reported no failure: Op "write", no path, Kind
 // Other, and the message "write: short write". Copy and bufio's Flush
 // report it rather than ask such a Writer again for ever.
+//
+//	fmt.Println(io.ShortWrite()) // write: short write
 func ShortWrite() Error {
 	return NewError("write", "", "short write", Other)
 }
@@ -494,6 +522,11 @@ func WriteString<W: Writer>(w mut W, s ref string) Result<int, Error> {
 
 // LimitReader returns a LimitedReader over r, which it borrows mut,
 // that ends after n bytes; an n of zero or less ends at once.
+//
+//	r := strings.NewReader("hello world")
+//	head := io.ReadAll(mut io.LimitReader(mut r, 5)) ?? []byte{}
+//	fmt.Println(head.Text()) // hello
+//	fmt.Println(r.Len())     // 6 (the rest is still there to read)
 func LimitReader<R: Reader>(r mut R, n i64) LimitedReader<R> {
 	return LimitedReader<R>{reader: r, n: n}
 }
@@ -501,6 +534,12 @@ func LimitReader<R: Reader>(r mut R, n i64) LimitedReader<R> {
 // Read reads from the reader under it into buf, at most as many bytes
 // as are left of the limit, and returns how many: zero once the limit
 // is reached or the reader has ended.
+//
+//	r := strings.NewReader("hello world")
+//	head := io.LimitReader(mut r, 3)
+//	buf := make([]byte, 8)
+//	fmt.Println(head.Read(mut buf) ?? 0) // 3
+//	fmt.Println(head.Read(mut buf) ?? 0) // 0 (the limit is reached)
 func (l mut LimitedReader<R>) Read(buf mut []byte) Result<int, Error> {
 	if l.n <= 0 {
 		return Ok(0)
@@ -518,12 +557,22 @@ func (l mut LimitedReader<R>) Read(buf mut []byte) Result<int, Error> {
 }
 
 // Remaining returns how many bytes the limit still allows.
+//
+//	r := strings.NewReader("hello world")
+//	head := io.LimitReader(mut r, 5)
+//	buf := make([]byte, 2)
+//	_ = head.Read(mut buf)
+//	fmt.Println(head.Remaining()) // 3
 func (l ref LimitedReader<R>) Remaining() i64 {
 	return l.n
 }
 
 // ChainReader returns a ChainedReader over a and b, which it takes,
 // read one after the other.
+//
+//	both := io.ChainReader(strings.NewReader("head,"), strings.NewReader("body"))
+//	all := io.ReadAll(mut both) ?? []byte{}
+//	fmt.Println(all.Text()) // head,body
 func ChainReader<A: Reader, B: Reader>(a A, b B) ChainedReader<A, B> {
 	return ChainedReader<A, B>{first: a, second: b, onSecond: false}
 }
@@ -533,6 +582,12 @@ func ChainReader<A: Reader, B: Reader>(a A, b B) ChainedReader<A, B> {
 // zero for an empty buf, which asks the readers nothing. A read never
 // spans the two, so a record is cut where the readers meet, as one
 // stream's would not be.
+//
+//	both := io.ChainReader(strings.NewReader("ab"), strings.NewReader("c"))
+//	buf := make([]byte, 8)
+//	fmt.Println(both.Read(mut buf) ?? 0) // 2 (from the first)
+//	fmt.Println(both.Read(mut buf) ?? 0) // 1 (from the second)
+//	fmt.Println(both.Read(mut buf) ?? 0) // 0 (both have ended)
 func (m mut ChainedReader<A, B>) Read(buf mut []byte) Result<int, Error> {
 	if len(buf) == 0 {
 		return Ok(0)
@@ -552,6 +607,9 @@ func (m mut ChainedReader<A, B>) Read(buf mut []byte) Result<int, Error> {
 
 // Write takes all of buf, keeps none of it, and returns its length; it
 // never fails and never blocks.
+//
+//	sink := io.Discard{}
+//	fmt.Println(sink.Write("hello".Bytes()) ?? 0) // 5 (taken, and kept nowhere)
 func (d mut Discard) Write(buf ref []byte) Result<int, Error> {
 	return Ok(len(buf))
 }

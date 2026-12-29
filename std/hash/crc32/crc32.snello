@@ -44,6 +44,10 @@ const chainStep = 24
 // A Polynomial is the divisor a CRC-32 is the remainder by: the IEEE
 // polynomial, 0x04c11db7, or Castagnoli's, 0x1edc6f41, each read from
 // the low bit of a byte, as every format that carries one reads it.
+//
+//	data := "123456789".Bytes()
+//	fmt.Printf("%x\n", crc32.Checksum(data, crc32.IEEE))       // cbf43926
+//	fmt.Printf("%x\n", crc32.Checksum(data, crc32.Castagnoli)) // e3069283
 enum Polynomial {
 	IEEE
 	Castagnoli
@@ -52,6 +56,11 @@ enum Polynomial {
 // A Digest is the CRC-32 of the bytes written to it so far, by one
 // polynomial. It is a plain value, copied as one: a copy goes on from
 // the bytes written before it was made.
+//
+//	d := crc32.New(crc32.IEEE)
+//	_ = d.Write("12345".Bytes())
+//	_ = d.Write("6789".Bytes())
+//	fmt.Printf("%x\n", d.Sum32()) // cbf43926
 struct Digest impl io.Writer {
 	polynomial Polynomial
 	crc        u32
@@ -59,22 +68,34 @@ struct Digest impl io.Writer {
 
 // New returns the checksum of no bytes by polynomial, ready to be
 // written to.
+//
+//	d := crc32.New(crc32.IEEE)
+//	_ = d.Write("123456789".Bytes())
+//	fmt.Printf("%x\n", d.Sum32()) // cbf43926
 func New(polynomial Polynomial) Digest {
 	return Digest{polynomial: polynomial, crc: 0}
 }
 
 // Checksum returns the CRC-32 of data by polynomial.
+//
+//	fmt.Printf("%x\n", crc32.Checksum("123456789".Bytes(), crc32.Castagnoli)) // e3069283
 func Checksum(data ref []byte, polynomial Polynomial) u32 {
 	return Update(0, polynomial, data)
 }
 
 // ChecksumIEEE returns the CRC-32 of data by the IEEE polynomial.
+//
+//	fmt.Printf("%x\n", crc32.ChecksumIEEE("123456789".Bytes())) // cbf43926
 func ChecksumIEEE(data ref []byte) u32 {
 	return updateIEEE(0, data)
 }
 
 // Update returns the CRC-32 by polynomial of the bytes crc is the
 // checksum of followed by data: a checksum computed in pieces.
+//
+//	first := crc32.ChecksumIEEE("12345".Bytes())
+//	whole := crc32.Update(first, crc32.IEEE, "6789".Bytes())
+//	fmt.Println(whole == crc32.ChecksumIEEE("123456789".Bytes())) // true
 func Update(crc u32, polynomial Polynomial, data ref []byte) u32 {
 	return match polynomial {
 		IEEE => updateIEEE(crc, data),
@@ -84,6 +105,9 @@ func Update(crc u32, polynomial Polynomial, data ref []byte) u32 {
 
 // Write takes buf into the checksum and returns its length: a checksum
 // takes every byte, so it never fails.
+//
+//	d := crc32.New(crc32.IEEE)
+//	fmt.Println(d.Write("123456789".Bytes())) // Ok(9)
 func (d mut Digest) Write(buf ref []byte) Result<int, io.Error> {
 	d.crc = Update(d.crc, d.polynomial, buf)
 	return Ok(len(buf))
@@ -91,12 +115,22 @@ func (d mut Digest) Write(buf ref []byte) Result<int, io.Error> {
 
 // Sum32 returns the checksum of the bytes written so far, and leaves
 // the digest as it is, to take more.
+//
+//	d := crc32.New(crc32.IEEE)
+//	_ = d.Write("123456789".Bytes())
+//	fmt.Printf("%x\n", d.Sum32()) // cbf43926
 func (d ref Digest) Sum32() u32 {
 	return d.crc
 }
 
 // Reset makes the digest the checksum of no bytes again, by the same
 // polynomial.
+//
+//	d := crc32.New(crc32.IEEE)
+//	_ = d.Write("old".Bytes())
+//	d.Reset()
+//	_ = d.Write("123456789".Bytes())
+//	fmt.Printf("%x\n", d.Sum32()) // cbf43926
 func (d mut Digest) Reset() {
 	d.crc = 0
 }

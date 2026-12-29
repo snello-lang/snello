@@ -33,29 +33,47 @@ const sealed = "maphash.Seed{…}"
 // alone reads, made only by MakeSeed. It prints as maphash.Seed{…} by
 // every verb, so that its value never reaches a log or an output. A
 // program draws one per table, or one for all of them.
+//
+//	seed := maphash.MakeSeed()
+//	fmt.Println(maphash.String(seed, "go") == maphash.String(seed, "go")) // true
+//	fmt.Println(seed)                                                     // maphash.Seed{…}
 struct Seed impl Copy, Eq, fmt.Formatter {
 	first  u64
 	second u64
 }
 
 // Format writes maphash.Seed{…}, whatever the verb, padded to its width.
+//
+//	fmt.Println(maphash.MakeSeed()) // maphash.Seed{…} (never its value)
 func (s ref Seed) Format(f mut fmt.State, verb rune) {
 	f.Pad(sealed)
 }
 
 // MakeSeed draws a new Seed from the runtime's random source; two
 // Seeds differ.
+//
+//	a, b := maphash.MakeSeed(), maphash.MakeSeed()
+//	fmt.Println(a == b) // false
 func MakeSeed() Seed {
 	return Seed{first: rand.Uint64(), second: rand.Uint64()}
 }
 
 // Bytes returns the hash of b under seed.
+//
+//	seed := maphash.MakeSeed()
+//	key := "user:42"
+//	fmt.Println(maphash.Bytes(seed, key.Bytes()) == maphash.String(seed, ref key)) // true
 func Bytes(seed Seed, b ref []byte) u64 {
 	return bytesKeyed(b, seed.first)
 }
 
 // String returns the hash of s's bytes under seed, which is Bytes of
 // them.
+//
+//	seed := maphash.MakeSeed()
+//	shard := maphash.String(seed, "user:42") % 8
+//	fmt.Println(shard < 8)                                 // true
+//	fmt.Println(shard == maphash.String(seed, "user:42")%8) // true (the same key, the same shard)
 func String(seed Seed, s ref string) u64 {
 	return stringKeyed(s, seed.first)
 }

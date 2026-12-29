@@ -74,6 +74,10 @@ const varintOverflow = "binary: varint overflows 64 bits at offset "
 var NativeEndian = LittleEndian
 
 // An Order is a byte order: which byte of a number comes first.
+//
+//	buf := []byte{0x01, 0x02}
+//	fmt.Println(binary.BigEndian.Uint16(ref buf))    // Some(258) (0x0102)
+//	fmt.Println(binary.LittleEndian.Uint16(ref buf)) // Some(513) (0x0201)
 enum Order impl Copy, Eq {
 	// LittleEndian writes the low byte first, as x86-64 and arm64
 	// processors hold a number, and as most file formats do.
@@ -86,6 +90,9 @@ enum Order impl Copy, Eq {
 
 // Uint16 returns the u16 the first two bytes of buf hold in the order,
 // or None when buf is shorter.
+//
+//	fmt.Println(binary.BigEndian.Uint16(ref []byte{0x01, 0x02})) // Some(258)
+//	fmt.Println(binary.BigEndian.Uint16(ref []byte{0x01}))       // None (too short)
 func (order Order) Uint16(buf ref []byte) u16? {
 	if len(buf) < bytes16 {
 		return None
@@ -116,6 +123,8 @@ func (order Order) Uint32(buf ref []byte) u32? {
 
 // Uint64 returns the u64 the first eight bytes of buf hold in the order,
 // or None when buf is shorter.
+//
+//	fmt.Println(binary.BigEndian.Uint64(ref []byte{0, 0, 0, 0, 0, 0, 1, 2})) // Some(258)
 func (order Order) Uint64(buf ref []byte) u64? {
 	if len(buf) < bytes64 {
 		return None
@@ -130,6 +139,10 @@ func (order Order) Uint64(buf ref []byte) u64? {
 
 // PutUint16 writes value in the order into the first two bytes of buf and
 // reports whether it did: false, writing nothing, when buf is shorter.
+//
+//	var buf [2]byte
+//	fmt.Println(binary.BigEndian.PutUint16(mut buf[:], 258)) // true
+//	fmt.Println(buf) // [1 2]
 func (order Order) PutUint16(buf mut []byte, value u16) bool {
 	if len(buf) < bytes16 {
 		return false
@@ -141,6 +154,10 @@ func (order Order) PutUint16(buf mut []byte, value u16) bool {
 
 // PutUint32 writes value in the order into the first four bytes of buf and
 // reports whether it did: false, writing nothing, when buf is shorter.
+//
+//	var buf [4]byte
+//	fmt.Println(binary.BigEndian.PutUint32(mut buf[:], 258)) // true
+//	fmt.Println(buf) // [0 0 1 2]
 func (order Order) PutUint32(buf mut []byte, value u32) bool {
 	if len(buf) < bytes32 {
 		return false
@@ -152,6 +169,10 @@ func (order Order) PutUint32(buf mut []byte, value u32) bool {
 
 // PutUint64 writes value in the order into the first eight bytes of buf and
 // reports whether it did: false, writing nothing, when buf is shorter.
+//
+//	var buf [8]byte
+//	fmt.Println(binary.BigEndian.PutUint64(mut buf[:], 258)) // true
+//	fmt.Println(buf) // [0 0 0 0 0 0 1 2]
 func (order Order) PutUint64(buf mut []byte, value u64) bool {
 	if len(buf) < bytes64 {
 		return false
@@ -163,6 +184,10 @@ func (order Order) PutUint64(buf mut []byte, value u64) bool {
 
 // AppendUint16 appends value in the order to buf, which grows as Push grows
 // it.
+//
+//	buf := []byte{9}
+//	binary.BigEndian.AppendUint16(mut buf, 258)
+//	fmt.Println(buf) // [9 1 2]
 func (order Order) AppendUint16(buf mut []byte, value u16) {
 	var b [bytes16]byte
 	order.put(mut b[:], u64(value))
@@ -171,6 +196,10 @@ func (order Order) AppendUint16(buf mut []byte, value u16) {
 
 // AppendUint32 appends value in the order to buf, which grows as Push grows
 // it.
+//
+//	buf := []byte{9}
+//	binary.BigEndian.AppendUint32(mut buf, 258)
+//	fmt.Println(buf) // [9 0 0 1 2]
 func (order Order) AppendUint32(buf mut []byte, value u32) {
 	var b [bytes32]byte
 	order.put(mut b[:], u64(value))
@@ -179,6 +208,10 @@ func (order Order) AppendUint32(buf mut []byte, value u32) {
 
 // AppendUint64 appends value in the order to buf, which grows as Push grows
 // it.
+//
+//	buf := []byte{9}
+//	binary.BigEndian.AppendUint64(mut buf, 258)
+//	fmt.Println(buf) // [9 0 0 0 0 0 0 1 2]
 func (order Order) AppendUint64(buf mut []byte, value u64) {
 	var b [bytes64]byte
 	order.put(mut b[:], value)
@@ -189,6 +222,10 @@ func (order Order) AppendUint64(buf mut []byte, value u64) {
 // stated size, a float, a bool, or an array or a struct of them, field
 // after field with nothing between. Any other type is refused where
 // Size is used with it.
+//
+//	struct Header { Version u16; Length u32 }
+//
+//	fmt.Println(binary.Size<Header>()) // 6
 func Size<T>() int {
 	return match T {
 		bool | u8 | i8 => 1,
@@ -211,6 +248,12 @@ func Size<T>() int {
 
 // Append appends value, laid out in the order, to buf, which grows as Push
 // grows it.
+//
+//	struct Header { Version u16; Length u32 }
+//
+//	buf := []byte{}
+//	binary.Append(mut buf, binary.BigEndian, ref Header{Version: 1, Length: 7})
+//	fmt.Println(buf) // [0 1 0 0 0 7]
 func Append<T>(buf mut []byte, order Order, value ref T) {
 	start := len(buf)
 	size := Size<T>()
@@ -226,6 +269,12 @@ func Append<T>(buf mut []byte, order Order, value ref T) {
 // Encode writes value, laid out in the order, at the start of buf and
 // returns how many bytes it wrote, Size<T>(); None, writing nothing,
 // when buf is shorter than that.
+//
+//	struct Header { Version u16; Length u32 }
+//
+//	var buf [6]byte
+//	fmt.Println(binary.Encode(mut buf[:], binary.BigEndian, ref Header{Version: 1, Length: 7})) // Some(6)
+//	fmt.Println(buf) // [0 1 0 0 0 7]
 func Encode<T>(buf mut []byte, order Order, value ref T) int? {
 	size := Size<T>()
 	if len(buf) < size {
@@ -239,6 +288,12 @@ func Encode<T>(buf mut []byte, order Order, value ref T) int? {
 // returns how many bytes it read, Size<T>(); an io.Error of Kind
 // UnexpectedEOF when buf is shorter than that, or one saying where a
 // byte is no bool. value holds what was read before a fault.
+//
+//	struct Header { Version u16; Length u32 }
+//
+//	h := Header{Version: 0, Length: 0}
+//	n := binary.Decode(ref []byte{0, 1, 0, 0, 0, 7}, binary.BigEndian, mut h) ?? 0
+//	fmt.Println(n, h.Version, h.Length) // 6 1 7
 func Decode<T>(buf ref []byte, order Order, value mut T) Result<int, io.Error> {
 	size := Size<T>()
 	if len(buf) < size {
@@ -299,6 +354,10 @@ func Read<R: io.Reader, T>(r mut R, order Order, value mut T) Result<bool, io.Er
 // AppendUvarint appends value as a varint to buf, which grows as Push grows
 // it: seven bits a byte, the low ones first, the high bit of each byte
 // but the last set.
+//
+//	buf := []byte{}
+//	binary.AppendUvarint(mut buf, 300)
+//	fmt.Println(buf) // [172 2]
 func AppendUvarint(buf mut []byte, value u64) {
 	var encoded [MaxVarintLen64]byte
 	length := 0
@@ -316,11 +375,17 @@ func AppendUvarint(buf mut []byte, value u64) {
 // AppendVarint appends value as a varint to buf by ZigZag: 0, -1, 1, -2 are
 // written as 0, 1, 2, 3, so a small number takes few bytes whatever its
 // sign.
+//
+//	buf := []byte{}
+//	binary.AppendVarint(mut buf, -3)
+//	fmt.Println(buf) // [5]
 func AppendVarint(buf mut []byte, value i64) {
 	AppendUvarint(mut buf, zigzag(value))
 }
 
 // UvarintLen returns the bytes AppendUvarint writes value in.
+//
+//	fmt.Println(binary.UvarintLen(100), binary.UvarintLen(300)) // 1 2
 func UvarintLen(value u64) int {
 	n := 1
 	x := value
@@ -367,6 +432,10 @@ func Uvarint(buf ref []byte) Result<(u64, int), io.Error> {
 
 // Varint reads a ZigZag varint from the start of buf, as Uvarint reads
 // one, and returns its value and the bytes it took.
+//
+//	if (value, n) := binary.Varint(ref []byte{5, 9}).Ok() {
+//		fmt.Println(value, n) // -3 1 (one byte read)
+//	}
 func Varint(buf ref []byte) Result<(i64, int), io.Error> {
 	value, n := Uvarint(buf)?
 	return Ok((unzigzag(value), n))
@@ -376,6 +445,10 @@ func Varint(buf ref []byte) Result<(i64, int), io.Error> {
 // when r ends before it begins, an io.Error of Kind UnexpectedEOF when
 // r ends inside it, or one saying it overflows 64 bits. r is best a
 // bufio.Reader, since each byte is a Read.
+//
+//	in := bytes.NewBuffer([]byte{172, 2})
+//	fmt.Println(binary.ReadUvarint(mut in).Ok() ?? None) // Some(300)
+//	fmt.Println(binary.ReadUvarint(mut in).Ok() ?? None) // None (the end)
 func ReadUvarint<R: io.Reader>(r mut R) Result<u64?, io.Error> {
 	value := u64(0)
 	var one [1]byte
@@ -403,6 +476,9 @@ func ReadUvarint<R: io.Reader>(r mut R) Result<u64?, io.Error> {
 }
 
 // ReadVarint reads a ZigZag varint from r, as ReadUvarint reads one.
+//
+//	in := bytes.NewBuffer([]byte{5})
+//	fmt.Println(binary.ReadVarint(mut in).Ok() ?? None) // Some(-3)
 func ReadVarint<R: io.Reader>(r mut R) Result<i64?, io.Error> {
 	match ReadUvarint(mut r)? {
 		Some(value) => return Ok(Some(unzigzag(value))),

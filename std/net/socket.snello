@@ -101,6 +101,9 @@ func ListenUDP(host ref string, port int) Result<UDPConn, io.Error> {
 
 // ListenUDP opens a UDP socket bound to host at port, as net.ListenUDP
 // does, the way the options say.
+//
+//	c := net.ListenOptions{ReusePort: true}.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.LocalAddr().Addr().String()) // 127.0.0.1
 func (options ref ListenOptions) ListenUDP(host ref string, port int) Result<UDPConn, io.Error> {
 	checkPort("listen", "udp", port)?
 	code := 0
@@ -183,6 +186,13 @@ func (c mut UDPConn) WriteTo(buf ref []byte, to AddrPort) Result<int, io.Error> 
 // Read reads one datagram of the connected peer into buf, as ReadFrom
 // does, and returns how many bytes it read: io.Reader's method, for a
 // UDPConn DialUDP made. A UDPConn ListenUDP made reads any peer's.
+//
+//	a := net.ListenUDP("127.0.0.1", 0) ?? return
+//	b := net.DialUDP("127.0.0.1", int(a.LocalAddr().Port())) ?? return
+//	b.Write("hello".Bytes()) ?? return
+//	buf := make([]byte, 64)
+//	n := a.Read(mut buf) ?? 0
+//	fmt.Println(buf[0:n].Text()) // hello
 func (c mut UDPConn) Read(buf mut []byte) Result<int, io.Error> {
 	got := 0
 	size := 0
@@ -194,6 +204,10 @@ func (c mut UDPConn) Read(buf mut []byte) Result<int, io.Error> {
 // Write writes buf as one datagram to the connected peer and returns
 // how many bytes it wrote: io.Writer's method, for a UDPConn DialUDP
 // made; one ListenUDP made has no peer, an Error.
+//
+//	a := net.ListenUDP("127.0.0.1", 0) ?? return
+//	b := net.DialUDP("127.0.0.1", int(a.LocalAddr().Port())) ?? return
+//	fmt.Println(b.Write("hello".Bytes()) ?? 0) // 5 (one datagram, to a)
 func (c mut UDPConn) Write(buf ref []byte) Result<int, io.Error> {
 	empty := [0]byte{}
 	return c.send(buf, ref empty[:])
@@ -201,12 +215,20 @@ func (c mut UDPConn) Write(buf ref []byte) Result<int, io.Error> {
 
 // LocalAddr returns the address the socket is bound to, with the port
 // the system picked for a port of 0.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.LocalAddr().Addr().IsLoopback(), c.LocalAddr().Port() > 0) // true true
 func (c ref UDPConn) LocalAddr() AddrPort {
 	return c.local
 }
 
 // RemoteAddr returns the peer DialUDP connected the socket to, and None
 // for one ListenUDP made.
+//
+//	a := net.ListenUDP("127.0.0.1", 0) ?? return
+//	b := net.DialUDP("127.0.0.1", int(a.LocalAddr().Port())) ?? return
+//	fmt.Println(a.RemoteAddr().IsNone())               // true (a talks to anyone)
+//	fmt.Println(b.RemoteAddr() == Some(a.LocalAddr())) // true
 func (c ref UDPConn) RemoteAddr() AddrPort? {
 	return c.remote
 }
@@ -214,35 +236,55 @@ func (c ref UDPConn) RemoteAddr() AddrPort? {
 // SetDeadline sets the deadline of the socket's reads and writes both
 // to t: the time after which one that has not finished fails with an
 // Error of Kind io.TimedOut. The zero Time means none.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	c.SetDeadline(time.Now().Add(20 * time.Millisecond)) ?? return
+//	fmt.Println(c.Read(mut make([]byte, 8)).IsErr()) // true (nobody sent in time)
 func (c mut UDPConn) SetDeadline(t time.Time) Result<(), io.Error> {
 	setSocketDeadline(c.fd, "udp", deadlineReads, t)?
 	return setSocketDeadline(c.fd, "udp", deadlineWrites, t)
 }
 
 // SetReadDeadline sets the deadline of the socket's reads alone to t.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	c.SetReadDeadline(time.Now().Add(20 * time.Millisecond)) ?? return
+//	fmt.Println(c.Read(mut make([]byte, 8)).IsErr()) // true (nobody sent in time)
 func (c mut UDPConn) SetReadDeadline(t time.Time) Result<(), io.Error> {
 	return setSocketDeadline(c.fd, "udp", deadlineReads, t)
 }
 
 // SetWriteDeadline sets the deadline of the socket's writes alone to t.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.SetWriteDeadline(time.Now().Add(time.Second)).IsOk()) // true
 func (c mut UDPConn) SetWriteDeadline(t time.Time) Result<(), io.Error> {
 	return setSocketDeadline(c.fd, "udp", deadlineWrites, t)
 }
 
 // SetBroadcast lets the socket send to a broadcast address, or stops
 // it; a system refuses such a datagram until it is set.
+//
+//	c := net.ListenUDP("0.0.0.0", 0) ?? return
+//	fmt.Println(c.SetBroadcast(true).IsOk()) // true
 func (c mut UDPConn) SetBroadcast(on bool) Result<(), io.Error> {
 	return c.option("set broadcast", solSocket, soBroadcast, if on { 1 } else { 0 })
 }
 
 // SetTTL sets how many hops the socket's datagrams may make, IPv4's
 // time to live and IPv6's hop limit, from 1 to 255.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.SetTTL(1).IsOk()) // true (no router passes its datagrams on)
 func (c mut UDPConn) SetTTL(hops int) Result<(), io.Error> {
 	return c.familyOption("set ttl", ipTTL, ipv6UnicastHops, hops)
 }
 
 // SetMulticastTTL sets how many hops the socket's multicast datagrams
 // may make, 1 by default, the link they are sent on alone.
+//
+//	c := net.ListenUDP("0.0.0.0", 0) ?? return
+//	fmt.Println(c.SetMulticastTTL(4).IsOk()) // true
 func (c mut UDPConn) SetMulticastTTL(hops int) Result<(), io.Error> {
 	return c.familyOption("set multicast ttl", ipMulticastTTL, ipv6MulticastHops, hops)
 }
@@ -250,6 +292,9 @@ func (c mut UDPConn) SetMulticastTTL(hops int) Result<(), io.Error> {
 // SetMulticastLoopback sets whether the socket's multicast datagrams
 // come back to this machine's own members of the group, as they do by
 // default.
+//
+//	c := net.ListenUDP("0.0.0.0", 0) ?? return
+//	fmt.Println(c.SetMulticastLoopback(false).IsOk()) // true
 func (c mut UDPConn) SetMulticastLoopback(on bool) Result<(), io.Error> {
 	return c.familyOption("set multicast loopback", ipMulticastLoop, ipv6MulticastLoop, if on { 1 } else { 0 })
 }
@@ -257,12 +302,18 @@ func (c mut UDPConn) SetMulticastLoopback(on bool) Result<(), io.Error> {
 // SetReadBuffer sets how many bytes of datagrams that came and are not
 // read yet the system holds for the socket, beyond which it drops
 // them, as Conn's SetReadBuffer says.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.SetReadBuffer(1 << 16).IsOk()) // true
 func (c mut UDPConn) SetReadBuffer(bytes int) Result<(), io.Error> {
 	return c.option("set read buffer", solSocket, soRcvBuf, bytes)
 }
 
 // SetWriteBuffer sets how many bytes of datagrams written and not sent
 // yet the system holds for the socket, as Conn's SetWriteBuffer says.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.SetWriteBuffer(1 << 16).IsOk()) // true
 func (c mut UDPConn) SetWriteBuffer(bytes int) Result<(), io.Error> {
 	return c.option("set write buffer", solSocket, soSndBuf, bytes)
 }
@@ -283,12 +334,20 @@ func (c mut UDPConn) JoinGroup(group Addr, iface ref string) Result<(), io.Error
 // system finds the membership, which macOS cannot for an IPv6 group: a
 // program there names the interface to leave one, or closes the socket,
 // which ends every membership it has.
+//
+//	c := net.ListenUDP("0.0.0.0", 0) ?? return
+//	group := net.AddrFrom4([4]byte{224, 0, 0, 251})
+//	c.JoinGroup(group, "") ?? return
+//	fmt.Println(c.LeaveGroup(group, "").IsOk()) // true
 func (c mut UDPConn) LeaveGroup(group Addr, iface ref string) Result<(), io.Error> {
 	return c.membership("leave group", false, group, iface)
 }
 
 // Close takes the socket and closes it now, and reports a failure to;
 // Drop closes it otherwise.
+//
+//	c := net.ListenUDP("127.0.0.1", 0) ?? return
+//	fmt.Println(c.Close().IsOk()) // true
 func (c UDPConn) Close() Result<(), io.Error> {
 	code := closeConn(c.fd)
 	c.fd = closedFD
@@ -347,6 +406,14 @@ func ListenUnix(path ref string) Result<UnixListener, io.Error> {
 // it, a Conn of its own. The task parks meanwhile, holding no thread,
 // until a connection comes or the deadline passes, an Error of Kind
 // io.TimedOut, after which the listener may Accept again.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	l := net.ListenUnix(dir + "/app.sock") ?? return
+//	client := net.DialUnix(l.Addr()) ?? return
+//	server := l.Accept() ?? return
+//	client.WriteString("hello") ?? return
+//	_ = client.Close()
+//	fmt.Println(string(io.ReadAll(mut server) ?? return)) // hello
 func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 	for {
 		if deadlinePassed(l.fd, deadlineReads) {
@@ -370,6 +437,10 @@ func (l mut UnixListener) Accept() Result<Conn, io.Error> {
 
 // Addr returns the path the UnixListener listens at. It is a borrow of
 // the listener's own string, with nothing copied.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	l := net.ListenUnix(dir + "/app.sock") ?? return
+//	fmt.Println(l.Addr() == dir + "/app.sock") // true
 func (l ref UnixListener) Addr() ref string {
 	return ref l.path
 }
@@ -377,6 +448,11 @@ func (l ref UnixListener) Addr() ref string {
 // SetDeadline sets the time t after which an Accept that is waiting, or
 // one called later, fails with an Error of Kind io.TimedOut; the zero
 // Time means none.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	l := net.ListenUnix(dir + "/app.sock") ?? return
+//	l.SetDeadline(time.Now().Add(20 * time.Millisecond)) ?? return
+//	fmt.Println(l.Accept().IsErr()) // true (nobody dialed in time)
 func (l mut UnixListener) SetDeadline(t time.Time) Result<(), io.Error> {
 	return setSocketDeadline(l.fd, "unix", deadlineReads, t)
 }
@@ -439,6 +515,12 @@ func DialUnix(path ref string) Result<Conn, io.Error> {
 // CloseRead ends the connection's reads: a read after it returns 0, as
 // at the other side's end, and what the other side sends after it is
 // dropped. Writes go on.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	c.CloseRead() ?? return
+//	fmt.Println(c.Read(mut make([]byte, 8)) ?? -1) // 0 (reads are at their end)
+//	fmt.Println(c.WriteString("hello") ?? 0)       // 5 (writes go on)
 func (c mut Conn) CloseRead() Result<(), io.Error> {
 	shutSocket(c.fd, "close read", shutReads, ref c.names)?
 	c.readsClosed = true
@@ -460,6 +542,10 @@ func (c mut Conn) CloseWrite() Result<(), io.Error> {
 // once, as every TCP Conn has it from the start, or back on, so that
 // small writes are gathered into fewer packets. A Unix connection has no
 // delay to set: an Error.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.SetNoDelay(false).IsOk()) // true
 func (c mut Conn) SetNoDelay(on bool) Result<(), io.Error> {
 	return setNoDelay(c.fd, on, ref c.names)
 }
@@ -480,6 +566,10 @@ func (c mut Conn) SetReadBuffer(bytes int) Result<(), io.Error> {
 
 // SetWriteBuffer sets how many bytes the system holds of what is written
 // on the connection and not sent yet, as SetReadBuffer says.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.SetWriteBuffer(1 << 18).IsOk()) // true
 func (c mut Conn) SetWriteBuffer(bytes int) Result<(), io.Error> {
 	return c.option("set write buffer", solSocket, soSndBuf, bytes)
 }

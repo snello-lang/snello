@@ -90,6 +90,12 @@ const normalLayerMask u64 = 127
 // the place to replay from. To draw one sequence from several
 // functions, lend the generator, mut r. Its methods allocate nothing
 // but Perm's result, and each draw is a few multiplications.
+//
+//	a := rand.New(1, 2)
+//	b := rand.New(1, 2)
+//	fmt.Println(a.Int() == b.Int()) // true (one seed, one sequence)
+//	saved := a
+//	fmt.Println(a.Int() == saved.Int()) // true (a copy replays from here)
 struct Rand impl source {
 	hi u64
 	lo u64
@@ -121,10 +127,16 @@ func New(seed1, seed2 u64) Rand {
 // Int returns a random int that is not negative, from 0 to
 // math.MaxInt, every one as likely as another: the 63 low bits of the
 // generator's next 64. It steps the generator, lent mut, once.
+//
+//	r := rand.New(1, 2)
+//	fmt.Println(r.Int() >= 0) // true
 func (r mut Rand) Int() int { return drawInt(r) }
 
 // Int64 returns a random i64 that is not negative, from 0 to
 // math.MaxInt64, as Int does. It steps the generator, lent mut, once.
+//
+//	r := rand.New(1, 2)
+//	fmt.Println(r.Int64() >= 0) // true
 func (r mut Rand) Int64() i64 { return i64(drawInt(r)) }
 
 // IntN returns a random int from 0 up to, and not including, n, every
@@ -139,20 +151,34 @@ func (r mut Rand) IntN(n int) int? { return drawIntN(r, n) }
 // Float64 returns a random f64 from 0 up to, and not including, 1: one
 // of the 2^53 multiples of 2^-53 there, every one as likely as another.
 // It steps the generator, lent mut, once.
+//
+//	r := rand.New(1, 2)
+//	x := r.Float64()
+//	fmt.Println(x >= 0 && x < 1) // true
 func (r mut Rand) Float64() f64 { return drawFloat64(r) }
 
 // Uint64 returns a random u64, every one as likely as another: the
 // generator's next 64 bits. It steps the generator, lent mut, once.
+//
+//	a, b := rand.New(1, 2), rand.New(1, 2)
+//	fmt.Println(a.Uint64() == b.Uint64()) // true (one seed, one sequence)
 func (r mut Rand) Uint64() u64 { return r.nextBits() }
 
 // Uint32 returns a random u32, every one as likely as another: the high
 // 32 of the generator's next 64 bits. It steps the generator, lent mut,
 // once.
+//
+//	a, b := rand.New(1, 2), rand.New(1, 2)
+//	fmt.Println(a.Uint32() == b.Uint32()) // true (one seed, one sequence)
 func (r mut Rand) Uint32() u32 { return drawUint32(r) }
 
 // Float32 returns a random f32 from 0 up to, and not including, 1: one
 // of the 2^24 multiples of 2^-24 there, every one as likely as another.
 // It steps the generator, lent mut, once.
+//
+//	r := rand.New(1, 2)
+//	x := r.Float32()
+//	fmt.Println(x >= 0 && x < 1) // true
 func (r mut Rand) Float32() f32 { return drawFloat32(r) }
 
 // NormFloat64 returns a number from the normal distribution with mean 0
@@ -160,6 +186,13 @@ func (r mut Rand) Float32() f32 { return drawFloat32(r) }
 // another normal distribution. It steps the generator, lent mut, once
 // almost always, and a few times for a draw from a layer's edge or the
 // tail.
+//
+//	r := rand.New(1, 2)
+//	sum := 0.0
+//	for i := 0; i < 10000; i++ {
+//		sum += 170 + 7.5*r.NormFloat64()
+//	}
+//	fmt.Printf("%.0f\n", sum/10000) // 170 (the mean height drawn)
 func (r mut Rand) NormFloat64() f64 { return drawNormal(r) }
 
 // ExpFloat64 returns a number from the exponential distribution with
@@ -167,6 +200,10 @@ func (r mut Rand) NormFloat64() f64 { return drawNormal(r) }
 // the distribution of another rate. It steps the generator, lent mut,
 // once almost always, and a few times for a draw from a layer's edge or
 // the tail.
+//
+//	r := rand.New(1, 2)
+//	wait := r.ExpFloat64() / 5 // seconds to the next of 5 arrivals a second
+//	fmt.Println(wait > 0)      // true
 func (r mut Rand) ExpFloat64() f64 { return drawExponential(r) }
 
 // Shuffle puts the elements of xs, lent mut, in a random order, every
@@ -174,6 +211,12 @@ func (r mut Rand) ExpFloat64() f64 { return drawExponential(r) }
 // never copied, so a slice of values that are not Copy shuffles as one
 // of numbers does. It allocates nothing and steps the generator once
 // for each element after the first.
+//
+//	r := rand.New(1, 2)
+//	cards := []int{1, 2, 3, 4}
+//	r.Shuffle(mut cards)
+//	cards.Sort()
+//	fmt.Println(cards) // [1 2 3 4] (the same cards, whatever the order was)
 func (r mut Rand) Shuffle<T>(xs mut []T) { shuffle(r, xs) }
 
 // Perm returns the numbers 0 to n-1 in a random order, every order as
@@ -187,6 +230,8 @@ func (r mut Rand) Perm(n int) []int { return permutation(r, n) }
 // Int returns a random int that is not negative, from 0 to
 // math.MaxInt, from the runtime's source: a different number on every
 // run.
+//
+//	fmt.Println(rand.Int() >= 0) // true
 func Int() int {
 	g := runtimeSource{}
 	return drawInt(mut g)
@@ -194,6 +239,8 @@ func Int() int {
 
 // Int64 returns a random i64 that is not negative, from 0 to
 // math.MaxInt64, from the runtime's source.
+//
+//	fmt.Println(rand.Int64() >= 0) // true
 func Int64() i64 {
 	g := runtimeSource{}
 	return i64(drawInt(mut g))
@@ -211,6 +258,9 @@ func IntN(n int) int? {
 
 // Float64 returns a random f64 from 0 up to, and not including, 1, one
 // of the 2^53 multiples of 2^-53 there, from the runtime's source.
+//
+//	x := rand.Float64()
+//	fmt.Println(x >= 0 && x < 1) // true
 func Float64() f64 {
 	g := runtimeSource{}
 	return drawFloat64(mut g)
@@ -218,10 +268,15 @@ func Float64() f64 {
 
 // Uint64 returns a random u64, every one as likely as another, from the
 // runtime's source.
+//
+//	fmt.Println(rand.Uint64() == rand.Uint64()) // false (but for one chance in 2^64)
 func Uint64() u64 { return random() }
 
 // Uint32 returns a random u32, every one as likely as another, from the
 // runtime's source.
+//
+//	roll := rand.Uint32() % 8
+//	fmt.Println(roll < 8) // true
 func Uint32() u32 {
 	g := runtimeSource{}
 	return drawUint32(mut g)
@@ -229,6 +284,9 @@ func Uint32() u32 {
 
 // Float32 returns a random f32 from 0 up to, and not including, 1, one
 // of the 2^24 multiples of 2^-24 there, from the runtime's source.
+//
+//	x := rand.Float32()
+//	fmt.Println(x >= 0 && x < 1) // true
 func Float32() f32 {
 	g := runtimeSource{}
 	return drawFloat32(mut g)
@@ -255,6 +313,10 @@ func ExpFloat64() f64 {
 // Shuffle puts the elements of xs, lent mut, in a random order, every
 // order as likely as another, from the runtime's source. It exchanges
 // the elements in place and allocates nothing.
+//
+//	names := []string{"ada", "alan", "grace"}
+//	rand.Shuffle(mut names)
+//	fmt.Println(len(names), names.Contains("ada")) // 3 true
 func Shuffle<T>(xs mut []T) {
 	g := runtimeSource{}
 	shuffle(mut g, xs)
@@ -263,6 +325,10 @@ func Shuffle<T>(xs mut []T) {
 // Perm returns the numbers 0 to n-1 in a random order, from the
 // runtime's source, in a new slice the caller owns, and an empty slice
 // when n is zero or negative.
+//
+//	order := rand.Perm(4)
+//	order.Sort()
+//	fmt.Println(order) // [0 1 2 3] (each once, whatever the order was)
 func Perm(n int) []int {
 	g := runtimeSource{}
 	return permutation(mut g, n)

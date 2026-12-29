@@ -158,12 +158,19 @@ struct Example {
 
 // A Dir is a directory a test owns, made by TempDir and removed with
 // everything in it when the value goes out of scope.
+//
+//	dir := testing.TempDir()
+//	path := dir.Join("data.txt")
+//	fmt.Println(os.WriteFile(ref path, "hi".Bytes(), 0o644).IsOk()) // true (removed when dir goes)
 struct Dir impl Drop {
 	path string
 }
 
 // An Env is an environment variable a test set with Setenv: its Drop
 // puts back the value the variable had, or unsets it when it had none.
+//
+//	env := testing.Setenv("MODE", "test")
+//	fmt.Println(os.Getenv("MODE")) // test (as it was again when env goes)
 struct Env impl Drop {
 	key string
 	old string?
@@ -171,6 +178,10 @@ struct Env impl Drop {
 
 // A WorkDir is a working directory a test changed to with Chdir: its
 // Drop changes back to the one before.
+//
+//	dir := testing.TempDir()
+//	back := testing.Chdir(dir.Path())
+//	fmt.Println(back.IsOk()) // true (the directory before is back when back goes)
 struct WorkDir impl Drop {
 	old string
 }
@@ -245,6 +256,9 @@ func (d ref Dir) Path() ref string { return ref d.path }
 // Join returns the path of name inside the directory, d's path, a /
 // and name, as a new string the caller owns. It only builds the path:
 // nothing is made on disk.
+//
+//	dir := testing.TempDir()
+//	fmt.Println(dir.Join("data.txt").HasSuffix("/data.txt")) // true
 func (d ref Dir) Join(name ref string) string { return d.path.Clone() + "/" + name }
 
 // Drop removes the directory and everything in it. It runs when the
@@ -333,6 +347,8 @@ func Short() bool { return config.Load().short }
 
 // Update reports whether -update was given, for expect.Golden to write
 // its file instead of comparing with it.
+//
+//	fmt.Println(testing.Update()) // false (true under snello test -update)
 func Update() bool { return config.Load().update }
 
 // Log records line, lent, with the file and line it was logged from,
@@ -445,12 +461,24 @@ func Loop() bool {
 
 // ResetTimer forgets the time and the allocations counted so far, so
 // that a benchmark's setup before its loop is not counted.
+//
+//	func BenchmarkSort() {
+//		xs := make([]int, 1000)
+//		testing.ResetTimer() // making xs is not counted
+//		for testing.Loop() { xs.Sort() }
+//	}
 func ResetTimer() {
 	benchReset()
 }
 
 // ReportAllocs asks for the benchmark's line to show its bytes and
 // allocations per operation, B/op and allocs/op, besides its time.
+//
+//	func BenchmarkClone() {
+//		testing.ReportAllocs() // the line then shows B/op and allocs/op
+//		xs := []int{1, 2, 3}
+//		for testing.Loop() { _ = xs.Clone() }
+//	}
 func ReportAllocs() {
 	benchReport()
 }

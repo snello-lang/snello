@@ -88,6 +88,11 @@ struct AddrPort impl Copy, Eq, Ord, Hash {
 // An AddrError is a text that is not an address, from ParseAddr,
 // ParseAddrPort and SplitHostPort, with what is wrong with it:
 // ParseAddr("1.2.3.256"): IPv4 field has value >255.
+//
+//	match net.ParseAddr("10.0.0.300") {
+//		Ok(a) => fmt.Println(a),
+//		Err(e) => fmt.Println("refused:", e.Error().Contains("10.0.0.300")), // refused: true
+//	}
 struct AddrError impl Error, Clone {
 	msg string
 	why string // what is wrong with the text, the end of msg
@@ -117,18 +122,24 @@ func ParseAddr(s ref string) Result<Addr, AddrError> {
 
 // IPv4Unspecified returns 0.0.0.0, the address of no host, which a
 // socket binds to listen on every IPv4 address.
+//
+//	fmt.Println(net.IPv4Unspecified().String()) // 0.0.0.0
 func IPv4Unspecified() Addr {
 	return Addr{family: familyIPv4, hi: 0, lo: 0, zone: 0}
 }
 
 // IPv6Unspecified returns ::, the address of no host, which a socket
 // binds to listen on every address of both families.
+//
+//	fmt.Println(net.IPv6Unspecified().String()) // ::
 func IPv6Unspecified() Addr {
 	return Addr{family: familyIPv6, hi: 0, lo: 0, zone: 0}
 }
 
 // AddrFrom4 returns the IPv4 address of the four bytes, in network
 // order.
+//
+//	fmt.Println(net.AddrFrom4([4]byte{127, 0, 0, 1}).String()) // 127.0.0.1
 func AddrFrom4(b [4]byte) Addr {
 	v := u64(b[0])<<24 | u64(b[1])<<16 | u64(b[2])<<8 | u64(b[3])
 	return Addr{family: familyIPv4, hi: 0, lo: v, zone: 0}
@@ -136,6 +147,10 @@ func AddrFrom4(b [4]byte) Addr {
 
 // AddrFrom16 returns the IPv6 address of the sixteen bytes, in network
 // order, with no zone; an IPv4 address mapped into IPv6 stays IPv6.
+//
+//	var b [16]byte
+//	b[15] = 1
+//	fmt.Println(net.AddrFrom16(b).String()) // ::1
 func AddrFrom16(b [16]byte) Addr {
 	hi := u64(0)
 	lo := u64(0)
@@ -148,24 +163,36 @@ func AddrFrom16(b [16]byte) Addr {
 }
 
 // Is4 reports whether a is an IPv4 address.
+//
+//	a := net.ParseAddr("10.0.0.7") ?? return
+//	fmt.Println(a.Is4(), a.Is6()) // true false
 func (a ref Addr) Is4() bool {
 	return a.family == familyIPv4
 }
 
 // Is6 reports whether a is an IPv6 address, one mapped from IPv4
 // included.
+//
+//	a := net.ParseAddr("2001:db8::1") ?? return
+//	fmt.Println(a.Is6(), a.Is4()) // true false
 func (a ref Addr) Is6() bool {
 	return a.family == familyIPv6
 }
 
 // Is4In6 reports whether a is an IPv4 address mapped into IPv6,
 // ::ffff:a.b.c.d.
+//
+//	a := net.ParseAddr("::ffff:10.0.0.7") ?? return
+//	fmt.Println(a.Is4In6(), a.Is4()) // true false
 func (a ref Addr) Is4In6() bool {
 	return a.Is6() && a.hi == 0 && a.lo>>32 == mappedMark
 }
 
 // Unmap returns the IPv4 address an IPv4 address mapped into IPv6
 // holds, and a itself otherwise.
+//
+//	a := net.ParseAddr("::ffff:10.0.0.7") ?? return
+//	fmt.Println(a.Unmap().String()) // 10.0.0.7
 func (a ref Addr) Unmap() Addr {
 	if a.Is4In6() {
 		return Addr{family: familyIPv4, hi: 0, lo: a.lo & low32, zone: 0}
@@ -176,6 +203,9 @@ func (a ref Addr) Unmap() Addr {
 
 // As4 returns the four bytes of an IPv4 address, or of one mapped into
 // IPv6, and None for any other IPv6 address.
+//
+//	a := net.ParseAddr("10.0.0.7") ?? return
+//	fmt.Println(a.As4()) // Some([10 0 0 7])
 func (a ref Addr) As4() ([4]byte)? {
 	if !a.Is4() && !a.Is4In6() {
 		return None
@@ -187,6 +217,9 @@ func (a ref Addr) As4() ([4]byte)? {
 
 // As16 returns the sixteen bytes of a, an IPv4 address as the IPv6
 // address it maps to.
+//
+//	a := net.ParseAddr("::1") ?? return
+//	fmt.Println(a.As16()[15]) // 1
 func (a ref Addr) As16() [16]byte {
 	hi := a.hi
 	lo := a.lo
@@ -205,12 +238,18 @@ func (a ref Addr) As16() [16]byte {
 
 // Zone returns the zone of an IPv6 address, the name of the interface
 // it is on, en0, and an empty string for none and for an IPv4 address.
+//
+//	a := net.ParseAddr("fe80::1%eth0") ?? return
+//	fmt.Println(a.Zone()) // eth0
 func (a ref Addr) Zone() string {
 	return zoneName(a.zone)
 }
 
 // WithZone returns a with the zone given, or with none for an empty
 // one; an IPv4 address has no zone and is returned as it is.
+//
+//	a := net.ParseAddr("fe80::1") ?? return
+//	fmt.Println(a.WithZone("eth0").String()) // fe80::1%eth0
 func (a ref Addr) WithZone(zone ref string) Addr {
 	if a.Is4() {
 		return *a
@@ -221,12 +260,18 @@ func (a ref Addr) WithZone(zone ref string) Addr {
 
 // IsUnspecified reports whether a is the address of no host, 0.0.0.0 or
 // ::, which a socket listens on to listen on every address.
+//
+//	a := net.ParseAddr("0.0.0.0") ?? return
+//	fmt.Println(a.IsUnspecified()) // true
 func (a ref Addr) IsUnspecified() bool {
 	return a.hi == 0 && a.lo == 0
 }
 
 // IsLoopback reports whether a is this machine's own, 127.0.0.0/8 or
 // ::1, an IPv4 address mapped into IPv6 read as the IPv4 one.
+//
+//	a := net.ParseAddr("127.0.0.1") ?? return
+//	fmt.Println(a.IsLoopback()) // true
 func (a ref Addr) IsLoopback() bool {
 	u := a.Unmap()
 	if u.Is4() {
@@ -238,6 +283,9 @@ func (a ref Addr) IsLoopback() bool {
 
 // IsMulticast reports whether a is a multicast address, 224.0.0.0/4 or
 // ff00::/8.
+//
+//	a := net.ParseAddr("224.0.0.251") ?? return
+//	fmt.Println(a.IsMulticast()) // true
 func (a ref Addr) IsMulticast() bool {
 	u := a.Unmap()
 	if u.Is4() {
@@ -250,6 +298,9 @@ func (a ref Addr) IsMulticast() bool {
 // IsPrivate reports whether a is in a private network, 10.0.0.0/8,
 // 172.16.0.0/12 and 192.168.0.0/16 of RFC 1918, or fc00::/7 of RFC
 // 4193.
+//
+//	a := net.ParseAddr("192.168.1.20") ?? return
+//	fmt.Println(a.IsPrivate()) // true
 func (a ref Addr) IsPrivate() bool {
 	u := a.Unmap()
 	if u.Is4() {
@@ -261,6 +312,9 @@ func (a ref Addr) IsPrivate() bool {
 
 // IsLinkLocalUnicast reports whether a is a link-local unicast address,
 // 169.254.0.0/16 or fe80::/10, valid only on the link it is on.
+//
+//	a := net.ParseAddr("fe80::1") ?? return
+//	fmt.Println(a.IsLinkLocalUnicast()) // true
 func (a ref Addr) IsLinkLocalUnicast() bool {
 	u := a.Unmap()
 	if u.Is4() {
@@ -272,6 +326,9 @@ func (a ref Addr) IsLinkLocalUnicast() bool {
 
 // IsLinkLocalMulticast reports whether a is a link-local multicast
 // address, 224.0.0.0/24 or ff02::/16.
+//
+//	a := net.ParseAddr("ff02::1") ?? return
+//	fmt.Println(a.IsLinkLocalMulticast()) // true
 func (a ref Addr) IsLinkLocalMulticast() bool {
 	u := a.Unmap()
 	if u.Is4() {
@@ -285,6 +342,9 @@ func (a ref Addr) IsLinkLocalMulticast() bool {
 // neither unspecified, the IPv4 broadcast, loopback, multicast nor
 // link-local; a private address is global unicast, as RFC 4291 counts
 // it.
+//
+//	a := net.ParseAddr("8.8.8.8") ?? return
+//	fmt.Println(a.IsGlobalUnicast()) // true
 func (a ref Addr) IsGlobalUnicast() bool {
 	u := a.Unmap()
 	if u.Is4() && (u.lo == 0 || u.lo == low32) {
@@ -299,6 +359,9 @@ func (a ref Addr) IsGlobalUnicast() bool {
 // with no leading zeros and its longest run of two or more zero groups,
 // the first of the longest, written ::, 2001:db8::1, an IPv4 address
 // mapped into IPv6 as ::ffff:192.0.2.1, and a zone after a %.
+//
+//	a := net.ParseAddr("2001:DB8:0:0:0:0:0:1") ?? return
+//	fmt.Println(a.String()) // 2001:db8::1
 func (a ref Addr) String() string {
 	text := [addrTextRoom]byte{}
 	end := a.write(mut text, 0)
@@ -312,6 +375,10 @@ func (a ref Addr) String() string {
 // Cmp orders a against o: IPv4 before IPv6, then by the address, then
 // by the zone's name, so that the order does not hang on the order the
 // zones were first named in.
+//
+//	a := net.ParseAddr("10.0.0.2") ?? return
+//	b := net.ParseAddr("10.0.0.10") ?? return
+//	fmt.Println(a.Cmp(ref b)) // Less
 func (a ref Addr) Cmp(o ref Addr) Ordering {
 	if a.family != o.family {
 		return a.family.Cmp(ref o.family)
@@ -337,6 +404,9 @@ func (a ref Addr) Cmp(o ref Addr) Ordering {
 // [2001:db8::1]:80, the port a number from 0 to 65535. An IPv4 address
 // in brackets, or an IPv6 one outside them, is refused, as is a port
 // that is not a number: ParseAddrPort("[::1]:http"): invalid port.
+//
+//	p := net.ParseAddrPort("[::1]:8080") ?? return
+//	fmt.Println(p.Addr().String(), p.Port()) // ::1 8080
 func ParseAddrPort(s ref string) Result<AddrPort, AddrError> {
 	host, port := SplitHostPort(s)?
 	ip := ParseAddr(host).MapErr(func(e AddrError) AddrError { return wrapAddrError("ParseAddrPort", s, e) })?
@@ -353,22 +423,34 @@ func ParseAddrPort(s ref string) Result<AddrPort, AddrError> {
 }
 
 // AddrPortFrom returns the AddrPort of ip and port.
+//
+//	ip := net.ParseAddr("::1") ?? return
+//	fmt.Println(net.AddrPortFrom(ip, 8080).String()) // [::1]:8080
 func AddrPortFrom(ip Addr, port u16) AddrPort {
 	return AddrPort{ip: ip, port: port}
 }
 
 // Addr returns p's address.
+//
+//	p := net.ParseAddrPort("10.0.0.7:80") ?? return
+//	fmt.Println(p.Addr().String()) // 10.0.0.7
 func (p ref AddrPort) Addr() Addr {
 	return p.ip
 }
 
 // Port returns p's port.
+//
+//	p := net.ParseAddrPort("10.0.0.7:80") ?? return
+//	fmt.Println(p.Port()) // 80
 func (p ref AddrPort) Port() u16 {
 	return p.port
 }
 
 // String writes p as its text, an IPv4 address and its port after a
 // colon, 192.0.2.1:80, and an IPv6 address in brackets, [::1]:80.
+//
+//	p := net.ParseAddrPort("10.0.0.7:80") ?? return
+//	fmt.Println(p.String()) // 10.0.0.7:80
 func (p ref AddrPort) String() string {
 	text := [addrTextRoom]byte{}
 	end := 0
@@ -449,6 +531,10 @@ func JoinHostPort(host ref string, port ref string) string {
 }
 
 // Error returns the error's text.
+//
+//	if e := net.ParseAddr("ten").Err() {
+//		fmt.Println(e.Error().Contains("ten")) // true (the message names the text)
+//	}
 func (e ref AddrError) Error() string {
 	return e.msg.Clone()
 }

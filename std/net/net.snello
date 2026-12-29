@@ -99,6 +99,11 @@ const minAttemptTimeout time.Duration = 2 * time.Second
 // closes when the Listener goes out of scope, on every path out of its
 // function. A Listener is not Copy: it is moved, or lent with ref and
 // mut, and a task that accepts on it owns it.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return // port 0: the system picks a free one
+//	client := net.Dial("127.0.0.1", l.Port()) ?? return
+//	server := l.Accept() ?? return
+//	fmt.Println(client.RemoteAddr() == server.LocalAddr()) // true
 struct Listener impl Drop {
 	fd   int
 	port int
@@ -113,6 +118,13 @@ struct Listener impl Drop {
 // lent with ref and mut, and one task reads and writes it at a time;
 // Split gives its two halves to two tasks, one reading while others
 // write.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	client := net.Dial("127.0.0.1", l.Port()) ?? return
+//	server := l.Accept() ?? return
+//	client.WriteString("hello") ?? return
+//	_ = client.Close()
+//	fmt.Println(string(io.ReadAll(mut server) ?? return)) // hello
 struct Conn impl Drop, io.Reader, io.Writer {
 	fd          int
 	names       endpoint
@@ -176,6 +188,9 @@ struct ListenOptions {
 
 // Listen opens a TCP socket listening on host at port, as net.Listen
 // does, the way the options say.
+//
+//	l := net.ListenOptions{ReusePort: true, Backlog: 64}.Listen("127.0.0.1", 0) ?? return
+//	fmt.Println(l.Port() > 0) // true
 func (options ref ListenOptions) Listen(host ref string, port int) Result<Listener, io.Error> {
 	checkPort("listen", "tcp", port)?
 	if options.Backlog < 0 || options.Backlog > maxOptionInt {
@@ -198,6 +213,9 @@ func (options ref ListenOptions) Listen(host ref string, port int) Result<Listen
 
 // Port returns the port the Listener listens on: the one Listen was
 // given, or the one the system picked for a port of 0.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	fmt.Println(l.Port() > 0) // true (the port the system picked)
 func (l ref Listener) Port() int {
 	return l.port
 }
@@ -206,6 +224,9 @@ func (l ref Listener) Port() int {
 // an IPv6 host in brackets: "127.0.0.1:8080", "[::1]:8080", or
 // "[::]:8080" for one on every address of both families. It is a
 // borrow of the Listener's own string, with nothing copied.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	fmt.Println(l.Addr() == fmt.Sprint("127.0.0.1:", l.Port())) // true
 func (l ref Listener) Addr() ref string {
 	return ref l.addr
 }
@@ -375,6 +396,10 @@ func (c mut Conn) Read(buf mut []byte) Result<int, io.Error> {
 // write that fails partway, its deadline passed or the connection
 // broken, has written the Error's Written() bytes; a connection the
 // other side closed is an Error of Kind io.Reset.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.Write("hello".Bytes()) ?? 0) // 5
 func (c mut Conn) Write(buf ref []byte) Result<int, io.Error> {
 	return writeSocket(c.fd, buf, ref c.names)
 }
@@ -396,6 +421,14 @@ func (c mut Conn) SetDeadline(t time.Time) Result<(), io.Error> {
 // t, as SetDeadline does for both; the zero Time means none. A server
 // sets one per request, so that a client that stops sending cannot
 // hold its task.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	c.SetReadDeadline(time.Now().Add(20 * time.Millisecond)) ?? return
+//	match c.Read(mut make([]byte, 8)) { // nobody answers
+//		Ok(n) => fmt.Println(n),
+//		Err(e) => fmt.Println(e.Kind() == io.TimedOut), // true
+//	}
 func (c mut Conn) SetReadDeadline(t time.Time) Result<(), io.Error> {
 	return setSocketDeadline(c.fd, ref c.names.network, deadlineReads, t)
 }
@@ -403,6 +436,11 @@ func (c mut Conn) SetReadDeadline(t time.Time) Result<(), io.Error> {
 // SetWriteDeadline sets the deadline of the connection's writes alone
 // to t, as SetDeadline does for both; the zero Time means none. It
 // bounds a write to a peer that stops reading.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	c.SetWriteDeadline(time.Now().Add(5 * time.Second)) ?? return
+//	fmt.Println(c.WriteString("hello") ?? 0) // 5 (well within the five seconds)
 func (c mut Conn) SetWriteDeadline(t time.Time) Result<(), io.Error> {
 	return setSocketDeadline(c.fd, ref c.names.network, deadlineWrites, t)
 }
@@ -422,6 +460,10 @@ func (c mut Conn) WriteString(s ref string) Result<int, io.Error> {
 // be used again: the compiler refuses a use after Close as a use of a
 // moved value. A program that does not care for the failure lets the
 // Conn go out of scope, and Drop closes it.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.Close().IsOk()) // true
 func (c Conn) Close() Result<(), io.Error> {
 	code := closeConn(c.fd)
 	c.fd = closedFD
@@ -435,6 +477,10 @@ func (c Conn) Close() Result<(), io.Error> {
 // LocalAddr returns this side's address, its host and port, an IPv6
 // host in brackets: "127.0.0.1:50338", "[::1]:50338". It is a borrow
 // of the Conn's own string, with nothing copied.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.LocalAddr().HasPrefix("127.0.0.1:")) // true
 func (c ref Conn) LocalAddr() ref string {
 	return ref c.names.local
 }
@@ -442,6 +488,10 @@ func (c ref Conn) LocalAddr() ref string {
 // RemoteAddr returns the other side's address, written as LocalAddr
 // writes this side's: "127.0.0.1:8080". It is a borrow of the Conn's
 // own string, with nothing copied.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	c := net.Dial("127.0.0.1", l.Port()) ?? return
+//	fmt.Println(c.RemoteAddr() == l.Addr()) // true
 func (c ref Conn) RemoteAddr() ref string {
 	return ref c.names.remote
 }

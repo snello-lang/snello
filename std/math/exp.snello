@@ -250,6 +250,9 @@ func Exp(x f64) f64 {
 // x is reduced to k/128 + r, |r| at most 1/256; 2^(k/128) is read from
 // Exp's table and 2^r is a polynomial; within 0.511 of a unit in the
 // last place.
+//
+//	fmt.Println(math.Exp2(10)) // 1024
+//	fmt.Println(math.Exp2(-1)) // 0.5
 func Exp2(x f64) f64 {
 	top := topBits(x) & exponentTop
 	scaled := false
@@ -292,6 +295,9 @@ func Exp2(x f64) f64 {
 // Below ln2/2 in magnitude it is x plus a rational function of x;
 // above, e^x in two parts, its value and the error of its rounding,
 // less 1 taken exactly.
+//
+//	fmt.Println(math.Expm1(1e-20))   // 1e-20
+//	fmt.Println(math.Exp(1e-20) - 1) // 0 (every digit lost)
 func Expm1(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	match {
@@ -315,6 +321,9 @@ func Expm1(x f64) f64 {
 // nearly cancel; below 22 e^|x| in two parts, less its reciprocal,
 // halved; past it half of e^|x| alone, scaled so that it overflows only
 // where the result does.
+//
+//	fmt.Println(math.Sinh(0))        // 0
+//	fmt.Printf("%.4f\n", math.Sinh(1)) // 1.1752
 func Sinh(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	absolute := Float64frombits(magnitude)
@@ -342,6 +351,9 @@ func Sinh(x f64) f64 {
 // e^|x| in two parts plus its reciprocal, halved, a sum that never
 // cancels; past it half of e^|x| alone, scaled so that it overflows
 // only where the result does.
+//
+//	fmt.Println(math.Cosh(0))        // 1
+//	fmt.Printf("%.4f\n", math.Cosh(1)) // 1.5431
 func Cosh(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	absolute := Float64frombits(magnitude)
@@ -368,6 +380,10 @@ func Cosh(x f64) f64 {
 // with t = e^2|x| - 1 in two parts; below 22 1 - 2/(e^2|x| + 1); past
 // it 1; with the sign of x. Below 0.55 the quotient's rounding is
 // corrected by its remainder, worked out exactly.
+//
+//	fmt.Println(math.Tanh(0))        // 0
+//	fmt.Printf("%.4f\n", math.Tanh(1)) // 0.7616
+//	fmt.Println(math.Tanh(100))      // 1
 func Tanh(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	absolute := Float64frombits(magnitude)

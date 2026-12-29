@@ -41,6 +41,9 @@ const source = "crypto/rand"
 // Read fills buf, lent mut, with random bytes from the system's secure
 // generator, or returns the system's failure, with buf filled in part.
 // It allocates nothing.
+//
+//	key := []byte{0, 0, 0, 0, 0, 0, 0, 0}
+//	fmt.Println(rand.Read(mut key).IsOk()) // true (key now holds 8 random bytes)
 func Read(buf mut []byte) Result<(), io.Error> {
 	done := 0
 	for done < len(buf) {
@@ -62,6 +65,9 @@ func Read(buf mut []byte) Result<(), io.Error> {
 
 // Uint64 returns a random u64 from the system's secure generator, every
 // one as likely as another, or the system's failure.
+//
+//	n := rand.Uint64()
+//	fmt.Println(n.IsOk()) // true (a number nobody can guess)
 func Uint64() Result<u64, io.Error> {
 	var word [wordBytes]byte
 	Read(mut word[:])?

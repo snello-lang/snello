@@ -135,6 +135,11 @@ var RawURL = build(urlAlphabet, None)
 // An Encoding is an alphabet of 64 characters, the padding that fills
 // out the last group or none, and the characters a decoder passes over.
 // It is a plain value, copied as one.
+//
+//	data := []byte("Hi?>")
+//	fmt.Println(base64.Std.EncodeToString(ref data))    // SGk/Pg==
+//	fmt.Println(base64.URL.EncodeToString(ref data))    // SGk_Pg==
+//	fmt.Println(base64.RawURL.EncodeToString(ref data)) // SGk_Pg
 struct Encoding impl Copy {
 	alphabet [alphabetSize]byte
 	values   [256]byte          // each byte's value in the alphabet, invalid, or skipped
@@ -142,6 +147,10 @@ struct Encoding impl Copy {
 }
 
 // A Kind says why a text did not decode.
+//
+//	if e := base64.Std.DecodeString("SG!=").Err() {
+//		fmt.Println(e.Kind() == base64.InvalidByte) // true
+//	}
 enum Kind impl Copy, Eq {
 	// InvalidByte: the byte at the offset is not of the alphabet.
 	InvalidByte
@@ -168,6 +177,11 @@ enum Kind impl Copy, Eq {
 // An Error says why a text did not decode, and where: the offset of the
 // byte at fault, or 0 for a buffer too short. It prints as
 // "encoding/base64: invalid byte 0x21 at offset 4".
+//
+//	if e := base64.Std.DecodeString("SG!=").Err() {
+//		fmt.Println(e.Offset) // 2 (where the ! is)
+//		fmt.Println(e)        // encoding/base64: invalid byte 0x21 at offset 2
+//	}
 struct Error impl Error, Clone {
 	// Offset is the index in the text where decoding stopped.
 	Offset int
@@ -200,6 +214,11 @@ struct Encoder<W: io.Writer> impl io.Writer {
 // A Decoder reads text from the reader under it and gives the bytes it
 // stands for, by the rules of Decode. It is made with NewDecoder, and
 // holds a mut borrow of the reader for as long as it lives.
+//
+//	text := bytes.NewBufferString("SGVsbG8=")
+//	dec := base64.NewDecoder(base64.Std, mut text)
+//	data := io.ReadAll(mut dec) ?? []byte{}
+//	fmt.Println(data.Text()) // Hello
 struct Decoder<R: io.Reader> impl io.Reader {
 	reader   mut R
 	encoding Encoding
@@ -248,6 +267,9 @@ func NewEncoding(alphabet ref string) Encoding? {
 
 // WithPadding returns e padded with pad, a byte below 128 that is not
 // of the alphabet and not ignored, or None.
+//
+//	dotted := base64.Std.WithPadding('.') ?? base64.Std
+//	fmt.Println(dotted.EncodeToString("Hi".Bytes())) // SGk.
 func (e ref Encoding) WithPadding(pad byte) Encoding? {
 	if pad > highestASCII || e.values[pad] != invalid {
 		return None
@@ -260,6 +282,9 @@ func (e ref Encoding) WithPadding(pad byte) Encoding? {
 
 // WithoutPadding returns e with no padding: the last group of a text is
 // written short, and a decoder refuses padding.
+//
+//	raw := base64.Std.WithoutPadding()
+//	fmt.Println(raw.EncodeToString("Hi".Bytes())) // SGk
 func (e ref Encoding) WithoutPadding() Encoding {
 	out := *e
 	out.pad = None
@@ -286,6 +311,9 @@ func (e ref Encoding) Ignoring(chars ref string) Encoding? {
 
 // EncodedLen returns the characters n bytes are written as: four for
 // each group of three, the last padded to four or left short.
+//
+//	fmt.Println(base64.Std.EncodedLen(5))    // 8
+//	fmt.Println(base64.RawStd.EncodedLen(5)) // 7
 func (e ref Encoding) EncodedLen(n int) int {
 	if e.pad.IsSome() {
 		return (n + groupBytes - 1) / groupBytes * groupChars
@@ -296,6 +324,8 @@ func (e ref Encoding) EncodedLen(n int) int {
 
 // DecodedLen returns the most bytes n characters decode to, which a
 // buffer for Decode needs.
+//
+//	fmt.Println(base64.Std.DecodedLen(8)) // 6 (at most)
 func (e ref Encoding) DecodedLen(n int) int {
 	if e.pad.IsSome() {
 		return n / groupChars * groupBytes
@@ -307,6 +337,10 @@ func (e ref Encoding) DecodedLen(n int) int {
 // Encode writes the text of src at the start of dst and returns how
 // many characters it wrote, EncodedLen(len(src)); None, writing
 // nothing, when dst is shorter than that.
+//
+//	var buf [8]byte
+//	n := base64.Std.Encode(mut buf[:], "Hi".Bytes()) ?? 0
+//	fmt.Println(buf[0:n].Text()) // SGk=
 func (e ref Encoding) Encode(dst mut []byte, src ref []byte) int? {
 	n := e.EncodedLen(len(src))
 	if len(dst) < n {
@@ -319,6 +353,10 @@ func (e ref Encoding) Encode(dst mut []byte, src ref []byte) int? {
 
 // AppendEncode appends the text of src to dst, which grows as Push
 // grows it.
+//
+//	out := []byte("data:")
+//	base64.Std.AppendEncode(mut out, "Hi".Bytes())
+//	fmt.Println(out.Text()) // data:SGk=
 func (e ref Encoding) AppendEncode(dst mut []byte, src ref []byte) {
 	var buf [chunk / groupBytes * groupChars]byte
 	for at := 0; at < len(src); at += chunk {
@@ -342,6 +380,10 @@ func (e ref Encoding) EncodeToString(src ref []byte) string {
 // room for every byte the text may stand for, its padding and trailing
 // ignored bytes counted out, is a ShortBuffer, and nothing is written;
 // DecodedLen(len(src)) is always room enough.
+//
+//	var buf [8]byte
+//	n := base64.Std.Decode(mut buf[:], "SGk=".Bytes()) ?? 0
+//	fmt.Println(buf[0:n].Text()) // Hi
 func (e ref Encoding) Decode(dst mut []byte, src ref []byte) Result<int, Error> {
 	if len(dst) < e.roomFor(src) {
 		return Err(Error{Offset: 0, Byte: 0, kind: ShortBuffer})
@@ -358,6 +400,10 @@ func (e ref Encoding) Decode(dst mut []byte, src ref []byte) Result<int, Error> 
 // AppendDecode appends the bytes the text src stands for to dst,
 // which grows once, or returns an Error as Decode does, dst holding
 // the bytes before it.
+//
+//	out := []byte("> ")
+//	fmt.Println(base64.Std.AppendDecode(mut out, "SGk=".Bytes()).IsOk()) // true
+//	fmt.Println(out.Text())                                             // > Hi
 func (e ref Encoding) AppendDecode(dst mut []byte, src ref []byte) Result<(), Error> {
 	out := make([]byte, e.roomFor(src))
 	p := e.decodeText(mut out, src, true)
@@ -386,6 +432,13 @@ func (e ref Encoding) DecodeString(s ref string) Result<[]byte, Error> {
 
 // NewEncoder returns an Encoder writing the text of e to w, which it
 // holds a mut borrow of.
+//
+//	var out bytes.Buffer
+//	enc := base64.NewEncoder(base64.Std, mut out)
+//	_ = enc.Write("Hel".Bytes())
+//	_ = enc.Write("lo".Bytes())
+//	_ = enc.Close()
+//	fmt.Println(out.String()) // SGVsbG8=
 func NewEncoder<W: io.Writer>(encoding Encoding, w mut W) Encoder<W> {
 	return Encoder<W>{writer: w, encoding: encoding, held: [groupBytes]byte{}, count: 0, closed: false}
 }
@@ -395,6 +448,13 @@ func NewEncoder<W: io.Writer>(encoding Encoding, w mut W) Encoder<W> {
 // writer's failure, which says how many bytes of buf reached the
 // writer whole as text. An Encoder that was closed takes nothing more and
 // returns 0.
+//
+//	var out bytes.Buffer
+//	enc := base64.NewEncoder(base64.Std, mut out)
+//	_ = enc.Write("Hel".Bytes())
+//	_ = enc.Write("lo".Bytes())
+//	_ = enc.Close()
+//	fmt.Println(out.String()) // SGVsbG8=
 func (enc mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
 	if enc.closed {
 		return Ok(0)
@@ -444,6 +504,12 @@ func (enc mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
 
 // Close writes the last group, short and padded when the encoding pads,
 // and takes nothing more.
+//
+//	var out bytes.Buffer
+//	enc := base64.NewEncoder(base64.Std, mut out)
+//	_ = enc.Write("Hi".Bytes())
+//	_ = enc.Close()           // writes the last group, which Write held back
+//	fmt.Println(out.String()) // SGk=
 func (enc mut Encoder<W>) Close() Result<(), io.Error> {
 	if enc.closed {
 		return Ok(())
@@ -462,6 +528,11 @@ func (enc mut Encoder<W>) Close() Result<(), io.Error> {
 
 // NewDecoder returns a Decoder reading the text of e from r, which it
 // holds a mut borrow of.
+//
+//	text := bytes.NewBufferString("SGVsbG8=")
+//	dec := base64.NewDecoder(base64.Std, mut text)
+//	data := io.ReadAll(mut dec) ?? []byte{}
+//	fmt.Println(data.Text()) // Hello
 func NewDecoder<R: io.Reader>(encoding Encoding, r mut R) Decoder<R> {
 	return Decoder<R>{reader: r, encoding: encoding, held: [groupChars]byte{}, heldAt: [groupChars]int{}, count: 0, read: 0, out: make([]byte, 0, chunk), given: 0, padded: false, ended: false, fault: None}
 }
@@ -469,6 +540,12 @@ func NewDecoder<R: io.Reader>(encoding Encoding, r mut R) Decoder<R> {
 // Read fills buf with the bytes the next text stands for and returns
 // how many, 0 at the end of the text. Text that does not decode is an
 // io.Error saying why and where.
+//
+//	text := bytes.NewBufferString("SGVsbG8=")
+//	dec := base64.NewDecoder(base64.Std, mut text)
+//	var buf [8]byte
+//	n := dec.Read(mut buf[:]) ?? 0
+//	fmt.Println(buf[0:n].Text()) // Hello
 func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
 	if len(buf) == 0 {
 		return Ok(0)
@@ -501,6 +578,10 @@ func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
 // offset 4", "encoding/base64: illegal length at offset 5",
 // "encoding/base64: bad padding at offset 2", "encoding/base64: non-zero
 // pad bits at offset 3", or "encoding/base64: short buffer".
+//
+//	if e := base64.Std.DecodeString("SGk").Err() {
+//		fmt.Println(e.Error()) // encoding/base64: bad padding at offset 3
+//	}
 func (e ref Error) Error() string {
 	at := " at offset " + strconv.Itoa(e.Offset)
 	return match e.kind {
@@ -513,11 +594,20 @@ func (e ref Error) Error() string {
 }
 
 // Kind returns why the text did not decode.
+//
+//	if e := base64.Std.DecodeString("SGk").Err() {
+//		fmt.Println(e.Kind() == base64.Padding) // true
+//	}
 func (e ref Error) Kind() Kind {
 	return e.kind
 }
 
 // Clone returns a copy of the Error.
+//
+//	if e := base64.Std.DecodeString("SGk").Err() {
+//		kept := e.Clone()
+//		fmt.Println(kept.Kind() == e.Kind()) // true
+//	}
 func (e ref Error) Clone() Error {
 	return Error{Offset: e.Offset, Byte: e.Byte, kind: e.kind}
 }

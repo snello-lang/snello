@@ -67,11 +67,18 @@ func LoadLocation(name ref string) Result<Location, ZoneError> {
 // Linux and macOS, named by the database's name it links to, and the
 // registry's on Windows, named by its IANA name. A zone that cannot be
 // read is UTC. It is read once.
+//
+//	here := time.Local()
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.In(ref here).Time() == t) // true (the same instant, by the clocks here)
 func Local() Location {
 	return localZone.Get().Clone()
 }
 
 // Local returns t read in the local zone.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Local().Time() == t) // true (the same instant, by the clocks here)
 func (t Time) Local() Zoned {
 	return t.In(ref Local())
 }

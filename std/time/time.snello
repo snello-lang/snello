@@ -317,6 +317,10 @@ const dateTimeSeparator byte = ' '
 // subtracts, compares and multiplies by an integer, and it is Copy, so
 // it is passed and kept by value. fmt prints it through its String,
 // 72h3m0.5s.
+//
+//	timeout := 90 * time.Second
+//	fmt.Println(timeout, timeout.Minutes()) // 1m30s 1.5
+//	fmt.Println(timeout > time.Minute)      // true
 type Duration i64 impl fmt.Stringer
 
 // A Time is an instant: the seconds since the start of 1970 in UTC and
@@ -326,12 +330,18 @@ type Duration i64 impl fmt.Stringer
 // forward, never the monotonic one, so when both Times hold a reading,
 // comparing them and Sub use it, and a Duration measured between two
 // Nows is never thrown off by a change of the clock. Two Times compare
-// with ==, <, Before and After, all meaning the same instant or the
+// with ==, Cmp, Before and After, all meaning the same instant or the
 // earlier one, and Sub gives the Duration between them. A Time is
 // Copy, sixteen bytes and a reading, passed by value. It prints as
 // String gives it. Its civil date is defined from 1 March of the year
 // -292277022400, where the day count starts, to the last second an i64
 // holds; Date gives None outside those years.
+//
+//	t := time.Date(2026, time.November, 11, 21, 4, 5, 0).Expect("a time")
+//	later := t.Add(90 * time.Minute)
+//	fmt.Println(later)                 // 2026-11-11 22:34:05 +0000 UTC
+//	fmt.Println(later.Sub(t))          // 1h30m0s
+//	fmt.Println(t.Format("%-d %B %Y")) // 11 November 2026
 struct Time impl Copy, Eq, Ord, fmt.Stringer {
 	sec  i64 // since the start of 1970 in UTC
 	nsec i64 // past sec, from 0 up to a second
@@ -384,6 +394,9 @@ struct Ticker impl Drop {
 // A Month is a month of the year. It is an enum, so no value of it is a
 // thirteenth month; Number gives its number, 1 for January. It prints
 // as its name, November.
+//
+//	m := time.November
+//	fmt.Println(m, m.Number()) // November 11
 enum Month impl Copy, Clone, Eq {
 	January
 	February
@@ -401,6 +414,9 @@ enum Month impl Copy, Clone, Eq {
 
 // A Weekday is a day of the week, in the order ISO 8601 gives them,
 // from Monday. It prints as its name, Wednesday.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Weekday(), t.Weekday() == time.Saturday) // Tuesday false
 enum Weekday impl Copy, Clone, Eq {
 	Monday
 	Tuesday
@@ -459,13 +475,20 @@ struct reading {
 // A ParseError says why Parse or ParseDuration refused a text. It
 // prints as its message, which names the text, the layout for Parse,
 // and what was wrong: parsing time "2026-02-30" as "%Y-%m-%d": day out
-// of range, or time: invalid duration "1x".
+// of range, or time: invalid duration "abc".
+//
+//	match time.Parse(time.DateOnly, "2026-02-30") {
+//		Ok(t) => fmt.Println(t),
+//		Err(e) => fmt.Println(e), // parsing time "2026-02-30" as "%Y-%m-%d": day out of range
+//	}
 struct ParseError impl Error, Clone {
 	msg string
 }
 
 // Nanoseconds returns d as a count of nanoseconds, which is what a
 // Duration holds, so nothing is lost.
+//
+//	fmt.Println((2 * time.Microsecond).Nanoseconds()) // 2000
 func (d Duration) Nanoseconds() i64 {
 	return i64(d)
 }
@@ -473,12 +496,16 @@ func (d Duration) Nanoseconds() i64 {
 // Microseconds returns d as a count of whole microseconds, the
 // nanoseconds past the last one dropped, toward zero:
 // (1999 * time.Nanosecond).Microseconds() is 1.
+//
+//	fmt.Println((1999 * time.Nanosecond).Microseconds()) // 1
 func (d Duration) Microseconds() i64 {
 	return i64(d / Microsecond)
 }
 
 // Milliseconds returns d as a count of whole milliseconds, the
 // nanoseconds past the last one dropped, toward zero.
+//
+//	fmt.Println((2500 * time.Microsecond).Milliseconds()) // 2
 func (d Duration) Milliseconds() i64 {
 	return i64(d / Millisecond)
 }
@@ -487,18 +514,24 @@ func (d Duration) Milliseconds() i64 {
 // (1500 * time.Millisecond).Seconds() is 1.5. A Duration of more than
 // about 104 days has more nanoseconds than an f64 holds exactly, and
 // the result is then the nearest f64.
+//
+//	fmt.Println((1500 * time.Millisecond).Seconds()) // 1.5
 func (d Duration) Seconds() f64 {
 	return f64(d) / f64(Second)
 }
 
 // Minutes returns d in minutes, with the fraction, as an f64:
 // (90 * time.Second).Minutes() is 1.5.
+//
+//	fmt.Println((90 * time.Second).Minutes()) // 1.5
 func (d Duration) Minutes() f64 {
 	return f64(d) / f64(Minute)
 }
 
 // Hours returns d in hours, with the fraction, as an f64:
 // (90 * time.Minute).Hours() is 1.5.
+//
+//	fmt.Println((90 * time.Minute).Hours()) // 1.5
 func (d Duration) Hours() f64 {
 	return f64(d) / f64(Hour)
 }
@@ -591,6 +624,9 @@ func (d ref Duration) String() string {
 // itself when m is zero or less:
 // (1500 * time.Millisecond).Truncate(time.Second) is one second, and
 // so is -1.5 seconds truncated to minus one.
+//
+//	d := 1500 * time.Millisecond
+//	fmt.Println(d.Truncate(time.Second)) // 1s
 func (d Duration) Truncate(m Duration) Duration {
 	if m <= 0 {
 		return d
@@ -603,6 +639,9 @@ func (d Duration) Truncate(m Duration) Duration {
 // away from zero, or d itself when m is zero or less: 1.5 seconds
 // rounds to two seconds. A result past the longest Duration of its
 // sign is that Duration, so rounding never wraps around.
+//
+//	d := 1500 * time.Millisecond
+//	fmt.Println(d.Round(time.Second)) // 2s
 func (d Duration) Round(m Duration) Duration {
 	if m <= 0 {
 		return d
@@ -637,6 +676,8 @@ func (d Duration) Round(m Duration) Duration {
 
 // Abs returns d without its sign. The most negative Duration has no
 // positive twin, so it gives the longest one, a nanosecond shorter.
+//
+//	fmt.Println((-5 * time.Second).Abs()) // 5s
 func (d Duration) Abs() Duration {
 	if d >= 0 {
 		return d
@@ -654,7 +695,7 @@ func (d Duration) Abs() Duration {
 // one after another, with a sign before the first: 1h30m, -2m3.5s,
 // 1.5h, 250ms. The units are ns, us or µs, ms, s, m and h, and 0 is
 // the zero Duration without one. It returns a ParseError when s is not
-// such a text, time: invalid duration "1x", when a number has no unit,
+// such a text, time: invalid duration "abc", when a number has no unit,
 // time: missing unit in duration "3", when a unit is none of those,
 // time: unknown unit "x" in duration "1x", and when the span is longer
 // than a Duration holds, as an invalid duration. Digits of a fraction
@@ -823,6 +864,10 @@ func Unix(sec i64, nsec i64) Time {
 // Since returns the time elapsed since t, Now().Sub(t): measured on
 // the monotonic clock when t came from Now, so a change of the wall
 // clock in between does not throw it off.
+//
+//	start := time.Now()
+//	time.Sleep(10 * time.Millisecond)
+//	fmt.Println(time.Since(start) >= 10*time.Millisecond) // true
 func Since(t Time) Duration {
 	return Now().Sub(t)
 }
@@ -890,6 +935,9 @@ func Parse(layout ref string, value ref string) Result<Time, ParseError> {
 // reading is not written. It reads t through the borrow, allocates the
 // string it returns, and is fmt.Stringer's method, so fmt prints a
 // Time this way; Format writes any other form.
+//
+//	t := time.Unix(1700000000, 500000000)
+//	fmt.Println(t.String()) // 2023-11-14 22:13:20.5 +0000 UTC
 func (t ref Time) String() string {
 	year, month, day := t.yearMonthDay()
 	clock := t.secondsOfDay()
@@ -976,8 +1024,12 @@ func (t Time) Sub(u Time) Duration {
 // Cmp returns how t orders against u, both borrowed: Less when t is
 // the earlier instant, Greater when it is the later, Equal when they
 // are the same. It compares the monotonic readings when both hold one,
-// and the wall clock otherwise. It is Ord's method, so < and > on
-// Times mean it.
+// and the wall clock otherwise. It is Ord's method, which sorting calls;
+// Before and After ask the same in a word.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	later := t.Add(time.Second)
+//	fmt.Println(t.Cmp(ref later), later.Cmp(ref t)) // Less Greater
 func (t ref Time) Cmp(u ref Time) Ordering {
 	if t.mono != 0 && u.mono != 0 {
 		return t.mono.Cmp(u.mono)
@@ -992,6 +1044,9 @@ func (t ref Time) Cmp(u ref Time) Ordering {
 
 // Eq reports whether t and u, both borrowed, are the same instant, as
 // Cmp orders them; it is what == on Times means.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t == time.UnixMilli(1700000000000)) // true
 func (t ref Time) Eq(u ref Time) bool {
 	return t.Cmp(u) == Equal
 }
@@ -999,18 +1054,27 @@ func (t ref Time) Eq(u ref Time) bool {
 // IsZero reports whether t is the zero Time, the Time a var t
 // time.Time holds: the start of 1970 in UTC. A deadline of the zero
 // Time is none.
+//
+//	var deadline time.Time
+//	fmt.Println(deadline.IsZero(), time.Now().IsZero()) // true false
 func (t Time) IsZero() bool {
 	return t.sec == 0 && t.nsec == 0
 }
 
 // Before reports whether t is an earlier instant than u, as Cmp
 // orders them.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Before(t.Add(time.Second))) // true
 func (t Time) Before(u Time) bool {
 	return t.Cmp(u) == Less
 }
 
 // After reports whether t is a later instant than u, as Cmp orders
 // them.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Add(time.Second).After(t)) // true
 func (t Time) After(u Time) bool {
 	return t.Cmp(u) == Greater
 }
@@ -1018,6 +1082,9 @@ func (t Time) After(u Time) bool {
 // Unix returns the seconds since the start of 1970 in UTC, rounded
 // down: the second the instant is in, so a Time before 1970 gives a
 // negative count.
+//
+//	t := time.Date(2023, time.November, 14, 22, 13, 20, 0).Expect("a time")
+//	fmt.Println(t.Unix()) // 1700000000
 func (t Time) Unix() i64 {
 	return t.sec
 }
@@ -1025,57 +1092,87 @@ func (t Time) Unix() i64 {
 // UnixNano returns the nanoseconds since the start of 1970 in UTC. A
 // Time more than about 292 years from 1970 has more than an i64 holds,
 // and the result is then not meaningful.
+//
+//	t := time.Unix(1700000000, 5)
+//	fmt.Println(t.UnixNano()) // 1700000000000000005
 func (t Time) UnixNano() i64 {
 	return t.sec*nanosecondsPerSecond + t.nsec
 }
 
 // Year returns the year t is in, in UTC; a year before year 1 is 0 or
 // negative, as the proleptic Gregorian calendar counts it.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Year(), t.Month(), t.Day()) // 2023 November 14
 func (t Time) Year() int {
 	year, _, _ := t.yearMonthDay()
 	return year
 }
 
 // Month returns the month t is in, in UTC.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Month()) // November
 func (t Time) Month() Month {
 	_, month, _ := t.yearMonthDay()
 	return monthOf(month)
 }
 
 // Day returns the day of the month t is in, in UTC, from 1.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Day()) // 14
 func (t Time) Day() int {
 	_, _, day := t.yearMonthDay()
 	return day
 }
 
 // Hour returns the hour of the day t is in, in UTC, from 0 to 23.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Hour()) // 22
 func (t Time) Hour() int {
 	return t.secondsOfDay() / secondsPerHour
 }
 
 // Minute returns the minute of the hour t is in, from 0 to 59.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Minute()) // 13
 func (t Time) Minute() int {
 	return t.secondsOfDay() % secondsPerHour / secondsPerMinute
 }
 
 // Second returns the second of the minute t is in, from 0 to 59.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Second()) // 20
 func (t Time) Second() int {
 	return t.secondsOfDay() % secondsPerMinute
 }
 
 // Nanosecond returns the nanoseconds past the second, from 0 to
 // 999999999.
+//
+//	t := time.Unix(1700000000, 5)
+//	fmt.Println(t.Nanosecond()) // 5
 func (t Time) Nanosecond() int {
 	return int(t.nsec)
 }
 
 // Weekday returns the day of the week t is in, in UTC.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.Weekday()) // Tuesday
 func (t Time) Weekday() Weekday {
 	return weekdayOf(t.weekdayNumber())
 }
 
 // YearDay returns the day of the year t is in, in UTC, from 1 for 1
 // January to 365, or 366 in a leap year.
+//
+//	t := time.Unix(1700000000, 0) // 2023-11-14 22:13:20 UTC
+//	fmt.Println(t.YearDay()) // 318
 func (t Time) YearDay() int {
 	year, month, day := t.yearMonthDay()
 	before := (214*month - 211) / 7 // the days of a year before month, were February thirty days long
@@ -1144,6 +1241,10 @@ func (t Time) Truncate(d Duration) Time {
 // Round returns t rounded to the nearest multiple of d, counted as
 // Truncate counts, a time halfway between two rounded up. For a d of
 // zero or less it returns t. The result holds no monotonic reading.
+//
+//	t := time.Unix(1700000000, 0)      // 22:13:20
+//	fmt.Println(t.Round(time.Hour))    // 2023-11-14 22:00:00 +0000 UTC
+//	fmt.Println(t.Round(24*time.Hour)) // 2023-11-15 00:00:00 +0000 UTC
 func (t Time) Round(d Duration) Time {
 	if d <= 0 {
 		return t.withoutMonotonic()
@@ -1253,6 +1354,10 @@ func NewTimer(d Duration) Timer {
 // Stop returns nothing is left to receive from C: a time sent and not
 // yet received is taken back, so no program needs to empty the channel
 // after it. It does not block.
+//
+//	timer := time.NewTimer(time.Hour)
+//	fmt.Println(timer.Stop()) // true (called off in time)
+//	fmt.Println(timer.Stop()) // false (stopped already)
 func (t mut Timer) Stop() bool {
 	return stopTimer(t.C.Clone())
 }
@@ -1261,6 +1366,10 @@ func (t mut Timer) Stop() bool {
 // and reports what Stop would have: whether the time it was to send had
 // not been received yet. A time sent and not received is taken back,
 // so what C gives next is the new one.
+//
+//	timer := time.NewTimer(time.Hour)
+//	fmt.Println(timer.Reset(time.Millisecond)) // true (the hour was still to come)
+//	fmt.Println((<-timer.C).IsSome())          // true (a millisecond later)
 func (t mut Timer) Reset(d Duration) bool {
 	return resetTimer(t.w.Clone(), d, 0)
 }
@@ -1290,6 +1399,10 @@ func NewTicker(d Duration) Ticker {
 // Stop ends the ticks. Once it returns nothing is left to receive from
 // C: a tick sent and not received is taken back. Reset starts the
 // Ticker again.
+//
+//	ticker := time.NewTicker(time.Hour)
+//	ticker.Stop()
+//	fmt.Println(len(ticker.C)) // 0 (and no tick comes)
 func (t mut Ticker) Stop() {
 	_ = stopTimer(t.C.Clone())
 }
@@ -1298,6 +1411,10 @@ func (t mut Ticker) Stop() {
 // from now; for a d of zero or less it stops it. A tick sent before and
 // not received is taken back, so the next one C gives is the new
 // period's.
+//
+//	ticker := time.NewTicker(time.Hour)
+//	ticker.Reset(time.Millisecond)
+//	fmt.Println((<-ticker.C).IsSome()) // true (a millisecond later, not an hour)
 func (t mut Ticker) Reset(d Duration) {
 	if d > 0 {
 		_ = resetTimer(t.w.Clone(), d, d)
@@ -1314,6 +1431,8 @@ func (t mut Ticker) Drop() {
 
 // Number returns the month's number in the year, from 1 for January to
 // 12 for December.
+//
+//	fmt.Println(time.January.Number(), time.December.Number()) // 1 12
 func (m Month) Number() int {
 	return match m {
 		January => 1,
@@ -1334,6 +1453,10 @@ func (m Month) Number() int {
 // Error returns the message, which names the text, the layout for
 // Parse, and what was wrong: parsing time "2026-02-30" as "%Y-%m-%d":
 // day out of range. It copies the message, which the ParseError keeps.
+//
+//	if e := time.ParseDuration("1x").Err() {
+//		fmt.Println(e.Error()) // time: unknown unit "x" in duration "1x"
+//	}
 func (e ref ParseError) Error() string {
 	return e.msg.Clone()
 }

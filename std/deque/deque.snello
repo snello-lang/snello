@@ -65,6 +65,12 @@ struct Deque<T> impl Drop, fmt.Stringer, LookupMut<int, T> {
 // lends the deque for as long as it lives, so the deque cannot change
 // during the walk. Deque.Iter makes one, and the adapters of
 // iter.Iterator wrap it: d.Iter().Filter(predicate).Map(f).
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	for x := range d.Iter() {
+//		fmt.Println(x) // 1, then 2, then 3
+//	}
 struct Iter<T> impl iter.Iterator<ref T>, iter.DoubleEnded<ref T> {
 	d   ref Deque<T>
 	i   int          // the element from the front Next gives
@@ -76,6 +82,13 @@ struct Iter<T> impl iter.Iterator<ref T>, iter.DoubleEnded<ref T> {
 // over the deque lent mut makes one, for v := range mut d, as
 // Deque.IterMut does. It lists no trait, since an item it gives ties to
 // the walk, where the trait's items are free of it.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	for x := range d.IterMut() {
+//		*x *= 10
+//	}
+//	fmt.Println(d) // deque[10 20 30]
 struct IterMut<T> {
 	d mut Deque<T>
 	i int          // the element from the front Next gives
@@ -83,6 +96,10 @@ struct IterMut<T> {
 
 // New returns an empty deque of elements of type T. It allocates
 // nothing: the first push allocates a buffer of four elements.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d) // deque[1 2 3]
 func New<T>() Deque<T> {
 	return Deque<T>{elemType: [0]*T{}, buf: 0, cap: 0, head: 0, len: 0}
 }
@@ -134,17 +151,28 @@ func Index<T: Eq>(d ref Deque<T>, v ref T) int? {
 }
 
 // Len returns how many elements the deque holds.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.Len()) // 3
 func (d ref Deque<T>) Len() int {
 	return d.len
 }
 
 // IsEmpty reports whether the deque holds no element.
+//
+//	d := deque.New<int>()
+//	fmt.Println(d.IsEmpty()) // true
 func (d ref Deque<T>) IsEmpty() bool {
 	return d.len == 0
 }
 
 // Cap returns how many elements the deque holds before it grows: 0
 // before its first buffer, and a power of two after.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.Cap() >= d.Len()) // true
 func (d ref Deque<T>) Cap() int {
 	return d.cap
 }
@@ -152,6 +180,11 @@ func (d ref Deque<T>) Cap() int {
 // PushBack adds v at the back, which the deque takes and owns from then
 // on. It costs constant time, amortized: when the buffer is full it
 // doubles, in one allocation and two block moves of the elements.
+//
+//	d := deque.New<int>()
+//	d.PushBack(1)
+//	d.PushBack(2)
+//	fmt.Println(d) // deque[1 2]
 func (d mut Deque<T>) PushBack(v T) {
 	if d.len == d.cap {
 		d.grow()
@@ -163,6 +196,11 @@ func (d mut Deque<T>) PushBack(v T) {
 
 // PushFront adds v at the front, which the deque takes and owns from
 // then on. It costs constant time, amortized, as PushBack does.
+//
+//	d := deque.New<int>()
+//	d.PushFront(1)
+//	d.PushFront(2)
+//	fmt.Println(d) // deque[2 1]
 func (d mut Deque<T>) PushFront(v T) {
 	if d.len == d.cap {
 		d.grow()
@@ -176,6 +214,11 @@ func (d mut Deque<T>) PushFront(v T) {
 // PopFront removes the front element and returns it, which the caller
 // owns from then on, or None when the deque is empty. It costs constant
 // time and never shrinks the buffer.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.PopFront()) // Some(1)
+//	fmt.Println(d)            // deque[2 3]
 func (d mut Deque<T>) PopFront() T? {
 	if d.len == 0 {
 		return None
@@ -190,6 +233,11 @@ func (d mut Deque<T>) PopFront() T? {
 // PopBack removes the back element and returns it, which the caller
 // owns from then on, or None when the deque is empty. It costs constant
 // time and never shrinks the buffer.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.PopBack()) // Some(3)
+//	fmt.Println(d)           // deque[1 2]
 func (d mut Deque<T>) PopBack() T? {
 	if d.len == 0 {
 		return None
@@ -202,6 +250,10 @@ func (d mut Deque<T>) PopBack() T? {
 // Front lends the front element, the next PopFront gives, or None when
 // the deque is empty. The borrow keeps the deque lent for as long as
 // it lives.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.Front()) // Some(1)
 func (d ref Deque<T>) Front() ref T? {
 	return d.Get(0)
 }
@@ -209,6 +261,10 @@ func (d ref Deque<T>) Front() ref T? {
 // Back lends the back element, the next PopBack gives, or None when
 // the deque is empty. The borrow keeps the deque lent for as long as
 // it lives.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d.Back()) // Some(3)
 func (d ref Deque<T>) Back() ref T? {
 	return d.Get(d.len - 1)
 }
@@ -336,6 +392,11 @@ func (d mut Deque<T>) Rotate(n int) {
 // first n and the buffer; an n of Len() or more drops none, and one of
 // 0 or less drops every element. It costs one drop for each element
 // dropped.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	d.Truncate(2)
+//	fmt.Println(d) // deque[1 2]
 func (d mut Deque<T>) Truncate(n int) {
 	if n < 0 {
 		n = 0
@@ -388,6 +449,11 @@ func (d mut Deque<T>) Retain(predicate func(ref T) bool) {
 
 // Clear drops every element, from the back, and keeps the buffer for
 // the next push. It costs one drop for each element.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	d.Clear()
+//	fmt.Println(d.Len()) // 0
 func (d mut Deque<T>) Clear() {
 	for d.len > 0 {
 		_ = d.PopBack()
@@ -429,6 +495,10 @@ func (d mut Deque<T>) IterMut() IterMut<T> {
 // String returns the elements from front to back as a new string,
 // written as a slice of them is printed, each by fmt.Sprint:
 // deque[a b c]. It is how fmt prints a Deque.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	fmt.Println(d) // deque[1 2 3]
 func (d ref Deque<T>) String() string {
 	out := "deque["
 	sep := ""
@@ -445,6 +515,12 @@ func (d ref Deque<T>) String() string {
 // lent from the deque, not from the Iter, so it stays good while the
 // walk goes on and for as long as the deque is lent; nothing is copied,
 // and each call is one index into the ring.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	it := d.Iter()
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
 func (it mut Iter<T>) Next() ref T? {
 	i := it.i
 	if i >= it.end {
@@ -458,6 +534,12 @@ func (it mut Iter<T>) Next() ref T? {
 // NextBack lends the next element of the walk from the back, or None
 // once the back has met the front: iter.Rev over it walks the deque
 // from back to front.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	it := d.Iter()
+//	fmt.Println(it.NextBack()) // Some(3)
+//	fmt.Println(it.NextBack()) // Some(2)
 func (it mut Iter<T>) NextBack() ref T? {
 	if it.end <= it.i {
 		return None
@@ -470,6 +552,14 @@ func (it mut Iter<T>) NextBack() ref T? {
 
 // Next lends the next element of the walk for changing, from front to
 // back, or None once every element has been given.
+//
+//	d := deque.New<int>()
+//	for i := 1; i <= 3; i++ { d.PushBack(i) }
+//	it := d.IterMut()
+//	if first := it.Next() {
+//		*first = 9
+//	}
+//	fmt.Println(d) // deque[9 2 3]
 func (it mut IterMut<T>) Next() mut T? {
 	if it.i >= it.d.len {
 		return None

@@ -52,6 +52,11 @@ const signDifference u64 = 2
 // summed with the last bit kept as a sticky bit, so that the one
 // rounding is the final one; a result in the subnormal range is
 // rounded once there too.
+//
+//	fmt.Println(math.FMA(2, 3, 4)) // 10
+//	x := 0.1
+//	fmt.Println(x*10 - 1)            // 0 (the product was rounded to 1)
+//	fmt.Println(math.FMA(x, 10, -1)) // 5.551115123125783e-17 (what the rounding dropped)
 func FMA(x, y, z f64) f64 {
 	if x == 0 || y == 0 {
 		return x*y + z

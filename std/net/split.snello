@@ -49,6 +49,14 @@ struct ConnReader impl io.Reader {
 // how many bytes it read, 0 once the other side has closed its end or
 // after CloseRead. The task parks until a byte comes, the other side
 // closes, or the read deadline passes, an Error of Kind io.TimedOut.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	client := net.Dial("127.0.0.1", l.Port()) ?? return
+//	reader, writer := (l.Accept() ?? return).Split()
+//	client.WriteString("hello") ?? return
+//	buf := make([]byte, 64)
+//	n := reader.Read(mut buf) ?? 0
+//	fmt.Println(buf[0:n].Text()) // hello
 func (r mut ConnReader) Read(buf mut []byte) Result<int, io.Error> {
 	if r.readsClosed {
 		return Ok(0)
@@ -61,6 +69,11 @@ func (r mut ConnReader) Read(buf mut []byte) Result<int, io.Error> {
 // SetReadDeadline sets the deadline of the half's reads to t, as a
 // Conn's does; the zero Time means none. It bounds this half's reads
 // alone: the write half's writes keep their own deadline.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	reader.SetReadDeadline(time.Now().Add(20 * time.Millisecond)) ?? return
+//	fmt.Println(reader.Read(mut make([]byte, 8)).IsErr()) // true (nobody wrote in time)
 func (r mut ConnReader) SetReadDeadline(t time.Time) Result<(), io.Error> {
 	held := r.socket.Get()
 	return setSocketDeadline(held.fd, ref held.names.network, deadlineReads, t)
@@ -68,6 +81,11 @@ func (r mut ConnReader) SetReadDeadline(t time.Time) Result<(), io.Error> {
 
 // CloseRead ends the connection's reads, as a Conn's does: a read after
 // it returns 0, while the write half writes on.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	reader.CloseRead() ?? return
+//	fmt.Println(writer.WriteString("hello") ?? 0) // 5 (the writer goes on)
 func (r mut ConnReader) CloseRead() Result<(), io.Error> {
 	held := r.socket.Get()
 	shutSocket(held.fd, "close read", shutReads, ref held.names)?
@@ -77,11 +95,19 @@ func (r mut ConnReader) CloseRead() Result<(), io.Error> {
 }
 
 // LocalAddr returns this side's address, as a Conn's does.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(reader.LocalAddr() == writer.LocalAddr()) // true
 func (r ref ConnReader) LocalAddr() ref string {
 	return ref r.socket.Get().names.local
 }
 
 // RemoteAddr returns the other side's address, as a Conn's does.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(reader.RemoteAddr() == l.Addr()) // true
 func (r ref ConnReader) RemoteAddr() ref string {
 	return ref r.socket.Get().names.remote
 }
@@ -90,6 +116,13 @@ func (r ref ConnReader) RemoteAddr() ref string {
 // writes to the other side while another task reads through the read
 // half. It is Send, so it may be moved into another task or held in a
 // sync type that several tasks write through.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	server := l.Accept() ?? return
+//	writer.WriteString("hello") ?? return
+//	writer.CloseWrite() ?? return
+//	fmt.Println(string(io.ReadAll(mut server) ?? return)) // hello
 struct ConnWriter impl io.Writer {
 	socket sync.Arc<sharedSocket>
 }
@@ -99,6 +132,10 @@ struct ConnWriter impl io.Writer {
 // system's buffer is full, until it has taken every byte or the write
 // deadline passes; a read of the read half meanwhile holds it up in no
 // way.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(writer.Write("hello".Bytes()) ?? 0) // 5
 func (w mut ConnWriter) Write(buf ref []byte) Result<int, io.Error> {
 	held := w.socket.Get()
 	return writeSocket(held.fd, buf, ref held.names)
@@ -106,6 +143,10 @@ func (w mut ConnWriter) Write(buf ref []byte) Result<int, io.Error> {
 
 // WriteString writes all of s, as Write writes a slice of bytes, with
 // nothing copied.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(writer.WriteString("hello") ?? 0) // 5
 func (w mut ConnWriter) WriteString(s ref string) Result<int, io.Error> {
 	return w.Write(s.Bytes())
 }
@@ -113,6 +154,11 @@ func (w mut ConnWriter) WriteString(s ref string) Result<int, io.Error> {
 // SetWriteDeadline sets the deadline of the half's writes to t, as a
 // Conn's does; the zero Time means none. It bounds this half's writes
 // alone.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	writer.SetWriteDeadline(time.Now().Add(5 * time.Second)) ?? return
+//	fmt.Println(writer.WriteString("hello") ?? 0) // 5 (well within the five seconds)
 func (w mut ConnWriter) SetWriteDeadline(t time.Time) Result<(), io.Error> {
 	held := w.socket.Get()
 	return setSocketDeadline(held.fd, ref held.names.network, deadlineWrites, t)
@@ -121,23 +167,41 @@ func (w mut ConnWriter) SetWriteDeadline(t time.Time) Result<(), io.Error> {
 // CloseWrite ends the connection's writes, as a Conn's does: the other
 // side reads the end once it has read what came before, while the read
 // half reads on.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	server := l.Accept() ?? return
+//	writer.CloseWrite() ?? return
+//	fmt.Println(server.Read(mut make([]byte, 8)) ?? -1) // 0 (the peer sees the end)
 func (w mut ConnWriter) CloseWrite() Result<(), io.Error> {
 	held := w.socket.Get()
 	return shutSocket(held.fd, "close write", shutWrites, ref held.names)
 }
 
 // SetNoDelay turns Nagle's delay off or on, as a Conn's does.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(writer.SetNoDelay(false).IsOk()) // true
 func (w mut ConnWriter) SetNoDelay(on bool) Result<(), io.Error> {
 	held := w.socket.Get()
 	return setNoDelay(held.fd, on, ref held.names)
 }
 
 // LocalAddr returns this side's address, as a Conn's does.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(writer.LocalAddr() == reader.LocalAddr()) // true
 func (w ref ConnWriter) LocalAddr() ref string {
 	return ref w.socket.Get().names.local
 }
 
 // RemoteAddr returns the other side's address, as a Conn's does.
+//
+//	l := net.Listen("127.0.0.1", 0) ?? return
+//	reader, writer := (net.Dial("127.0.0.1", l.Port()) ?? return).Split()
+//	fmt.Println(writer.RemoteAddr() == l.Addr()) // true
 func (w ref ConnWriter) RemoteAddr() ref string {
 	return ref w.socket.Get().names.remote
 }

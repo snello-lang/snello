@@ -15,11 +15,18 @@ package simd
 //
 // A function that takes one is compiled for the instruction, as one that
 // takes an AES is; what AES says of loops, copies and tasks holds here.
+//
+//	if c := simd.CarrylessMultiply.Detect() {
+//		three := simd.Vector<u64, 2>.Splat(3)
+//		fmt.Println(c.Low(three, three)[0]) // 5 (0b11 by 0b11 with no carries is 0b101)
+//	}
 struct CarrylessMultiply impl Copy, Opaque {}
 
 // CarrylessMultiply.Detect returns a CarrylessMultiply when the processor
 // has the instruction, and None when it does not. The processor was asked
 // once, when the program started.
+//
+//	fmt.Println(simd.CarrylessMultiply.Detect().IsSome()) // true (on a processor with the instruction)
 func CarrylessMultiply.Detect() CarrylessMultiply? {
 	if !hasCarrylessMultiply() {
 		return None
@@ -30,12 +37,24 @@ func CarrylessMultiply.Detect() CarrylessMultiply? {
 
 // Low returns the 128 bits of lane 0 of a times lane 0 of b, with no
 // carries, the low half in lane 0.
+//
+//	if c := simd.CarrylessMultiply.Detect() {
+//		a := simd.Vector<u64, 2>.FromArray([2]u64{3, 5})
+//		b := simd.Vector<u64, 2>.FromArray([2]u64{3, 7})
+//		fmt.Println(c.Low(a, b)[0]) // 5 (3 by 3)
+//	}
 func (c CarrylessMultiply) Low(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
 	return carrylessLow(a, b)
 }
 
 // High returns the 128 bits of lane 1 of a times lane 1 of b, with no
 // carries, the low half in lane 0.
+//
+//	if c := simd.CarrylessMultiply.Detect() {
+//		a := simd.Vector<u64, 2>.FromArray([2]u64{3, 5})
+//		b := simd.Vector<u64, 2>.FromArray([2]u64{3, 7})
+//		fmt.Println(c.High(a, b)[0]) // 27 (5 by 7)
+//	}
 func (c CarrylessMultiply) High(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
 	return carrylessHigh(a, b)
 }
@@ -43,6 +62,12 @@ func (c CarrylessMultiply) High(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 
 // LowHigh returns the 128 bits of lane 0 of a times lane 1 of b, with no
 // carries, the low half in lane 0. Lane 1 of a times lane 0 of b is
 // LowHigh(b, a), since the product does not depend on the order.
+//
+//	if c := simd.CarrylessMultiply.Detect() {
+//		a := simd.Vector<u64, 2>.FromArray([2]u64{3, 5})
+//		b := simd.Vector<u64, 2>.FromArray([2]u64{3, 7})
+//		fmt.Println(c.LowHigh(a, b)[0]) // 9 (3 by 7)
+//	}
 func (c CarrylessMultiply) LowHigh(a Vector<u64, 2>, b Vector<u64, 2>) Vector<u64, 2> {
 	return carrylessLowHigh(a, b)
 }

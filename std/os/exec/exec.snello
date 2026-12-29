@@ -57,6 +57,10 @@ const detachedHandle = 0
 
 // A Stdio says where a child's standard stream goes: Inherit, Piped or
 // Null.
+//
+//	cmd := exec.Command("echo", "hello")
+//	cmd.Stdout = exec.Null                       // instead of the program's own output
+//	fmt.Println((cmd.Run() ?? return).Success()) // true
 type Stdio int
 
 // A Cmd is a program to run and how to run it. Command makes one from
@@ -122,6 +126,13 @@ struct Child impl Drop {
 // with nothing to read parks the task until the child writes, and a
 // write that the child is slow to take parks it until there is room.
 // Dropping it closes it.
+//
+//	cmd := exec.Command("echo", "hello")
+//	cmd.Stdout = exec.Piped
+//	child := cmd.Start() ?? return
+//	if out := mut child.Stdout {
+//		fmt.Println(string(io.ReadAll(out) ?? return).Trim()) // hello
+//	}
 struct Pipe impl io.Reader, io.Writer, Drop {
 	fd   int
 	name string
@@ -129,6 +140,9 @@ struct Pipe impl io.Reader, io.Writer, Drop {
 
 // A Status is how a child ended: by exiting with a code, or by a
 // signal.
+//
+//	status := exec.Command("sh", "-c", "exit 3").Run() ?? return
+//	fmt.Println(status.Success(), status.Code()) // false Some(3)
 struct Status impl Copy, Clone, Eq, fmt.Stringer {
 	exited bool
 	code   int
@@ -137,6 +151,9 @@ struct Status impl Copy, Clone, Eq, fmt.Stringer {
 
 // An Output is what a command printed and how it ended, as Output
 // collects them.
+//
+//	out := exec.Command("echo", "hello").Output() ?? return
+//	fmt.Println(out.Status.Success(), out.Stdout.Trim().Text()) // true hello
 struct Output {
 	Status Status
 	Stdout []byte
@@ -157,6 +174,10 @@ func Command(name string, args ...string) Cmd {
 // executable file not found in $PATH", an Error of Kind io.NotExist,
 // when it is one the system runs through another program, a batch
 // file on Windows, or when the system cannot start it.
+//
+//	child := exec.Command("sleep", "0").Start() ?? return
+//	fmt.Println("started")                          // started
+//	fmt.Println((child.Wait() ?? return).Success()) // true
 func (c ref Cmd) Start() Result<Child, io.Error> {
 	path := LookPath(ref c.Path)?
 	startable(ref path)?
@@ -227,6 +248,10 @@ func (c ref Cmd) Output() Result<Output, io.Error> {
 }
 
 // Pid is the child's process number.
+//
+//	child := exec.Command("sleep", "0").Start() ?? return
+//	fmt.Println(child.Pid() > 0) // true
+//	_ = child.Wait()
 func (c ref Child) Pid() int {
 	return c.pid
 }
@@ -242,6 +267,9 @@ func (c ref Child) Pid() int {
 // child whose end something else in this program collected, a bound
 // library that waits for any child, fails the Wait with an Error of
 // Kind io.Other, since how it ended is lost.
+//
+//	child := exec.Command("sh", "-c", "exit 3").Start() ?? return
+//	fmt.Println((child.Wait() ?? return).Code()) // Some(3)
 func (c mut Child) Wait() Result<Status, io.Error> {
 	if s := c.status {
 		return Ok(s)
@@ -268,6 +296,10 @@ func (c mut Child) Wait() Result<Status, io.Error> {
 // Kill ends the child at once, with SIGKILL, which no program can
 // catch, or TerminateProcess on Windows; nothing when the child has
 // ended. Wait then collects the end.
+//
+//	child := exec.Command("sleep", "60").Start() ?? return
+//	child.Kill() ?? return
+//	fmt.Println((child.Wait() ?? return).Success()) // false
 func (c ref Child) Kill() Result<(), io.Error> {
 	return c.send(sigKill)
 }
@@ -275,6 +307,10 @@ func (c ref Child) Kill() Result<(), io.Error> {
 // Terminate asks the child to end, with SIGTERM, which a program may
 // catch and answer; on Windows, which has no signal to send, it is
 // Kill. Nothing when the child has ended.
+//
+//	child := exec.Command("sleep", "60").Start() ?? return
+//	child.Terminate() ?? return
+//	fmt.Println((child.Wait() ?? return).Success()) // false
 func (c ref Child) Terminate() Result<(), io.Error> {
 	return c.send(sigTerm)
 }
@@ -282,6 +318,10 @@ func (c ref Child) Terminate() Result<(), io.Error> {
 // Detach lets the child run on without its handle: the pipes the Child
 // still holds are closed, and the runtime collects the child's end when
 // it comes, so that it is never left a zombie.
+//
+//	child := exec.Command("sleep", "0").Start() ?? return
+//	child.Detach()          // it runs on, and nobody waits for it
+//	fmt.Println("going on") // going on
 func (c Child) Detach() {
 	c.Stdin = None
 	c.Stdout = None
@@ -313,12 +353,18 @@ func (c mut Child) Drop() {
 }
 
 // Success reports whether the child exited with the code 0.
+//
+//	fmt.Println((exec.Command("true").Run() ?? return).Success())  // true
+//	fmt.Println((exec.Command("false").Run() ?? return).Success()) // false
 func (s ref Status) Success() bool {
 	return s.exited && s.code == 0
 }
 
 // Code is the exit code of a child that exited, or None for one a
 // signal ended.
+//
+//	status := exec.Command("sh", "-c", "exit 3").Run() ?? return
+//	fmt.Println(status.Code()) // Some(3)
 func (s ref Status) Code() int? {
 	if s.exited {
 		return Some(s.code)
@@ -329,6 +375,9 @@ func (s ref Status) Code() int? {
 
 // Signal is the number of the signal that ended the child, or None for
 // one that exited; always None on Windows.
+//
+//	status := exec.Command("sh", "-c", "kill -9 $$").Run() ?? return
+//	fmt.Println(status.Signal(), status.Code()) // Some(9) None
 func (s ref Status) Signal() int? {
 	if s.exited {
 		return None
@@ -339,6 +388,9 @@ func (s ref Status) Signal() int? {
 
 // String says how the child ended: "exit status 3", or "signal:
 // killed" for a signal, by its name.
+//
+//	status := exec.Command("sh", "-c", "exit 3").Run() ?? return
+//	fmt.Println(status.String()) // exit status 3
 func (s ref Status) String() string {
 	if s.exited {
 		return fmt.Sprintf("exit status %d", s.code)
@@ -350,6 +402,13 @@ func (s ref Status) String() string {
 // Read reads what the child has written to the pipe into buf, as much
 // as one read gives, and returns how many bytes; 0 once the child has
 // closed its end. It parks while there is nothing to read.
+//
+//	cmd := exec.Command("echo", "hello")
+//	cmd.Stdout = exec.Piped
+//	child := cmd.Start() ?? return
+//	if out := mut child.Stdout {
+//		fmt.Println(out.Read(mut make([]byte, 64)) ?? 0) // 6 (hello and its newline)
+//	}
 func (p mut Pipe) Read(buf mut []byte) Result<int, io.Error> {
 	n := 0
 	code := read(p.fd, buf, mut n)
@@ -369,6 +428,13 @@ func (p mut Pipe) Read(buf mut []byte) Result<int, io.Error> {
 // to take them. A child that closed its input, or ended, fails the
 // write with an Error of Kind io.BrokenPipe, whose Written says how
 // much was taken.
+//
+//	cmd := exec.Command("cat")
+//	cmd.Stdin, cmd.Stdout = exec.Piped, exec.Null
+//	child := cmd.Start() ?? return
+//	if input := mut child.Stdin {
+//		fmt.Println(input.Write("hello".Bytes()) ?? 0) // 5
+//	}
 func (p mut Pipe) Write(buf ref []byte) Result<int, io.Error> {
 	n := 0
 	code := write(p.fd, buf, mut n)
@@ -385,6 +451,13 @@ func (p mut Pipe) Write(buf ref []byte) Result<int, io.Error> {
 
 // WriteString writes all of s to the child's input, as Write writes
 // bytes.
+//
+//	cmd := exec.Command("cat")
+//	cmd.Stdin, cmd.Stdout = exec.Piped, exec.Null
+//	child := cmd.Start() ?? return
+//	if input := mut child.Stdin {
+//		fmt.Println(input.WriteString("hello") ?? 0) // 5
+//	}
 func (p mut Pipe) WriteString(s ref string) Result<int, io.Error> {
 	return p.Write(ref []byte(s))
 }

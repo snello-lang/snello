@@ -100,6 +100,10 @@ var digitValues = [256]byte{
 }
 
 // A Kind says why a text did not decode.
+//
+//	if e := hex.DecodeString("4g").Err() {
+//		fmt.Println(e.Kind() == hex.InvalidByte) // true
+//	}
 enum Kind impl Copy, Eq {
 	// InvalidByte: the byte at the offset is no hexadecimal digit.
 	InvalidByte
@@ -116,6 +120,11 @@ enum Kind impl Copy, Eq {
 // byte that is no digit, of the digit left over at the end, or 0 for a
 // buffer too short. It prints as
 // "encoding/hex: invalid byte 0x67 at offset 1".
+//
+//	if e := hex.DecodeString("4g").Err() {
+//		fmt.Println(e.Offset) // 1 (where the g is)
+//		fmt.Println(e)        // encoding/hex: invalid byte 0x67 at offset 1
+//	}
 struct Error impl Error, Clone {
 	// Offset is the index in the text where decoding stopped.
 	Offset int
@@ -147,6 +156,11 @@ struct Dumper<W: io.Writer> impl io.Writer {
 // An Encoder writes the digits of the bytes written to it to the writer
 // under it. It is made with NewEncoder, and holds a mut borrow of the
 // writer for as long as it lives.
+//
+//	var out bytes.Buffer
+//	enc := hex.NewEncoder(mut out)
+//	_ = enc.Write("Hi".Bytes())
+//	fmt.Println(out.String()) // 4869
 struct Encoder<W: io.Writer> impl io.Writer {
 	writer mut W
 }
@@ -154,6 +168,11 @@ struct Encoder<W: io.Writer> impl io.Writer {
 // A Decoder reads digits from the reader under it and gives the bytes
 // they stand for. It is made with NewDecoder, and holds a mut borrow of
 // the reader for as long as it lives.
+//
+//	text := bytes.NewBufferString("4869")
+//	dec := hex.NewDecoder(mut text)
+//	data := io.ReadAll(mut dec) ?? []byte{}
+//	fmt.Println(data.Text()) // Hi
 struct Decoder<R: io.Reader> impl io.Reader {
 	reader mut R
 	held   byte?     // a digit read whose pair has not come yet
@@ -162,11 +181,15 @@ struct Decoder<R: io.Reader> impl io.Reader {
 }
 
 // EncodedLen returns the digits n bytes are written as: 2*n.
+//
+//	fmt.Println(hex.EncodedLen(16)) // 32
 func EncodedLen(n int) int {
 	return n * 2
 }
 
 // DecodedLen returns the bytes n digits decode to: n/2.
+//
+//	fmt.Println(hex.DecodedLen(32)) // 16
 func DecodedLen(n int) int {
 	return n / 2
 }
@@ -189,6 +212,10 @@ func Encode(dst mut []byte, src ref []byte) int? {
 
 // AppendEncode appends the digits of src to dst, which grows as Push
 // grows it.
+//
+//	out := []byte("0x")
+//	hex.AppendEncode(mut out, "Hi".Bytes())
+//	fmt.Println(out.Text()) // 0x4869
 func AppendEncode(dst mut []byte, src ref []byte) {
 	var buf [2 * chunk]byte
 	for at := 0; at < len(src); at += chunk {
@@ -212,6 +239,10 @@ func EncodeToString(src ref []byte) string {
 // for a byte that is no digit, for an odd number of digits, and for a
 // dst shorter than DecodedLen(len(src)), which it writes nothing to;
 // after a bad digit, dst holds the bytes decoded before it.
+//
+//	var buf [4]byte
+//	n := hex.Decode(mut buf[:], "4869".Bytes()) ?? 0
+//	fmt.Println(buf[0:n].Text()) // Hi
 func Decode(dst mut []byte, src ref []byte) Result<int, Error> {
 	if len(dst) < DecodedLen(len(src)) {
 		return Err(Error{Offset: 0, Byte: 0, kind: ShortBuffer})
@@ -223,6 +254,10 @@ func Decode(dst mut []byte, src ref []byte) Result<int, Error> {
 // AppendDecode appends the bytes the digits of src stand for to dst,
 // which grows as Push grows it, or returns an Error as Decode does,
 // dst holding the bytes decoded before it.
+//
+//	out := []byte("> ")
+//	fmt.Println(hex.AppendDecode(mut out, "4869".Bytes()).IsOk()) // true
+//	fmt.Println(out.Text())                                      // > Hi
 func AppendDecode(dst mut []byte, src ref []byte) Result<(), Error> {
 	var buf [chunk]byte
 	for at := 0; at < len(src); at += 2 * chunk {
@@ -266,6 +301,12 @@ func Dump(data ref []byte) string {
 
 // NewDumper returns a Dumper writing to w, which it holds a mut borrow
 // of.
+//
+//	var out bytes.Buffer
+//	dump := hex.NewDumper(mut out)
+//	_ = dump.Write("Hello".Bytes())
+//	_ = dump.Close()
+//	fmt.Printf("%s", out.String()) // 00000000  48 65 6c 6c 6f                                    |Hello|
 func NewDumper<W: io.Writer>(w mut W) Dumper<W> {
 	return Dumper<W>{writer: w, line: [lineBytes]byte{}, used: 0, offset: 0, text: make([]byte, 0, lineLength), closed: false}
 }
@@ -273,6 +314,12 @@ func NewDumper<W: io.Writer>(w mut W) Dumper<W> {
 // Write takes the bytes of buf into the dump, writing each line as it
 // fills, and returns len(buf), or the writer's failure. A Dumper that
 // was closed takes nothing more and returns 0.
+//
+//	var out bytes.Buffer
+//	dump := hex.NewDumper(mut out)
+//	_ = dump.Write("Hello".Bytes())
+//	_ = dump.Close()
+//	fmt.Printf("%s", out.String()) // 00000000  48 65 6c 6c 6f                                    |Hello|
 func (d mut Dumper<W>) Write(buf ref []byte) Result<int, io.Error> {
 	if d.closed {
 		return Ok(0)
@@ -298,6 +345,12 @@ func (d mut Dumper<W>) Write(buf ref []byte) Result<int, io.Error> {
 
 // Close writes the last line, when bytes are left that did not fill
 // one, and takes nothing more.
+//
+//	var out bytes.Buffer
+//	dump := hex.NewDumper(mut out)
+//	_ = dump.Write("Hello".Bytes())
+//	_ = dump.Close()
+//	fmt.Printf("%s", out.String()) // 00000000  48 65 6c 6c 6f                                    |Hello|
 func (d mut Dumper<W>) Close() Result<(), io.Error> {
 	if d.closed {
 		return Ok(())
@@ -313,6 +366,11 @@ func (d mut Dumper<W>) Close() Result<(), io.Error> {
 
 // NewEncoder returns an Encoder writing to w, which it holds a mut
 // borrow of.
+//
+//	var out bytes.Buffer
+//	enc := hex.NewEncoder(mut out)
+//	_ = enc.Write("Hi".Bytes())
+//	fmt.Println(out.String()) // 4869
 func NewEncoder<W: io.Writer>(w mut W) Encoder<W> {
 	return Encoder<W>{writer: w}
 }
@@ -320,6 +378,11 @@ func NewEncoder<W: io.Writer>(w mut W) Encoder<W> {
 // Write writes the digits of buf to the writer under the Encoder, and
 // returns len(buf), or the writer's failure, which says how many bytes
 // of buf were written whole, two digits each.
+//
+//	var out bytes.Buffer
+//	enc := hex.NewEncoder(mut out)
+//	_ = enc.Write("Hi".Bytes())
+//	fmt.Println(out.String()) // 4869
 func (e mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
 	var out [2 * chunk]byte
 	for at := 0; at < len(buf); at += chunk {
@@ -339,6 +402,11 @@ func (e mut Encoder<W>) Write(buf ref []byte) Result<int, io.Error> {
 
 // NewDecoder returns a Decoder reading from r, which it holds a mut
 // borrow of.
+//
+//	text := bytes.NewBufferString("4869")
+//	dec := hex.NewDecoder(mut text)
+//	data := io.ReadAll(mut dec) ?? []byte{}
+//	fmt.Println(data.Text()) // Hi
 func NewDecoder<R: io.Reader>(r mut R) Decoder<R> {
 	return Decoder<R>{reader: r, held: None, read: 0, fault: None}
 }
@@ -346,6 +414,12 @@ func NewDecoder<R: io.Reader>(r mut R) Decoder<R> {
 // Read fills buf with the bytes the next digits stand for and returns
 // how many, 0 at the end of the digits. A byte that is no digit, and
 // digits that end one short, are an io.Error saying where.
+//
+//	text := bytes.NewBufferString("4869")
+//	dec := hex.NewDecoder(mut text)
+//	var buf [8]byte
+//	n := dec.Read(mut buf[:]) ?? 0
+//	fmt.Println(buf[0:n].Text()) // Hi
 func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
 	if fault := d.fault {
 		return Err(fault.Clone())
@@ -418,6 +492,10 @@ func (d mut Decoder<R>) Read(buf mut []byte) Result<int, io.Error> {
 // Error returns the message: "encoding/hex: invalid byte 0x67 at offset
 // 1", "encoding/hex: odd length at offset 3", or "encoding/hex: short
 // buffer".
+//
+//	if e := hex.DecodeString("486").Err() {
+//		fmt.Println(e.Error()) // encoding/hex: odd length at offset 2
+//	}
 func (e ref Error) Error() string {
 	return match e.kind {
 		InvalidByte => errorPrefix + "invalid byte 0x" + string([]byte{digits[int(e.Byte>>digitBits)], digits[int(e.Byte&lowDigit)]}) + " at offset " + strconv.Itoa(e.Offset),
@@ -427,11 +505,20 @@ func (e ref Error) Error() string {
 }
 
 // Kind returns why the text did not decode.
+//
+//	if e := hex.DecodeString("486").Err() {
+//		fmt.Println(e.Kind() == hex.OddLength) // true
+//	}
 func (e ref Error) Kind() Kind {
 	return e.kind
 }
 
 // Clone returns a copy of the Error.
+//
+//	if e := hex.DecodeString("486").Err() {
+//		kept := e.Clone()
+//		fmt.Println(kept.Kind() == e.Kind()) // true
+//	}
 func (e ref Error) Clone() Error {
 	return Error{Offset: e.Offset, Byte: e.Byte, kind: e.kind}
 }

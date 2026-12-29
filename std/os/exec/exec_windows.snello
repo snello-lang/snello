@@ -27,6 +27,9 @@ const defaultPathExt = ".COM;.EXE;.BAT;.CMD"
 // it from there. It fails with an Error of Kind
 // io.NotExist, "exec nosuch: executable file not found in %PATH%",
 // when nothing runs by that name.
+//
+//	fmt.Println(exec.LookPath("cmd").IsOk())             // true
+//	fmt.Println(exec.LookPath("no-such-program").IsOk()) // false
 func LookPath(name ref string) Result<string, io.Error> {
 	if name.Contains("\\") || name.Contains("/") || len(filepath.VolumeName(name)) > 0 {
 		return found(name.Clone(), name)

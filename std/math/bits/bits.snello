@@ -38,14 +38,20 @@ func LeadingZeros8(x u8) int
 
 // LeadingZeros16 returns the number of zero bits above the highest one
 // bit of the u16 x, and 16 for a zero x.
+//
+//	fmt.Println(bits.LeadingZeros16(1)) // 15
 func LeadingZeros16(x u16) int
 
 // LeadingZeros32 returns the number of zero bits above the highest one
 // bit of the u32 x, and 32 for a zero x.
+//
+//	fmt.Println(bits.LeadingZeros32(1)) // 31
 func LeadingZeros32(x u32) int
 
 // LeadingZeros64 returns the number of zero bits above the highest one
 // bit of the u64 x, and 64 for a zero x.
+//
+//	fmt.Println(bits.LeadingZeros64(1)) // 63
 func LeadingZeros64(x u64) int
 
 // TrailingZeros returns the number of zero bits below the lowest one
@@ -64,14 +70,20 @@ func TrailingZeros8(x u8) int
 
 // TrailingZeros16 returns the number of zero bits below the lowest one
 // bit of the u16 x, and 16 for a zero x.
+//
+//	fmt.Println(bits.TrailingZeros16(0b1000)) // 3
 func TrailingZeros16(x u16) int
 
 // TrailingZeros32 returns the number of zero bits below the lowest one
 // bit of the u32 x, and 32 for a zero x.
+//
+//	fmt.Println(bits.TrailingZeros32(0b1000)) // 3
 func TrailingZeros32(x u32) int
 
 // TrailingZeros64 returns the number of zero bits below the lowest one
 // bit of the u64 x, and 64 for a zero x.
+//
+//	fmt.Println(bits.TrailingZeros64(0b1000)) // 3
 func TrailingZeros64(x u64) int
 
 // OnesCount returns the number of one bits in x, a uint of 64 bits,
@@ -89,14 +101,20 @@ func OnesCount8(x u8) int
 
 // OnesCount16 returns the number of one bits in the u16 x, from 0 to
 // 16.
+//
+//	fmt.Println(bits.OnesCount16(0b1011)) // 3
 func OnesCount16(x u16) int
 
 // OnesCount32 returns the number of one bits in the u32 x, from 0 to
 // 32.
+//
+//	fmt.Println(bits.OnesCount32(0b1011)) // 3
 func OnesCount32(x u32) int
 
 // OnesCount64 returns the number of one bits in the u64 x, from 0 to
 // 64.
+//
+//	fmt.Println(bits.OnesCount64(0b1011)) // 3
 func OnesCount64(x u64) int
 
 // RotateLeft returns x, a uint of 64 bits, rotated left by k bits: the
@@ -118,16 +136,25 @@ func RotateLeft8(x u8, k int) u8
 // RotateLeft16 returns the u16 x rotated left by k bits, the bits
 // leaving at the top coming back at the bottom; a negative k rotates
 // right by -k, and k turns modulo 16.
+//
+//	fmt.Printf("%x\n", bits.RotateLeft16(0x1234, 4))  // 2341
+//	fmt.Printf("%x\n", bits.RotateLeft16(0x1234, -4)) // 4123
 func RotateLeft16(x u16, k int) u16
 
 // RotateLeft32 returns the u32 x rotated left by k bits, the bits
 // leaving at the top coming back at the bottom; a negative k rotates
 // right by -k, and k turns modulo 32.
+//
+//	fmt.Printf("%x\n", bits.RotateLeft32(0x12345678, 8))  // 34567812
+//	fmt.Printf("%x\n", bits.RotateLeft32(0x12345678, -8)) // 78123456
 func RotateLeft32(x u32, k int) u32
 
 // RotateLeft64 returns the u64 x rotated left by k bits, the bits
 // leaving at the top coming back at the bottom; a negative k rotates
 // right by -k, and k turns modulo 64.
+//
+//	fmt.Println(bits.RotateLeft64(1, 3))        // 8
+//	fmt.Println(bits.RotateLeft64(1, -1) >> 63) // 1 (round to the top)
 func RotateLeft64(x u64, k int) u64
 
 // Reverse returns x, a uint of 64 bits, with its bits in the opposite
@@ -145,14 +172,20 @@ func Reverse8(x u8) u8
 
 // Reverse16 returns the u16 x with its bits in the opposite order, bit
 // 0 becoming bit 15.
+//
+//	fmt.Printf("%016b\n", bits.Reverse16(0b1011)) // 1101000000000000
 func Reverse16(x u16) u16
 
 // Reverse32 returns the u32 x with its bits in the opposite order, bit
 // 0 becoming bit 31.
+//
+//	fmt.Printf("%x\n", bits.Reverse32(1)) // 80000000
 func Reverse32(x u32) u32
 
 // Reverse64 returns the u64 x with its bits in the opposite order, bit
 // 0 becoming bit 63.
+//
+//	fmt.Printf("%x\n", bits.Reverse64(1)) // 8000000000000000
 func Reverse64(x u64) u64
 
 // Len returns the number of bits needed to write x, a uint of 64 bits:
@@ -165,18 +198,26 @@ func Len(x uint) int
 
 // Len8 returns the number of bits needed to write the u8 x, from 0 for
 // zero to 8.
+//
+//	fmt.Println(bits.Len8(8), bits.Len8(0)) // 4 0
 func Len8(x u8) int
 
 // Len16 returns the number of bits needed to write the u16 x, from 0
 // for zero to 16.
+//
+//	fmt.Println(bits.Len16(1000)) // 10
 func Len16(x u16) int
 
 // Len32 returns the number of bits needed to write the u32 x, from 0
 // for zero to 32.
+//
+//	fmt.Println(bits.Len32(1000)) // 10
 func Len32(x u32) int
 
 // Len64 returns the number of bits needed to write the u64 x, from 0
 // for zero to 64.
+//
+//	fmt.Println(bits.Len64(1000)) // 10
 func Len64(x u64) int
 
 // ReverseBytes returns x, a uint of 64 bits, with its bytes in the
@@ -187,12 +228,18 @@ func Len64(x u64) int
 func ReverseBytes(x uint) uint
 
 // ReverseBytes16 returns the u16 x with its two bytes swapped.
+//
+//	fmt.Printf("%x\n", bits.ReverseBytes16(0x1234)) // 3412
 func ReverseBytes16(x u16) u16
 
 // ReverseBytes32 returns the u32 x with its bytes in the opposite order.
+//
+//	fmt.Printf("%x\n", bits.ReverseBytes32(0x12345678)) // 78563412
 func ReverseBytes32(x u32) u32
 
 // ReverseBytes64 returns the u64 x with its bytes in the opposite order.
+//
+//	fmt.Printf("%x\n", bits.ReverseBytes64(0x0102030405060708)) // 807060504030201
 func ReverseBytes64(x u64) u64
 
 // Add64 returns the sum of x, y and carry, which is 0 or 1, and the

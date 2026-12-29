@@ -43,6 +43,9 @@ func (f mut File) Lock() Result<(), io.Error> {
 // locks may hold beside it and an exclusive one may not, waiting while
 // another holds an exclusive lock; the File holds it as it holds Lock's.
 // Readers take it, and a writer takes Lock.
+//
+//	f := os.CreateTemp("", "demo-*") ?? return
+//	fmt.Println(f.LockShared().IsOk()) // true (others may share it, none may Lock it)
 func (f mut File) LockShared() Result<(), io.Error> {
 	f.take(false, true)?
 	return Ok(())
@@ -62,6 +65,9 @@ func (f mut File) TryLock() Result<bool, io.Error> {
 // TryLockShared takes a shared lock on the whole file, as LockShared
 // does, but does not wait: it returns true when the File holds the
 // lock, and false when another holds an exclusive lock on the file.
+//
+//	f := os.CreateTemp("", "demo-*") ?? return
+//	fmt.Println(f.TryLockShared() ?? false) // true (nobody holds it alone)
 func (f mut File) TryLockShared() Result<bool, io.Error> {
 	return f.take(false, false)
 }

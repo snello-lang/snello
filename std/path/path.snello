@@ -210,6 +210,9 @@ func Base(p ref string) ref string {
 }
 
 // IsAbs reports whether p is absolute: whether it starts with a slash.
+//
+//	fmt.Println(path.IsAbs("/usr/bin")) // true
+//	fmt.Println(path.IsAbs("bin"))      // false
 func IsAbs(p ref string) bool {
 	return p.Len() > 0 && p[0] == separator
 }

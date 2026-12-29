@@ -98,37 +98,98 @@ const suggestDistance = 2
 // Help is a line of help: on a field, its flag's or operand's; on a
 // variant, its subcommand's; on the struct, the line that heads the
 // help.
+//
+//	struct Options {
+//		Port int = 8080 @cli.Short('p') @cli.Help("the port")
+//	}
+//
+//	fmt.Println(cli.Usage<Options>("serve").Contains("the port")) // true
 type Help string impl FieldAttribute, VariantAttribute, TypeAttribute
 
 // Short is a flag's one-letter form, -p for --port.
+//
+//	struct Options { Port int = 8080 @cli.Short('p') }
+//
+//	if options := cli.Parse<Options>(ref []string{"serve", "-p", "9000"}).Ok() {
+//		fmt.Println(options.Port) // 9000
+//	}
 type Short rune impl FieldAttribute
 
 // Name is a flag's or a subcommand's name, in place of the one its
 // field or variant gives in kebab case.
+//
+//	struct Options { Port int = 8080 @cli.Name("listen") }
+//
+//	if options := cli.Parse<Options>(ref []string{"serve", "--listen", "9000"}).Ok() {
+//		fmt.Println(options.Port) // 9000
+//	}
 type Name string impl FieldAttribute, VariantAttribute
 
 // Positional makes a field an operand, filled in the order the fields
 // are declared, a slice last taking every operand left.
+//
+//	struct Options { Files []string @cli.Positional }
+//
+//	if options := cli.Parse<Options>(ref []string{"cat", "a.txt", "b.txt"}).Ok() {
+//		fmt.Println(options.Files) // [a.txt b.txt]
+//	}
 struct Positional impl FieldAttribute {}
 
 // Count makes an integer field count its flag's uses, -vvv for 3.
+//
+//	struct Options { Verbose int @cli.Short('v') @cli.Count }
+//
+//	if options := cli.Parse<Options>(ref []string{"serve", "-vvv"}).Ok() {
+//		fmt.Println(options.Verbose) // 3
+//	}
 struct Count impl FieldAttribute {}
 
 // Subcommand makes a field, an enum whose variants hold nothing or one
 // struct, the command's subcommand: the arguments after its name are
 // read into the variant's struct.
+//
+//	struct AddOptions { Force bool }
+//	enum Command { Add(options AddOptions); List }
+//	struct Options { Command Command @cli.Subcommand }
+//
+//	if options := cli.Parse<Options>(ref []string{"todo", "list"}).Ok() {
+//		fmt.Println(match options.Command { Add(_) => "add", List => "list" }) // list
+//	}
 struct Subcommand impl FieldAttribute {}
 
 // Required makes a field one the command line must give.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	if e := cli.Parse<Options>(ref []string{"serve"}).Err() {
+//		fmt.Println(e.Kind() == cli.Missing) // true
+//	}
 struct Required impl FieldAttribute {}
 
 // Value is a type a flag or an operand reads from its text: Parse
 // returns the value, or why the text is none.
+//
+//	struct Size impl cli.Value { bytes int }
+//	func Size.Parse(text ref string) Result<Size, string> {
+//		n := strconv.Atoi(text.TrimSuffix("K")) ?? return Err("want a size as 64K")
+//		return Ok(Size{bytes: n * 1024})
+//	}
+//	struct Options { Limit Size }
+//
+//	if options := cli.Parse<Options>(ref []string{"serve", "--limit", "64K"}).Ok() {
+//		fmt.Println(options.Limit.bytes) // 65536
+//	}
 trait Value {
 	func Parse(text ref string) Result<Self, string>
 }
 
 // A Kind says what an Error is.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	if e := cli.Parse<Options>(ref []string{"serve", "--help"}).Err() {
+//		fmt.Println(e.Kind() == cli.HelpRequested) // true
+//	}
 enum Kind impl Copy, Clone, Eq {
 	// HelpRequested: -h or --help was given; the message is the help.
 	HelpRequested
@@ -158,6 +219,12 @@ enum Kind impl Copy, Clone, Eq {
 }
 
 // An Error is what is wrong with a command line, or the help asked for.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	if e := cli.Parse<Options>(ref []string{"serve"}).Err() {
+//		fmt.Println(e) // missing flag --port
+//	}
 struct Error impl Error, Clone {
 	kind    Kind
 	message string
@@ -252,17 +319,33 @@ func Parse<T>(args ref []string) Result<T, Error> {
 
 // Usage returns the help of T, as --help gives it, for the program
 // name.
+//
+//	struct Options { Port int = 8080 @cli.Help("the port") }
+//
+//	fmt.Println(cli.Usage<Options>("serve").Contains("--port")) // true
 func Usage<T>(name ref string) string {
 	return render(ref help<T>(name, ""), maxWidth, false)
 }
 
 // Kind says what the Error is.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	if e := cli.Parse<Options>(ref []string{"serve", "--prot", "1"}).Err() {
+//		fmt.Println(e.Kind() == cli.UnknownFlag) // true
+//	}
 func (e ref Error) Kind() Kind {
 	return e.kind
 }
 
 // Error returns the message: what is wrong, or for HelpRequested the
 // help.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	if e := cli.Parse<Options>(ref []string{"serve"}).Err() {
+//		fmt.Println(e.Error()) // missing flag --port
+//	}
 func (e ref Error) Error() string {
 	return e.message.Clone()
 }
@@ -278,6 +361,13 @@ func (e ref Error) Error() string {
 // shows colours, as os.File.HasColors says, the help's headings are
 // bold and the program's name before a mistake red; anywhere else, a
 // file, a pipe, or a terminal under NO_COLOR, the text is plain.
+//
+//	struct Options { Port int @cli.Required }
+//
+//	match cli.Parse<Options>(ref []string{"serve"}) {
+//		Ok(options) => fmt.Println(options.Port),
+//		Err(e) => e.Exit(), // serve: missing flag --port, and status 2
+//	}
 func (e ref Error) Exit() {
 	match e.kind {
 		HelpRequested => {

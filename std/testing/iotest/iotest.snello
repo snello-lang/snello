@@ -31,18 +31,33 @@ const pastContent = 7
 
 // A OneByte reads one byte at a time from the reader under it, however
 // much each Read asks for: what OneByteReader returns.
+//
+//	r := strings.NewReader("hello")
+//	data := io.ReadAll(mut iotest.OneByteReader(mut r)) ?? []byte{}
+//	fmt.Println(data.Text()) // hello
 struct OneByte<R: io.Reader> impl io.Reader {
 	reader mut R
 }
 
 // A Half reads half of what each Read asks for, rounded up, from the
 // reader under it: what HalfReader returns.
+//
+//	r := strings.NewReader("hello")
+//	data := io.ReadAll(mut iotest.HalfReader(mut r)) ?? []byte{}
+//	fmt.Println(data.Text()) // hello
 struct Half<R: io.Reader> impl io.Reader {
 	reader mut R
 }
 
 // A TimingOut fails its second Read, reading nothing, and reads as the
 // reader under it does before and after: what TimeoutReader returns.
+//
+//	r := strings.NewReader("hello")
+//	flaky := iotest.TimeoutReader(mut r)
+//	var buf [2]byte
+//	for i := 0; i < 3; i++ {
+//		fmt.Println(flaky.Read(mut buf[:]).IsOk()) // true, then false, then true
+//	}
 struct TimingOut<R: io.Reader> impl io.Reader {
 	reader mut R
 	reads  int
@@ -50,6 +65,9 @@ struct TimingOut<R: io.Reader> impl io.Reader {
 
 // A Failing fails every Read with the error it holds: what ErrReader
 // returns.
+//
+//	broken := iotest.ErrReader(io.NewError("read", "disk", "gone", io.Other))
+//	fmt.Println(io.ReadAll(mut broken).IsErr()) // true
 struct Failing impl io.Reader {
 	err io.Error
 }
@@ -57,6 +75,11 @@ struct Failing impl io.Reader {
 // A Truncating writes the first bytes, up to its limit, to the writer
 // under it, and takes the rest without writing them: what
 // TruncateWriter returns.
+//
+//	var out bytes.Buffer
+//	short := iotest.TruncateWriter(mut out, 3)
+//	fmt.Println(short.Write("hello".Bytes()) ?? 0) // 5 (reported whole)
+//	fmt.Println(out.String())                      // hel
 struct Truncating<W: io.Writer> impl io.Writer {
 	writer mut W
 	left   i64   // the bytes still written through
@@ -64,6 +87,11 @@ struct Truncating<W: io.Writer> impl io.Writer {
 
 // A ReadLog reads from the reader under it and writes each read's bytes
 // to standard error after its prefix: what ReadLogger returns.
+//
+//	r := strings.NewReader("hi")
+//	logged := iotest.ReadLogger("read", mut r)
+//	var buf [8]byte
+//	fmt.Println(logged.Read(mut buf[:]) ?? 0) // read 6869, then 2
 struct ReadLog<R: io.Reader> impl io.Reader {
 	prefix string
 	reader mut R
@@ -71,6 +99,10 @@ struct ReadLog<R: io.Reader> impl io.Reader {
 
 // A WriteLog writes to the writer under it and writes each write's
 // bytes to standard error after its prefix: what WriteLogger returns.
+//
+//	var out bytes.Buffer
+//	logged := iotest.WriteLogger("write", mut out)
+//	fmt.Println(logged.Write("hi".Bytes()) ?? 0) // write 6869, then 2
 struct WriteLog<W: io.Writer> impl io.Writer {
 	prefix string
 	writer mut W
@@ -79,11 +111,21 @@ struct WriteLog<W: io.Writer> impl io.Writer {
 // OneByteReader returns a OneByte over r, which it borrows mut: each
 // Read reads one byte, or none at the end, for code that must read a
 // stream in pieces however a source splits it.
+//
+//	r := strings.NewReader("hello")
+//	slow := iotest.OneByteReader(mut r)
+//	var buf [8]byte
+//	fmt.Println(slow.Read(mut buf[:]) ?? 0) // 1 (of the 8 asked for)
 func OneByteReader<R: io.Reader>(r mut R) OneByte<R> {
 	return OneByte<R>{reader: r}
 }
 
 // Read reads at most one byte into buf; an empty buf reads nothing.
+//
+//	r := strings.NewReader("hello")
+//	slow := iotest.OneByteReader(mut r)
+//	var buf [8]byte
+//	fmt.Println(slow.Read(mut buf[:]) ?? 0) // 1 (of the 8 asked for)
 func (o mut OneByte<R>) Read(buf mut []byte) Result<int, io.Error> {
 	if len(buf) == 0 {
 		return Ok(0)
@@ -94,11 +136,21 @@ func (o mut OneByte<R>) Read(buf mut []byte) Result<int, io.Error> {
 
 // HalfReader returns a Half over r, which it borrows mut: each Read
 // reads half of what it is asked for, rounded up.
+//
+//	r := strings.NewReader("hello")
+//	slow := iotest.HalfReader(mut r)
+//	var buf [8]byte
+//	fmt.Println(slow.Read(mut buf[:]) ?? 0) // 4 (of the 8 asked for)
 func HalfReader<R: io.Reader>(r mut R) Half<R> {
 	return Half<R>{reader: r}
 }
 
 // Read reads at most half of len(buf), rounded up, into buf.
+//
+//	r := strings.NewReader("hello")
+//	slow := iotest.HalfReader(mut r)
+//	var buf [8]byte
+//	fmt.Println(slow.Read(mut buf[:]) ?? 0) // 4 (of the 8 asked for)
 func (h mut Half<R>) Read(buf mut []byte) Result<int, io.Error> {
 	return h.reader.Read(mut buf[:(len(buf)+1)/2])
 }
@@ -107,12 +159,26 @@ func (h mut Half<R>) Read(buf mut []byte) Result<int, io.Error> {
 // second Read fails with an io.Error of Kind TimedOut and reads
 // nothing, and every other reads as r does, for code that must retry a
 // read that timed out.
+//
+//	r := strings.NewReader("hello")
+//	flaky := iotest.TimeoutReader(mut r)
+//	var buf [2]byte
+//	for i := 0; i < 3; i++ {
+//		fmt.Println(flaky.Read(mut buf[:]).IsOk()) // true, then false, then true
+//	}
 func TimeoutReader<R: io.Reader>(r mut R) TimingOut<R> {
 	return TimingOut<R>{reader: r, reads: 0}
 }
 
 // Read fails on the second call and reads from the reader under it on
 // every other.
+//
+//	r := strings.NewReader("hello")
+//	flaky := iotest.TimeoutReader(mut r)
+//	var buf [2]byte
+//	for i := 0; i < 3; i++ {
+//		fmt.Println(flaky.Read(mut buf[:]).IsOk()) // true, then false, then true
+//	}
 func (t mut TimingOut<R>) Read(buf mut []byte) Result<int, io.Error> {
 	t.reads += 1
 	if t.reads == 2 {
@@ -124,11 +190,17 @@ func (t mut TimingOut<R>) Read(buf mut []byte) Result<int, io.Error> {
 
 // ErrReader returns a Failing whose every Read fails with err, which it
 // takes.
+//
+//	broken := iotest.ErrReader(io.NewError("read", "disk", "gone", io.Other))
+//	fmt.Println(io.ReadAll(mut broken).IsErr()) // true
 func ErrReader(err io.Error) Failing {
 	return Failing{err: err}
 }
 
 // Read fails with a copy of the error the Failing holds.
+//
+//	broken := iotest.ErrReader(io.NewError("read", "disk", "gone", io.Other))
+//	fmt.Println(io.ReadAll(mut broken).IsErr()) // true
 func (f mut Failing) Read(buf mut []byte) Result<int, io.Error> {
 	return Err(f.err.Clone())
 }
@@ -137,12 +209,22 @@ func (f mut Failing) Read(buf mut []byte) Result<int, io.Error> {
 // that writes the first n bytes to w and takes the rest without writing
 // them, reporting every write whole, for code whose output a test needs
 // only the start of.
+//
+//	var out bytes.Buffer
+//	short := iotest.TruncateWriter(mut out, 3)
+//	fmt.Println(short.Write("hello".Bytes()) ?? 0) // 5 (reported whole)
+//	fmt.Println(out.String())                      // hel
 func TruncateWriter<W: io.Writer>(w mut W, n i64) Truncating<W> {
 	return Truncating<W>{writer: w, left: n}
 }
 
 // Write writes as much of buf as is left of the limit and reports
 // len(buf); a failure of the writer under it is returned as it is.
+//
+//	var out bytes.Buffer
+//	short := iotest.TruncateWriter(mut out, 3)
+//	fmt.Println(short.Write("hello".Bytes()) ?? 0) // 5 (reported whole)
+//	fmt.Println(out.String())                      // hel
 func (t mut Truncating<W>) Write(buf ref []byte) Result<int, io.Error> {
 	if t.left <= 0 {
 		return Ok(len(buf))
@@ -161,12 +243,22 @@ func (t mut Truncating<W>) Write(buf ref []byte) Result<int, io.Error> {
 // ReadLogger returns a ReadLog over r, which it borrows mut, that
 // writes the bytes of each Read to standard error after prefix, which
 // it takes, in hexadecimal, and a failed read's error after them.
+//
+//	r := strings.NewReader("hi")
+//	logged := iotest.ReadLogger("read", mut r)
+//	var buf [8]byte
+//	fmt.Println(logged.Read(mut buf[:]) ?? 0) // read 6869, then 2
 func ReadLogger<R: io.Reader>(prefix string, r mut R) ReadLog<R> {
 	return ReadLog<R>{prefix: prefix, reader: r}
 }
 
 // Read reads from the reader under it and writes what it read to
 // standard error.
+//
+//	r := strings.NewReader("hi")
+//	logged := iotest.ReadLogger("read", mut r)
+//	var buf [8]byte
+//	fmt.Println(logged.Read(mut buf[:]) ?? 0) // read 6869, then 2
 func (l mut ReadLog<R>) Read(buf mut []byte) Result<int, io.Error> {
 	match l.reader.Read(mut buf) {
 		Ok(n) => {
@@ -183,12 +275,20 @@ func (l mut ReadLog<R>) Read(buf mut []byte) Result<int, io.Error> {
 // WriteLogger returns a WriteLog over w, which it borrows mut, that
 // writes the bytes of each Write to standard error after prefix, which
 // it takes, in hexadecimal, and a failed write's error after them.
+//
+//	var out bytes.Buffer
+//	logged := iotest.WriteLogger("write", mut out)
+//	fmt.Println(logged.Write("hi".Bytes()) ?? 0) // write 6869, then 2
 func WriteLogger<W: io.Writer>(prefix string, w mut W) WriteLog<W> {
 	return WriteLog<W>{prefix: prefix, writer: w}
 }
 
 // Write writes buf to the writer under it and writes buf to standard
 // error.
+//
+//	var out bytes.Buffer
+//	logged := iotest.WriteLogger("write", mut out)
+//	fmt.Println(logged.Write("hi".Bytes()) ?? 0) // write 6869, then 2
 func (l mut WriteLog<W>) Write(buf ref []byte) Result<int, io.Error> {
 	match l.writer.Write(buf) {
 		Ok(n) => {

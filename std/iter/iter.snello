@@ -330,6 +330,12 @@ trait Iterator<T> {
 // A slice's iterator (Over) and a deque's are double-ended, and Rev
 // turns one round. An adapter over a double-ended iterator is a plain
 // Iterator, so turn round first, then adapt: iter.Over(ref xs).Rev().Map(f).
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs)
+//	fmt.Println(it.Next())     // Some(1)
+//	fmt.Println(it.NextBack()) // Some(4)
+//	fmt.Println(it.Next())     // Some(2)
 trait DoubleEnded<T>: Iterator<T> {
 	// NextBack gives the last item not yet given and moves the back
 	// before it, or None once every item has been given from either end.
@@ -382,6 +388,11 @@ func Max<I: Iterator<T>, T: Ord>(it mut I) T? {
 // A Slice is the iterator Over returns: it lends a slice's elements,
 // from the front with Next and from the back with NextBack, and keeps
 // the slice lent while it lives.
+//
+//	xs := []int{1, 2}
+//	for x := range iter.Over(ref xs) {
+//		fmt.Println(x) // 1, then 2
+//	}
 struct Slice<T> impl Iterator<ref T>, DoubleEnded<ref T> {
 	xs  ref []T
 	i   int     // the index of the element Next gives
@@ -399,6 +410,12 @@ func Over<T>(xs ref []T) Slice<T> {
 
 // Next lends the next element from the front, or None once the front
 // has met the back.
+//
+//	xs := []int{1, 2}
+//	it := iter.Over(ref xs)
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // None
 func (it mut Slice<T>) Next() ref T? {
 	i := it.i
 	if i >= it.end {
@@ -411,6 +428,11 @@ func (it mut Slice<T>) Next() ref T? {
 
 // NextBack lends the next element from the back, or None once the back
 // has met the front.
+//
+//	xs := []int{1, 2}
+//	it := iter.Over(ref xs)
+//	fmt.Println(it.NextBack()) // Some(2)
+//	fmt.Println(it.NextBack()) // Some(1)
 func (it mut Slice<T>) NextBack() ref T? {
 	if it.end <= it.i {
 		return None
@@ -422,22 +444,38 @@ func (it mut Slice<T>) NextBack() ref T? {
 
 // A Rev is the iterator Rev returns: the wrapped iterator's items from
 // the back.
+//
+//	xs := []int{1, 2, 3}
+//	fmt.Println(iter.Over(ref xs).Rev().Collect()) // [3 2 1]
 struct Rev<I: DoubleEnded<T>, T> impl Iterator<T>, DoubleEnded<T> {
 	inner I
 }
 
 // Next gives the wrapped iterator's next item from the back.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Rev()
+//	fmt.Println(it.Next()) // Some(4)
+//	fmt.Println(it.Next()) // Some(3)
 func (r mut Rev<I, T>) Next() T? {
 	return r.inner.NextBack()
 }
 
 // NextBack gives the wrapped iterator's next item from the front.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Rev()
+//	fmt.Println(it.NextBack()) // Some(1)
 func (r mut Rev<I, T>) NextBack() T? {
 	return r.inner.Next()
 }
 
 // A Map is the iterator Map returns: f of each item of the wrapped
 // iterator.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Map(func(x ref int) int { return x * 10 })
+//	fmt.Println(it.Collect()) // [10 20 30 40]
 struct Map<I: Iterator<T>, T, U> impl Iterator<U> {
 	inner I
 	f     func(T) U
@@ -445,6 +483,11 @@ struct Map<I: Iterator<T>, T, U> impl Iterator<U> {
 
 // Next gives f of the wrapped iterator's next item, or None once it
 // has no more.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Map(func(x ref int) int { return x * 10 })
+//	fmt.Println(it.Next()) // Some(10)
+//	fmt.Println(it.Next()) // Some(20)
 func (m mut Map<I, T, U>) Next() U? {
 	item := m.inner.Next() ?? return None
 	return Some(m.f(item))
@@ -452,6 +495,10 @@ func (m mut Map<I, T, U>) Next() U? {
 
 // A Filter is the iterator Filter returns: the wrapped iterator's items
 // that predicate is true of.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Filter(func(x ref int) bool { return x%2 == 0 })
+//	fmt.Println(it.Collect()) // [2 4]
 struct Filter<I: Iterator<T>, T> impl Iterator<T> {
 	inner     I
 	predicate func(ref T) bool
@@ -459,6 +506,12 @@ struct Filter<I: Iterator<T>, T> impl Iterator<T> {
 
 // Next pulls items until predicate is true of one and gives it, or None
 // once the wrapped iterator has no more.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Filter(func(x ref int) bool { return x%2 == 0 })
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // Some(4)
+//	fmt.Println(it.Next()) // None
 func (f mut Filter<I, T>) Next() T? {
 	for {
 		item := f.inner.Next() ?? return None
@@ -470,6 +523,10 @@ func (f mut Filter<I, T>) Next() T? {
 
 // A Take is the iterator Take returns: at most left more items of the
 // wrapped iterator.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Take(2)
+//	fmt.Println(it.Collect()) // [1 2]
 struct Take<I: Iterator<T>, T> impl Iterator<T> {
 	inner I
 	left  int
@@ -478,6 +535,12 @@ struct Take<I: Iterator<T>, T> impl Iterator<T> {
 // Next gives the wrapped iterator's next item while the count lasts,
 // or None once it is spent or the iterator has no more; a spent Take
 // pulls nothing.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Take(2)
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // None
 func (t mut Take<I, T>) Next() T? {
 	if t.left <= 0 {
 		return None
@@ -489,6 +552,10 @@ func (t mut Take<I, T>) Next() T? {
 
 // A Skip is the iterator Skip returns: the wrapped iterator's items
 // after the first left of them.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Skip(2)
+//	fmt.Println(it.Collect()) // [3 4]
 struct Skip<I: Iterator<T>, T> impl Iterator<T> {
 	inner I
 	left  int
@@ -496,6 +563,12 @@ struct Skip<I: Iterator<T>, T> impl Iterator<T> {
 
 // Next drops the items still to skip, on the first call, then gives the
 // wrapped iterator's next item, or None once it has no more.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Skip(2)
+//	fmt.Println(it.Next()) // Some(3)
+//	fmt.Println(it.Next()) // Some(4)
+//	fmt.Println(it.Next()) // None
 func (s mut Skip<I, T>) Next() T? {
 	for s.left > 0 {
 		s.left--
@@ -509,6 +582,10 @@ func (s mut Skip<I, T>) Next() T? {
 
 // A TakeWhile is the iterator TakeWhile returns: the wrapped iterator's
 // items while predicate is true of them.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).TakeWhile(func(x ref int) bool { return x < 3 })
+//	fmt.Println(it.Collect()) // [1 2]
 struct TakeWhile<I: Iterator<T>, T> impl Iterator<T> {
 	inner     I
 	predicate func(ref T) bool
@@ -518,6 +595,12 @@ struct TakeWhile<I: Iterator<T>, T> impl Iterator<T> {
 // Next gives the wrapped iterator's next item while predicate is true of
 // it; from the first item it is false of, which is dropped, it gives
 // None on every call.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).TakeWhile(func(x ref int) bool { return x < 3 })
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // None
 func (t mut TakeWhile<I, T>) Next() T? {
 	if t.done {
 		return None
@@ -534,6 +617,10 @@ func (t mut TakeWhile<I, T>) Next() T? {
 
 // A SkipWhile is the iterator SkipWhile returns: the wrapped iterator's
 // items from the first that skip is false of.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).SkipWhile(func(x ref int) bool { return x < 3 })
+//	fmt.Println(it.Collect()) // [3 4]
 struct SkipWhile<I: Iterator<T>, T> impl Iterator<T> {
 	inner    I
 	skip     func(ref T) bool
@@ -543,6 +630,12 @@ struct SkipWhile<I: Iterator<T>, T> impl Iterator<T> {
 // Next drops the items skip is true of and gives the first it is false
 // of; after that it gives every item, untested, or None once the
 // wrapped iterator has no more.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).SkipWhile(func(x ref int) bool { return x < 3 })
+//	fmt.Println(it.Next()) // Some(3)
+//	fmt.Println(it.Next()) // Some(4)
+//	fmt.Println(it.Next()) // None
 func (s mut SkipWhile<I, T>) Next() T? {
 	for s.skipping {
 		item := s.inner.Next() ?? return None
@@ -557,6 +650,10 @@ func (s mut SkipWhile<I, T>) Next() T? {
 
 // A FlatMap is the iterator FlatMap returns: the items of the iterators
 // f makes of the wrapped iterator's items, one iterator after another.
+//
+//	rows := [][]int{[]int{1, 2}, []int{3}}
+//	it := iter.Over(ref rows).FlatMap(func(row ref []int) iter.Slice<int> { return iter.Over(row) })
+//	fmt.Println(it.Collect()) // [1 2 3]
 struct FlatMap<I: Iterator<T>, T, J: Iterator<U>, U> impl Iterator<U> {
 	inner I
 	f     func(T) J
@@ -566,6 +663,13 @@ struct FlatMap<I: Iterator<T>, T, J: Iterator<U>, U> impl Iterator<U> {
 // Next gives the next item of the iterator being given; when it is
 // spent, Next makes the next one with f and gives its first item, or
 // None once the wrapped iterator has no more.
+//
+//	rows := [][]int{[]int{1, 2}, []int{3}}
+//	it := iter.Over(ref rows).FlatMap(func(row ref []int) iter.Slice<int> { return iter.Over(row) })
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // Some(3)
+//	fmt.Println(it.Next()) // None
 func (f mut FlatMap<I, T, J, U>) Next() U? {
 	for {
 		match mut f.cur {
@@ -584,6 +688,10 @@ func (f mut FlatMap<I, T, J, U>) Next() U? {
 
 // An Enumerate is the iterator Enumerate returns: each item of the
 // wrapped iterator with its index.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Enumerate()
+//	fmt.Println(it.Collect()) // [(0, 1) (1, 2) (2, 3) (3, 4)]
 struct Enumerate<I: Iterator<T>, T> impl Iterator<(int, T)> {
 	inner I
 	next  int // the index of the item the next call gives
@@ -591,6 +699,11 @@ struct Enumerate<I: Iterator<T>, T> impl Iterator<(int, T)> {
 
 // Next gives the wrapped iterator's next item with its index, from 0,
 // or None once it has no more.
+//
+//	xs := []int{1, 2, 3, 4}
+//	it := iter.Over(ref xs).Enumerate()
+//	fmt.Println(it.Next()) // Some((0, 1))
+//	fmt.Println(it.Next()) // Some((1, 2))
 func (e mut Enumerate<I, T>) Next() (int, T)? {
 	item := e.inner.Next() ?? return None
 	e.next++
@@ -599,6 +712,13 @@ func (e mut Enumerate<I, T>) Next() (int, T)? {
 
 // A Zip is the iterator Zip returns: the items of two iterators in
 // pairs.
+//
+//	ids := []int{1, 2}
+//	names := []string{"ada", "alan"}
+//	it := iter.Over(ref ids).Zip(iter.Over(ref names))
+//	for id, name := range it {
+//		fmt.Println(id, name) // 1 ada, then 2 alan
+//	}
 struct Zip<I: Iterator<T>, T, J: Iterator<V>, V> impl Iterator<(T, V)> {
 	a I
 	b J
@@ -607,6 +727,13 @@ struct Zip<I: Iterator<T>, T, J: Iterator<V>, V> impl Iterator<(T, V)> {
 // Next gives the next item of each iterator as a pair, or None once
 // either has no more; an item of a pulled when b has none left is
 // dropped.
+//
+//	ids := []int{1, 2}
+//	names := []string{"ada", "alan"}
+//	it := iter.Over(ref ids).Zip(iter.Over(ref names))
+//	fmt.Println(it.Next()) // Some((1, ada))
+//	fmt.Println(it.Next()) // Some((2, alan))
+//	fmt.Println(it.Next()) // None
 func (z mut Zip<I, T, J, V>) Next() (T, V)? {
 	x := z.a.Next() ?? return None
 	y := z.b.Next() ?? return None
@@ -615,6 +742,10 @@ func (z mut Zip<I, T, J, V>) Next() (T, V)? {
 
 // A Chain is the iterator Chain returns: the items of a, then those of
 // b.
+//
+//	a, b := []int{1, 2}, []int{3}
+//	it := iter.Over(ref a).Chain(iter.Over(ref b))
+//	fmt.Println(it.Collect()) // [1 2 3]
 struct Chain<I: Iterator<T>, J: Iterator<T>, T> impl Iterator<T> {
 	a   I
 	b   J
@@ -623,6 +754,13 @@ struct Chain<I: Iterator<T>, J: Iterator<T>, T> impl Iterator<T> {
 
 // Next gives a's next item while a has one, then b's, or None once b
 // has no more; once a has ended it is not pulled again.
+//
+//	a, b := []int{1, 2}, []int{3}
+//	it := iter.Over(ref a).Chain(iter.Over(ref b))
+//	fmt.Println(it.Next()) // Some(1)
+//	fmt.Println(it.Next()) // Some(2)
+//	fmt.Println(it.Next()) // Some(3)
+//	fmt.Println(it.Next()) // None
 func (c mut Chain<I, J, T>) Next() T? {
 	if !c.onB {
 		if item := c.a.Next() {

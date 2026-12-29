@@ -19,6 +19,13 @@ import (
 const eventsBuffer = 64
 
 // An EventKind says what happened to a name in a watched directory.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	w := os.Watch(dir) ?? return
+//	os.WriteString(dir + "/a", "") ?? return
+//	if e := <-w.Events() {
+//		fmt.Println(e.Kind == os.Created) // true
+//	}
 enum EventKind impl Copy, Eq {
 	// Created: the name was made, a file, a directory or a link, or a
 	// file was renamed to it.
@@ -43,6 +50,13 @@ enum EventKind impl Copy, Eq {
 
 // An Event is one thing that happened in a watched directory: what, and
 // to which path, the directory's path joined with the name.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	w := os.Watch(dir) ?? return
+//	os.WriteString(dir + "/a", "") ?? return
+//	if e := <-w.Events() {
+//		fmt.Println(e.Path.HasSuffix("/a")) // true
+//	}
 struct Event impl Eq {
 	Kind EventKind
 	Path string
@@ -52,6 +66,11 @@ struct Event impl Eq {
 // happens in it on the channel Events gives. It implements Drop: the
 // watch ends when the Watcher goes out of scope, and its channel ends
 // after the events already sent.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	w := os.Watch(dir) ?? return // it watches until w goes
+//	os.WriteString(dir + "/a", "") ?? return
+//	fmt.Println((<-w.Events()).IsSome()) // true
 struct Watcher impl Drop {
 	group  task.Group   // the task that watches, alone in it
 	events <-chan Event
@@ -100,6 +119,14 @@ func Watch(dir ref string) Result<Watcher, io.Error> {
 // Events returns the channel the Watcher sends its events on, a handle
 // of its own for the receiver: it ends once the watch has ended and the
 // events sent are taken.
+//
+//	dir := os.MkdirTemp("", "demo-*") ?? return
+//	w := os.Watch(dir) ?? return
+//	os.WriteString(dir + "/a", "") ?? return
+//	for e := range w.Events() {
+//		fmt.Println(e.Path.HasSuffix("/a")) // true
+//		break
+//	}
 func (w ref Watcher) Events() <-chan Event {
 	return w.events.Clone()
 }

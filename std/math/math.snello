@@ -267,12 +267,20 @@ func Inf(sign int) f64 {
 // NaN returns a value that is not a number, the result IEEE 754 gives
 // an operation that has no number, such as 0/0. Test for one with
 // IsNaN, since a NaN equals nothing.
+//
+//	x := math.NaN()
+//	fmt.Println(x)             // NaN
+//	fmt.Println(x == x)        // false
+//	fmt.Println(math.IsNaN(x)) // true
 func NaN() f64 {
 	return Float64frombits(nanBits)
 }
 
 // IsNaN reports whether x is not a number. A NaN equals nothing, itself
 // included, so x == math.NaN() is always false and this is the test.
+//
+//	fmt.Println(math.IsNaN(math.Sqrt(-1))) // true
+//	fmt.Println(math.IsNaN(1.5))           // false
 func IsNaN(x f64) bool {
 	return x != x
 }
@@ -289,6 +297,10 @@ func IsInf(x f64, sign int) bool {
 // Signbit reports whether the sign bit of x is set: true for a negative
 // x, -0 and -Inf included, false for a positive one and +0. It reads
 // the bit, so it tells -0 from +0, which compare equal.
+//
+//	fmt.Println(math.Signbit(-2.5))                 // true
+//	fmt.Println(math.Signbit(math.Copysign(0, -1))) // true (it is -0)
+//	fmt.Println(math.Signbit(0))                    // false
 func Signbit(x f64) bool {
 	return Float64bits(x)&signBit != 0
 }
@@ -303,13 +315,20 @@ func Float64bits(x f64) u64
 
 // Float64frombits returns the f64 whose bits are b, the inverse of
 // Float64bits.
+//
+//	bits := math.Float64bits(1.5)
+//	fmt.Println(math.Float64frombits(bits)) // 1.5
 func Float64frombits(b u64) f64
 
 // Float32bits returns the bits of x as a u32, the IEEE 754 encoding of
 // a single-precision float.
+//
+//	fmt.Printf("%x\n", math.Float32bits(1)) // 3f800000
 func Float32bits(x f32) u32
 
 // Float32frombits returns the f32 whose bits are b.
+//
+//	fmt.Println(math.Float32frombits(0x3f800000)) // 1
 func Float32frombits(b u32) f32
 
 // Frexp breaks x into a fraction and a power of two, x == frac * 2^exp,
@@ -324,6 +343,8 @@ func Frexp(x f64) (f64, int) {
 // Ldexp returns frac * 2^exp, the inverse of Frexp: +Inf or -Inf when
 // the result is too large, zero when too small, the sign kept, and
 // rounded once when it is subnormal.
+//
+//	fmt.Println(math.Ldexp(0.75, 4)) // 12 (0.75 * 16)
 func Ldexp(frac f64, exp int) f64 {
 	return ldexp(frac, exp)
 }
@@ -332,6 +353,9 @@ func Ldexp(frac f64, exp int) f64 {
 // and both have its sign: Modf(-2.5) is -2, -0.5. An infinity's whole
 // part is itself and its fraction NaN, as the difference of two
 // infinities is; NaN gives NaN twice.
+//
+//	whole, frac := math.Modf(-2.5)
+//	fmt.Println(whole, frac) // -2 -0.5
 func Modf(x f64) (f64, f64) {
 	if x > MaxFloat64 || x < -MaxFloat64 {
 		return (x, NaN())
@@ -345,6 +369,9 @@ func Modf(x f64) (f64, f64) {
 // log(2x + 1/(sqrt(x^2+1) + x)) above 2, log1p of x + x^2/(1 +
 // sqrt(1 + x^2)) between, and x itself below 2^-28; an infinity and NaN
 // come back as they are.
+//
+//	fmt.Println(math.Asinh(0))        // 0
+//	fmt.Printf("%.4f\n", math.Asinh(1)) // 0.8814
 func Asinh(x f64) f64 {
 	if x != x || x > MaxFloat64 || x < -MaxFloat64 {
 		return x
@@ -366,6 +393,10 @@ func Asinh(x f64) f64 {
 // between -1 and 1; at them an infinity of the sign, beyond them NaN.
 // It is x itself below 2^-28, half of log1p(2x + 2x^2/(1 - x)) below a
 // half, and half of log1p(2x/(1 - x)) above.
+//
+//	fmt.Println(math.Atanh(0)) // 0
+//	fmt.Println(math.Atanh(1)) // +Inf
+//	fmt.Println(math.Atanh(2)) // NaN
 func Atanh(x f64) f64 {
 	if x != x || x < -1 || x > 1 {
 		return NaN()
@@ -594,6 +625,9 @@ func Lgamma(x f64) (f64, int) {
 // 2^-28, and a rational function in each of three ranges above; the
 // range below 0.84375, the commonest, comes first and calls no
 // exponential, so that the function keeps no registers for it.
+//
+//	within := math.Erf(1 / math.Sqrt(2)) // within one standard deviation of the mean
+//	fmt.Printf("%.4f\n", within)        // 0.6827
 func Erf(x f64) f64 {
 	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no exponential: a leaf
 		a := x
@@ -656,6 +690,10 @@ func Erf(x f64) f64 {
 // Erfc returns the complementary error function, 1 - Erf(x), exact
 // where 1 - Erf(x) would lose its digits for a large x: 0 at +Inf, 2 at
 // -Inf, and 0 or 2 past 28 either way.
+//
+//	fmt.Println(math.Erfc(0))          // 1
+//	fmt.Println(1 - math.Erf(10))      // 0 (every digit lost)
+//	fmt.Println(math.Erfc(10) > 0)     // true
 func Erfc(x f64) f64 {
 	if x < erfSmallBound && x > -erfSmallBound { // the commonest range, with no exponential: a leaf
 		a := x
@@ -766,6 +804,9 @@ func Pow10(n int) f64 {
 // Dim returns x - y when that is positive, and 0 otherwise: the
 // positive difference. It is NaN when either is NaN or both are the
 // same infinity.
+//
+//	fmt.Println(math.Dim(5, 3)) // 2
+//	fmt.Println(math.Dim(3, 5)) // 0
 func Dim(x, y f64) f64 {
 	v := x - y
 	if v <= 0 {

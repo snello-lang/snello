@@ -29,6 +29,8 @@ struct SHA256 impl Copy, Opaque {}
 // SHA256.Detect returns a SHA256 when the processor has the instructions,
 // and None when it does not. The processor was asked once, when the
 // program started.
+//
+//	fmt.Println(simd.SHA256.Detect().IsSome()) // true (on a processor with the instructions)
 func SHA256.Detect() SHA256? {
 	if !hasSHA256() {
 		return None
@@ -40,12 +42,28 @@ func SHA256.Detect() SHA256? {
 // FourRounds returns state after four rounds of SHA-256, words holding
 // the four words of the message schedule the rounds take, the first in
 // lane 0, each with its round's constant added.
+//
+//	if sha := simd.SHA256.Detect() {
+//		state := simd.SHA256State.FromArray([8]u32{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+//			0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19})
+//		words := simd.Vector<u32, 4>.FromArray([4]u32{0x61626380, 0, 0, 0}) // the message "abc"
+//		constants := simd.Vector<u32, 4>.FromArray([4]u32{0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5})
+//		state = sha.FourRounds(state, words + constants)
+//		fmt.Printf("%x\n", state.ToArray()[0]) // d550f666
+//	}
 func (s SHA256) FourRounds(state SHA256State, words Vector<u32, 4>) SHA256State {
 	return sha256FourRounds(state, words)
 }
 
 // Schedule returns the next four words of the message schedule from the
 // sixteen before them, a the first four and d the last.
+//
+//	if sha := simd.SHA256.Detect() {
+//		first := simd.Vector<u32, 4>.FromArray([4]u32{0x61626380, 0, 0, 0}) // the message "abc"
+//		zeros := simd.Vector<u32, 4>.Splat(0)
+//		last := simd.Vector<u32, 4>.FromArray([4]u32{0, 0, 0, 24}) // its length in bits
+//		fmt.Printf("%x\n", sha.Schedule(first, zeros, zeros, last)[1]) // f0000
+//	}
 func (s SHA256) Schedule(a Vector<u32, 4>, b Vector<u32, 4>, c Vector<u32, 4>, d Vector<u32, 4>) Vector<u32, 4> {
 	return sha256Schedule(a, b, c, d)
 }
@@ -54,6 +72,10 @@ func (s SHA256) Schedule(a Vector<u32, 4>, b Vector<u32, 4>, c Vector<u32, 4>, d
 // the processor's instructions take them, which differs between
 // processors: FromArray puts the words in it and ToArray takes them out,
 // once before a message's first block and once after its last.
+//
+//	words := [8]u32{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA256State.FromArray(words)
+//	fmt.Println(state.ToArray()) // [1 2 3 4 5 6 7 8]
 struct SHA256State impl Copy, Add {
 	first  Vector<u32, 4>
 	second Vector<u32, 4>
@@ -61,17 +83,29 @@ struct SHA256State impl Copy, Add {
 
 // SHA256State.FromArray returns the state of the words a to h, as FIPS
 // 180-4 names them, a the first.
+//
+//	words := [8]u32{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA256State.FromArray(words)
+//	fmt.Println(state.ToArray()[0]) // 1
 func SHA256State.FromArray(words [8]u32) SHA256State {
 	return sha256State(words)
 }
 
 // ToArray returns the words a to h, a the first.
+//
+//	words := [8]u32{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA256State.FromArray(words)
+//	fmt.Println(state.ToArray()) // [1 2 3 4 5 6 7 8]
 func (s SHA256State) ToArray() [8]u32 {
 	return sha256Words(s)
 }
 
 // Add returns the state whose every word is the sum of s's and o's,
 // wrapping: the end of a block, which adds the state before it.
+//
+//	words := [8]u32{1, 2, 3, 4, 5, 6, 7, 8}
+//	state := simd.SHA256State.FromArray(words)
+//	fmt.Println((state + state).ToArray()) // [2 4 6 8 10 12 14 16]
 func (s SHA256State) Add(o SHA256State) SHA256State {
 	return SHA256State{first: s.first + o.first, second: s.second + o.second}
 }

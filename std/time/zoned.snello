@@ -48,6 +48,14 @@ struct Zoned impl Clone, Eq, fmt.Stringer {
 // none because the zone skips it, the clocks set forward over it, or
 // two because the zone repeats it, the clocks set back. Location's
 // Resolve gives it, for a program that chooses for itself.
+//
+//	paris := time.LoadLocation("Europe/Paris").Expect("a zone")
+//	dt := time.PlainDateTime.Of(2026, time.March, 29, 2, 30, 0, 0).Expect("a time")
+//	match paris.Resolve(dt) { // the clocks skip 02:00 to 03:00 that night
+//		Unique(at) => fmt.Println(at),
+//		Skipped(before, after) => fmt.Println(before.Clock(), after.Clock()), // 01:30:00 03:30:00
+//		Repeated(earlier, later) => fmt.Println(earlier, later),
+//	}
 enum Civil {
 	// Unique: the date and time of day is one instant.
 	Unique(at Zoned)
@@ -147,6 +155,10 @@ func (l ref Location) Resolve(dt PlainDateTime) Civil {
 // midnight, or the first time after a gap that swallows it, 01:00 in
 // São Paulo on 18 October 2015; None for a day the zone skips whole,
 // as Samoa skipped 30 December 2011.
+//
+//	tokyo := time.FixedZone("JST", 9*60*60)
+//	d := time.PlainDate.Of(2026, time.January, 31).Expect("a date")
+//	fmt.Println(d.StartOfDay(ref tokyo).Expect("a midnight")) // 2026-01-31 00:00:00 +0900 JST
 func (d PlainDate) StartOfDay(loc ref Location) Zoned? {
 	return match loc.Resolve(d.At(PlainTime{nsec: 0})) {
 		Unique(at) => Some(at),
@@ -225,75 +237,136 @@ func ParseInLocation(layout ref string, value ref string, loc ref Location) Resu
 }
 
 // Time returns the instant.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Time()) // 2023-11-14 22:13:20 +0000 UTC
 func (z ref Zoned) Time() Time {
 	return z.instant
 }
 
 // Location returns the zone, shared.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Location()) // JST
 func (z ref Zoned) Location() Location {
 	return z.location.Clone()
 }
 
 // Zone returns the zone's abbreviation at the instant, CET, and its
 // offset in seconds east of UTC, 3600.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	name, offset := z.Zone()
+//	fmt.Println(name, offset) // JST 32400
 func (z ref Zoned) Zone() (string, int) {
 	return (z.location.zone.Get().kinds[z.kind].abbreviation.Clone(), z.offset)
 }
 
 // Year, Month, Day, Hour, Minute, Second, Nanosecond, Weekday and
 // YearDay return the instant's parts as its zone's clocks show them.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Year(), z.Month(), z.Day()) // 2023 November 15
 func (z ref Zoned) Year() int {
 	return z.local().Year()
 }
 
+// Month returns the month the instant is in, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Month()) // November
 func (z ref Zoned) Month() Month {
 	return z.local().Month()
 }
 
+// Day returns the day of the month, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Day(), z.Time().Day()) // 15 14 (already tomorrow there)
 func (z ref Zoned) Day() int {
 	return z.local().Day()
 }
 
+// Hour returns the hour, from 0 to 23, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Hour(), z.Time().Hour()) // 7 22
 func (z ref Zoned) Hour() int {
 	return z.local().Hour()
 }
 
+// Minute returns the minute of the hour, by its zone's clocks, which
+// may be set off UTC by a part of an hour.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("IST", 19800)) // +05:30
+//	fmt.Println(z.Minute(), z.Time().Minute()) // 43 13
 func (z ref Zoned) Minute() int {
 	return z.local().Minute()
 }
 
+// Second returns the second of the minute, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Second()) // 20
 func (z ref Zoned) Second() int {
 	return z.local().Second()
 }
 
+// Nanosecond returns the nanoseconds past the second.
+//
+//	z := time.Unix(1700000000, 5).In(ref time.UTC())
+//	fmt.Println(z.Nanosecond()) // 5
 func (z ref Zoned) Nanosecond() int {
 	return int(z.instant.nsec)
 }
 
+// Weekday returns the day of the week, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Weekday(), z.Time().Weekday()) // Wednesday Tuesday
 func (z ref Zoned) Weekday() Weekday {
 	return z.local().Weekday()
 }
 
+// YearDay returns the day of the year, from 1, by its zone's clocks.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.YearDay(), z.Time().YearDay()) // 319 318
 func (z ref Zoned) YearDay() int {
 	return z.local().YearDay()
 }
 
 // ISOWeek returns the year and the week of ISO 8601 the instant is in,
 // in its zone.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	year, week := z.ISOWeek()
+//	fmt.Println(year, week) // 2023 46
 func (z ref Zoned) ISOWeek() (int, int) {
 	return z.local().ISOWeek()
 }
 
 // Date, Clock and DateTime return the date and time of day the zone's
 // clocks show.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Date()) // 2023-11-15
 func (z ref Zoned) Date() PlainDate {
 	return z.local().Date()
 }
 
+// Clock returns the time of day the zone's clocks show.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Clock()) // 07:13:20
 func (z ref Zoned) Clock() PlainTime {
 	return z.local().Clock()
 }
 
+// DateTime returns the date and time of day the zone's clocks show.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.DateTime()) // 2023-11-15T07:13:20
 func (z ref Zoned) DateTime() PlainDateTime {
 	return z.local().DateTime()
 }
@@ -309,11 +382,20 @@ func (z ref Zoned) StartOfDay() Zoned {
 // Add returns the instant d later, or earlier for a negative d, read
 // in the same zone: an exact span, so 24 hours after noon the day
 // before a change of offset is 11:00 or 13:00 by the clocks.
+//
+//	paris := time.LoadLocation("Europe/Paris").Expect("a zone")
+//	noon := time.PlainDateTime.Of(2026, time.March, 28, 12, 0, 0, 0).Expect("a time").In(ref paris)
+//	fmt.Println(noon.Add(24 * time.Hour).Clock()) // 13:00:00 (the clocks went forward that night)
+//	fmt.Println(noon.AddDate(0, 0, 1).Clock())    // 12:00:00
 func (z ref Zoned) Add(d Duration) Zoned {
 	return z.instant.Add(d).In(ref z.location)
 }
 
 // Sub returns the exact span from other to z.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	later := z.Add(90 * time.Minute)
+//	fmt.Println(later.Sub(ref z)) // 1h30m0s
 func (z ref Zoned) Sub(other ref Zoned) Duration {
 	return z.instant.Sub(other.instant)
 }
@@ -329,6 +411,10 @@ func (z ref Zoned) AddDate(years int, months int, days int) Zoned {
 }
 
 // In returns the same instant read in the zone loc.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z)                    // 2023-11-15 07:13:20 +0900 JST
+//	fmt.Println(z.In(ref time.UTC())) // 2023-11-14 22:13:20 +0000 UTC
 func (z ref Zoned) In(loc ref Location) Zoned {
 	return z.instant.In(loc)
 }
@@ -345,6 +431,9 @@ func (z ref Zoned) Format(layout ref string) string {
 // String returns the instant read in its zone, its offset and its
 // abbreviation, 2026-12-02 11:30:00 +0100 CET, the nanoseconds past
 // the second when there are any, as a Time's String writes them.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println("at " + z.String()) // at 2023-11-15 07:13:20 +0900 JST
 func (z ref Zoned) String() string {
 	out := make([]byte, 0, expandedYearWidth+fractionLen+32)
 	dt := z.DateTime()
@@ -366,11 +455,18 @@ func (z ref Zoned) String() string {
 }
 
 // Clone returns the same instant in the same zone, sharing it.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z.Clone() == z) // true
 func (z ref Zoned) Clone() Zoned {
 	return z.clone()
 }
 
 // Eq reports whether two are the same instant in zones of one name.
+//
+//	z := time.Unix(1700000000, 0).In(ref time.FixedZone("JST", 9*60*60))
+//	fmt.Println(z == z.Clone())              // true
+//	fmt.Println(z == z.In(ref time.UTC())) // false (one instant, two zones)
 func (z ref Zoned) Eq(other ref Zoned) bool {
 	return z.instant == other.instant && z.location == other.location
 }

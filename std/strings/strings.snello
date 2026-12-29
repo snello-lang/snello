@@ -172,6 +172,10 @@ struct edge impl Copy {
 // Write appends the bytes of p, which it only reads, to the builder,
 // and returns their count; it never fails, so the result is always Ok.
 // It is io.Writer's method.
+//
+//	var b strings.Builder
+//	n := b.Write("go".Bytes()) ?? 0
+//	fmt.Println(n, b.String()) // 2 go
 func (b mut Builder) Write(p ref []byte) Result<int, io.Error> {
 	b.buf.Extend(p)
 	return Ok(len(p))
@@ -179,12 +183,23 @@ func (b mut Builder) Write(p ref []byte) Result<int, io.Error> {
 
 // WriteString appends the bytes of s, which it only reads, to the
 // builder, in one copy that grows the buffer at most once.
+//
+//	var b strings.Builder
+//	b.WriteString("go")
+//	b.WriteString(" build")
+//	fmt.Println(b.String()) // go build
 func (b mut Builder) WriteString(s ref string) {
 	b.buf.Extend(s.Bytes())
 }
 
 // WriteByte appends the one byte c to the builder, as it is: a byte of
 // 0x80 or more is no rune of its own, and WriteRune writes a rune.
+//
+//	var b strings.Builder
+//	b.WriteString("a")
+//	b.WriteByte(',')
+//	b.WriteString("b")
+//	fmt.Println(b.String()) // a,b
 func (b mut Builder) WriteByte(c byte) {
 	b.buf.Push(c)
 }
@@ -192,12 +207,20 @@ func (b mut Builder) WriteByte(c byte) {
 // WriteRune appends the UTF-8 bytes of r to the builder, one to four of
 // them, and those of utf8.RuneError, U+FFFD, for a value that is not a
 // code point: a negative one, a surrogate or one past utf8.MaxRune.
+//
+//	var b strings.Builder
+//	b.WriteRune('é')
+//	fmt.Println(b.String(), b.Len()) // é 2
 func (b mut Builder) WriteRune(r rune) {
 	utf8.AppendRune(mut b.buf, r)
 }
 
 // Len returns the number of bytes written to the builder so far, which
 // is the length of what String would return.
+//
+//	var b strings.Builder
+//	b.WriteString("hello")
+//	fmt.Println(b.Len()) // 5
 func (b ref Builder) Len() int {
 	return len(b.buf)
 }
@@ -206,6 +229,13 @@ func (b ref Builder) Len() int {
 // caller owns: one allocation and a copy of the bytes. The builder
 // keeps its text and may go on; a call after more writes gives the
 // longer text.
+//
+//	var b strings.Builder
+//	for _, word := range "a b c".Fields() {
+//		b.WriteString(word)
+//		b.WriteByte(';')
+//	}
+//	fmt.Println(b.String()) // a;b;c;
 func (b ref Builder) String() string {
 	return string(b.buf)
 }
@@ -220,6 +250,12 @@ func (b ref Builder) Bytes() ref []byte {
 
 // Reset empties the builder, ready for new text, and keeps its buffer,
 // so that the text written next reuses the memory.
+//
+//	var b strings.Builder
+//	b.WriteString("first")
+//	b.Reset()
+//	b.WriteString("second")
+//	fmt.Println(b.String()) // second
 func (b mut Builder) Reset() {
 	b.buf.Clear()
 }
@@ -239,6 +275,10 @@ func (b mut Builder) Grow(n int) {
 // NewReader returns a Reader over s from its first byte. It takes s,
 // which the Reader owns from then on: a literal moves in with nothing
 // copied, and a string the caller keeps is passed as s.Clone().
+//
+//	r := strings.NewReader("hello")
+//	text := io.ReadAll(mut r) ?? []byte{}
+//	fmt.Println(text.Text()) // hello
 func NewReader(s string) Reader {
 	return Reader{s: s, at: 0, lastRuneWidth: nothingToUnread}
 }
@@ -248,6 +288,13 @@ func NewReader(s string) Reader {
 // buf, as io.Reader says. buf is lent mut and only written to; the
 // Reader moves past the bytes it copied. Reading a string never fails,
 // so the result is always Ok.
+//
+//	r := strings.NewReader("hello")
+//	buf := make([]byte, 4)
+//	n := r.Read(mut buf) ?? 0
+//	fmt.Println(n, buf[0:n].Text()) // 4 hell
+//	n = r.Read(mut buf) ?? 0
+//	fmt.Println(n, buf[0:n].Text()) // 1 o
 func (r mut Reader) Read(buf mut []byte) Result<int, io.Error> {
 	r.lastRuneWidth = nothingToUnread
 	if r.at >= len(r.s) {
@@ -284,6 +331,11 @@ func (r mut Reader) ReadByte() byte? {
 // gives the last byte read again, and reports true. At the start of
 // the string, and after a Seek past its end, there is no byte to go
 // back over: it returns false and changes nothing.
+//
+//	r := strings.NewReader("ab")
+//	fmt.Println(r.ReadByte())   // Some(97)
+//	fmt.Println(r.UnreadByte()) // true
+//	fmt.Println(r.ReadByte())   // Some(97) (the same byte again)
 func (r mut Reader) UnreadByte() bool {
 	if r.at <= 0 || r.at > len(r.s) {
 		return false
@@ -327,6 +379,11 @@ func (r mut Reader) ReadRune() (rune, int)? {
 // Seek, UnreadByte or a ReadRune that returned None, it returns false
 // and changes nothing, since only the width ReadRune measured says how
 // far back the rune begins.
+//
+//	r := strings.NewReader("éa")
+//	fmt.Println(r.ReadRune())   // Some((233, 2))
+//	fmt.Println(r.UnreadRune()) // true
+//	fmt.Println(r.ReadRune())   // Some((233, 2)) (the same rune again)
 func (r mut Reader) UnreadRune() bool {
 	if r.lastRuneWidth == nothingToUnread {
 		return false
@@ -368,6 +425,12 @@ func (r mut Reader) Seek(pos io.SeekFrom) Result<u64, io.Error> {
 // as many as fit, and returns how many: fewer than buf holds at the end
 // of the string, and none at or past it. The position the reads use
 // stays where it was. It is io.ReaderAt's method and never fails.
+//
+//	r := strings.NewReader("hello world")
+//	buf := make([]byte, 5)
+//	n := r.ReadAt(mut buf, 6) ?? 0
+//	fmt.Println(n, buf.Text()) // 5 world
+//	fmt.Println(r.Len())       // 11 (the position has not moved)
 func (r ref Reader) ReadAt(buf mut []byte, off u64) Result<int, io.Error> {
 	if off >= u64(len(r.s)) {
 		return Ok(0)
@@ -378,6 +441,11 @@ func (r ref Reader) ReadAt(buf mut []byte, off u64) Result<int, io.Error> {
 
 // Len returns the number of bytes of the string not read yet: none
 // after a Seek past the end.
+//
+//	r := strings.NewReader("hello")
+//	fmt.Println(r.Len()) // 5
+//	_ = r.ReadByte()
+//	fmt.Println(r.Len()) // 4
 func (r ref Reader) Len() int {
 	if r.at >= len(r.s) {
 		return 0
@@ -419,6 +487,10 @@ func NewReplacer(oldnew ...ref string) Replacer? {
 
 // Replace returns a new string: s with every match replaced in one
 // pass, as the type describes. A Replacer of no pairs returns a copy.
+//
+//	if r := strings.NewReplacer("<", "&lt;", ">", "&gt;") {
+//		fmt.Println(r.Replace("<b>")) // &lt;b&gt;
+//	}
 func (r ref Replacer) Replace(s ref string) string {
 	if r.kind == byteToByte {
 		return r.replaceBytes(s)
@@ -490,6 +562,8 @@ func Fields(s ref string) []ref string {
 // language, and a capital sigma at the end of a word lowered to the
 // final form ς, so "ΟΔΥΣΣΕΥΣ" is "οδυσσευς". A rune with no lower case
 // is copied as it is.
+//
+//	fmt.Println(strings.ToLower("HÉLLO")) // héllo
 func ToLower(s ref string) string {
 	return s.ToLower()
 }
@@ -498,6 +572,8 @@ func ToLower(s ref string) string {
 // by Unicode's full case mapping, so a rune may become several and the
 // string grow: ß upper-cases to SS, ﬁ to FI. A rune with no upper case
 // is copied as it is.
+//
+//	fmt.Println(strings.ToUpper("straße")) // STRASSE
 func ToUpper(s ref string) string {
 	return s.ToUpper()
 }
@@ -509,6 +585,8 @@ func ToUpper(s ref string) string {
 // word starts at its first letter, number or symbol: a quote before it
 // is passed over, "'tis" is "'Tis", and a digit that starts it stays,
 // "3RD" is "3rd".
+//
+//	fmt.Println(strings.ToTitle("the GO tour")) // The Go Tour
 func ToTitle(s ref string) string {
 	return toTitle(s)
 }
@@ -527,6 +605,9 @@ func ToValidUTF8(s ref string, rep ref string) string {
 // returns true, or -1 when there is none. It calls f on each rune in
 // turn, from the start, and stops at the first true; a byte that is not
 // UTF-8 is passed to f as utf8.RuneError.
+//
+//	fmt.Println(strings.IndexFunc("ab3c", unicode.IsDigit)) // 2
+//	fmt.Println(strings.IndexFunc("abc", unicode.IsDigit))  // -1
 func IndexFunc(s ref string, f func(rune) bool) int {
 	for i, r := range s {
 		if f(r) {
@@ -539,6 +620,9 @@ func IndexFunc(s ref string, f func(rune) bool) int {
 
 // ContainsFunc reports whether f returns true for any rune of s, as
 // IndexFunc finds it.
+//
+//	fmt.Println(strings.ContainsFunc("ab3c", unicode.IsDigit)) // true
+//	fmt.Println(strings.ContainsFunc("abc", unicode.IsDigit))  // false
 func ContainsFunc(s ref string, f func(rune) bool) bool {
 	return IndexFunc(s, f) >= 0
 }
@@ -546,6 +630,8 @@ func ContainsFunc(s ref string, f func(rune) bool) bool {
 // LastIndexFunc returns the byte offset in s of the last rune for which
 // f returns true, or -1 when there is none. It calls f on each rune in
 // turn, from the end, and stops at the first true.
+//
+//	fmt.Println(strings.LastIndexFunc("a1b2c", unicode.IsDigit)) // 3
 func LastIndexFunc(s ref string, f func(rune) bool) int {
 	end := len(s)
 	for end > 0 {
@@ -571,6 +657,8 @@ func TrimFunc(s ref string, f func(rune) bool) ref string {
 
 // TrimLeftFunc returns s without the runes at its start for which f
 // returns true, as a borrow of s, with nothing copied.
+//
+//	fmt.Println(strings.TrimLeftFunc("42abc7", unicode.IsDigit)) // abc7
 func TrimLeftFunc(s ref string, f func(rune) bool) ref string {
 	for i, r := range s {
 		if !f(r) {
@@ -583,6 +671,8 @@ func TrimLeftFunc(s ref string, f func(rune) bool) ref string {
 
 // TrimRightFunc returns s without the runes at its end for which f
 // returns true, as a borrow of s, with nothing copied.
+//
+//	fmt.Println(strings.TrimRightFunc("42abc7", unicode.IsDigit)) // 42abc
 func TrimRightFunc(s ref string, f func(rune) bool) ref string {
 	end := len(s)
 	for end > 0 {
@@ -632,6 +722,9 @@ func FieldsFunc(s ref string, f func(rune) bool) []ref string {
 // STRASSE are equal, as are Σ, σ and ς. A byte that is not UTF-8 reads
 // as U+FFFD, so two strings that differ only in such bytes are equal.
 // Both strings are only read, and nothing is allocated.
+//
+//	fmt.Println(strings.EqualIgnoreCase("Content-Type", "content-type")) // true
+//	fmt.Println("Go" == "go")                                            // false
 func EqualIgnoreCase(s ref string, t ref string) bool {
 	return equalIgnoreCase(s, t)
 }
@@ -639,6 +732,9 @@ func EqualIgnoreCase(s ref string, t ref string) bool {
 // IndexRune returns the byte offset of the first r in s, or -1 when s
 // holds none. A search for utf8.RuneError also finds a byte that starts
 // no valid UTF-8 sequence, as a range over s reads one.
+//
+//	fmt.Println(strings.IndexRune("café", 'é')) // 3
+//	fmt.Println(strings.IndexRune("cafe", 'é')) // -1
 func IndexRune(s ref string, r rune) int {
 	for i, c := range s {
 		if c == r {
@@ -650,6 +746,8 @@ func IndexRune(s ref string, r rune) int {
 }
 
 // ContainsRune reports whether the rune r is in s.
+//
+//	fmt.Println(strings.ContainsRune("café", 'é')) // true
 func ContainsRune(s ref string, r rune) bool {
 	return IndexRune(s, r) >= 0
 }

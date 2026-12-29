@@ -161,6 +161,9 @@ var tangentT = [13]f64{
 // x is reduced to y in [-pi/4, pi/4] and a multiple n of pi/2, exactly
 // enough for any f64, and the sine or the cosine of y, by the quadrant
 // n gives, is a polynomial; within one unit in the last place.
+//
+//	fmt.Println(math.Sin(0))           // 0
+//	fmt.Println(math.Sin(math.Pi / 2)) // 1
 func Sin(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	match {
@@ -190,6 +193,9 @@ func Sin(x f64) f64 {
 // infinity.
 //
 // It is Sin's reduction, with the quadrants a quarter turn on.
+//
+//	fmt.Println(math.Cos(0))       // 1
+//	fmt.Println(math.Cos(math.Pi)) // -1
 func Cos(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	match {
@@ -220,6 +226,9 @@ func Cos(x f64) f64 {
 //
 // It is Sin's reduction, the tangent of y for an even n and -1 over it
 // for an odd one.
+//
+//	fmt.Println(math.Tan(0))                    // 0
+//	fmt.Printf("%.4f\n", math.Tan(math.Pi/4)) // 1.0000
 func Tan(x f64) f64 {
 	magnitude := Float64bits(x) & magnitudeMask
 	match {

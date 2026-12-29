@@ -21,6 +21,11 @@ const maxInt = 9223372036854775807
 // when the length is not a multiple of n, lending each as a slice of
 // the elements; it lends the slice for as long as it lives. Chunks
 // makes one, and the adapters of iter.Iterator wrap it.
+//
+//	xs := []int{1, 2, 3, 4, 5}
+//	for chunk := range slices.Chunks(ref xs, 2) {
+//		fmt.Println(chunk) // [1 2], then [3 4], then [5]
+//	}
 struct ChunksIter<T> impl iter.Iterator<ref []T> {
 	xs ref []T
 	n  int
@@ -31,6 +36,11 @@ struct ChunksIter<T> impl iter.Iterator<ref []T> {
 // the first from the first element, the next one element on, lending
 // each as a slice of the elements; it lends the slice for as long as it
 // lives. Windows makes one, and the adapters of iter.Iterator wrap it.
+//
+//	xs := []int{1, 2, 3, 4}
+//	for window := range slices.Windows(ref xs, 3) {
+//		fmt.Println(window) // [1 2 3], then [2 3 4]
+//	}
 struct WindowsIter<T> impl iter.Iterator<ref []T> {
 	xs ref []T
 	n  int
@@ -53,6 +63,9 @@ func IndexBy<T>(xs ref []T, f func(ref T) bool) int? {
 }
 
 // ContainsBy reports whether some element of xs is one f says yes to.
+//
+//	xs := []int{1, 4, 7}
+//	fmt.Println(slices.ContainsBy(ref xs, func(x ref int) bool { return *x > 5 })) // true
 func ContainsBy<T>(xs ref []T, f func(ref T) bool) bool {
 	return IndexBy(xs, f).IsSome()
 }
@@ -80,6 +93,9 @@ func Min<T: Ord>(xs ref []T) ref T? {
 // Max lends the greatest element by Cmp, the first of several that
 // compare Equal, or returns None when xs is empty. It reads the
 // elements in order, one comparison each.
+//
+//	xs := []int{3, 9, 4}
+//	fmt.Println(slices.Max(ref xs)) // Some(9)
 func Max<T: Ord>(xs ref []T) ref T? {
 	if len(xs) == 0 {
 		return None
@@ -262,6 +278,12 @@ func EachChunk<T>(xs mut []T, n int, f func(mut []T)) {
 }
 
 // Next lends the next piece, or None once the slice is walked.
+//
+//	xs := []int{1, 2, 3}
+//	chunks := slices.Chunks(ref xs, 2)
+//	fmt.Println(chunks.Next()) // Some([1 2])
+//	fmt.Println(chunks.Next()) // Some([3])
+//	fmt.Println(chunks.Next()) // None
 func (it mut ChunksIter<T>) Next() (ref []T)? {
 	if it.at >= len(it.xs) {
 		return None
@@ -279,6 +301,12 @@ func (it mut ChunksIter<T>) Next() (ref []T)? {
 
 // Next lends the next run, or None once the last run of n elements has
 // been given.
+//
+//	xs := []int{1, 2, 3}
+//	windows := slices.Windows(ref xs, 2)
+//	fmt.Println(windows.Next()) // Some([1 2])
+//	fmt.Println(windows.Next()) // Some([2 3])
+//	fmt.Println(windows.Next()) // None
 func (it mut WindowsIter<T>) Next() (ref []T)? {
 	if it.at+it.n > len(it.xs) {
 		return None

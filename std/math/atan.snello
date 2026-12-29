@@ -114,6 +114,9 @@ var atanT = [11]f64{
 // it is pi/2 - 2 asin(sqrt((1-|x|)/2)), the square root split in two
 // so that the sum keeps its last bit; within one unit in the last
 // place.
+//
+//	fmt.Println(math.Asin(1) == math.Pi/2) // true (a quarter turn)
+//	fmt.Println(math.Asin(2))              // NaN
 func Asin(x f64) f64 {
 	high := highWord(x)
 	magnitude := high & highMagnitudeMask
@@ -161,6 +164,9 @@ func Asin(x f64) f64 {
 // Below 0.5 it is pi/2 - asin(x); below -0.5 pi - 2 asin(sqrt((1+x)/2));
 // above 0.5 2 asin(sqrt((1-x)/2)), the square root split in two so that
 // the sum keeps its last bit; within one unit in the last place.
+//
+//	fmt.Println(math.Acos(1))             // 0
+//	fmt.Println(math.Acos(-1) == math.Pi) // true (half a turn)
 func Acos(x f64) f64 {
 	high := highWord(x)
 	magnitude := high & highMagnitudeMask
@@ -206,6 +212,9 @@ func Acos(x f64) f64 {
 // |x| is taken to a point near it, 0.5, 1, 1.5 or infinity, by
 // atan(x) = atan(c) + atan((x-c)/(1+xc)), and the rest is a polynomial;
 // within one unit in the last place.
+//
+//	fmt.Println(math.Atan(0))              // 0
+//	fmt.Println(math.Atan(1) == math.Pi/4) // true (an eighth of a turn)
 func Atan(x f64) f64 {
 	top := highWord(x)
 	magnitude := top & highMagnitudeMask
