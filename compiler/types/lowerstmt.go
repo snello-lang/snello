@@ -96,6 +96,10 @@ func (l *lowering) varDecl(d *ast.VarDecl) {
 	start := len(l.argStack)
 	values := l.values(len(d.Names), d.Values, func(i int) Type { return l.namedType(d.Names[i]) }, nil) // a declaration's names are new: the values read none of them
 	for i, name := range d.Names {
+		if isBlank(name) && i < len(values) {
+			l.blank(values[i], name.Pos())
+		}
+
 		v, ok := l.c.info.Defs[name].(*Var)
 		if !ok || isBlank(name) {
 			continue
@@ -110,6 +114,16 @@ func (l *lowering) varDecl(d *ast.VarDecl) {
 
 	l.argStack = l.argStack[:start]
 	l.dropOwned(d.Pos())
+}
+
+// blank gives the value o to the blank name at pos, which drops it: a
+// variable moved there is dropped where it stands. A temporary is
+// dropped where its statement ends, one of several values among them, and
+// a value read stays where it is.
+func (l *lowering) blank(o Operand, pos token.Pos) {
+	if !o.IsTemp() && o.Path == "" && o.Read > 0 && l.f.Instrs[o.Read-1].Op == OpMove {
+		l.emit(Instr{Op: OpDrop, Place: o, Pos: pos, why: dropStatement})
+	}
 }
 
 // namedType is the type of the variable a name declares or refers to,
@@ -216,13 +230,20 @@ func (l *lowering) assign(s *ast.AssignStmt) {
 			return l.typeOf(s.Lhs[i])
 		}, s.Lhs)
 		for i, lhs := range s.Lhs {
-			if !isBlank(lhs) && i < len(values) {
-				if _, name := lhs.(*ast.Ident); !name && len(s.Rhs) == len(s.Lhs) {
-					l.keep(s.Rhs[i], "stored", lhs.Pos()) // a field or an element keeps the value
-				}
-
-				l.store(l.place(lhs, true), values[i], lhs)
+			if i >= len(values) {
+				continue
 			}
+
+			if isBlank(lhs) {
+				l.blank(values[i], lhs.Pos())
+				continue
+			}
+
+			if _, name := lhs.(*ast.Ident); !name && len(s.Rhs) == len(s.Lhs) {
+				l.keep(s.Rhs[i], "stored", lhs.Pos()) // a field or an element keeps the value
+			}
+
+			l.store(l.place(lhs, true), values[i], lhs)
 		}
 	default:
 		lhs := s.Lhs[0]

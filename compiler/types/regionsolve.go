@@ -128,7 +128,8 @@ func (p *regionPass) solve() {
 
 // liveness finds where each region is live: at the start of a step and
 // in its middle, where its relations hold, what the step reads among
-// them. A region is live where a value that has it may still be used.
+// them. A region is live where a value that has it may still be used, or
+// dropped by a Drop that reads it.
 // It is worked out when first asked for: a body whose loans nothing can
 // collide with asks nothing.
 func (p *regionPass) liveness() {
@@ -151,6 +152,8 @@ func (p *regionPass) liveness() {
 					for _, next := range p.form.Blocks[b].Succs {
 						bitset(work).union(p.startOf(p.blocks[next].steps.from))
 					}
+
+					p.endedAt(b, work)
 				} else {
 					copy(work, p.startOf(s+1))
 				}

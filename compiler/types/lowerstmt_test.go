@@ -12,13 +12,37 @@ import "testing"
 // received value or dropping it; a defer taking its arguments where it
 // stands; an if binding an option's payload on its then path; a break
 // leaving the body's names before the loop's exit drops the loop's; a
-// var with a blank name whose value is made and not stored; a range
+// var with a blank name whose value is made and not stored; a variable
+// given to the blank name, dropped there, alone and among several; a range
 // over a channel lending it mut and over a string lending it ref; and a
 // range over a value a call made, dropped where the loop ends and on a
 // return out of the body, before the names the return drops.
 func TestLowerStatements(t *testing.T) {
 	const decls = "func stow(s string) {}\nfunc mk() string { return \"a\".Clone() }\n"
 	tests := []struct{ src, want string }{
+		{"func f(s string) { _ = s }", `b0:
+  move s
+  drop s
+  leave(s)
+  ->
+`},
+		{"func f(s string) { var _ = s }", `b0:
+  move s
+  drop s
+  leave(s)
+  ->
+`},
+		{"func f(s string) { _, n := s, 1; print(n) }", `b0:
+  move s
+  t0 = make(s)
+  t1 = make()
+  store n <- t1
+  drop t0
+  read n
+  t2 = call(n)
+  leave(n, s)
+  ->
+`},
 		{"func f(c bool) { for r := range mk() { if c { return }; print(r) }; print(1) }", `b0:
   t0 = call()
   -> b1

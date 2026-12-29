@@ -28,6 +28,19 @@ func (s bitset) union(t bitset) bool {
 	return grew
 }
 
+// intersect leaves in s what is in t too, and reports whether s shrank.
+func (s bitset) intersect(t bitset) bool {
+	shrank := false
+	for i, w := range t {
+		if s[i]&w != s[i] {
+			s[i] &= w
+			shrank = true
+		}
+	}
+
+	return shrank
+}
+
 // each calls f for every member, in order.
 func (s bitset) each(f func(int) bool) {
 	for i, w := range s {

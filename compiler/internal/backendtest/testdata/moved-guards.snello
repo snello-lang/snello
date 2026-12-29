@@ -1,0 +1,180 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A value whose Drop reads what it borrows, moved away before its scope
+// ends: the borrow ends where what takes the value drops it, and what
+// it borrowed is changed after. Given to the blank name, to a call, to
+// another variable, to a slice and to a match; moved on each of two
+// paths, by a closure that takes it on one of its own, on one path that then changes what was borrowed,
+// on each pass of a loop, and beside other values of its statement; a
+// variable given another value after the move, and while it holds one;
+// one returned on one path; and a lock's guard, after which the lock is
+// taken again. Each Drop says what it reads when it runs.
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+struct Loud impl Drop {
+	name string
+	at   ref string
+}
+
+func (l mut Loud) Drop() { fmt.Println("drop", l.name, "of", l.at) }
+
+func loud(name string, at ref string) Loud { return Loud{name: name.Clone(), at: at} }
+
+func text(s string) string { return fmt.Sprint(s, " on the heap") }
+
+func end(l Loud) { fmt.Println("end", l.name) }
+
+func close(g sync.Guard<int>) {}
+
+func moved() {
+	x := text("one")
+	a := loud("blank", ref x)
+	_ = a
+	x = text("two")
+	b := loud("var blank", ref x)
+	var _ = b
+	x = text("three")
+	c := loud("call", ref x)
+	end(c)
+	x = text("four")
+	d := loud("variable", ref x)
+	{
+		inner := d
+		fmt.Println("inner", inner.name)
+	}
+
+	x = text("five")
+	e := loud("slice", ref x)
+	{
+		all := []Loud{e}
+		fmt.Println("slice of", len(all))
+	}
+
+	x = text("six")
+	f := loud("match", ref x)
+	match f { whole => fmt.Println("matched", whole.name) }
+	x = text("seven")
+	fmt.Println("after", x)
+	taken(true)
+	taken(false)
+}
+
+// taken gives a closure what it moves on one of its paths: on the other
+// the function drops it, after what follows the call.
+func taken(first bool) {
+	x := text("captured")
+	g := loud("closure", ref x)
+	func() {
+		if first {
+			_ = g
+		}
+	}()
+
+	fmt.Println("called", x)
+}
+
+func paths(first bool) {
+	x := text("path")
+	both := loud("both", ref x)
+	if first {
+		_ = both
+	} else {
+		end(both)
+	}
+
+	x = text("path again")
+	one := loud("one", ref x)
+	if first {
+		_ = one
+		x = text("changed")
+		fmt.Println(x)
+	}
+
+	fmt.Println("paths end")
+}
+
+func loops() {
+	x := text("pass 0")
+	kept := loud("kept", ref x)
+	for i := 1; i < 3; i += 1 {
+		_ = kept
+		x = text(fmt.Sprint("pass ", i))
+		kept = loud("kept", ref x)
+	}
+
+	for i := 0; i < 2; i += 1 {
+		own := text("own")
+		end(if i == 0 { loud("then", ref x) } else { loud("else", ref own) })
+		own = text("own again")
+		fmt.Println(own)
+	}
+}
+
+func values() {
+	x, y := text("x"), text("y")
+	a := loud("a", ref x)
+	b := loud("b", ref y)
+	_, n, _ := a, 1, b
+	x, y = text("new x"), text("new y")
+	fmt.Println(n, x, y)
+
+	held := loud("old", ref x)
+	held = loud("new", ref y)
+	x = text("newer x")
+	fmt.Println(x, held.name)
+	_ = held
+	y = text("newer y")
+	held = loud("last", ref y)
+	fmt.Println(held.name)
+}
+
+func pick(at ref string, early bool) Loud {
+	own := text("own")
+	result := loud("result", at)
+	other := loud("other", ref own)
+	if early {
+		_ = other
+		own = text("changed")
+		return result
+	}
+
+	end(result)
+	return loud("fresh", at)
+}
+
+func locks() {
+	m, n := sync.NewMutex(1), sync.NewMutex(10)
+	g := m.Lock()
+	*g.Get() += 1
+	_ = g
+	h := m.Lock()
+	*h.Get() += 1
+	close(h)
+	k := m.Lock()
+	*k.Get() += 1
+	k = n.Lock()
+	last := m.Lock()
+	fmt.Println(*last.Get(), *k.Get())
+}
+
+func main() {
+	moved()
+	paths(true)
+	paths(false)
+	loops()
+	values()
+	at := text("picked")
+	{
+		a, b := pick(ref at, true), pick(ref at, false)
+		fmt.Println(a.name, b.name)
+	}
+
+	locks()
+}
