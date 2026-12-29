@@ -341,8 +341,8 @@ func TestUniverse(t *testing.T) {
 		t.Error("byte and u8 are not identical")
 	}
 
-	if n := Universe.Len(); n != 69 {
-		t.Errorf("universe has %d names, want 69: 20 types, 3 constants, 14 builtins, 7 variants, 25 traits", n)
+	if n := Universe.Len(); n != 70 {
+		t.Errorf("universe has %d names, want 70: 20 types, 3 constants, 14 builtins, 7 variants, 26 traits", n)
 	}
 }
 

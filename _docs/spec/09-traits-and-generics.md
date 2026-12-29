@@ -191,6 +191,7 @@ These traits are predeclared ([predeclared identifiers](05-declarations.md#prede
 | Trait | Requires | Refines |
 |---|---|---|
 | `Copy` | nothing: a value is copied where it would move | |
+| `NoCopy` | nothing: a value moves, whatever the type is made of | |
 | `Clone` | `Clone() Self` | |
 | `Eq` | `Eq(o ref Self) bool` | |
 | `Ord` | `Cmp(o ref Self) Ordering` | `Eq` |
@@ -217,7 +218,7 @@ Some types implement a standard trait by their structure, with nothing listed:
 - `Clone`: every predeclared type, a channel and a function type, and a slice, an array, an option, a result, a map, a tuple and an owned pointer whose parts are `Clone`; a borrow is not.
 - A type declared with `type` over a predeclared type or a type literal, `type ID int`, implements what that type does, and what it lists.
 
-A type is `Word` when one atomic instruction of the processor reads and writes a value of it whole: an integer type, `bool`, an enum whose variants carry no fields, and a type declared over one of them that does not implement `Drop`. Each is `Copy` and at most eight bytes, and its `Eq` is the equality of its bits, which is why a floating-point type is not one. `Word` is the bound by which `sync.Atomic<T>` chooses one instruction over a lock, a program may bound a type parameter by it, and a type never lists it, `Word is not listed: a type is Word when one instruction reads and writes it whole`.
+A type is `Word` when one atomic instruction of the processor reads and writes a value of it whole: an integer type, `bool`, an enum whose variants carry no fields, and a type declared over one of them that implements neither `Drop` nor `NoCopy`. Each is `Copy` and at most eight bytes, and its `Eq` is the equality of its bits, which is why a floating-point type is not one. `Word` is the bound by which `sync.Atomic<T>` chooses one instruction over a lock, a program may bound a type parameter by it, and a type never lists it, `Word is not listed: a type is Word when one instruction reads and writes it whole`.
 
 A struct implements `Clone`, `Eq`, `Ord`, `Hash` and `Error` only by listing them, and an enum `Clone`, `Ord` and `Error`; a type implements `Drop`, the operator traits, the index traits and every trait a program declares only by listing them, the numbers' and `string`'s operators aside ([operator traits](#operator-traits)). The numbers, `bool` and `string` have methods named `Eq`, `Cmp` and `Clone`, and `Hash`, with their own type for `Self`, taking the other operand by value, or lent for a string; `bool` has no `Cmp`, and `f32` and `f64` have a `Hash` method though they are not `Hash`.
 
@@ -227,7 +228,7 @@ A struct or an enum that lists `Clone`, `Eq`, `Ord`, `Hash` or `Error`, or a tra
 
 - `Clone` clones each field; `Eq` is true when every field is equal, an enum's when the two are one variant with equal fields; `Cmp` orders by the fields in their declared order, an enum's by its variants' order and then their fields; `Hash` hashes the fields. Each field, and each field of each variant, must implement the trait, and the first that does not is refused, `Bag does not implement Eq: field items has type []f64, which is not Eq`, or for an enum, `variant Leaf has a field of type ...`.
 - `Error` is the value as the verb `%v` prints it, so each field must be one the `fmt` package prints, and `Source` is `None`.
-- `Copy` is no method; listing it asks the compiler to confirm that every field is `Copy` and that the type does not implement `Drop` ([Copy types](08-ownership.md#copy-types)).
+- `Copy` is no method; listing it asks the compiler to confirm that every field is `Copy` and that the type implements neither `Drop` nor `NoCopy` ([Copy types](08-ownership.md#copy-types)).
 
 A method the type declares is kept, and checked as any is. A type that lists `Hash`, and declares one of `Eq` and `Hash` and has the other derived, is refused, `writes one of Eq and Hash and derives the other: write both or neither, since equal values must hash alike`. `Drop` is never derived; what a type that implements it is and may do is as [types that implement Drop](08-ownership.md#types-that-implement-drop) gives.
 

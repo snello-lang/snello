@@ -214,7 +214,7 @@ func arrayAdvice(a *Array) string {
 // read and written may overlap.
 func (c *Checker) elementAdvice(method string, elem Type, tr *Trait) string {
 	switch {
-	case tr == CopyTrait && !cloneable(elem):
+	case tr == CopyTrait && !offersClone(elem):
 		return "use it on a slice whose elements are Copy"
 	case tr == CopyTrait && method == "CopyWithin":
 		return "clone the elements to move into another slice, and assign them from it"

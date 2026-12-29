@@ -196,7 +196,12 @@ func (c *Checker) takenMark(g goal, v *Var, moved *Instr) scanner.Mark {
 	}
 
 	if t := c.info.Types[moved.Expr]; t != nil {
-		return c.markOn(moved.Expr, "moved here, since "+aType(t)+" is not copied")
+		why := " is not copied"
+		if n, ok := t.(*Named); ok && n.Implements(NoCopyTrait) {
+			why = " is NoCopy"
+		}
+
+		return c.markOn(moved.Expr, "moved here, since "+aType(t)+why)
 	}
 
 	return c.markOn(moved.Expr, "moved here")
@@ -243,7 +248,7 @@ func (c *Checker) tellGoal(d *scanner.Detail, g goal, text string, v *Var, moved
 		d.Fixes = append(d.Fixes, scanner.Fix{Say: borrowIt, Edits: []scanner.Edit{c.rewrite(moved.Expr, "ref "+writtenAs(moved.Expr))}})
 	}
 
-	if t == nil || !cloneable(t) {
+	if t == nil || !offersClone(t) {
 		return
 	}
 
@@ -401,7 +406,7 @@ func (c *Checker) lendOrCopy(e ast.Expr) []scanner.Fix {
 	}
 
 	fixes := []scanner.Fix{lend}
-	if t := c.info.Types[e]; t != nil && cloneable(pointee(t)) {
+	if t := c.info.Types[e]; t != nil && offersClone(pointee(t)) {
 		fixes = append(fixes, scanner.Fix{Say: duplicate, Edits: []scanner.Edit{c.rewrite(e, writtenAs(e)+".Clone()")}})
 	}
 
@@ -424,7 +429,7 @@ func (c *Checker) giveOrCopy(e ast.Expr, lent *ast.UnaryExpr, t Type) []scanner.
 		}
 	}
 
-	if cloneable(t) {
+	if offersClone(t) {
 		fixes = append(fixes, scanner.Fix{Say: duplicate, Edits: []scanner.Edit{c.rewrite(e, place+".Clone()")}})
 	}
 
@@ -485,7 +490,7 @@ func (c *Checker) outOfClosureDetail(e ast.Expr, text string) *scanner.Detail {
 		Advice: "clone it, or spawn, defer or call the closure where it is written",
 	}
 
-	if t := c.info.Types[e]; t != nil && cloneable(t) {
+	if t := c.info.Types[e]; t != nil && offersClone(t) {
 		d.Fixes = []scanner.Fix{{Say: "give away a copy", Edits: []scanner.Edit{c.rewrite(e, writtenAs(e)+".Clone()")}}}
 	}
 
@@ -548,7 +553,7 @@ func plainPart(t Type, inside map[*Named]bool) bool {
 		}
 
 		inside[t] = true
-		return !implements(t, DropTrait) && t.Underlying() != nil && plainPart(t.Underlying(), inside)
+		return !t.alwaysMoves() && t.Underlying() != nil && plainPart(t.Underlying(), inside)
 	case *Struct:
 		return all(t.fields)
 	case *Enum:

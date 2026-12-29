@@ -1,0 +1,28 @@
+package main
+
+import "fmt"
+
+type Seat int impl NoCopy, Clone
+
+func use(s Seat) { fmt.Println("used", int(s)) }
+
+func main() {
+	var s Seat = 7
+	use(s)
+	use(s)
+}
+---
+main.snello:12:6: s is used after it was moved into use
+
+   7 | func use(s Seat) { fmt.Println("used", int(s)) }
+     |          ------ use asks for the Seat itself, not a borrow
+     ...
+  11 |     use(s)
+     |         - moved here, since a Seat is NoCopy
+  12 |     use(s)
+     |         ^ used here
+
+  fix: give use a copy
+    11 | use(s.Clone())
+       |      ++++++++
+

@@ -790,7 +790,7 @@ func (c *Checker) constIndex(e ast.Expr, base Type, most int64) bool {
 	op, v := c.constValue(e, nil, "index")
 	switch {
 	case op.mode == invalid:
-	case !hasInfo(valueType(op), IsInteger):
+	case !hasInfo(readType(op), IsInteger):
 		c.errorf(e.Pos(), "index must be an integer, not "+op.typ.String())
 	case v.Kind() == ConstInt && v.Int().IsInt64() && (v.Int().Int64() < 0 || v.Int().Int64() > most):
 		c.errorDetail(e.Pos(), "index "+v.Int().String()+" out of bounds for "+base.String(), outsideDetail(v.Int().String(), base, most))
@@ -801,10 +801,11 @@ func (c *Checker) constIndex(e ast.Expr, base Type, most int64) bool {
 }
 
 // intIndex checks an index expression, which may be of any integer
-// type, including a declared one such as NodeID.
+// type, including a declared one such as NodeID, and is only read, so a
+// borrow of one passes whether the type is Copy or not.
 func (c *Checker) intIndex(e ast.Expr) {
 	op := c.operandOf(e, Typ[Int])
-	if op.mode != invalid && !hasInfo(valueType(op), IsInteger) {
+	if op.mode != invalid && !hasInfo(readType(op), IsInteger) {
 		c.errorf(e.Pos(), "index must be an integer, not "+op.typ.String())
 	}
 }
@@ -1104,7 +1105,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 	var x, y operand
 	if isLiteral(e.X) && !isLiteral(e.Y) {
 		y = c.expr(e.Y, expected)
-		x = c.expr(e.X, hintOf(y))
+		x = c.expr(e.X, readHint(y))
 	} else {
 		x = c.expr(e.X, expected)
 		if x.mode == invalid {
@@ -1115,11 +1116,7 @@ func (c *Checker) binary(e *ast.BinaryExpr, expected Type) operand {
 			return c.operatorCall(e, x, fn)
 		}
 
-		if e.Op == token.LAND || e.Op == token.LOR {
-			y = c.expr(e.Y, hintOf(x))
-		} else {
-			y = c.expr(e.Y, hintOf(x))
-		}
+		y = c.expr(e.Y, readHint(x))
 	}
 
 	if x.mode == invalid || y.mode == invalid {

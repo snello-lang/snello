@@ -33,6 +33,7 @@ Rules are numbered as in `../../../../_docs/design/04-borrows-ref-and-mut.md`; t
 | A constant is computed by the compiler: from literals, constants, operators and conversions between number types, in its type's arithmetic, with no overflow, division by zero or fraction lost, and from no constant that leads back to it | const-not-constant, const-overflows, const-cycle |
 | A package variable's inferred type is known once its declaration is checked, in the order of the files | global-before-type |
 | Only its own package makes a value of an Opaque type, which is a struct that exports no field and is not Reflect | opaque-elsewhere, opaque-declared |
+| A type that lists `NoCopy` is never copied, nor is what holds one: its values move, and it is not `Copy` | no-copy, no-copy-with-copy |
 | A package variable is made on first use, so one named `_`, which nothing can use, is refused | blank-package-var |
 | `panic` takes one message, a string, printed as the program ends; a value of another type is refused, not formatted | panic-not-string |
 | Nothing runs before `main`, so no package function may be named `init`, a name that says it runs first | init-func |

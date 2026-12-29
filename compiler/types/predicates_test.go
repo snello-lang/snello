@@ -19,7 +19,7 @@ import (
 // reads and writes whole: the integers and bool, an enum whose variants
 // carry no fields, a type declared over one without a Drop; and what is
 // not one: a float, a string, an enum with a field, a struct, an enum
-// with a Drop, and a type parameter unless bounded by Word.
+// with a Drop, a NoCopy type, and a type parameter unless bounded by Word.
 func TestIsWord(t *testing.T) {
 	state := NewNamed(NewTypeName(token.NoPos, "State", nil), nil, nil)
 	state.SetUnderlying(NewEnum([]*Variant{
@@ -40,6 +40,9 @@ func TestIsWord(t *testing.T) {
 	closing := NewNamed(NewTypeName(token.NoPos, "Closing", nil), nil, nil)
 	closing.SetUnderlying(NewEnum([]*Variant{NewVariant(token.NoPos, "Open", closing, 0, nil)}))
 	closing.impls = []*Trait{DropTrait}
+	single := NewNamed(NewTypeName(token.NoPos, "Single", nil), nil, nil)
+	single.SetUnderlying(Typ[Int])
+	single.impls = []*Trait{NoCopyTrait}
 	bounded := NewTypeParam(NewTypeName(token.NoPos, "W", nil), 0)
 	bounded.bounds = []*Trait{WordTrait}
 	free := NewTypeParam(NewTypeName(token.NoPos, "T", nil), 0)
@@ -51,7 +54,7 @@ func TestIsWord(t *testing.T) {
 		{Typ[Int], true}, {Typ[Uint], true}, {Typ[Int8], true}, {Typ[Uint64], true}, {Typ[Bool], true},
 		{state, true}, {level, true}, {bounded, true},
 		{Typ[Float64], false}, {Typ[String], false}, {carrying, false}, {degrees, false}, {point, false},
-		{closing, false}, {free, false}, {NewSlice(Typ[Int]), false}, {NewOption(Typ[Int]), false},
+		{closing, false}, {single, false}, {free, false}, {NewSlice(Typ[Int]), false}, {NewOption(Typ[Int]), false},
 	}
 	for _, tt := range tests {
 		if got := isWord(tt.typ); got != tt.word {

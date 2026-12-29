@@ -1,0 +1,39 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a type that lists NoCopy is never copied, though each of its
+// parts is: its values move, and so do those of a type that holds one.
+// Fix: lend the value with ref, or list Clone and copy it by name.
+
+package p
+
+struct Ticket impl NoCopy { number int }
+
+enum Key impl NoCopy { Red; Blue }
+
+type Seat int impl NoCopy
+
+trait Single: NoCopy {}
+
+struct Pass<T> impl Single { value T }
+
+struct Envelope { ticket Ticket }
+
+func take<T>(v T) {}
+
+func struct_(t Ticket) { take(t); take(t) } // ERROR "use of moved value t"
+
+func enum_(k Key) { take(k); take(k) } // ERROR "use of moved value k"
+
+func declared(s Seat) { take(s); take(s) } // ERROR "use of moved value s"
+
+func refined(p Pass<int>) { take(p); take(p) } // ERROR "use of moved value p"
+
+func field(e Envelope) { take(e); take(e) } // ERROR "use of moved value e"
+
+func option(o Ticket?) { take(o); take(o) } // ERROR "use of moved value o"
+
+func array(a [2]Ticket) { take(a); take(a) } // ERROR "use of moved value a"
+
+func tuple(t (int, Key)) { take(t); take(t) } // ERROR "use of moved value t"

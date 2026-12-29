@@ -200,6 +200,11 @@ func (c *Checker) lackingDetail(n *Named, listed *Trait, want *Func) *scanner.De
 // to the traits t lists.
 func (c *Checker) unlistedDetail(t Type, tr *Trait, head string) *scanner.Detail {
 	d := &scanner.Detail{Head: head, Advice: "use a type that implements " + tr.String()}
+	if n, ok := t.(*Named); ok && tr == CopyTrait { // a type that could be Copy is, so listing it would be refused
+		d.Why = notCopy(n)
+		return d
+	}
+
 	if at, ok := c.listing(t, tr); ok {
 		d.Advice = "list " + tr.String() + " on " + t.String()
 		d.Marks = []scanner.Mark{at.mark}

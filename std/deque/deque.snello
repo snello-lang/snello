@@ -53,7 +53,7 @@ const maxCapacity int = 1 << 62
 // It prints as deque[b a], the elements from front to back. It is Send
 // when T is, so it may be sent to another task whole.
 struct Deque<T> impl Drop, fmt.Stringer, LookupMut<int, T> {
-	elemType [0]*T // holds nothing: it gives the deque its elements' type, so that it is Send as they are, and a pointer, so that a type may hold a Deque of itself
+	elemType [0]*T // names what buf leads to, and takes no memory: the deque is Send as its elements are, and a type may hold a Deque of itself
 	buf      int   // the block of slots, 0 before the first is made
 	cap      int   // the slots, a power of two, or 0
 	head     int   // the slot of the front element

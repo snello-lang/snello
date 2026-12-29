@@ -119,6 +119,9 @@ func TestZeroAcrossPackages(t *testing.T) {
 		// A type declared over another package's struct opens none of its fields, and does not convert to it.
 		{"type MyC sync.Counter\nfunc f(m MyC) sync.Atomic<int> { return m.word }", []string{"word of MyC is not exported"}},
 		{"type MyC sync.Counter\nfunc f() MyC { return MyC{word: sync.NewAtomic(5)} }", []string{"word of MyC is not exported"}},
+		{"type M sync.Mutex<int>\nfunc f(m M) sync.Mutex<int> { return sync.Mutex<int>(m) }", []string{"cannot convert M to sync.Mutex<int>: sync.Mutex<int> has no zero value"}}, // an M is no lock, and never becomes one
+		{"type M sync.Mutex<int>\nfunc f(m sync.Mutex<int>) M { return M(m) }", []string{"cannot convert sync.Mutex<int> to M: sync.Mutex<int> has no zero value"}},
+		{"type M sync.Mutex<int>\nfunc f(m ref M) { g := m.Lock() }", []string{"Lock is not a field or method of ref M"}},
 		{"type MyC sync.Counter\nfunc f(m MyC) sync.Counter { return sync.Counter(m) }", []string{"cannot convert MyC to sync.Counter: sync.Counter has no zero value"}},
 	}
 	for _, tt := range tests {

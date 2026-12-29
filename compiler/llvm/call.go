@@ -601,7 +601,12 @@ func (e *Emitter) conversion(x ast.Expr, to types.Type) value {
 		return e.rt("sn_string_from_rune", "%sn_string", e.looked(x, from))
 	}
 
-	v := e.derefTo(e.operands([]ast.Expr{x}, lower.Taken(from))[0], e.typeOf(x), from)
+	taken := lower.Taken(from)
+	v := e.operands([]ast.Expr{x}, taken)[0]
+	if taken == nil { // a value only read, still behind the borrows and pointers in front of it
+		v = e.derefTo(v, e.typeOf(x), from)
+	}
+
 	ir := e.irType(to, x.Pos())
 	switch {
 	case !(isInteger(from) || isFloat(from)) || !(isInteger(to) || isFloat(to)):

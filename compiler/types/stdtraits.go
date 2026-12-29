@@ -349,6 +349,18 @@ func cloneable(t Type) bool {
 	return false
 }
 
+// offersClone reports whether a message that refuses to move a value of
+// type t may offer its Clone in place of the value: a type that lists
+// NoCopy, declared over one that clones, has a Clone it did not ask for,
+// and is offered only one it lists.
+func offersClone(t Type) bool {
+	if n, ok := t.(*Named); ok && n.Implements(NoCopyTrait) && !n.Implements(CloneTrait) {
+		return false
+	}
+
+	return cloneable(t)
+}
+
 // composite reports whether the declared type is a struct or an enum,
 // the declarations that can list traits; any other declared type is
 // what its underlying type is.
@@ -432,8 +444,8 @@ func deriveMethod(n *Named, listed, tr *Trait) string {
 	case tr == ErrorTrait && n.Method("Error").derived:
 		reason = unprintable(n) // the message is the printed form; a derived Source alone asks nothing of the fields
 	case tr == ErrorTrait:
-	case tr == CopyTrait && n.Implements(DropTrait):
-		reason = "it implements Drop"
+	case tr == CopyTrait:
+		reason = notCopy(n)
 	default:
 		reason = undeserved(n, tr)
 	}
@@ -465,6 +477,20 @@ func derivedAdvice(n *Named, tr *Trait) string {
 	}
 
 	return "write the method of " + tr.obj.name + " by hand, or give the field another type"
+}
+
+// notCopy returns why the declared type n is not Copy: the trait it
+// lists that keeps it from being, or its first part that is not Copy, or
+// "" when it is.
+func notCopy(n *Named) string {
+	switch {
+	case n.Implements(DropTrait):
+		return "it implements Drop"
+	case n.Implements(NoCopyTrait):
+		return "it implements NoCopy"
+	}
+
+	return undeserved(n, CopyTrait)
 }
 
 // undeserved returns why the fields of n do not give it the standard

@@ -43,8 +43,8 @@ func main() {
 func TestAtomicWord(t *testing.T) {
 	out := emitSource(t, atomicSrc)
 	for _, want := range []string{
-		"%sn_g14sn_sync_Atomic_bool = type { i1, [0 x i8] }", // one byte: the marker field pads nothing
-		"%sn_g14sn_sync_Atomic_int = type { i64, [0 x i8] }",
+		"%sn_g14sn_sync_Atomic_bool = type { i1 }", // one byte: the value alone
+		"%sn_g14sn_sync_Atomic_int = type { i64 }",
 		"%sn_sync_Counter = type { %sn_g14sn_sync_Atomic_int }",
 		"load atomic i8, ptr ", "store atomic i8 ", // a bool as a byte
 		"atomicrmw add ptr ",                  // Counter.Add
