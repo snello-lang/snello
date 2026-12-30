@@ -483,6 +483,13 @@ func (c *Checker) checkFiles(fs []*ast.File) {
 		c.checkAttrs(f) // an attribute's type lists Attribute, known once the impl lists are
 	}
 
+	if c.pkg.std && len(c.errors) == 0 { // asked of whole declarations: one with a mistake is told of that first
+		for i, f := range fs {
+			enter(i)
+			c.checkHeld(f)
+		}
+	}
+
 	c.checkAlignedPlaces()
 
 	c.collectUninferred(fs)

@@ -4,7 +4,13 @@
 
 package types
 
-import "github.com/snello-lang/snello/compiler/ast"
+import (
+	"strings"
+
+	"github.com/snello-lang/snello/compiler/ast"
+	"github.com/snello-lang/snello/compiler/scanner"
+	"github.com/snello-lang/snello/compiler/token"
+)
 
 // A value crosses a task boundary when a spawn captures it, a send puts
 // it on a channel, or a receive takes it off one. It may cross when its
@@ -158,4 +164,69 @@ func (w *sendWalk) firstNotSendField(vs []*Var) string {
 	}
 
 	return ""
+}
+
+// checkHeld refuses a type of the standard library that has a Drop and
+// may go to another task when a type parameter of it may not. Such a
+// type frees values it reaches by an address, a plain int, so the
+// fields Send is computed from say nothing of them: without a word a
+// Deque of rc.Rc would go to another task. A field of an array of no
+// pointers, elemType [0]*T, says what the address leads to and takes no
+// memory. A parameter bounded by Send needs none, since every value of
+// it may go; nor does a length, which is no value. A program has no
+// value behind an address, so its types are not asked. A type is
+// refused once, with every parameter its fields leave out.
+func (c *Checker) checkHeld(f *ast.File) {
+	for i, d := range f.Decls {
+		if _, ok := d.(*ast.TypeDecl); !ok {
+			continue
+		}
+
+		n, ok := c.objs[i].(*TypeName).typ.(*Named)
+		if !ok || !n.Implements(DropTrait) {
+			continue
+		}
+
+		var params, fields []string
+		pos := token.NoPos // the first parameter left out
+		for _, p := range n.tparams {
+			if p.length || p.HasBound(SendTrait) || n.staysWith(p) {
+				continue
+			}
+
+			if params == nil {
+				pos = p.obj.pos
+			}
+
+			params = append(params, p.obj.name)
+			fields = append(fields, "a field of type [0]*"+p.obj.name)
+		}
+
+		if params == nil {
+			continue
+		}
+
+		held := strings.Join(params, " or ")
+		detail := &scanner.Detail{
+			Head:   n.obj.name + " has a Drop, and no field says that it holds " + held,
+			Why:    "it could go to another task when " + held + " may not",
+			Advice: "add " + strings.Join(fields, " and ") + " beside the int that holds the address",
+			Marks:  []scanner.Mark{c.markOf(n.Method("Drop").pos, "frees what "+n.obj.name+" holds")},
+		}
+		c.errorDetail(pos, detail.Head+": "+detail.Why+"; "+detail.Advice, detail)
+	}
+}
+
+// staysWith reports whether a value of the generic type n stays in its
+// task when a value of its type parameter p must, with its other
+// parameters read as int, which may go.
+func (n *Named) staysWith(p *TypeParam) bool {
+	others := make(map[*TypeParam]Type, len(n.tparams))
+	for _, q := range n.tparams {
+		if q != p && !q.length {
+			others[q] = Typ[Int]
+		}
+	}
+
+	return !IsSend(subst(n, others))
 }

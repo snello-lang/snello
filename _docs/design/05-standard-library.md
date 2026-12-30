@@ -158,15 +158,68 @@ The natives of those five, each one call of the system, with what is the runtime
 
 ### The type behind an address
 
-`sync.Arc`, `rc.Rc`, `rc.Weak`, `deque.Deque`, `btree.Map` and `buffer.Buffer` own values they reach by an address held as an `int`, from the functions the compiler provides to the library alone. To the compiler an `int` says nothing of what is behind it, so each of these types has a field that does, `elemType [0]*T`: an array of no pointers to the type. It takes no memory and is never read. What it is for is what the compiler makes of its type:
+Six types of the library have a field of type `[0]*T`, an array of no pointers. **It has one meaning wherever it is met: it names the type behind the address held beside it.**
 
-| Effect | Why |
+```go
+struct Deque<T> impl Drop, fmt.Stringer, LookupMut<int, T> {
+	elemType [0]*T // names what buf leads to
+	buf      int   // the address of the block of slots
+	cap      int
+	head     int
+	len      int
+}
+```
+
+**Why it is needed.** These types own values they reach by an address, which the functions the compiler provides to the library give as an `int`. The compiler decides what a struct may do from the types of its fields, and an `int` says nothing of what is behind it: a `Deque<rc.Rc<int>>` would look like four numbers. The field says that there are values of `T` there.
+
+**How to read it.** `*T` is a pointer to a `T`, which is what the address is. `[0]` is none of them: the field holds nothing, takes no memory, and is never read. A literal writes it as `[0]*T{}`.
+
+| Type | The field | The address beside it leads to |
+|---|---|---|
+| `deque.Deque<T>` | `elemType [0]*T` | the slots, `buf` |
+| `buffer.Buffer<T>` | `elemType [0]*T` | the slots, `buf` |
+| `btree.Map<K, V>` | `keyType [0]*K`, `valType [0]*V` | the nodes, which hold keys and values, `root` |
+| `rc.Rc<T>`, `rc.Weak<T>` | `cellType [0]*cell<T>` | the counts and the value, `cell` |
+| `sync.Arc<T>` | `cellType [0]*arcCell<T>` | the count and the value, `cell` |
+
+**What the compiler concludes from it.** The rules are those of any array and any pointer; none is written for this field.
+
+| Conclusion | Why |
 |---|---|
-| the struct may go to another task only when `T` may | an array is `Send` as its element is, and a pointer as what it points at |
-| the struct cannot be made over a borrow | a pointer cannot hold one |
-| a type may hold a `Deque` of itself | a pointer ends the recursion, where `[0]T` would be refused |
+| the struct may go to another task only when what the address leads to may | an array is `Send` as its element is, and a pointer as what it points at |
+| the struct cannot be made over a borrow: `deque.New<ref string>()` is refused | a pointer cannot hold a borrow |
+| a type may hold a `Deque` of itself | a pointer ends the recursion |
 
-The first two are memory safety: without the field a `Deque` of `rc.Rc` could go to another task, and two tasks would change one count at once. That is the one purpose of such a field in the library, and it is there only beside an address. A type that must not be copied lists `NoCopy`, and a lock, whose `T` is bounded by `Send`, needs neither. A program meets no such field: only the library holds a value by an address.
+So a `Deque<int>` goes to another task and a `Deque<rc.Rc<int>>` does not. An `Rc` never does, whatever its `T`, since its cell has a `local` field. The pointer in `[0]*T` matters: `[0]T` would let a type be made over a borrow, and would refuse a type that holds a `Deque` of itself.
+
+**Leaving it out is a fault of memory safety, and the compiler refuses it.** Without the field a program could give an `rc.Rc` to another task, where two tasks change one plain count at once and the value is freed too early or never. So a type of the library that has a `Drop` stays in its task when a value of any of its type parameters must, unless the parameter is a length or is bounded by `Send`:
+
+```
+deque.snello:3:14: Deque has a Drop, and no field says that it holds T
+
+  3 | struct Deque<T> impl Drop {
+    |              ^
+    ...
+  7 | func (d mut Deque<T>) Drop() {}
+    |                       ---- frees what Deque holds
+
+  why: it could go to another task when T may not
+
+  add a field of type [0]*T beside the int that holds the address
+```
+
+- **The question is `Send` itself**, and not whether a field names `T`. A helper struct that holds the address, a list of the type's own values and a function that takes a `T` all name it, and say nothing of what is held.
+- **Only the library is asked.** A program has no value behind an address, so its types are free to have a parameter no field mentions, as an ID typed by what it numbers does. Rust asks it of every type of every program, and gives a marker to answer with, `PhantomData<T>`.
+- **A type without a `Drop` is not asked**: it frees nothing. The adapters of `iter` and `arena.Index` have such a parameter. An author who leaves out both the field and the `Drop` is therefore not told.
+- **It may ask for a field that is not needed**, of a type with a `Drop` whose `T` is only a label. The library has none. The field would cost no memory. It would keep the type in its task when its `T` must stay in one, and the type could no longer be made over a borrow.
+
+**When to write it.** A type of the library that holds an address as an `int`, and takes a `T` that is not bounded by `Send`, has the field beside the address, with a comment that says which values the address leads to. It also has a case in the compiler's test `spawn-not-send.snello`, where a value of it over an `rc.Rc` is refused at a `spawn`. Each of the six types has one.
+
+**When not to.**
+
+- To keep a type from being copied, list `NoCopy` ([its note](26-no-copy.md)). To keep other packages from making one, list `Opaque`. The six types need neither: each has a `Drop`, so it moves and has no zero value.
+- A lock has no such field: `Mutex<T: Send>` and `RwLock<T: Send>` take only a `T` that may go to another task.
+- A program has no use for it. It may write the type, as it may any array, but no value of its own is behind an address: it has a pointer, `Rc`, `Arc`, or `Buffer` to build a container on. The handle of a C object is an address, but what is behind it is C's, since a value of a type `T` never crosses to C ([the boundary with C](../spec/14-boundary-with-c.md)).
 
 ### `std/builtin` documents the predeclared names
 

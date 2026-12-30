@@ -83,15 +83,9 @@ The locks do not need `NoCopy`. `Mutex<T: Send>` asks for a `T` that may go to a
 
 ### The one use that stays
 
-`Arc`, `Rc`, `Weak`, `Deque`, `btree.Map` and `Buffer` keep a field of this kind, and copying is not why. Each owns values it reaches by an address held as an `int`, and accepts any `T`. Without the field the compiler would see a number, and let a `Deque` of `rc.Rc` go to another task, where two tasks could change one count at once. **There the field is a matter of memory safety.** An array of no pointers takes no memory, and has these effects:
+`Arc`, `Rc`, `Weak`, `Deque`, `btree.Map` and `Buffer` keep a field of this kind, and copying is not why. Each owns values it reaches by an address held as an `int`, and the field tells the compiler what is behind that address. Without it a `Deque` of `rc.Rc` could go to another task, where two tasks could change one count at once. **There the field is a matter of memory safety.**
 
-| Effect | Why |
-|---|---|
-| the struct may go to another task only when `T` may | an array is `Send` as its element is, and a pointer as what it points to |
-| the struct cannot be made over a borrow | a pointer cannot hold one |
-| a type may hold a `Deque` of itself | a pointer ends the recursion, where `[0]T` would be refused |
-
-With `Atomic` and the locks gone from the list, the field has one purpose wherever it is met: it names the type behind an address. `05-standard-library.md` says so once, in a section of its own, and each field's comment says which values its address leads to.
+With `Atomic` and the locks gone from the list, the field has one meaning wherever it is met. [The type behind an address](05-standard-library.md#the-type-behind-an-address) explains it: how to read it, what the compiler concludes from it, and when to write one.
 
 ## Every type's defaults
 

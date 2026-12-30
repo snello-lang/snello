@@ -5,10 +5,12 @@
 package types
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/snello-lang/snello/compiler/parser"
+	"github.com/snello-lang/snello/compiler/scanner"
 	"github.com/snello-lang/snello/compiler/token"
 )
 
@@ -201,6 +203,111 @@ func TestSendInPrograms(t *testing.T) {
 
 	if IsSend(both) {
 		t.Error("Both is Send")
+	}
+}
+
+// TestHeld asks a library type with a Drop to stay in its task when a
+// value of a type parameter of it must, unless the parameter is a length
+// or is bounded by Send, and asks nothing of a type without a Drop or of
+// a program's own. That a field names the parameter is not enough: a
+// type that holds none of its values, a function and the type itself say
+// nothing. A type that leaves out two is refused once, the error shows
+// the Drop, and a declaration with another mistake is told of that alone.
+func TestHeld(t *testing.T) {
+	message := func(params, fields string) string {
+		return "D has a Drop, and no field says that it holds " + params + ": it could go to another task when " + params + " may not; add " + fields + " beside the int that holds the address"
+	}
+
+	onlyT := message("T", "a field of type [0]*T")
+	onlyK := message("K", "a field of type [0]*K")
+	onlyV := message("V", "a field of type [0]*V")
+	both := message("K or V", "a field of type [0]*K and a field of type [0]*V")
+	for _, test := range []struct {
+		decl string
+		drop string // the Drop's receiver, or "" for a type without one
+		want string // the message, or "" for a type that is accepted
+	}{
+		{"struct D<T> impl Drop { buf int }", "D<T>", onlyT},
+		{"struct D<T> impl Drop { elemType [0]*T; buf int }", "D<T>", ""},
+		{"struct D<K: Ord, V> impl Drop { root int }", "D<K, V>", both},
+		{"struct D<K: Ord, V> impl Drop { keyType [0]*K; root int }", "D<K, V>", onlyV},
+		{"struct D<K: Ord, V> impl Drop { valType [0]*V; root int }", "D<K, V>", onlyK},
+		{"struct cell<T> { value T }\nstruct D<T> impl Drop { cellType [0]*cell<T>; cell int }", "D<T>", ""},
+		{"trait Closer: Drop {}\nstruct D<T> impl Closer { buf int }", "D<T>", onlyT},
+		{"enum D<T> impl Drop { Empty; Full(int) }", "D<T>", onlyT},
+		{"enum D<T> impl Drop { Empty; Full(T) }", "D<T>", ""},
+		{"enum D<K, V> impl Drop { Empty; Full(k K, buf int) }", "D<K, V>", onlyV},
+		{"enum D<K, V> impl Drop { Empty; Full(k K, v V) }", "D<K, V>", ""},
+		{"struct D<T: Send> impl Drop { box int }", "D<T>", ""},
+		{"trait Job: Send {}\nstruct D<T: Job> impl Drop { box int }", "D<T>", ""},
+		{"struct D<T, N: int> impl Drop { elemType [0]*T; buf int }", "D<T, N>", ""},
+		{"struct D<T> impl Drop { inner mut []T }", "D<T>", ""},
+		{"struct D<T> { number int }", "", ""},
+		{"struct D<T> impl Drop { _ local; buf int }", "D<T>", ""},
+		{"struct H<T> { buf int }\nstruct D<T> impl Drop { h H<T> }", "D<T>", onlyT},
+		{"struct H<T> { elemType [0]*T; buf int }\nstruct D<T> impl Drop { h H<T> }", "D<T>", ""},
+		{"struct D<T> impl Drop { next *D<T>?; buf int }", "D<T>", onlyT},
+		{"struct D<T> impl Drop { kids []D<T>; buf int }", "D<T>", onlyT},
+		{"struct D<T> impl Drop { next *D<T>?; elemType [0]*T; buf int }", "D<T>", ""},
+		{"struct D<T> impl Drop { f func(v T); buf int }", "D<T>", onlyT},
+	} {
+		src := "package p\n" + test.decl + "\n"
+		if test.drop != "" {
+			src += "func (d mut " + test.drop + ") Drop() {}\n"
+		}
+
+		f, file, err := parser.ParseFile("p.snello", []byte(src))
+		if err != nil {
+			t.Fatalf("%s: %v", test.decl, err)
+		}
+
+		if _, err := (&Config{}).Check("p", file, f, &Info{}); err != nil && strings.Contains(err.Error(), "has a Drop") { // one with a local field is refused for that
+			t.Errorf("%s: a program's type is asked what it holds: %v", test.decl, err)
+		}
+
+		_, err = (&Config{Standard: true}).Check("p", file, f, &Info{})
+		if test.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v, want it accepted", test.decl, err)
+			}
+
+			continue
+		}
+
+		var list scanner.ErrorList
+		if !errors.As(err, &list) || len(list) != 1 || list[0].Msg != test.want {
+			t.Errorf("%s: %v, want the one error %q", test.decl, err, test.want)
+			continue
+		}
+
+		dropLine := strings.Count(src, "\n") // the last line, where the Drop is declared
+		if marks := list[0].Detail.Marks; len(marks) != 1 || marks[0].Pos.Line != dropLine || marks[0].Text != "frees what D holds" {
+			t.Errorf("%s: marks %v, want the Drop on line %d", test.decl, marks, dropLine)
+		}
+	}
+}
+
+// TestHeldAfterMistakes holds a library type with another mistake to
+// the errors a program's own type has: the question of what it holds is
+// put once the declarations are right.
+func TestHeldAfterMistakes(t *testing.T) {
+	for _, src := range []string{
+		"type D<T> int impl Drop",
+		"struct D<T> impl Drop { v Missing<T>; buf int }\nfunc (d mut D<T>) Drop() {}",
+		"struct D<T: Missing> impl Drop { buf int }\nfunc (d mut D<T>) Drop() {}",
+		"struct D<T> impl Drop { next D<T>; buf int }\nfunc (d mut D<T>) Drop() {}",
+		"struct D<T> impl Drop { buf int }",
+	} {
+		f, file, err := parser.ParseFile("p.snello", []byte("package p\n"+src+"\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+
+		_, own := (&Config{}).Check("p", file, f, &Info{})
+		_, library := (&Config{Standard: true}).Check("p", file, f, &Info{})
+		if own == nil || library == nil || own.Error() != library.Error() {
+			t.Errorf("%s: the library is told %v, a program %v", src, library, own)
+		}
 	}
 }
 
