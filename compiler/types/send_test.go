@@ -203,3 +203,41 @@ func TestSendInPrograms(t *testing.T) {
 		t.Error("Both is Send")
 	}
 }
+
+// TestSendCycle asks declared types that reach each other through
+// pointers whether they are Send, in every order: an answer does not
+// depend on which was asked before it.
+func TestSendCycle(t *testing.T) {
+	const src = `package p
+struct A { b *B?; _ local }
+struct B { a *A? }
+struct C { b *B?; d *D? }
+struct D { c *C? }
+struct E { f *F? }
+struct F { e *E?; n int }
+`
+	names := []string{"A", "B", "C", "D", "E", "F"}
+	want := map[string]bool{"E": true, "F": true} // the others reach A
+	f, file, err := parser.ParseFile("p.snello", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for first := range names {
+		for _, step := range []int{1, len(names) - 1} { // forward and back from the first
+			pkg, err := (&Config{Standard: true}).Check("p", file, f, &Info{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var asked []string
+			for i := range names {
+				name := names[(first+i*step)%len(names)]
+				asked = append(asked, name)
+				if got := IsSend(pkg.Scope().Lookup(name).Type()); got != want[name] {
+					t.Errorf("asked in the order %v: %s is Send: %v, want %v", asked, name, got, want[name])
+				}
+			}
+		}
+	}
+}

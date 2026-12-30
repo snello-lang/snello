@@ -265,7 +265,7 @@ type Named struct {
 	methods     []*Func  // a declaration's own and inherited methods, or the instance methods made so far
 	copyState   copyState
 	borrowState borrowHeld // what the type holds of borrows; see Named.held
-	sendState   copyState  // whether a value may cross a task, and why not; see Named.notSend
+	sendState   copyState  // whether a value may cross a task, and why not; see sendWalk.declared
 	sendWhy     string
 
 	tparams   []*TypeParam // a generic declaration's parameters
