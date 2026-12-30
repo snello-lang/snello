@@ -17,10 +17,10 @@ A type is *Copy*, or not, by its structure:
 - the number types, `bool`, a `ref` borrow and a function type are Copy;
 - `string`, an owned pointer `*T`, a slice, a map, a channel, a trait value and a `mut` borrow are not;
 - an array, a tuple, an option, a result, a struct and an enum are Copy when every part of them is;
-- a declared type is Copy when its underlying type is, unless it implements `Drop`, which no Copy type does;
+- a declared type is Copy when its underlying type is, unless it implements `Drop` or `NoCopy`, which no Copy type does;
 - a type parameter is Copy when it is bounded by `Copy`.
 
-Where a value of a type that is not Copy moves, a value of a Copy type is copied, and its source stays as it was. A declared type may list `Copy` in its implementations, which asks the compiler to confirm that it is; it is refused when a part is not Copy, `does not implement Copy: field name has type string, which is not Copy`, or when it implements `Drop`, `does not implement Copy: it implements Drop`.
+Where a value of a type that is not Copy moves, a value of a Copy type is copied, and its source stays as it was. A declared type may list `Copy` in its implementations, which asks the compiler to confirm that it is; it is refused when a part is not Copy, `does not implement Copy: field name has type string, which is not Copy`, or when it implements `Drop` or `NoCopy`, `does not implement Copy: it implements Drop`.
 
 <!-- spec: declarations -->
 ```go
@@ -34,6 +34,51 @@ func copied() int {
 	return p.x + q.y
 }
 ```
+
+### Types that are never copied
+
+A struct, an enum or a type declared over another that lists the predeclared trait `NoCopy`, or a trait that refines it, is not Copy, whatever its parts are: its values move. What holds one, a struct with a field of it, an array, a tuple, an option or a result of it, is not Copy either, since a part of it is not. A type declared over a `NoCopy` type is `NoCopy` when it lists it. `NoCopy` has no method and changes nothing else: the type is `Eq`, `Send` and has a zero value as it would without it, and an operator, an index and a conversion to a number read a value of it through a borrow; but it is no `Word`; and a type that lists `Clone` too is copied where the program calls `Clone` ([why](../design/26-no-copy.md)).
+
+<!-- spec: declarations -->
+```go
+struct Ticket impl NoCopy { number int }
+
+func use(t Ticket) int { return t.number }
+
+func twice() int {
+	t := Ticket{number: 7}
+	first := use(t)
+	return first + use(t) // ERROR "use of moved value t"
+}
+
+struct Pass impl Copy, NoCopy { number int } // ERROR "Pass does not implement Copy: it implements NoCopy"
+```
+
+### What each type has
+
+A type has these by its structure, or by listing the trait where the table says so. *To another task* is whether the type is `Send` ([tasks and the memory model](11-tasks-and-memory-model.md)), and the last column its zero value ([Zero values](04-types.md#zero-values)).
+
+| Type | Copied | `==` | `Clone` | To another task | Zero value |
+|---|---|---|---|---|---|
+| a number, `bool` | yes | yes | yes | yes | `0`, `false` |
+| `string` | no | yes | yes | yes | `""` |
+| `*T` | no | if `T` has it | if `T` has it | if `T` may go | none |
+| `[]T` | no | no | if `T` has it | if `T` may go | empty |
+| `map[K]V` | no | no | if both have it | if both may go | empty |
+| `[N]T` | if `T` is | no | if `T` has it | if `T` may go | if `T` has one |
+| a tuple | if every part is | if every part has it | if every part has it | if every part may go | if every part has one |
+| `T?` | if `T` is | if `T` has it | if `T` has it | if `T` may go | `None` |
+| `Result<T, E>` | if both are | no | if both have it | if both may go | an `Err`, if `E` has one |
+| a channel | no | yes | yes | yes | none |
+| a function | yes | no | yes | yes | none |
+| `ref T` | yes | if `T` has it | no | no | none |
+| `mut T` | no | if `T` has it, though it is not `Eq` | no | no | none |
+| a trait value | no | no | no | if the trait refines `Send` | none |
+| a type parameter | if bounded by `Copy` | if bounded by `Eq` | if bounded by `Clone` | if bounded by `Send` | none |
+| an enum | if every part is | if every part has it | if it lists it | if every part may go | its first variant, if its fields have one |
+| a struct | if every field is | if it lists it | if it lists it | if every field may go | if every field has one |
+
+A type that implements `Drop` is never copied and has no zero value, one that implements `NoCopy` is never copied, and a struct that implements `Opaque`, or has a field that declares a default, has no zero value.
 
 ## Moves
 

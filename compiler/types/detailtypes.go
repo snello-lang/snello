@@ -164,7 +164,7 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 			become("read what it borrows", "*"+text)
 		case lent != nil:
 			d.Fixes = append(d.Fixes, c.giveOrCopy(e, lent, to)...)
-		case cloneable(to):
+		case offersClone(to):
 			d.Fixes = append(d.Fixes, c.lendOrCopy(e)...)
 		}
 
@@ -178,7 +178,7 @@ func (c *Checker) tellConversions(d *scanner.Detail, e ast.Expr, from, to Type, 
 
 	if s, ok := read.Underlying().(*Slice); ok && what == roleArgument && Identical(s.elem, to) { // works when the parameter is variadic, which takes the slice
 		d.Fixes = append(d.Fixes, scanner.Fix{Say: "pass its elements", Edits: []scanner.Edit{c.rewrite(e, text+"...")}, Moves: true})
-		if cloneable(read) {
+		if offersClone(read) {
 			become("pass a copy of its elements", text+".Clone()...")
 		}
 

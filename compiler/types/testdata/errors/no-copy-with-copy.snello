@@ -1,0 +1,19 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a type lists one of Copy and NoCopy, since the one asks that its
+// values are copied and the other that they never are; and a type that
+// holds a NoCopy value is not Copy. Fix: leave Copy out.
+
+package p
+
+struct Ticket impl NoCopy { number int }
+
+struct Both impl Copy, NoCopy { number int } // ERROR "Both does not implement Copy: it implements NoCopy"
+
+struct Envelope impl Copy { ticket Ticket } // ERROR "Envelope does not implement Copy: field ticket has type Ticket, which is not Copy"
+
+func twice<T: Copy>(v T) (T, T) { return (v, v) }
+
+func bound(t Ticket) { twice(t) } // ERROR "Ticket does not implement Copy"

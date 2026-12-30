@@ -636,6 +636,7 @@ func (e *Emitter) valueTo(x ast.Expr, want types.Type) value {
 		return e.expr(x)
 	}
 
+	have = namedAs(have, want)
 	if tr, ok := want.(*types.Trait); ok {
 		if n, ok := have.(*types.Named); ok {
 			return e.box(e.expr(x), n, tr, x.Pos()) // a value becoming a trait value
@@ -683,6 +684,35 @@ func (e *Emitter) valueTo(x ast.Expr, want types.Type) value {
 	}
 
 	return e.derefTo(e.expr(x), have, want)
+}
+
+// namedAs returns the type of a value of type have that goes where want is
+// wanted, an owned pointer's named as want names it: *T and a type
+// declared over *T are assignable to each other and are the same word,
+// yet a *T is read through and the declared type is a value of its own,
+// so the depth of the one is not to be compared with the other's.
+func namedAs(have, want types.Type) types.Type {
+	if r, ok := want.(*types.Ref); ok {
+		want = r.Elem()
+	}
+
+	if _, ok := want.Underlying().(*types.Pointer); !ok {
+		return have
+	}
+
+	if r, ok := have.(*types.Ref); ok {
+		if elem := namedAs(r.Elem(), want); elem != r.Elem() {
+			return types.NewRef(elem, r.Mut())
+		}
+
+		return have
+	}
+
+	if types.Identical(have.Underlying(), want.Underlying()) {
+		return want
+	}
+
+	return have
 }
 
 // throughPointers reports whether have reaches the pointer depth of
@@ -960,7 +990,7 @@ func (e *Emitter) operands(xs []ast.Expr, wants []types.Type) []value {
 		parts[i] = e.valueTo(x, want)
 		switch {
 		case e.lent(x, want): // built here and only lent: dropped when the statement ends
-			if want != nil && depth(e.typeOf(x)) < depth(want) {
+			if want != nil && depth(namedAs(e.typeOf(x), want)) < depth(want) {
 				e.hold(parts[i].s, e.typeOf(x)) // the slot valueTo lent it from
 			} else {
 				e.hold(e.spill(parts[i]), e.typeOf(x))
@@ -1012,7 +1042,7 @@ func (e *Emitter) lent(x ast.Expr, want types.Type) bool {
 	}
 
 	t := e.typeOf(x)
-	if want != nil && e.builtPointer(x, t, want) {
+	if want != nil && e.builtPointer(x, namedAs(t, want), want) {
 		return false // held whole by valueTo, which reads through it
 	}
 

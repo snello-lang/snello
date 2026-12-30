@@ -258,3 +258,32 @@ func TestPackageVariables(t *testing.T) {
 		}
 	}
 }
+
+// TestDeclaredPointersConvertAsTheirWord converts between *string and a
+// type declared over it, by value and lent: a value goes as the pointer
+// it is, with no read through it, and one lent goes as the address of
+// the slot that holds the pointer.
+func TestDeclaredPointersConvertAsTheirWord(t *testing.T) {
+	out := emitSource(t, `package main
+type Name *string
+func take(n Name) {}
+func give(p *string) {}
+func look(n ref Name) {}
+func read(p ref *string) {}
+func byValue(p *string, n Name) { take(p); give(n) }
+func lent(p *string, n Name) { look(p); read(n); read(ref n) }
+func main() { byValue(&"a".Clone(), &"b".Clone()); lent(&"c".Clone(), &"d".Clone()) }`)
+	for _, name := range []string{"byValue", "lent"} {
+		body := irFunction(t, out, "sn__"+name)
+		if strings.Contains(body, "load %sn_string") {
+			t.Errorf("@sn__%s reads through a pointer it only passes on:\n%s", name, body)
+		}
+	}
+
+	lent := irFunction(t, out, "sn__lent")
+	for _, callee := range []string{"look", "read"} {
+		if !strings.Contains(lent, "@sn__"+callee+"(ptr %s") {
+			t.Errorf("@sn__lent does not lend %s the slot of the pointer:\n%s", callee, lent)
+		}
+	}
+}

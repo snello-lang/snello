@@ -139,11 +139,11 @@ func (l *lowering) view(x *ast.SliceExpr, mut bool, pos token.Pos) Operand {
 	}
 
 	if x.Low != nil {
-		l.value(x.Low, Typ[Int])
+		l.read(x.Low)
 	}
 
 	if x.High != nil {
-		l.value(x.High, Typ[Int])
+		l.read(x.High)
 	}
 
 	v := l.temp(l.ref(l.typeOf(x.X), mut), !mut, x.X)

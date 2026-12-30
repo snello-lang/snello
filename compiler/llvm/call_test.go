@@ -59,6 +59,50 @@ func TestDerivedErrorMethods(t *testing.T) {
 	}
 }
 
+// TestDerivedMethodsTakeValuesAsWrittenOnesDo calls a derived method of
+// a type over a string and of one over a number. The first takes the
+// string's words, as a method the program wrote would, through a
+// function that puts them in memory for the helper; the second takes an
+// address, which is what the helper takes, and is the helper itself.
+func TestDerivedMethodsTakeValuesAsWrittenOnesDo(t *testing.T) {
+	out := emitSource(t, `package main
+type Name string impl Clone
+type Level int impl Clone
+func main() { n := Name("ada".Clone()); l := Level(1); print(string(n.Clone()), int(l.Clone())) }`)
+	tests := []struct{ name, want string }{
+		{"sn_main", "call %sn_string @sn_clone_Name$view(%sn_string "},
+		{"sn_clone_Name$view", "call %sn_string @sn_clone_Name(ptr "},
+		{"sn_main", "call i64 @sn_clone_Level(ptr "},
+	}
+	for _, tt := range tests {
+		if body := irFunction(t, out, tt.name); !strings.Contains(body, tt.want) {
+			t.Errorf("@%s lacks %q:\n%s", tt.name, tt.want, body)
+		}
+	}
+
+	if strings.Contains(out, "sn_clone_Level$view") {
+		t.Error("a type over a number has a function for its view, which it has none of")
+	}
+}
+
+// TestDerivedMethodsInGenericBodies calls the derived Clone of a
+// generic type from a generic function made for two types: each instance
+// calls the Clone written for its own element.
+func TestDerivedMethodsInGenericBodies(t *testing.T) {
+	out := emitSource(t, `package main
+type List<T> []T impl Clone
+func look<T: Clone>(l ref List<T>) List<T> { return l.Clone() }
+func main() { print(len(look(List<int>([]int{1}))), len(look(List<string>([]string{"a".Clone()})))) }`)
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`call %sn_slice @(sn_clone_\w+\$view)`).FindAllStringSubmatch(out, -1) {
+		seen[m[1]] = true
+	}
+
+	if len(seen) != 2 {
+		t.Errorf("the two instances call %d Clone, want one each: %v", len(seen), seen)
+	}
+}
+
 // TestBoundCallsAnnounced writes the bound example's program and finds
 // every call of a C function its packages bind made through the stub
 // that announces it, sn_announced_ and the function's symbol, and none

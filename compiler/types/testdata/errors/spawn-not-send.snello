@@ -10,14 +10,35 @@
 package p
 
 import (
+	"btree"
+	"buffer"
 	"deque"
 	"rc"
 	"sync"
 )
 
+// A Key is ordered by the value it shares, so it may be a map's key.
+struct Key impl Eq, Ord {
+	shared rc.Rc<int>
+}
+
+func (k ref Key) Eq(other ref Key) bool {
+	return *k.shared.Get() == *other.shared.Get()
+}
+
+func (k ref Key) Cmp(other ref Key) Ordering {
+	return k.shared.Get().Cmp(other.shared.Get())
+}
+
 func show(r rc.Rc<int>) {}
 
 func queue(d deque.Deque<rc.Rc<int>>) {}
+
+func slots(b buffer.Buffer<rc.Rc<int>>) {}
+
+func values(m btree.Map<int, rc.Rc<int>>) {}
+
+func keys(m btree.Map<Key, int>) {}
 
 func weak(w rc.Weak<int>) {}
 
@@ -27,7 +48,10 @@ func main() {
 	r := rc.New(1)
 	spawn show(r.Clone()) // ERROR "cannot spawn with r.Clone(): rc.Rc<int> stays in its task; give the task a value whose type is Send"
 	d := deque.New<rc.Rc<int>>()
-	spawn queue(d)                       // ERROR "cannot spawn with d: rc.Rc<int> stays in its task; give the task a value whose type is Send"
-	spawn weak(r.Downgrade())            // ERROR "cannot spawn with r.Downgrade(): rc.Weak<int> stays in its task; give the task a value whose type is Send"
-	spawn shared(sync.NewArc(r.Clone())) // ERROR "cannot spawn with sync.NewArc(...): rc.Rc<int> stays in its task; give the task a value whose type is Send"
+	spawn queue(d)                             // ERROR "cannot spawn with d: rc.Rc<int> stays in its task; give the task a value whose type is Send"
+	spawn slots(buffer.Empty<rc.Rc<int>>())    // ERROR "cannot spawn with buffer.Empty(): rc.Rc<int> stays in its task; give the task a value whose type is Send"
+	spawn values(btree.New<int, rc.Rc<int>>()) // ERROR "cannot spawn with btree.New(): rc.Rc<int> stays in its task; give the task a value whose type is Send"
+	spawn keys(btree.New<Key, int>())          // ERROR "cannot spawn with btree.New(): rc.Rc<int> stays in its task; give the task a value whose type is Send"
+	spawn weak(r.Downgrade())                  // ERROR "cannot spawn with r.Downgrade(): rc.Weak<int> stays in its task; give the task a value whose type is Send"
+	spawn shared(sync.NewArc(r.Clone()))       // ERROR "cannot spawn with sync.NewArc(...): rc.Rc<int> stays in its task; give the task a value whose type is Send"
 }

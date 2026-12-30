@@ -47,7 +47,7 @@ const goneText = "rc.Weak()"
 //	fmt.Println(b.Get().name)
 struct Rc<T> impl Clone, Drop, fmt.Stringer {
 	cell     int         // the address of the shared cell, which no one handle owns
-	cellType [0]*cell<T> // holds nothing: it gives the handle the cell's type, so that it stays in its task as the cell does, and a pointer, so that a value may hold a handle on a cell of its own type
+	cellType [0]*cell<T> // names what cell leads to, and takes no memory: the handle stays in its task as the cell does, and a value may hold a handle on a cell of its own type
 }
 
 // A Weak is a handle that does not own the value: a link back to a
@@ -60,7 +60,7 @@ struct Rc<T> impl Clone, Drop, fmt.Stringer {
 //	p := parent.Upgrade() ?? return // the parent is gone
 struct Weak<T> impl Clone, Drop, fmt.Stringer {
 	cell     int         // the address of the shared cell, which no one handle owns
-	cellType [0]*cell<T> // holds nothing: it gives the handle the cell's type, so that it stays in its task as the cell does, and a pointer, so that a value may hold a handle on a cell of its own type
+	cellType [0]*cell<T> // names what cell leads to, and takes no memory: the handle stays in its task as the cell does, and a value may hold a handle on a cell of its own type
 }
 
 // A cell is what the handles on one value share: the value and the two

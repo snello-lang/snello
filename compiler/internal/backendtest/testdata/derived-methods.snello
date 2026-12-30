@@ -1,0 +1,185 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The derived methods of types declared over a type that is no struct
+// and no enum: Clone, Eq, Ord, Hash and Error over a number, a bool, a
+// string, a slice, an array, a map, a tuple, an option and a channel,
+// each called by the program on the value, through a bound, through a
+// trait's default method and on a borrowed element, beside the calls
+// the compiler's own helpers make, == and <, a map's key, a sort, the
+// clone of a struct and of a slice that hold one, and the text of an
+// error returned and printed. A clone is another value: changing it
+// leaves the first as it was.
+
+package main
+
+import "fmt"
+
+type Level int impl Clone, Ord, Hash, Error
+
+type Ratio f64 impl Clone, Ord, Error
+
+type Flag bool impl Clone, Eq, Hash
+
+type Name string impl Clone, Ord, Hash, Error
+
+type Path []string impl Clone, Error
+
+type Row [2]string impl Clone
+
+type Ages map[string]int impl Clone
+
+type Entry (int, string) impl Clone, Eq, Hash
+
+type Nick string? impl Clone, Eq, Hash
+
+type Signal chan int impl Clone, Eq
+
+type List<T> []T impl Clone
+
+trait Twin: Clone {
+	func (s ref Self) Twice() (Self, Self) {
+		return (s.Clone(), s.Clone())
+	}
+}
+
+type Label string impl Twin
+
+struct Person impl Clone, Eq {
+	name  Name
+	level Level
+}
+
+func copied<T: Clone>(v ref T) T { return v.Clone() }
+
+func same<T: Eq>(v, w ref T) bool { return v.Eq(w) }
+
+func order<T: Ord>(v, w ref T) Ordering { return v.Cmp(w) }
+
+func hashed<T: Hash>(v ref T) u64 { return v.Hash() }
+
+func message<T: Error>(v ref T) string { return v.Error() }
+
+func find(name ref string) Result<int, Name> {
+	return Err(Name(name.Clone()))
+}
+
+func lookup(name ref string) Result<int, Error> {
+	n := find(name)?
+	return Ok(n)
+}
+
+func numbers() {
+	low, high := Level(1), Level(7)
+	fmt.Println(low.Clone(), copied(ref high), low.Eq(ref high), same(ref low, ref low))
+	fmt.Println(low.Cmp(ref high), order(ref high, ref low), low < high)
+	fmt.Println(low.Hash() == Level(1).Hash(), hashed(ref low) == hashed(ref high))
+	fmt.Println(low.Error(), message(ref high), low.Source())
+	half, most := Ratio(0.5), Ratio(0.75)
+	fmt.Println(half.Clone(), copied(ref most), half.Cmp(ref most), same(ref half, ref most), message(ref half))
+	on, off := Flag(true), Flag(false)
+	fmt.Println(on.Clone(), copied(ref off), on.Eq(ref off), on == on, on.Hash() == hashed(ref on))
+}
+
+func texts() {
+	ada, bob := Name("ada".Clone()), Name("bob".Clone())
+	fmt.Println(ada.Clone(), copied(ref bob), ada.Eq(ref bob), same(ref ada, ref ada), ada == bob)
+	fmt.Println(ada.Cmp(ref bob), order(ref bob, ref ada), order(ref ada, ref ada), ada < bob)
+	fmt.Println(ada.Hash() == "ada".Hash(), hashed(ref ada) == ada.Hash(), hashed(ref ada) == hashed(ref bob))
+	fmt.Println(ada.Error(), message(ref bob), ada.Source())
+	names := []Name{bob.Clone(), ada.Clone()}
+	fmt.Println(names[0].Clone(), names[1].Error(), names[0].Eq(ref names[1]))
+	names.Sort()
+	ages := map[Name]int{ada: 36, bob: 41}
+	fmt.Println(names, ages[names[1]])
+	one, two := Label("label".Clone()).Twice()
+	fmt.Println(one, two)
+	match lookup("eve") {
+		Err(e) => fmt.Printf("%v, %s, %+v\n", e, e.Error(), e),
+		Ok(n) => fmt.Println(n),
+	}
+}
+
+func collections() {
+	path := Path([]string{"usr".Clone(), "lib".Clone()})
+	other := path.Clone()
+	other[0] = "opt".Clone()
+	fmt.Println(path, other, copied(ref path), path.Error(), message(ref other))
+	row := Row([2]string{"a".Clone(), "b".Clone()})
+	ages := Ages(map[string]int{"ada": 36})
+	older := ages.Clone()
+	older["ada"] = 37
+	fmt.Println(row.Clone(), copied(ref row), ages, older)
+	list := List<string>([]string{"x".Clone()})
+	longer := list.Clone()
+	longer[0] = "y".Clone()
+	fmt.Println(list, longer, copied(ref list))
+}
+
+func parts() {
+	first, second := Entry((1, "one".Clone())), Entry((2, "two".Clone()))
+	fmt.Println(first.Clone(), copied(ref second), first.Eq(ref second), same(ref first, ref first))
+	fmt.Println(hashed(ref first) == hashed(ref first), hashed(ref first) == hashed(ref second))
+	nick, none := Nick(Some("bo".Clone())), Nick(None)
+	fmt.Println(nick.Clone(), copied(ref none), same(ref nick, ref none), same(ref none, ref none))
+	var signal Signal = make(chan int, 1)
+	again := signal.Clone()
+	fmt.Println(signal.Eq(ref again), same(ref signal, ref again), signal == again)
+}
+
+func holders() {
+	ada := Person{name: Name("ada".Clone()), level: Level(3)}
+	twin := ada.Clone()
+	fmt.Println(twin, twin.Eq(ref ada))
+	twin.name = Name("eve".Clone())
+	people := []Person{ada, twin}
+	crowd := people.Clone()
+	crowd[0].level = Level(9)
+	fmt.Println(people, crowd)
+}
+
+// Name_view is declared beside Name, whose helpers have a function each
+// for the view of a Name.
+type Name_view string impl Clone, Ord, Hash, Error
+
+type Series<T> []T impl Clone, Eq, Error
+
+struct Pair<T: Clone + Ord + Hash> impl Clone, Ord, Hash, Error {
+	left  T
+	right T
+}
+
+func rowCopy<T: Clone>(l ref Series<T>) Series<T> { return l.Clone() }
+
+func alike<T: Eq>(a ref Series<T>, b ref Series<T>) bool { return a.Eq(b) }
+
+func shown<T>(l ref Series<T>) string { return l.Error() }
+
+func both<T: Clone + Ord + Hash>(p ref Pair<T>) Pair<T> { return p.Clone() }
+
+func ranked<T: Clone + Ord + Hash>(p ref Pair<T>, q ref Pair<T>) (Ordering, bool) { return (p.Cmp(q), p.Eq(q)) }
+
+func sameHash<T: Clone + Ord + Hash>(p ref Pair<T>, q ref Pair<T>) bool { return p.Hash() == q.Hash() }
+
+func main() {
+	numbers()
+	texts()
+	collections()
+	parts()
+	holders()
+
+	// a name that ends as a helper's does
+	view := Name_view("eve")
+	fmt.Println(view, view.Clone(), view.Error(), view.Cmp(ref Name_view("fay")), Name("ada").Error())
+
+	// in a generic body, for elements of two sizes
+	numbers, words := Series<int>([]int{1, 2}), Series<string>([]string{"x".Clone(), "yz".Clone()})
+	fmt.Println(rowCopy(ref numbers), rowCopy(ref words))
+	fmt.Println(alike(ref numbers, ref numbers), alike(ref words, ref rowCopy(ref words)))
+	fmt.Println(shown(ref numbers), shown(ref words))
+	small, large := Pair<u8>{left: 1, right: 2}, Pair<string>{left: "l".Clone(), right: "r".Clone()}
+	fmt.Println(both(ref small), both(ref large))
+	fmt.Println(ranked(ref small, ref Pair<u8>{left: 1, right: 3}), ranked(ref large, ref both(ref large)))
+	fmt.Println(sameHash(ref small, ref both(ref small)), sameHash(ref large, ref both(ref large)))
+}

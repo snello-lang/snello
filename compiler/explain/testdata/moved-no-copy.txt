@@ -1,0 +1,26 @@
+package main
+
+import "fmt"
+
+struct Ticket impl NoCopy { number int }
+
+func use(t Ticket) { fmt.Println("used", t.number) }
+
+func main() {
+	t := Ticket{number: 7}
+	use(t)
+	use(t)
+}
+---
+main.snello:12:6: t is used after it was moved into use
+
+   7 | func use(t Ticket) { fmt.Println("used", t.number) }
+     |          -------- use asks for the Ticket itself, not a borrow
+     ...
+  11 |     use(t)
+     |         - moved here, since a Ticket is NoCopy
+  12 |     use(t)
+     |         ^ used here
+
+  use t before it is moved, or make another
+

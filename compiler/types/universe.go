@@ -54,13 +54,16 @@ var (
 // name them: the markers and the operator traits. Each marker asks for
 // one method over Self, given in init, but Error, which asks for its
 // message and its cause; Copy asks for none, being a property of a
-// type's structure. The predeclared types implement them by structure
+// type's structure, nor does NoCopy, which refuses it. The predeclared types implement them by structure
 // (stdtraits.go), and a declared type by listing them, writing the
 // method or deriving it from its fields. The operator traits get their
 // methods with the operators. Send asks for no method either: a type
 // is Send by its structure (send.go), and listing it is refused.
 var (
 	CopyTrait = standardTrait("Copy")
+	// NoCopyTrait keeps a type whose parts are all Copy from being Copy:
+	// its values move.
+	NoCopyTrait = standardTrait("NoCopy")
 	// ReflectTrait opens a type to reflection from every package: a
 	// reflecting function reaches all its fields and variants, and builds
 	// it from them, which its package says by listing it.
@@ -109,7 +112,7 @@ var (
 )
 
 var standardTraits = [...]*Trait{
-	CopyTrait, CloneTrait, EqTrait, OrdTrait, HashTrait, DropTrait, ErrorTrait,
+	CopyTrait, NoCopyTrait, CloneTrait, EqTrait, OrdTrait, HashTrait, DropTrait, ErrorTrait,
 	AddTrait, SubTrait, MulTrait, DivTrait, RemTrait, NegTrait, SendTrait, WordTrait, ReflectTrait, OpaqueTrait, AttributeTrait,
 	FieldAttributeTrait, VariantAttributeTrait, TypeAttributeTrait,
 	IndexTrait, IndexMutTrait, LookupTrait, LookupMutTrait,

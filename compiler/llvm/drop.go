@@ -696,8 +696,8 @@ func (e *Emitter) cloner(t types.Type, pos token.Pos) string {
 		}
 
 		switch u := t.Underlying().(type) {
-		case *types.Basic:
-			e.store(e.rt("sn_string_clone", "%sn_string", e.load(ir, "%v")), out)
+		case *types.Basic, *types.Chan, *types.Signature: // a type declared over one is cloned as it is
+			e.store(e.cloneAt("%v", u, pos), out)
 		case *types.Struct:
 			for i := 0; i < u.NumFields(); i++ {
 				ft := u.Field(i).Type()

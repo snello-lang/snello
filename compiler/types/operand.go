@@ -214,15 +214,26 @@ func valueType(op operand) Type {
 	return op.typ
 }
 
-// hintOf is the type an operand offers as a hint to the other side of
-// an operator or assignment: its value type, or the invalid type after
-// an error, which silences what depends on it.
+// hintOf is the type an operand offers as a hint to what is assigned to
+// it: its value type, or the invalid type after an error, which silences
+// what depends on it.
 func hintOf(op operand) Type {
 	if op.mode == invalid {
 		return Typ[Invalid]
 	}
 
 	return valueType(op)
+}
+
+// readHint is hintOf for the other side of an operator, which only looks:
+// the type it reads, so that a literal beside a borrow of a number that
+// is not Copy takes the number's type.
+func readHint(op operand) Type {
+	if op.mode == invalid {
+		return Typ[Invalid]
+	}
+
+	return readType(op)
 }
 
 // readType is the type an operator reads from an operand: a borrow of

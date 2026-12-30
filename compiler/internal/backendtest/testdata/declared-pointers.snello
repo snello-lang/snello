@@ -1,0 +1,153 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// A type declared over an owned pointer and the pointer itself are
+// assignable to each other: the same word goes from one to the other,
+// moved or lent, wherever a value goes, and nothing is read through it
+// on the way.
+
+package main
+
+import "fmt"
+
+type Name *string impl Clone, Eq, Hash
+
+type Count *int impl Clone
+
+type Names *[]string impl Clone
+
+// Plain lists nothing: what is converted is the pointer, whatever the
+// type it goes to implements.
+type Plain *string
+
+struct Person {
+	name Name
+	age  int
+}
+
+struct Holder<T> {
+	value T
+}
+
+func text(p ref *string) string { return (*p).Clone() }
+
+func same(a ref Name, b ref Name) bool { return a.Eq(b) }
+
+func pass(n Name) Name { return n }
+
+func pointer(p *string) *string { return p }
+
+func named(s string) Name { return &s }
+
+func find(found bool) Name? {
+	if !found {
+		return None
+	}
+
+	return Some(&"found".Clone())
+}
+
+func pair() (Name, int) { return (&"pair".Clone(), 2) }
+
+func twin<T: Clone>(v ref T) T { return v.Clone() }
+
+func next(n ref *int) int { return **n + 1 }
+
+func sent() <-chan Name {
+	names := make(chan Name, 2)
+	names <- &"t".Clone()
+	names <- &"u".Clone()
+	return names
+}
+
+func main() {
+	// declared, assigned and given back
+	var plain Plain = &"plain".Clone()
+	var back *string = plain
+	fmt.Println(*back)
+	var name Name = &"ada".Clone()
+	fmt.Println(text(ref name), name)
+	name = &"bob".Clone()
+	name = pass(name)
+	back = name
+	fmt.Println(*back)
+
+	// passed and returned, each way
+	fmt.Println(*pointer(pass(&"one".Clone())), *pointer(named("two".Clone())), text(ref named("three".Clone())))
+
+	// lent: a value built in the call, and one a variable holds
+	var first Name = &"eve".Clone()
+	fmt.Println(same(ref first, &"eve".Clone()), same(named("zoe".Clone()), ref first), text(named("lent".Clone())))
+
+	// the derived methods
+	second := first.Clone()
+	fmt.Println(first == second, first.Eq(ref second), first.Eq(&"zoe".Clone()), first.Hash() == second.Hash())
+	var changed *string = second
+	*changed = "new".Clone()
+	fmt.Println(*changed, text(ref first), text(ref twin(ref first)))
+
+	// in a field, an element, an entry, an option, a tuple and a channel
+	person := Person{name: &"field".Clone(), age: 3}
+	person.name = &"other".Clone()
+	fmt.Println(text(ref person.name), person.age)
+	names := []Name{&"a".Clone(), &"b".Clone()}
+	names[0] = &"c".Clone()
+	names.Push(&"d".Clone())
+	for _, n := range ref names {
+		fmt.Println(text(n))
+	}
+
+	holder := Holder<Name>{value: &"held".Clone()}
+	fmt.Println(text(ref holder.value))
+	entries := map[string]Name{"k": &"v".Clone()}
+	entries["k"] = &"w".Clone()
+	for k, n := range ref entries {
+		fmt.Println(k, text(n))
+	}
+
+	match find(true) {
+		Some(n) => fmt.Println(text(ref n)),
+		None => fmt.Println("none"),
+	}
+
+	left, count := pair()
+	fmt.Println(text(ref left), count)
+	line := make(chan Name, 1)
+	line <- &"sent".Clone()
+	match <-line {
+		Some(n) => fmt.Println(text(ref n)),
+		None => fmt.Println("none"),
+	}
+
+	// over a number and a slice
+	var number Count = &41
+	fmt.Println(next(ref number))
+	var copied *int = number.Clone()
+	*copied = 7
+	fmt.Println(*copied, next(ref number))
+	var list Names = &[]string{"a".Clone(), "b".Clone()}
+	var longer *[]string = list.Clone()
+	(*longer).Push("c".Clone())
+	var kept *[]string = list
+	fmt.Println(*longer, *kept)
+
+	// taken by a range into a variable that is there, each way
+	var last *string = &"z".Clone()
+	for _, last = range []Name{&"p".Clone(), &"q".Clone()} {
+		fmt.Println(*last)
+	}
+
+	fmt.Println(*last)
+	var kind Name = &"z".Clone()
+	for _, kind = range []*string{&"r".Clone(), &"s".Clone()} {
+		fmt.Println(text(ref kind))
+	}
+
+	fmt.Println(text(ref kind))
+	for last = range sent() {
+		fmt.Println(*last)
+	}
+
+	fmt.Println(*last)
+}

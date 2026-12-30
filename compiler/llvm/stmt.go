@@ -937,6 +937,7 @@ func (e *Emitter) rangeVar(x ast.Expr, tok token.Kind, p string, itemType types.
 // variable reads through, a mut borrow of a string being the string's
 // view, and the item itself otherwise.
 func (e *Emitter) boundItem(p string, itemType, to types.Type, pos token.Pos) value {
+	itemType = namedAs(itemType, to)
 	switch {
 	case depth(to) > depth(itemType):
 		return value{"ptr", p}

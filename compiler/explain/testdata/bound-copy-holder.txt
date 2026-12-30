@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+struct Name { text string }
+
+func twice<T: Copy>(v T) (T, T) { return (v, v) }
+
+func main() {
+	a, b := twice(Name{text: "ada"})
+	fmt.Println(a.text, b.text)
+}
+---
+main.snello:10:10: twice asks for a type that implements Copy, and Name does not
+
+  10 | a, b := twice(Name{text: "ada"})
+     |         ^^^^^
+
+  why: field text has type string, which is not Copy
+
+  use a type that implements Copy
+

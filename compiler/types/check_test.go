@@ -437,6 +437,9 @@ var handledErrors = map[string]bool{
 	// struct that exports no field and is not Reflect.
 	"opaque-elsewhere.snello": true,
 	"opaque-declared.snello":  true,
+	// A type that lists NoCopy is never copied, nor is what holds one.
+	"no-copy.snello":           true,
+	"no-copy-with-copy.snello": true,
 }
 
 func TestNegativePrograms(t *testing.T) {

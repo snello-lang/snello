@@ -131,7 +131,7 @@ func chanOf(t Type) *Chan {
 // declared: numbers, bool and ref borrows are Copy; strings, owned
 // pointers, slices, maps, channel handles and mut borrows are not; a
 // struct, enum, array, tuple, option or result is Copy when every part
-// is.
+// is. A declared type that lists NoCopy is not, nor is what holds one.
 //
 // A function value is Copy: a closure that owns what it captures runs
 // once where it is written and is no value, and one that borrows is
@@ -174,8 +174,8 @@ func IsCopy(t Type) bool {
 // isWord reports whether one atomic instruction of the processor reads
 // and writes a value of t whole, which sync.Atomic<T> takes as its
 // word form: an integer type, bool, an enum whose variants carry no
-// fields, and a type declared over one of them that has no Drop and
-// writes no Eq or Clone of its own. Each is Copy and at most eight
+// fields, and a type declared over one of them that has no Drop, is not
+// NoCopy and writes no Eq or Clone of its own. Each is Copy and at most eight
 // bytes, and its Eq is its bits' equality, which a compare-and-swap of
 // the word is; a floating-point type is left out for that reason, since
 // NaN is not equal to itself, and so is a declared type with an Eq of
@@ -196,7 +196,7 @@ func isWord(t Type) bool {
 
 		return true
 	case *Named:
-		return !t.Implements(DropTrait) && t.Underlying() != nil && isWord(t.Underlying()) && derivedOrAbsent(t, "Eq") && derivedOrAbsent(t, "Clone")
+		return !t.alwaysMoves() && t.Underlying() != nil && isWord(t.Underlying()) && derivedOrAbsent(t, "Eq") && derivedOrAbsent(t, "Clone")
 	case *TypeParam:
 		return t.HasBound(WordTrait)
 	}
@@ -212,15 +212,21 @@ func derivedOrAbsent(n *Named, name string) bool {
 	return m == nil || m.derived
 }
 
-// isCopy caches the answer on the named type. A type with a Drop
-// method is never Copy: a copy would be dropped twice. A declaration
+// alwaysMoves reports whether n is never Copy, whatever its parts are: a
+// type with a Drop, whose copy would be dropped twice, and one that
+// lists NoCopy.
+func (n *Named) alwaysMoves() bool {
+	return n.Implements(DropTrait) || n.Implements(NoCopyTrait)
+}
+
+// isCopy caches the answer on the named type. A declaration
 // that reaches itself without a pointer in between has no finite size
 // and is rejected elsewhere; here it counts as Copy so the recursion
 // ends.
 func (n *Named) isCopy() bool {
 	if n.copyState == copyUnknown && n.Underlying() != nil {
 		n.copyState = copyYes // provisional, so that a cycle back to n ends here
-		if n.Implements(DropTrait) || !IsCopy(n.underlying) {
+		if n.alwaysMoves() || !IsCopy(n.underlying) {
 			n.copyState = copyNo
 		}
 	}

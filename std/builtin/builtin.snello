@@ -898,12 +898,38 @@ enum Ordering {
 //	fmt.Println(kind('7'), kind('-'), kind('x'), kind('?')) // digit sign letter other
 
 // Copy marks a type whose values are copied on assignment and when
-// passed, rather than moved: the numbers, bool, a struct or enum that
-// lists Copy and whose every field is Copy. A Copy type cannot have a
-// Drop method, since a copy would run it twice.
+// passed, rather than moved. A type is Copy by what it is made of, with
+// nothing listed: the numbers, bool, a function, a ref, and a struct, an
+// enum, an array, a tuple, an option or a result whose every part is
+// Copy. A string, a slice, a map, an owned pointer and a channel are
+// not. Listing Copy asks the compiler to confirm it, so that a field
+// added later cannot take it away unseen. A type with a Drop is never
+// Copy, since a copy would run it twice, nor is one that lists NoCopy.
 //
 //	struct Meters impl Copy { n f64 }
+//
+//	a := Meters{n: 1.5}
+//	b := a
+//	fmt.Println(a.n, b.n) // 1.5 1.5
 trait Copy {}
+
+// NoCopy keeps the values of a type from being copied: they move, as a
+// string does, though every part of the type is Copy. It is for a value
+// there must be only one of, a ticket that is used once or a counter
+// that every reader must share. What holds a NoCopy value moves too. A
+// struct, an enum and a type declared over another may list it, and none
+// may list Copy with it; it costs nothing when the program runs.
+//
+//	struct Ticket impl NoCopy { number int }
+//
+//	func use(t Ticket) { fmt.Println("used", t.number) }
+//
+//	t := Ticket{number: 7}
+//	use(t) // used 7
+//
+// A second use(t) is refused: t is used after it was moved. A type that
+// also lists Clone is copied where the program asks, with t.Clone().
+trait NoCopy {}
 
 // Clone gives an explicit, owned copy of a value that is not Copy: a
 // new value its caller owns, as deep as the type's fields are, which

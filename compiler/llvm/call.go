@@ -469,6 +469,7 @@ func (e *Emitter) boundCall(x *ast.CallExpr, sel *ast.SelectorExpr, paramRecv ty
 // arguments of a generic method. A method the type does not have is
 // reported, with a nil signature.
 func (e *Emitter) methodNameOf(id *ast.Ident, t *types.Named, name string, pos token.Pos) (string, *types.Signature) {
+	t = e.sub(t).(*types.Named) // in a generic body, the instance being written: a helper is written from its parts
 	fn := t.Method(name)
 	if fn == nil {
 		e.unsupported(pos, "the method "+name+" of a trait on "+t.String())
@@ -476,20 +477,9 @@ func (e *Emitter) methodNameOf(id *ast.Ident, t *types.Named, name string, pos t
 	}
 
 	sig := fn.Type().(*types.Signature)
-	if fn.Derived() { // written from the type's parts, as the functions the backend has for them
-		switch name {
-		case "Eq":
-			return e.comparer(t, pos), sig
-		case "Cmp":
-			return e.orderer(t, pos), sig
-		case "Hash":
-			return e.hasher(t, pos), sig
-		case "Clone":
-			return e.cloner(t, pos), sig
-		case "Error":
-			return e.messenger(t, pos), sig
-		case "Source":
-			return e.sourcer(t, pos), sig
+	if fn.Derived() {
+		if helper := e.derived(t, name, pos); helper != "" {
+			return e.asMethod(t, helper, sig, pos), sig
 		}
 	}
 
@@ -498,6 +488,63 @@ func (e *Emitter) methodNameOf(id *ast.Ident, t *types.Named, name string, pos t
 	}
 
 	return lower.MethodName(sig.Recv().Type(), name), sig
+}
+
+// derived returns the name of the helper that is the derived method
+// name of t, written from the type's parts, or "" for a method no helper
+// writes. A helper takes every value at its address.
+func (e *Emitter) derived(t *types.Named, name string, pos token.Pos) string {
+	switch name {
+	case "Eq":
+		return e.comparer(t, pos)
+	case "Cmp":
+		return e.orderer(t, pos)
+	case "Hash":
+		return e.hasher(t, pos)
+	case "Clone":
+		return e.cloner(t, pos)
+	case "Error":
+		return e.messenger(t, pos)
+	case "Source":
+		return e.sourcer(t, pos)
+	}
+
+	return ""
+}
+
+// asMethod returns the name of the function that calls helper, a derived
+// method of t of signature sig, taking its values as a method the
+// program wrote does, so that no caller asks which of the two it calls.
+// A ref of most types is an address, which is what the helper takes, and
+// the function is the helper itself. A ref of a string or a slice is its
+// view, whose words are put in memory for the helper to read.
+func (e *Emitter) asMethod(t *types.Named, helper string, sig *types.Signature, pos token.Pos) string {
+	if !viewed(t) {
+		return helper
+	}
+
+	name := helper + symbolPart + "view"
+	if e.state[name] {
+		return name
+	}
+
+	e.state[name] = true
+	ir, result := e.irType(t, pos), e.irType(sig.Results(), pos)
+	params := make([]string, 1+len(sig.Params())) // the receiver, then a ref Self for each parameter, as every derived method takes
+	for i := range params {
+		params[i] = ir + " %v" + strconv.Itoa(i)
+	}
+
+	e.helper(name, result, params, func() {
+		args := make([]string, len(params))
+		for i := range args {
+			args[i] = "ptr " + e.spill(value{ir, "%v" + strconv.Itoa(i)})
+		}
+
+		e.retValue(e.invoke(result, "@"+helper, args, ""))
+		e.fn.terminated = true
+	})
+	return name
 }
 
 // funcCall writes the call x of the declared function fn, named by
@@ -554,7 +601,12 @@ func (e *Emitter) conversion(x ast.Expr, to types.Type) value {
 		return e.rt("sn_string_from_rune", "%sn_string", e.looked(x, from))
 	}
 
-	v := e.derefTo(e.operands([]ast.Expr{x}, lower.Taken(from))[0], e.typeOf(x), from)
+	taken := lower.Taken(from)
+	v := e.operands([]ast.Expr{x}, taken)[0]
+	if taken == nil { // a value only read, still behind the borrows and pointers in front of it
+		v = e.derefTo(v, e.typeOf(x), from)
+	}
+
 	ir := e.irType(to, x.Pos())
 	switch {
 	case !(isInteger(from) || isFloat(from)) || !(isInteger(to) || isFloat(to)):

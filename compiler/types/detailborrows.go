@@ -105,7 +105,7 @@ func (c *Checker) unborrow(v *Var) []scanner.Fix {
 
 	t := pointee(v.typ)
 	if !IsCopy(t) {
-		if !cloneable(t) {
+		if !offersClone(t) {
 			return nil
 		}
 
@@ -352,7 +352,7 @@ func (c *Checker) taskBorrowDetail(v *Var, closure *ast.FuncLit) *scanner.Detail
 // written where a statement can go before it.
 func (c *Checker) copyInto(closure *ast.FuncLit, v *Var, t Type, say string) []scanner.Fix {
 	s := c.movableStatement(closure)
-	if s == nil || !cloneable(t) {
+	if s == nil || !offersClone(t) {
 		return nil
 	}
 

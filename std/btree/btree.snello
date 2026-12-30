@@ -75,7 +75,7 @@ const noNode = 0
 // prints as map[a:1 b:2], its entries in key order. It is Send when K
 // and V are, so it may be sent to another task whole.
 struct Map<K: Ord, V> impl Drop, fmt.Stringer, LookupMut<ref K, V> {
-	keyType [0]*K // holds nothing: it gives the map its keys' type, so that it is Send as they are, and a pointer, so that a type may hold a Map of itself
+	keyType [0]*K // names what root leads to, and takes no memory: the map is Send as its keys are, and a type may hold a Map of itself
 	valType [0]*V // the same for the values
 	root    int   // the root's block, or noNode
 	height  int   // the inner levels above the leaves: 0 when the root is a leaf

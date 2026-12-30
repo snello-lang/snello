@@ -479,7 +479,7 @@ func (e *Emitter) formatCall(t types.Type, f string, pos token.Pos) {
 	}
 
 	name, sig := e.methodNameOf(nil, t.(*types.Named), "Format", pos)
-	e.inst("call void @" + name + "(" + e.passAt("%v", sig.Recv().Type(), false, pos) + ", ptr " + f + ", " + verb + ")")
+	e.inst("call void @" + name + "(" + e.passAt("%v", sig.Recv().Type(), pos) + ", ptr " + f + ", " + verb + ")")
 }
 
 // given returns the option of type u holding v when v is not below
@@ -839,6 +839,8 @@ func (e *Emitter) comparer(t types.Type, pos token.Pos) string {
 			for i := int64(0); i < u.Len(); i++ {
 				same(e.gep(ir, "%a", int(i)), e.gep(ir, "%b", int(i)), u.Elem())
 			}
+		case *types.Basic, *types.Chan: // a type declared over one compares as it does
+			same("%a", "%b", u)
 		default:
 			e.unsupported(pos, "comparing values of type "+t.String())
 		}
@@ -1064,6 +1066,8 @@ func (e *Emitter) orderer(t types.Type, pos token.Pos) string {
 					decide(e.gep(vt, pa, j), e.gep(vt, pb, j), f.Type())
 				}
 			})
+		case *types.Basic: // a type declared over one is ordered as it is
+			decide("%a", "%b", u)
 		default:
 			e.unsupported(pos, "ordering values of type "+t.String())
 		}

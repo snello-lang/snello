@@ -1,0 +1,109 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Types that list NoCopy, whose values move though every part of them is
+// copied: a struct, an enum, a type over a number and a generic one,
+// lent, moved, cloned where they list Clone, compared, kept in a slice, a
+// map, an option and an atomic, sent to a task, and made zero.
+
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+struct Ticket impl NoCopy, Clone, Eq { number int }
+
+enum Key impl NoCopy, Clone { Red; Blue }
+
+type Seat int impl NoCopy, Clone, Eq, Hash, Ord
+
+struct Slot<T> impl NoCopy { value T }
+
+struct Envelope { ticket Ticket; seat Seat }
+
+func use(t Ticket) int { return t.number }
+
+func look(t ref Ticket) int { return t.number }
+
+func name(k ref Key) string { return match k { Red => "red", Blue => "blue" }.Clone() }
+
+func next(s ref Seat) Seat { return *s + 1 }
+
+func lent(s ref Seat, xs ref []int) (int, f64, int) { return (int(s), f64(s), xs[s]+len(xs[s:])) }
+
+func within(s ref Seat) (bool, bool) { return (s == 3, 0 < s) }
+
+func bumped(s mut Seat) u8 {
+	*s += 1
+	return u8(s)
+}
+
+func issue(n int) Ticket { return Ticket{number: n} }
+
+func main() {
+	ticket := issue(7)
+	fmt.Println(look(ref ticket), look(ref ticket), ticket == ticket.Clone())
+	copied := ticket.Clone()
+	fmt.Println(use(ticket), use(copied))
+
+	key := Blue
+	other := key.Clone()
+	moved := key
+	fmt.Println(name(ref moved), name(ref other), moved == other)
+
+	var seat Seat = 3
+	fmt.Println(next(ref seat), seat < next(ref seat), seat == seat.Clone(), int(seat))
+
+	numbers := []int{0, 10, 20, 30, 40}
+	fmt.Println(lent(ref seat, ref numbers), within(ref seat))
+	fmt.Println(numbers[seat], numbers[seat:], numbers[:seat], int(seat))
+	fmt.Println(bumped(mut seat), int(seat))
+	sum := 0
+	for _, s := range ref []Seat{1, 2} {
+		sum += int(s)
+	}
+
+	fmt.Println(sum)
+
+	slot := Slot<int>{value: 1}
+	held := slot
+	held.value += 1
+	fmt.Println(held.value)
+
+	envelope := Envelope{ticket: issue(8), seat: 4}
+	envelope.ticket = issue(9)
+	kept := envelope
+	fmt.Println(look(ref kept.ticket), int(kept.seat))
+
+	tickets := []Ticket{issue(1), issue(2)}
+	tickets.Push(issue(3))
+	last := tickets.Pop()
+	fmt.Println(len(tickets), last == Some(issue(3)))
+	total := 0
+	for _, t := range tickets {
+		total += use(t)
+	}
+
+	seats := map[Seat]int{1: 10, 2: 20}
+	fmt.Println(total, seats[2], len(seats))
+
+	var none Ticket
+	var first Key
+	fmt.Println(none.number, name(ref first))
+
+	line := make(chan Ticket, 1)
+	line <- issue(5)
+	fmt.Println(<-line == Some(issue(5)))
+
+	atomic := sync.NewAtomic(Red)
+	atomic.Store(Blue)
+	loaded := atomic.Load()
+	fmt.Println(name(ref loaded))
+	counter := sync.NewAtomic(1)
+	counter.Store(2)
+	same := counter
+	fmt.Println(same.Load())
+}

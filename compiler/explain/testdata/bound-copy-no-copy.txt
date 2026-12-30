@@ -1,0 +1,22 @@
+package main
+
+import "fmt"
+
+struct Ticket impl NoCopy { number int }
+
+func twice<T: Copy>(v T) (T, T) { return (v, v) }
+
+func main() {
+	a, b := twice(Ticket{number: 7})
+	fmt.Println(a.number, b.number)
+}
+---
+main.snello:10:10: twice asks for a type that implements Copy, and Ticket does not
+
+  10 | a, b := twice(Ticket{number: 7})
+     |         ^^^^^
+
+  why: it implements NoCopy
+
+  use a type that implements Copy
+

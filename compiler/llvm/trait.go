@@ -103,7 +103,7 @@ func (e *Emitter) adapter(name string, from *types.Named, fn *types.Func, pos to
 		case !borrow: // the receiver is Self, ref Self or mut Self, as the checker insists
 			args[0] = e.load(e.irType(from, pos), "%p") // a value receiver takes the data; the trait value was consumed
 			free = true
-		case view(recv) && !from.Method(fn.Name()).Derived(): // a ref of a string or a slice is its view, as a direct call passes it, to a method the program wrote; a derived one is the backend's helper, which takes the address
+		case view(recv): // a ref of a string or a slice is its view, as a direct call passes it
 			args[0] = e.load(e.irType(from, pos), "%p")
 		}
 
