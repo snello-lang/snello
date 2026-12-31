@@ -30,6 +30,15 @@ const Again = Origin      // ERROR "Origin is not constant: a struct constant is
 const Pair = [2]int{1, 2} // ERROR "a constant is a number, a bool, a string or a struct of them, not a [2]int"
 const List = []int{1, 2}  // ERROR "a constant is a number, a bool, a string or a struct of them, not a []int"
 
+type Code int
+
+func (a ref Code) Eq(b ref Code) bool { return int(*a)%10 == int(*b)%10 }
+
+const seven = Code(7)
+const same = seven == Code(17)       // ERROR "seven == Code(...) is not constant: == on Code calls its Eq, which runs with the program; make it a variable, or convert both sides first"
+const below = seven < Code(17)       // an order asks no Eq
+const number = int(seven) == int(17) // nor do the numbers
+
 func f() {
 	n := 3
 	const local = n + 1 // ERROR "n is not constant"

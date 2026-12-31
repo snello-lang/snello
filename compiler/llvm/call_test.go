@@ -90,7 +90,7 @@ func main() { n := Name("ada".Clone()); l := Level(1); print(string(n.Clone()), 
 // calls the Clone written for its own element.
 func TestDerivedMethodsInGenericBodies(t *testing.T) {
 	out := emitSource(t, `package main
-type List<T> []T impl Clone
+type List<T: Clone> []T impl Clone
 func look<T: Clone>(l ref List<T>) List<T> { return l.Clone() }
 func main() { print(len(look(List<int>([]int{1}))), len(look(List<string>([]string{"a".Clone()})))) }`)
 	seen := map[string]bool{}

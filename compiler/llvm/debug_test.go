@@ -108,6 +108,29 @@ func TestDebugInformation(t *testing.T) {
 	}
 }
 
+// TestDebugTypeHoldingItself describes types that hold themselves with no
+// struct or enum between: each name is a node taken before what it names
+// is described, so that the description ends.
+func TestDebugTypeHoldingItself(t *testing.T) {
+	out, err := emit(t, "holding", `package main
+type Loop *Loop
+type Link (int, *Link?)
+func main() {
+	var loop Loop? = None
+	link := Link((1, None))
+	print(loop.IsSome(), link == Link((1, None)))
+}`, Config{Debug: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"Loop", "Link"} {
+		if n := strings.Count(string(out), `!DIDerivedType(tag: DW_TAG_typedef, name: "`+name+`"`); n != 1 {
+			t.Errorf("%s is described %d times, want once", name, n)
+		}
+	}
+}
+
 // TestReleaseNotDescribed holds a release build's module to line tables
 // alone, as before: no variable, no type, no function left unoptimized.
 func TestReleaseNotDescribed(t *testing.T) {

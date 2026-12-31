@@ -2,11 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package maps walks and fills a map: Keys and Values walk a map's keys
-// or its values alone, lending each in insertion order, Extend adds the
-// pairs an iterator gives, and FromIter makes a map of them. A map's own
-// methods, Get, Insert, Remove, Retain and the rest, are the language's,
-// documented in builtin.
+// Package maps walks, fills and compares maps: Keys and Values walk a
+// map's keys or its values alone, lending each in insertion order, Extend
+// adds the pairs an iterator gives, FromIter makes a map of them, and
+// Equal compares two maps. A map's own methods, Get, Insert, Remove,
+// Retain and the rest, are the language's, documented in builtin.
 package maps
 
 import "iter"
@@ -79,6 +79,27 @@ func FromIter<K: Eq + Hash, V, I: iter.Iterator<(K, V)>>(it mut I) map[K]V {
 	m := map[K]V{}
 	Extend(mut m, it)
 	return m
+}
+
+// Equal reports whether a and b hold the same keys, each with an equal
+// value, by Eq: the lengths first, then each entry of a, looked up in b,
+// up to the first that differs. The order the keys were inserted in does
+// not count.
+//
+//	maps.Equal(ref got, ref want)
+func Equal<K: Eq + Hash, V: Eq>(a ref map[K]V, b ref map[K]V) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for key, value := range a {
+		other := b.Get(key) ?? return false
+		if !value.Eq(other) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Next lends the next key of the walk, or None once every key has been

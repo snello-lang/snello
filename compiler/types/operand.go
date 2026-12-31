@@ -290,21 +290,30 @@ func hasInfo(t Type, info BasicInfo) bool {
 // option, enum, pointer, ref and tuple of comparable parts, a declared
 // type listing Eq and a type parameter bounded by it; not slices, maps,
 // functions or mut borrows, nor a struct that does not list Eq.
-func comparable(t Type) bool { return comparableBy(t, EqTrait) }
+func comparable(t Type) bool { return comparableBy(t, EqTrait, nil) }
 
 // hashable reports whether a value of type t can be a map key: the
 // comparable types but the floats, with Hash in place of Eq for a
 // declared type's list and a type parameter's bounds. A ref hashes as
 // what it borrows, which nothing changes while the map holds the key; a
 // mut borrow could change its key where it lies.
-func hashable(t Type) bool { return comparableBy(t, HashTrait) }
+func hashable(t Type) bool { return comparableBy(t, HashTrait, nil) }
 
 // comparableBy walks t as comparable does, asking a declared type and a
 // type parameter for trait, Eq or Hash, and every part of a composite
-// the same question.
-func comparableBy(t Type, trait *Trait) bool {
-	if n, ok := t.(*Named); ok && n.Implements(trait) {
-		return true // a struct compares by listing Eq, with the method written or derived
+// the same question. seen holds the declared types being walked: one met
+// again holds itself, and is what its other parts are.
+func comparableBy(t Type, trait *Trait, seen map[*Named]bool) bool {
+	if n, ok := t.(*Named); ok {
+		if seen[n] || n.Implements(trait) {
+			return true // a struct compares by listing Eq, with the method written or derived
+		}
+
+		if trait == HashTrait && halfKey(n) {
+			return false
+		}
+
+		seen = walked(seen, n)
 	}
 
 	switch u := t.Underlying().(type) {
@@ -313,11 +322,11 @@ func comparableBy(t Type, trait *Trait) bool {
 	case *Basic:
 		return u.kind != Any && u.kind != Never && !(trait == HashTrait && u.info&IsFloat != 0) // NaN equals nothing, itself included: a float key could never be found again
 	case *Option:
-		return comparableBy(u.elem, trait)
+		return comparableBy(u.elem, trait, seen)
 	case *Enum:
 		for _, v := range u.variants {
 			for _, f := range v.fields {
-				if !comparableBy(f.typ, trait) {
+				if !comparableBy(f.typ, trait, seen) {
 					return false
 				}
 			}
@@ -325,12 +334,12 @@ func comparableBy(t Type, trait *Trait) bool {
 
 		return true
 	case *Pointer:
-		return comparableBy(u.elem, trait)
+		return comparableBy(u.elem, trait, seen)
 	case *Ref:
-		return !u.mut && comparableBy(u.elem, trait)
+		return !u.mut && comparableBy(u.elem, trait, seen)
 	case *Tuple:
 		for _, e := range u.elems {
-			if !comparableBy(e, trait) {
+			if !comparableBy(e, trait, seen) {
 				return false
 			}
 		}
@@ -342,6 +351,10 @@ func comparableBy(t Type, trait *Trait) bool {
 
 	return false
 }
+
+// halfKey reports whether n writes its own Eq and not its own Hash: two
+// values its Eq calls equal would hash apart, and a map would hold both.
+func halfKey(n *Named) bool { return n.Writes("Eq") && !n.Writes("Hash") }
 
 func isNever(t Type) bool {
 	b, ok := t.(*Basic)

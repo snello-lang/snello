@@ -222,16 +222,27 @@ func (c *Checker) elementAdvice(method string, elem Type, tr *Trait) string {
 		return "assign a clone of each element to its place in a loop"
 	}
 
-	switch t := elem.(type) {
+	if give := givenBy(elem, tr, c.pkg); give != "" {
+		return give
+	}
+
+	return "use it on a slice whose elements are " + tr.obj.name
+}
+
+// givenBy says how a declaration of the package pkg gives the type t the
+// trait tr, a type parameter by a bound and a declared type by listing it,
+// or "" when none does.
+func givenBy(t Type, tr *Trait, pkg *Package) string {
+	switch t := t.(type) {
 	case *TypeParam:
 		return "bound " + t.String() + " by " + tr.obj.name
 	case *Named:
-		if t.obj.pkg == c.pkg {
+		if t.obj.pkg == pkg {
 			return "list " + tr.obj.name + " on " + t.obj.name
 		}
 	}
 
-	return "use it on a slice whose elements are " + tr.obj.name
+	return ""
 }
 
 // elementBound names the trait a slice method needs of the element,
@@ -256,35 +267,85 @@ func elementBound(name string) *Trait {
 }
 
 // elementHas reports whether a slice's element t meets the bound tr a
-// method asks of it: as a generic function's bound is met; for the
-// searches' Eq, also by a slice whose own elements meet it, compared
-// element by element, so that a slice of slices can be searched, as
-// == on two slices cannot say; for both Eq and Clone, by a borrow of
-// what meets it, the pieces Split and Fields lend compared by what they
-// view and copied as the borrows they are; for Copy by a borrow, which
-// is copied as its address; and for Clone by any Copy element, which
-// copies as its bytes.
-func elementHas(t Type, tr *Trait) bool {
-	if r, ok := t.(*Ref); ok {
-		switch tr {
-		case CloneTrait, CopyTrait:
-			return !r.mut // a ref copies; a mut borrow is one of a kind, and a copy would be a second
-		case EqTrait:
-			return elementHas(r.elem, tr)
+// method asks of it.
+func elementHas(t Type, tr *Trait) bool { return firstNotMeeting(t, tr, nil) == nil }
+
+// firstNotMeeting returns the first type in t that does not meet the bound
+// tr, t itself or one it holds, or nil when t meets it: as a generic
+// function's bound is met, and more widely for Eq and Clone, which the
+// compiler writes for a value from its parts. A slice, an array, an
+// option, a tuple, a result and an owned pointer compare and clone as what
+// they hold does, though == is refused on some of them, and a map clones
+// so; a borrow compares as what it views, and copies, for Clone and Copy,
+// as the address it is; and any Copy value clones as its bytes. A trait
+// value meets no bound whose method names Self. seen cuts a type that
+// holds itself.
+func firstNotMeeting(t Type, tr *Trait, seen map[*Named]bool) Type {
+	switch u := t.(type) {
+	case *Ref:
+		switch {
+		case tr == EqTrait:
+			return firstNotMeeting(u.elem, tr, seen)
+		case (tr == CloneTrait || tr == CopyTrait) && !u.mut: // a mut borrow is one of a kind, and a copy would be a second
+			return nil
 		}
 
-		return false // a borrow has no order the backend sorts by
+		return t // a borrow has no order the backend sorts by
+	case *Trait:
+		return t
 	}
 
-	if inner, ok := t.Underlying().(*Slice); ok && (tr == EqTrait || tr == CloneTrait) {
-		return elementHas(inner.elem, tr) // a slice compares and clones as its elements do, a slice of views among them
+	if implements(t, tr) || (tr == CloneTrait || tr == CopyTrait) && IsCopy(t) {
+		return nil
 	}
 
-	if inner, ok := t.Underlying().(*Map); ok && tr == CloneTrait {
-		return elementHas(inner.key, tr) && elementHas(inner.value, tr) // a map clones as its keys and values do
+	if tr != EqTrait && tr != CloneTrait {
+		return t
 	}
 
-	return implements(t, tr) || (tr == CloneTrait || tr == CopyTrait) && IsCopy(t)
+	if n, ok := t.(*Named); ok {
+		if composite(n) {
+			return t
+		}
+
+		if seen[n] {
+			return nil
+		}
+
+		seen = walked(seen, n)
+	}
+
+	var parts []Type
+	switch u := t.Underlying().(type) {
+	case *Slice:
+		parts = []Type{u.elem}
+	case *Array:
+		parts = []Type{u.elem}
+	case *Option:
+		parts = []Type{u.elem}
+	case *Pointer:
+		parts = []Type{u.elem}
+	case *Result:
+		parts = []Type{u.val, u.err}
+	case *Tuple:
+		parts = u.elems
+	case *Map:
+		if tr == EqTrait {
+			return t
+		}
+
+		parts = []Type{u.key, u.value}
+	default:
+		return t
+	}
+
+	for _, part := range parts {
+		if missing := firstNotMeeting(part, tr, seen); missing != nil {
+			return missing
+		}
+	}
+
+	return nil
 }
 
 func mapMethod(t *Map, name string) *Signature {

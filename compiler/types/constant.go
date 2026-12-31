@@ -474,6 +474,11 @@ func (c *Checker) foldBinary(x *ast.BinaryExpr, t Type) (Constant, bool) {
 
 	switch x.Op {
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if operand := c.folding[x.X]; (x.Op == token.EQL || x.Op == token.NEQ) && c.comparesByEq(operand) {
+			c.errorDetail(x.X.Pos(), exprText(x)+" is not constant: == on "+operand.String()+" calls its Eq, which runs with the program; make it a variable, or convert both sides first", &scanner.Detail{Head: named(x) + " is not constant", Why: "== on " + operand.String() + " calls its Eq, which runs with the program", Advice: "make it a variable, or convert both sides first"})
+			return failed()
+		}
+
 		return folded(boolConst(compare(a, x.Op, b)))
 	case token.LAND:
 		return folded(boolConst(a.b && b.b))
@@ -493,6 +498,47 @@ func (c *Checker) foldBinary(x *ast.BinaryExpr, t Type) (Constant, bool) {
 	}
 
 	return failed()
+}
+
+// comparesByEq reports whether == on t calls an Eq its declaration's
+// package writes. The constants of a package are computed before its
+// methods are resolved, so for a type of this one the syntax is asked.
+func (c *Checker) comparesByEq(t Type) bool {
+	n, ok := t.(*Named)
+	if !ok {
+		return false
+	}
+
+	if n.obj.pkg != c.pkg {
+		return n.Writes("Eq")
+	}
+
+	for _, f := range c.syntax {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && declaresEq(fn, n.obj.name) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// declaresEq reports whether fn is the Eq of the type called name, with
+// the signature the trait gives it: (a ref T) Eq(b ref T) bool.
+func declaresEq(fn *ast.FuncDecl, name string) bool {
+	if fn.Name.Name != "Eq" || fn.Recv == nil || len(fn.TypeParams) != 0 || len(fn.Params) != 1 || len(fn.Results) != 1 {
+		return false
+	}
+
+	result, ok := fn.Results[0].(*ast.NamedType)
+	return ok && result.Pkg == nil && result.Name.Name == "bool" && borrows(fn.Recv.Type, name) && borrows(fn.Params[0].Type, name)
+}
+
+// borrows reports whether t is written ref name.
+func borrows(t ast.Type, name string) bool {
+	r, ok := t.(*ast.RefType)
+	return ok && !r.Mut && receiverName(r) == name
 }
 
 // foldFloat computes a float operation as the processor does: the

@@ -315,38 +315,64 @@ func ordered(t Type) bool {
 // copied, except a borrow, which has nothing of its own to copy; a
 // channel handle clones to another handle on the same channel, and a
 // function value copies, as it is Copy. A declared type does when it
-// lists Clone, or is declared over a type that clones.
-func cloneable(t Type) bool {
+// lists Clone, or is declared over a type that clones, and a type
+// parameter when Clone bounds it.
+func cloneable(t Type) bool { return cloneableIn(t, nil) }
+
+// cloneableIn is cloneable where seen holds the declared types being
+// walked: one met again holds itself, and is what its other parts are.
+func cloneableIn(t Type, seen map[*Named]bool) bool {
 	switch u := t.(type) {
 	case *Basic:
 		return u.kind != Invalid && u.kind != Any && u.kind != Never
+	case *TypeParam:
+		return u.HasBound(CloneTrait)
 	case *Chan, *Signature:
 		return true
 	case *Pointer:
-		return cloneable(u.elem)
+		return cloneableIn(u.elem, seen)
 	case *Slice:
-		return cloneable(u.elem)
+		return cloneableIn(u.elem, seen)
 	case *Array:
-		return cloneable(u.elem)
+		return cloneableIn(u.elem, seen)
 	case *Option:
-		return cloneable(u.elem)
+		return cloneableIn(u.elem, seen)
 	case *Result:
-		return cloneable(u.val) && cloneable(u.err)
+		return cloneableIn(u.val, seen) && cloneableIn(u.err, seen)
 	case *Map:
-		return cloneable(u.key) && cloneable(u.value)
+		return cloneableIn(u.key, seen) && cloneableIn(u.value, seen)
 	case *Tuple:
 		for _, e := range u.elems {
-			if !cloneable(e) {
+			if !cloneableIn(e, seen) {
 				return false
 			}
 		}
 
 		return true
 	case *Named:
-		return u.Implements(CloneTrait) || !composite(u) && cloneable(u.Underlying())
+		if seen[u] || u.Implements(CloneTrait) {
+			return true
+		}
+
+		return !composite(u) && cloneableIn(u.Underlying(), walked(seen, u))
 	}
 
 	return false
+}
+
+// walked returns seen with n added, made when n is the first. A type
+// declared over a basic one holds nothing, and is not recorded.
+func walked(seen map[*Named]bool, n *Named) map[*Named]bool {
+	if _, ok := n.Underlying().(*Basic); ok {
+		return seen
+	}
+
+	if seen == nil {
+		seen = make(map[*Named]bool)
+	}
+
+	seen[n] = true
+	return seen
 }
 
 // offersClone reports whether a message that refuses to move a value of
@@ -362,8 +388,8 @@ func offersClone(t Type) bool {
 }
 
 // composite reports whether the declared type is a struct or an enum,
-// the declarations that can list traits; any other declared type is
-// what its underlying type is.
+// which implements by listing; any other declared type is also what its
+// underlying type is.
 func composite(n *Named) bool {
 	switch n.Underlying().(type) {
 	case *Struct, *Enum:
@@ -387,8 +413,8 @@ func derivable(tr *Trait) bool {
 
 // deriveListed gives the declared type n the methods of the standard
 // trait listed, and of the traits it refines, that n did not declare,
-// written from its fields; the first refused derivation is reported,
-// once, since the refined traits' derivations fail on the same field.
+// written from its parts; the first refused derivation is reported,
+// once, since the refined traits' derivations fail on the same part.
 func (c *Checker) deriveListed(n *Named, listed *Trait, pos token.Pos) {
 	refused := ""
 	for tr := range listed.lineage() {
@@ -412,12 +438,13 @@ func (c *Checker) deriveListed(n *Named, listed *Trait, pos token.Pos) {
 
 // deriveMethod gives the declared type n the methods of the standard
 // trait tr it listed, or reached through listed, without declaring
-// them: written from the fields, when every field implements the
-// trait, or for Error from the printed form. It returns the message
-// refusing the derivation, at the first field that does not implement
-// the trait, or "". The methods are added either way, so that a refused
-// derivation is reported once, not again as a missing method. A type
-// that wrote a method keeps it, checked as any method is.
+// them: written from its fields, when every field implements the trait,
+// from what it is declared over, when that has it, or for Error from the
+// printed form. It returns the message refusing the derivation, at the
+// first part that does not have the trait, or "". The methods are added
+// either way, so that a refused derivation is reported once, not again as
+// a missing method. A type that wrote a method keeps it, checked as any
+// method is.
 func deriveMethod(n *Named, listed, tr *Trait) string {
 	if !derivable(tr) {
 		return ""
@@ -450,7 +477,7 @@ func deriveMethod(n *Named, listed, tr *Trait) string {
 		reason = undeserved(n, tr)
 	}
 
-	if reason == "" {
+	if reason == "" || mentionsInvalid(n.Underlying()) { // a part with an error of its own was reported there
 		return ""
 	}
 
@@ -458,25 +485,40 @@ func deriveMethod(n *Named, listed, tr *Trait) string {
 		reason += ", required by " + listed.obj.name
 	}
 
-	return n.obj.name + " does not implement " + tr.obj.name + ": " + reason + "; " + derivedAdvice(n, tr)
+	return n.obj.name + " does not implement " + tr.obj.name + ": " + reason + "; " + derivedAdvice(n, listed, tr)
 }
 
-// derivedAdvice says what to do about the trait tr, which the compiler
-// cannot write for n. A type keeps a method it writes itself, so the
-// method is written by hand; Copy has none, and is left out. Eq and Hash
-// are written together by a type that lists both, since equal values must
-// hash alike.
-func derivedAdvice(n *Named, tr *Trait) string {
+// derivedAdvice says what to do about the trait tr, listed or reached
+// through listed, which the compiler cannot write for n. A type keeps a
+// method it writes itself, so the method is written by hand; Copy has
+// none, and is left out. Eq and Hash are written together by a type that
+// lists both, since equal values must hash alike. Instead, the field of a
+// struct or an enum is given another type, the type that another declared
+// type holds is given the trait, or the trait is left out.
+func derivedAdvice(n *Named, listed, tr *Trait) string {
+	byHand := "write the method of " + tr.obj.name + " by hand"
 	switch {
 	case tr == CopyTrait:
 		return "leave Copy out"
-	case tr == ErrorTrait:
+	case tr == ErrorTrait && composite(n):
 		return "write Error(), or keep that value out of the error"
+	case tr == ErrorTrait:
+		byHand = "write Error()"
 	case (tr == EqTrait || tr == HashTrait) && n.Implements(EqTrait) && n.Implements(HashTrait):
-		return "write the methods of Eq and Hash by hand, or give the field another type"
+		byHand = "write the methods of Eq and Hash by hand"
 	}
 
-	return "write the method of " + tr.obj.name + " by hand, or give the field another type"
+	if composite(n) {
+		return byHand + ", or give the field another type"
+	}
+
+	if part := firstNotMeeting(n.Underlying(), tr, nil); part != nil && tr != ErrorTrait {
+		if give := givenBy(part, tr, n.obj.pkg); give != "" {
+			return give + ", or " + byHand
+		}
+	}
+
+	return byHand + ", or leave " + listed.obj.name + " out"
 }
 
 // notCopy returns why the declared type n is not Copy: the trait it
@@ -493,31 +535,58 @@ func notCopy(n *Named) string {
 	return undeserved(n, CopyTrait)
 }
 
-// undeserved returns why the fields of n do not give it the standard
-// trait tr: the first field whose type does not implement it, or "".
+// undeserved returns why the parts of n do not give it the standard
+// trait tr: the first field whose type does not implement it, or, for a
+// type declared over one that is no struct or enum, that type or what it
+// holds; "" when they do.
 func undeserved(n *Named, tr *Trait) string {
 	switch u := n.Underlying().(type) {
 	case *Struct:
 		for _, f := range u.fields {
-			if !implements(f.typ, tr) {
-				return "field " + f.name + " has type " + f.typ.String() + ", which is not " + tr.obj.name
+			if !partHas(f.typ, tr) {
+				return "field " + f.name + " has type " + isNot(f.typ, tr)
 			}
 		}
 	case *Enum:
 		for _, v := range u.variants {
 			for _, f := range v.fields {
-				if !implements(f.typ, tr) {
-					return "variant " + v.name + " has a field of type " + f.typ.String() + ", which is not " + tr.obj.name
+				if !partHas(f.typ, tr) {
+					return "variant " + v.name + " has a field of type " + isNot(f.typ, tr)
 				}
 			}
+		}
+	default:
+		if part := firstNotMeeting(u, tr, nil); part == u {
+			return "it is declared over " + isNot(u, tr)
+		} else if part != nil {
+			return "it holds " + isNot(part, tr)
 		}
 	}
 
 	return ""
 }
 
-// unprintable returns why the derived Error() of n cannot print it:
-// the first field whose type fmt does not print, or "".
+// isNot names the type t and says that it does not have the trait tr. A
+// trait value is said to be one, since its trait may refine tr.
+func isNot(t Type, tr *Trait) string {
+	if _, ok := t.(*Trait); ok {
+		return t.String() + ", and a trait value is not " + tr.obj.name
+	}
+
+	return t.String() + ", which is not " + tr.obj.name
+}
+
+// partHas reports whether a field's type t has the standard trait tr, for
+// a method derived from the fields. A trait value has none of them: a
+// method that names Self is not called through one, and it is not Copy.
+func partHas(t Type, tr *Trait) bool {
+	_, isTrait := t.(*Trait)
+	return !isTrait && implements(t, tr)
+}
+
+// unprintable returns why the derived Error() of n cannot print it: the
+// first field whose type fmt does not print, or the type n is declared
+// over, or "".
 func unprintable(n *Named) string {
 	switch u := n.Underlying().(type) {
 	case *Struct:
@@ -533,6 +602,10 @@ func unprintable(n *Named) string {
 					return "variant " + v.name + " has a field of type " + f.typ.String() + ", which cannot be printed"
 				}
 			}
+		}
+	default:
+		if !printable(u, nil) {
+			return "it is declared over " + u.String() + ", which cannot be printed"
 		}
 	}
 
@@ -622,6 +695,11 @@ func (c *Checker) keyable(key Type, pos token.Pos) bool {
 
 	if implements(key, HashTrait) {
 		return true
+	}
+
+	if n, ok := key.(*Named); ok && halfKey(n) {
+		c.errorf(pos, key.String()+" cannot be a map key: it writes Eq and not Hash, and equal values must hash alike; write its Hash by hand")
+		return false
 	}
 
 	c.errorDetail(pos, key.String()+" cannot be a map key: it does not implement Hash", c.unlistedDetail(key, HashTrait, aType(key)+" cannot be a map's key: it has no Hash, which finds a key"))

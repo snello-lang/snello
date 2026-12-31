@@ -13,10 +13,11 @@ import (
 // the functions it reaches.
 const mainFunc = "main"
 
-// dynamicNames are the methods a range finds by name on the value it
-// ranges over, whatever traits its type lists: the one call the
-// compiler makes of a method no trait of the type declares.
-var dynamicNames = []string{"Next", "Iter", "IterMut"}
+// dynamicNames are the methods the compiler calls by name on a value,
+// whatever traits its type lists: those a range finds on what it ranges
+// over, and those a comparison, a hash or a clone of what holds the value
+// calls, a type declared over a number or a slice having each unlisted.
+var dynamicNames = []string{"Next", "Iter", "IterMut", "Eq", "Cmp", "Hash", "Clone"}
 
 // A Reach is what Reached found: the functions with a body and the
 // package variables the program can reach, or, for a package without

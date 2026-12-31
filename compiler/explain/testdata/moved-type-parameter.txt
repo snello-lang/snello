@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+
+func eat<T>(xs []T) int { return len(xs) }
+
+func twice<T: Clone>(xs []T) int {
+	return eat(xs) + eat(xs)
+}
+
+func main() {
+	fmt.Println(twice([]int{1}))
+}
+---
+main.snello:8:23: xs is used after it was moved into eat
+
+  5 | func eat<T>(xs []T) int { return len(xs) }
+    |             ------ eat asks for the []T itself, not a borrow
+    ...
+  8 |     return eat(xs) + eat(xs)
+    |                          ^^ used here
+    |                -- moved here, since a []T is not copied
+
+  fix: give eat a copy
+    8 | return eat(xs.Clone()) + eat(xs)
+      |              ++++++++
+

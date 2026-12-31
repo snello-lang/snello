@@ -218,6 +218,7 @@ var handledErrors = map[string]bool{
 	"mut-through-ref-argument.snello": true,
 	"mut-of-constant.snello":          true,
 	"element-not-eq.snello":           true,
+	"declared-over-not-eq.snello":     true,
 	"pieces-outlive-string.snello":    true,
 	"pieces-stored.snello":            true,
 	"defer-holds-view.snello":         true,

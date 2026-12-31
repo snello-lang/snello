@@ -157,6 +157,32 @@ func main() {
 	}
 }
 
+// TestReachedUnlisted reaches the methods a comparison, a hash or a clone
+// of what holds a value calls, on a type that lists no trait: Contains
+// calls Code's Eq, though no body names it.
+func TestReachedUnlisted(t *testing.T) {
+	f, info := checkSource(t, `package main
+type Code int
+func (c ref Code) Eq(other ref Code) bool { return true }
+func (c ref Code) Clone() Code { return Code(1) }
+func (c ref Code) Spare() int { return 0 }
+func main() {
+	codes := []Code{Code(1)}
+	print(codes.Contains(ref codes[0]))
+}`)
+	reached := Reached(info, nil, []*ast.File{f}, false)
+	names := map[string]bool{}
+	for fn := range reached.funcs {
+		names[reachedName(fn)] = true
+	}
+
+	for name, want := range map[string]bool{"Code.Eq": true, "Code.Clone": true, "Code.Spare": false} {
+		if names[name] != want {
+			t.Errorf("%s reached: %v, want %v", name, names[name], want)
+		}
+	}
+}
+
 // TestReachedTypeArgument reaches a function of a type that a generic
 // function calls through its bound, T.Put, where the program makes no
 // value of the type and names it as a type argument alone.

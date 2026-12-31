@@ -778,7 +778,7 @@ func (e *Emitter) cloner(t types.Type, pos token.Pos) string {
 // copy part by part, which is what a derived Clone is.
 func (e *Emitter) cloneAt(p string, t types.Type, pos token.Pos) value {
 	ir := e.irType(t, pos)
-	if n, ok := t.(*types.Named); ok && written(n, "Clone") {
+	if n, ok := t.(*types.Named); ok && n.Writes("Clone") {
 		name, _ := e.methodNameOf(nil, n, "Clone", pos)
 		return e.invoke(ir, "@"+name, []string{e.argsTo(n, "Clone", pos, p)}, "")
 	}
@@ -795,11 +795,11 @@ func (e *Emitter) cloneAt(p string, t types.Type, pos token.Pos) value {
 	return e.invoke(ir, "@"+e.cloner(t, pos), []string{"ptr " + p}, "")
 }
 
-// written reports whether the declared type has a method of its own
-// under name, declared rather than derived from its fields.
-func written(n *types.Named, name string) bool {
+// answers reports whether the declared type has the method name of a
+// standard trait, written or derived, for a call the compiler makes.
+func answers(n *types.Named, name string) bool {
 	fn := n.Method(name)
-	return fn != nil && !fn.Derived()
+	return fn != nil && (fn.Derived() || n.Writes(name))
 }
 
 // helper writes a generated function of the module under name, with

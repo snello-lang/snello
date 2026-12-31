@@ -5,6 +5,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,5 +191,67 @@ struct Lexer { src ref string }
 		if !dropReads(typ) {
 			t.Errorf("dropReads(%s) = false, want true: a part held by value, or an element of a slice, runs one", typ)
 		}
+	}
+}
+
+// TestWrites tells the method a type writes of a standard trait from one
+// that only shares its name: Eq, Cmp, Hash and Clone count with the
+// trait's signature, listed or not, any other method by its name, and a
+// derived one never.
+func TestWrites(t *testing.T) {
+	f, file, err := parser.ParseFile("p.snello", []byte(`package p
+
+type Own int
+
+func (a ref Own) Eq(b ref Own) bool { return true }
+
+func (a ref Own) Cmp(b ref Own) Ordering { return Equal }
+
+func (a ref Own) Hash() u64 { return 0 }
+
+func (a ref Own) Clone() Own { return *a }
+
+func (a ref Own) Text() string { return "own".Clone() }
+
+type Other int
+
+func (a Other) Eq(n int) bool { return true }
+
+func (a ref Other) Cmp(b ref Other) int { return 0 }
+
+func (a ref Other) Hash() string { return "other".Clone() }
+
+func (a ref Other) Clone(n int) Other { return *a }
+
+struct Derived impl Eq, Clone { n int }
+
+struct Box<T: Clone> impl Clone { value T }
+
+func (b ref Box<T>) Clone() Box<T> { return Box<T>{value: b.value.Clone()} }
+
+func boxed(b Box<string>) {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkg, err := libraryConfig().Check("", file, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := []string{"Eq", "Cmp", "Hash", "Clone", "Text"}
+	for typ, want := range map[string][]string{"Own": names, "Other": nil, "Derived": nil, "Box": {"Clone"}} {
+		n := pkg.Scope().Lookup(typ).Type().(*Named)
+		for _, name := range names {
+			if got := n.Writes(name); got != slices.Contains(want, name) {
+				t.Errorf("%s writes %s: %v, want %v", typ, name, got, !got)
+			}
+		}
+	}
+
+	instance := pkg.Scope().Lookup("boxed").(*Func).typ.(*Signature).params[0].typ.(*Named)
+	if !instance.Writes("Clone") {
+		t.Errorf("%s does not write the Clone of its declaration", instance)
 	}
 }

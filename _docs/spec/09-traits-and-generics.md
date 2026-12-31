@@ -216,7 +216,7 @@ Some types implement a standard trait by their structure, with nothing listed:
 - `Hash`: the `Eq` types but `f32` and `f64`, since a NaN equals no value, itself included, and those whose parts are not `Hash`.
 - `Ord`: the number types and `string`.
 - `Clone`: every predeclared type, a channel and a function type, and a slice, an array, an option, a result, a map, a tuple and an owned pointer whose parts are `Clone`; a borrow is not.
-- A type declared with `type` over a predeclared type or a type literal, `type ID int`, implements what that type does, and what it lists.
+- A type declared with `type` over a predeclared type or a type literal, `type ID int`, implements what that type does, and what it lists. When it declares `Eq`, `Cmp`, `Hash` or `Clone` with the trait's signature, that method is the one `==`, a comparison through a bound, a slice, a map or a derived method calls, listed or not; a method of that name with another signature, `Hash() string`, is not the trait's.
 
 A type is `Word` when one atomic instruction of the processor reads and writes a value of it whole: an integer type, `bool`, an enum whose variants carry no fields, and a type declared over one of them that implements neither `Drop` nor `NoCopy`. Each is `Copy` and at most eight bytes, and its `Eq` is the equality of its bits, which is why a floating-point type is not one. `Word` is the bound by which `sync.Atomic<T>` chooses one instruction over a lock, a program may bound a type parameter by it, and a type never lists it, `Word is not listed: a type is Word when one instruction reads and writes it whole`.
 
@@ -224,11 +224,19 @@ A struct implements `Clone`, `Eq`, `Ord`, `Hash` and `Error` only by listing the
 
 ### Derived methods
 
-A struct or an enum that lists `Clone`, `Eq`, `Ord`, `Hash` or `Error`, or a trait that refines one of them, and declares no method the trait requires, has the method *derived*, written by the compiler from its parts:
+A declared type that lists `Clone`, `Eq`, `Ord`, `Hash` or `Error`, or a trait that refines one of them, and declares no method the trait requires, has the method *derived*, written by the compiler, a struct's and an enum's from its fields:
 
 - `Clone` clones each field; `Eq` is true when every field is equal, an enum's when the two are one variant with equal fields; `Cmp` orders by the fields in their declared order, an enum's by its variants' order and then their fields; `Hash` hashes the fields. Each field, and each field of each variant, must implement the trait, and the first that does not is refused, `Bag does not implement Eq: field items has type []f64, which is not Eq`, or for an enum, `variant Leaf has a field of type ...`.
 - `Error` is the value as the verb `%v` prints it, so each field must be one the `fmt` package prints, and `Source` is `None`.
 - `Copy` is no method; listing it asks the compiler to confirm that every field is `Copy` and that the type implements neither `Drop` nor `NoCopy` ([Copy types](08-ownership.md#copy-types)).
+
+A type declared with `type` over one that is neither a struct nor an enum has the method derived from that type:
+
+- `Eq` compares, and `Clone` clones, what the type holds: the elements of a slice or an array, the parts of a tuple, the value of an option, a result or an owned pointer, and for `Clone` a map's keys and values. Two slices are equal when their lengths are and each element equals the other's in its place. Each part must have the trait, a type parameter by its bound; a borrow compares as what it borrows, and a `ref`, as any `Copy` value, clones as its bytes. The first part that does not is refused, `Files does not implement Clone: it holds File, which is not Clone`. A map has no derived `Eq`, `Scores does not implement Eq: it is declared over map[string]int, which is not Eq`.
+- `Ord`, `Hash` and `Copy` are the type's own, which must implement them, `Version does not implement Ord: it is declared over []int, which is not Ord`.
+- `Error` is the value as `%v` prints it, so the type must be one the `fmt` package prints.
+
+A trait value has none of `Eq`, `Ord`, `Hash`, `Clone` and `Copy`, though its trait refine one, so a part or a field that is one is refused as well.
 
 A method the type declares is kept, and checked as any is. A type that lists `Hash`, and declares one of `Eq` and `Hash` and has the other derived, is refused, `writes one of Eq and Hash and derives the other: write both or neither, since equal values must hash alike`. `Drop` is never derived; what a type that implements it is and may do is as [types that implement Drop](08-ownership.md#types-that-implement-drop) gives.
 
@@ -295,9 +303,9 @@ func opaque() {
 
 ### Equality and map keys
 
-`==` and `!=` on a struct go through its `Eq`, written or derived, and on an enum through its `Eq` when it lists one, by its variants and fields otherwise ([comparison operators](06-expressions.md#comparison-operators)). `<`, `<=`, `>` and `>=` apply to the numbers, the strings and the types declared over them alone; a type that implements `Ord`, and a type parameter bounded by it, is ordered by calling its `Cmp`, and `a < b` on it is refused, `operator < is not defined on T`.
+`==` and `!=` on a struct go through its `Eq`, written or derived; on an enum, through its `Eq` when it writes or lists one, by its variants and fields otherwise; and on any other declared type, through its `Eq` when it writes or lists one, as the type underneath compares otherwise ([comparison operators](06-expressions.md#comparison-operators)). `<`, `<=`, `>` and `>=` apply to the numbers, the strings and the types declared over them alone; a type that implements `Ord`, and a type parameter bounded by it, is ordered by calling its `Cmp`, and `a < b` on it is refused, `operator < is not defined on T`.
 
-A map's key type implements `Hash`, and so `Eq`: a map finds a key by the key's `Hash` and `Eq`, written or derived. A key type that does not is refused, `f64 cannot be a map key: it does not implement Hash`, and a trait value is never a key, whatever its trait refines, `cannot be a map key: a trait value cannot be one` ([map types](04-types.md#map-types)).
+A map's key type implements `Hash`, and so `Eq`: a map finds a key by the key's `Hash` and `Eq`, written or derived. A key type that does not is refused, `f64 cannot be a map key: it does not implement Hash`; so is one that writes its `Eq` and not its `Hash`, whose equal keys would hash apart, `Code cannot be a map key: it writes Eq and not Hash, and equal values must hash alike`; and a trait value is never a key, whatever its trait refines, `cannot be a map key: a trait value cannot be one` ([map types](04-types.md#map-types)).
 
 <!-- spec: declarations -->
 ```go
@@ -318,6 +326,12 @@ var byWeight map[f64]int // ERROR "f64 cannot be a map key: it does not implemen
 enum Reading { Temperature(t f64); Missing }
 
 var byReading map[Reading]int // ERROR "Reading cannot be a map key: it does not implement Hash"
+
+type Code int
+
+func (a ref Code) Eq(b ref Code) bool { return int(*a)%10 == int(*b)%10 }
+
+var byCode map[Code]int // ERROR "Code cannot be a map key: it writes Eq and not Hash, and equal values must hash alike"
 
 func less<T: Ord>(a ref T, b ref T) bool {
 	return a.Cmp(b) == Less

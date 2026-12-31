@@ -390,7 +390,8 @@ func (e *Emitter) derefTo(v value, have, want types.Type) value {
 
 // binary writes an operator on two values. && and || run their right
 // side only when the left leaves the answer open; == and != on a
-// composite or a string compare by parts; + on strings concatenates.
+// composite or a string compare by parts, and on a type that writes Eq
+// by calling it; + on strings concatenates.
 func (e *Emitter) binary(x *ast.BinaryExpr) value {
 	if x.Op == token.LAND || x.Op == token.LOR {
 		return e.logical(x)
@@ -432,7 +433,8 @@ func (e *Emitter) binary(x *ast.BinaryExpr) value {
 	}
 
 	if x.Op == token.EQL || x.Op == token.NEQ {
-		if _, basic := t.Underlying().(*types.Basic); !basic || isString(t) {
+		n, declared := t.(*types.Named)
+		if _, basic := t.Underlying().(*types.Basic); !basic || isString(t) || declared && n.Writes("Eq") {
 			eq := e.equal(addr(l), addr(r), t, x.Pos())
 			if x.Op == token.NEQ {
 				return e.op("xor i1 "+eq.s+", true", "i1")
