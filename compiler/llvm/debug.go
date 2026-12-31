@@ -354,6 +354,10 @@ func (e *Emitter) describe(key string, t types.Type) int {
 
 		return e.pointerTo(e.debugType(u.Elem()))
 	case *types.Pointer:
+		if endless(u) {
+			return e.pointerTo(0)
+		}
+
 		return e.pointerTo(e.debugType(u.Elem()))
 	case *types.Chan:
 		return e.pointerTo(e.declared(chanName))
@@ -426,6 +430,31 @@ func (e *Emitter) describe(key string, t types.Type) int {
 	}
 
 	return e.cType(voidName)
+}
+
+// endless reports whether t leads through pointers and declared names
+// alone back to where it has been, as type Loop *Loop does: no value
+// lies behind it, only addresses, and LLVM follows such a chain without
+// end when it writes CodeView. A record on the way ends the chain.
+func endless(t types.Type) bool {
+	seen := make(map[*types.Named]bool)
+	for {
+		switch u := t.(type) {
+		case *types.Pointer:
+			t = u.Elem()
+		case *types.Ref:
+			t = u.Elem()
+		case *types.Named:
+			if seen[u] {
+				return true
+			}
+
+			seen[u] = true
+			t = u.Underlying()
+		default:
+			return false
+		}
+	}
 }
 
 // structType describes a declared struct: its fields in order, and the
