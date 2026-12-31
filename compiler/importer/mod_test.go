@@ -580,8 +580,8 @@ func TestModFileVersion(t *testing.T) {
 		{"snello 0.1.0\nsnello 9.0.0\n", "", "snello.mod:2: a second snello line"},
 		{"snello\nsnello 9.0.0\n", "", "snello.mod:1: snello needs one version"},
 		{"snello 0.1.0 x\nsnello 9.0.0\n", "", "snello.mod:1: snello needs one version"},
-		{"snello 0.3.0\n", "", "snello.mod:1: this module needs snello 0.3.0; this is snello " + version.Current + ": upgrade the compiler"},
-		{"snello 0.1.1-rc.1\n", "", "snello.mod:1: this module needs snello 0.1.1-rc.1; this is snello " + version.Current + ": upgrade the compiler"},
+		{"snello 9.0.0\n", "", "snello.mod:1: this module needs snello 9.0.0; this is snello " + version.Current + ": upgrade the compiler"},
+		{"snello 9.0.0-rc.1\n", "", "snello.mod:1: this module needs snello 9.0.0-rc.1; this is snello " + version.Current + ": upgrade the compiler"},
 		{"snello 99999999999999999999999.0.0\n", "", "snello.mod:1: this module needs snello 99999999999999999999999.0.0"},
 		{"go 1.22\n", "", `snello.mod:1: unknown directive "go"`},
 	}
