@@ -4,6 +4,7 @@ Every release of Snello, newest first, each in a file of its own under [`changel
 
 | Release                                          | Date       |
 |--------------------------------------------------|------------|
+| [0.1.1](changelogs/0.1.1.md)                     | 2026-12-31 |
 | [0.1.0](changelogs/0.1.0.md)                     | 2026-12-23 |
 | [0.1.0-rc.3](changelogs/0.1.0-rc.3.md)           | 2026-12-21 |
 | [0.1.0-rc.2](changelogs/0.1.0-rc.2.md)           | 2026-12-20 |
