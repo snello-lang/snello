@@ -103,10 +103,8 @@ func BodyOf(recv Type, name string) string {
 // when their one byte is: u8 and i8, and a type declared over one that
 // writes no Eq of its own. A borrow of a byte is an address, and is not.
 func ByteEqual(t Type) bool {
-	if n, ok := t.(*Named); ok {
-		if fn := n.Method("Eq"); fn != nil && !fn.Derived() {
-			return false
-		}
+	if n, ok := t.(*Named); ok && n.Writes("Eq") {
+		return false
 	}
 
 	b, ok := t.Underlying().(*Basic)

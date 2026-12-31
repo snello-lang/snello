@@ -1,0 +1,30 @@
+// Copyright 2026 The Snello Programming Language. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Rule: a type declared over another that lists Eq, Ord, Hash, Clone,
+// Copy or Error, and writes no method of it, has the method derived from
+// what it is declared over. Eq and Clone are written from what that
+// holds, each part of which must have them; any other trait must be that
+// type's own. A map is never compared, a slice has no order, and a clone
+// of Files would leave two owners of each File.
+// Fix: list the trait on what is held, write the method by hand, or
+// leave the trait out.
+
+package p
+
+struct File impl Drop { handle int }
+
+func (f mut File) Drop() {}
+
+type Scores map[string]int impl Eq // ERROR "Scores does not implement Eq: it is declared over map[string]int, which is not Eq; write the method of Eq by hand, or leave Eq out"
+
+type Version []int impl Ord // ERROR "Version does not implement Ord: it is declared over []int, which is not Ord; write the method of Ord by hand, or leave Ord out"
+
+type Files []File impl Clone // ERROR "Files does not implement Clone: it holds File, which is not Clone; list Clone on File, or write the method of Clone by hand"
+
+type Archive []File impl Eq // ERROR "Archive does not implement Eq: it holds File, which is not Eq; list Eq on File, or write the method of Eq by hand"
+
+type Name string impl Copy // ERROR "Name does not implement Copy: it is declared over string, which is not Copy; leave Copy out"
+
+type Task func() impl Error // ERROR "Task does not implement Error: it is declared over func(), which cannot be printed; write Error(), or leave Error out"

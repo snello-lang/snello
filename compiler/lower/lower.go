@@ -284,7 +284,7 @@ func writesClone(t types.Type, seen map[*types.Named]bool) bool {
 		}
 
 		seen[t] = true
-		if m := t.Method("Clone"); m != nil && !m.Derived() {
+		if t.Writes("Clone") {
 			return true
 		}
 

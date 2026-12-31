@@ -133,10 +133,9 @@ func (w *reachWalk) implicitNamed(pos token.Pos, t *Named, name string) {
 		}
 	}
 
-	written := false
-	if fn := t.Method(method); fn != nil && !fn.Derived() {
-		w.callAt(pos, nil, fn, t, nil)
-		written = true
+	written := t.Writes(method)
+	if written {
+		w.callAt(pos, nil, t.Method(method), t, nil)
 	}
 
 	if !written || name == dropName { // a derived method works through what the type holds, and a drop drops it after the type's own

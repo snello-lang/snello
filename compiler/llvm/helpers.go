@@ -5,6 +5,7 @@
 package llvm
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -700,7 +701,7 @@ func (e *Emitter) equal(a, b string, t types.Type, pos token.Pos) value {
 	a, _ = e.keyTarget(a, t, "Eq")
 	b, t = e.keyTarget(b, t, "Eq")
 	t = lower.ValueType(t)
-	if n, ok := t.(*types.Named); ok && written(n, "Eq") { // the type says how; a derived Eq is the comparison of the parts below
+	if n, ok := t.(*types.Named); ok && n.Writes("Eq") { // the type says how; a derived Eq is the comparison of the parts below
 		name, _ := e.methodNameOf(nil, n, "Eq", pos)
 		return e.op("call i1 @"+name+"("+e.argsTo(n, "Eq", pos, a, b)+")", "i1")
 	}
@@ -736,13 +737,19 @@ func (e *Emitter) equal(a, b string, t types.Type, pos token.Pos) value {
 // declared type that wrote the method, named by method, says how
 // itself, and is returned as it is, as is any other value.
 func (e *Emitter) keyTarget(p string, t types.Type, method string) (string, types.Type) {
+	var through []*types.Named // the declared types read through, one met again pointing at itself without end
 	for {
-		if n, ok := t.(*types.Named); ok && written(n, method) {
+		n, declared := t.(*types.Named)
+		if declared && (n.Writes(method) || slices.Contains(through, n)) {
 			return p, t
 		}
 
 		switch u := t.Underlying().(type) {
 		case *types.Pointer:
+			if declared {
+				through = append(through, n)
+			}
+
 			p, t = e.deref(e.load("ptr", p)).s, u.Elem()
 		case *types.Ref:
 			if view(u) {
@@ -862,13 +869,19 @@ func (e *Emitter) comparer(t types.Type, pos token.Pos) string {
 func (e *Emitter) hash(p string, t types.Type, pos token.Pos) value {
 	p, t = e.keyTarget(p, t, "Hash")
 	t = lower.ValueType(t)
-	if n, ok := t.(*types.Named); ok && written(n, "Hash") {
+	if n, ok := t.(*types.Named); ok && n.Writes("Hash") {
 		name, _ := e.methodNameOf(nil, n, "Hash", pos)
 		return e.op("call i64 @"+name+"("+e.argsTo(n, "Hash", pos, p)+")", "i64")
 	}
 
-	if _, ok := t.Underlying().(*types.Enum); ok {
+	n, declared := t.(*types.Named)
+	if _, ok := t.Underlying().(*types.Enum); ok || declared && slices.Contains(e.hashing, n) {
 		return e.op("call i64 @"+e.hasher(t, pos)+"(ptr "+p+")", "i64")
+	}
+
+	if declared {
+		e.hashing = append(e.hashing, n)
+		defer func() { e.hashing = e.hashing[:len(e.hashing)-1] }()
 	}
 
 	return e.hashParts(p, t, pos)
@@ -988,7 +1001,7 @@ func (e *Emitter) less(l, r value, t types.Type) value {
 func (e *Emitter) compare(a, b string, t types.Type, pos token.Pos) value {
 	t = lower.ValueType(t)
 	ord := e.irType(types.Ordering, pos)
-	if n, ok := t.(*types.Named); ok && n.Method("Cmp") != nil {
+	if n, ok := t.(*types.Named); ok && answers(n, "Cmp") {
 		name, _ := e.methodNameOf(nil, n, "Cmp", pos)
 		return e.op("call "+ord+" @"+name+"("+e.argsTo(n, "Cmp", pos, a, b)+")", ord)
 	}

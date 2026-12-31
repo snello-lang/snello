@@ -196,7 +196,7 @@ func isWord(t Type) bool {
 
 		return true
 	case *Named:
-		return !t.alwaysMoves() && t.Underlying() != nil && isWord(t.Underlying()) && derivedOrAbsent(t, "Eq") && derivedOrAbsent(t, "Clone")
+		return !t.alwaysMoves() && t.Underlying() != nil && isWord(t.Underlying()) && !t.Writes("Eq") && !t.Writes("Clone")
 	case *TypeParam:
 		return t.HasBound(WordTrait)
 	}
@@ -204,12 +204,23 @@ func isWord(t Type) bool {
 	return false
 }
 
-// derivedOrAbsent reports whether the named type's method is the one the
-// compiler wrote from its structure, or is not declared: a type that
-// writes its own Eq or Clone is not read and compared as its bits.
-func derivedOrAbsent(n *Named, name string) bool {
+// Writes reports whether n declares the method name itself, rather than
+// having it derived. The compiler calls Eq, Cmp, Hash and Clone by name on
+// a type that need not list their traits, so one of those counts only with
+// the signature its trait gives it: Hash() string is another method.
+func (n *Named) Writes(name string) bool {
 	m := n.Method(name)
-	return m == nil || m.derived
+	if m == nil || m.derived {
+		return false
+	}
+
+	for _, tr := range [...]*Trait{EqTrait, OrdTrait, HashTrait, CloneTrait} {
+		if want := tr.required[0]; want.name == name {
+			return sameMethod(m.typ.(*Signature), subst(want.typ, map[*TypeParam]Type{tr.self: n}).(*Signature))
+		}
+	}
+
+	return true
 }
 
 // alwaysMoves reports whether n is never Copy, whatever its parts are: a

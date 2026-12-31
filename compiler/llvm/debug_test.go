@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -104,6 +105,49 @@ func TestDebugInformation(t *testing.T) {
 	} {
 		if !strings.Contains(module, want) {
 			t.Errorf("the debug module lacks %q", want)
+		}
+	}
+}
+
+// TestDebugTypeHoldingItself describes types that hold themselves with no
+// struct or enum between: each name is written once, and one that leads
+// through pointers and names alone back to itself is an address, since
+// LLVM follows such a chain without end when it writes CodeView.
+func TestDebugTypeHoldingItself(t *testing.T) {
+	out, err := emit(t, "holding", `package main
+type Loop *Loop
+type There **Back
+type Back *There
+type Link (int, *Link?)
+func main() {
+	var loop Loop? = None
+	var there There? = None
+	link := Link((1, None))
+	print(loop.IsSome(), there.IsSome(), link == Link((1, None)))
+}`, Config{Debug: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"Loop", "There", "Link"} {
+		if n := strings.Count(string(out), `!DIDerivedType(tag: DW_TAG_typedef, name: "`+name+`"`); n != 1 {
+			t.Errorf("%s is described %d times, want once", name, n)
+		}
+	}
+
+	leads := make(map[string]string) // from a name or a pointer to the node it is over
+	for _, m := range regexp.MustCompile(`(?m)^(!\d+) = !DIDerivedType\(tag: DW_TAG_(?:typedef|pointer_type), .*?baseType: (!\d+)`).FindAllStringSubmatch(string(out), -1) {
+		leads[m[1]] = m[2]
+	}
+
+	for from := range leads {
+		at := from
+		for range leads {
+			at = leads[at]
+		}
+
+		if at != "" {
+			t.Errorf("node %s leads through pointers and names alone back to itself", from)
 		}
 	}
 }

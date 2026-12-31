@@ -490,7 +490,7 @@ func (e *Emitter) sorter(name, less string, size value) string {
 func (e *Emitter) ordering(elem types.Type, pos token.Pos) string {
 	name := "sn_lt_" + lower.Mangle(elem)
 	n, cmp := lower.ValueType(elem).(*types.Named)
-	cmp = cmp && n.Method("Cmp") != nil
+	cmp = cmp && answers(n, "Cmp")
 	b, ok := lower.ValueType(elem).Underlying().(*types.Basic)
 	if !cmp && (!ok || b.Kind() == types.Bool) {
 		e.unsupported(pos, "Sort on a slice of "+elem.String()+"; use SortBy")

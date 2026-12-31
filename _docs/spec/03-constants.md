@@ -37,7 +37,7 @@ A *constant expression* is one of:
 - a binary operator, `+ - * / %`, `& | ^ &^ << >>`, `== != < <= > >=` or `&& ||`, applied to two constant expressions;
 - a conversion of a constant expression to a number type or a type declared over one, `f64(KB)`, `u8(Limit)`, `Celsius(21.5)`, or, of a string or a bool, to `string`, `bool` or a type declared over one of them, `Host("example")` for `type Host string`.
 
-Nothing else is a constant expression: not a call, a built-in function's included, not a variable, an index, a slice, a field, a method, a composite literal inside an expression, `Some`, or `None`. A constant declaration whose value is not a constant expression is refused, naming the first part that is not constant: `f() is not constant`, `n is not constant`, `len(...) is not constant`.
+Nothing else is a constant expression: not a call, a built-in function's included, not a variable, an index, a slice, a field, a method, a composite literal inside an expression, `Some`, or `None`. A constant declaration whose value is not a constant expression is refused, naming the first part that is not constant: `f() is not constant`, `n is not constant`, `len(...) is not constant`. Nor is `==` or `!=` on a type that writes its own `Eq`, which it calls, `seven == eight is not constant`.
 
 <!-- spec: declarations -->
 ```go

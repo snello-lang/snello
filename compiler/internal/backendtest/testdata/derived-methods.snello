@@ -36,7 +36,7 @@ type Nick string? impl Clone, Eq, Hash
 
 type Signal chan int impl Clone, Eq
 
-type List<T> []T impl Clone
+type List<T: Clone> []T impl Clone
 
 trait Twin: Clone {
 	func (s ref Self) Twice() (Self, Self) {
@@ -139,22 +139,176 @@ func holders() {
 	fmt.Println(people, crowd)
 }
 
+// Eq is derived over slices and arrays, and what holds them, one element
+// after the other; over a map it is written by hand.
+type Grid [][2]int impl Eq
+
+type Tagged (int, []string) impl Eq
+
+type Tree map[string]Tree
+
+type Forest []Tree impl Clone
+
+enum Expr {
+	Lit(n int)
+	Neg(e *Expr)
+}
+
+type Program []Expr impl Eq
+
+type Words []ref string impl Clone
+
+type Tally map[string]int impl Eq
+
+func (a ref Tally) Eq(b ref Tally) bool { return len(a) == len(b) }
+
+// A Tracked says when it is dropped, and which clone it is.
+struct Tracked impl Clone, Drop {
+	id    int
+	clone int
+}
+
+func (t ref Tracked) Clone() Tracked { return Tracked{id: t.id, clone: t.clone + 1} }
+
+func (t mut Tracked) Drop() { fmt.Println("drop", t.id, t.clone) }
+
+type Crew []Tracked impl Clone
+
+struct Crate<T: Clone> impl Clone {
+	many  []T
+	maybe T?
+	named map[string]T
+}
+
+// elements compares and clones element by element: each Tracked is
+// cloned by its own Clone, so each is dropped once.
+func elements() {
+	grid, other := Grid([][2]int{[2]int{1, 2}, [2]int{3, 4}}), Grid([][2]int{[2]int{1, 2}, [2]int{3, 5}})
+	shorter := Grid([][2]int{[2]int{1, 2}})
+	fmt.Println(grid == grid, grid == other, grid == shorter, same(ref grid, ref other))
+	tagged, untagged := Tagged((1, []string{"a".Clone()})), Tagged((1, []string{}))
+	fmt.Println(tagged == tagged, tagged == untagged)
+	fmt.Println(Tally(map[string]int{"a": 1}) == Tally(map[string]int{"b": 2}))
+	forest := Forest([]Tree{Tree(map[string]Tree{"oak": Tree(map[string]Tree{})})})
+	program, changed := Program([]Expr{Neg(&Lit(1))}), Program([]Expr{Neg(&Lit(2))})
+	fmt.Println(forest.Clone(), program == program, program == changed)
+	line := "to be or".Clone()
+	words := Words(line.Split(" "))
+	fmt.Println(words.Clone(), len(words))
+	crew := Crew([]Tracked{Tracked{id: 1, clone: 0}})
+	relief := crew.Clone()
+	fmt.Println(len(crew), relief[0].clone)
+	crate := Crate<string>{many: []string{"m".Clone()}, maybe: Some("n".Clone()), named: map[string]string{"k": "v".Clone()}}
+	twin := crate.Clone()
+	twin.many[0] = "changed".Clone()
+	fmt.Println(crate.many, twin.many, twin.maybe, twin.named)
+}
+
+// searches looks for elements that compare by what they hold, in the
+// slice methods that ask Eq and Clone of them.
+func searches() {
+	arrays := [][2]int{[2]int{1, 2}, [2]int{3, 4}}
+	fmt.Println(arrays.Contains(ref [2]int{3, 4}), arrays.Contains(ref [2]int{3, 5}), arrays.Index(ref [2]int{3, 4}))
+	pairs := [](int, []int){(1, []int{1}), (2, []int{2})}
+	fmt.Println(pairs.Contains(ref (2, []int{3})), pairs.RemoveValue(ref (1, []int{1})), pairs.Clone())
+	options := []([]string)?{Some([]string{"a".Clone()}), None}
+	fmt.Println(options.Contains(ref Some([]string{"a".Clone()})), options.Contains(ref Some([]string{})), options.Clone())
+	owned := []*[]int{&[]int{1}}
+	fmt.Println(owned.Contains(ref &[]int{1}), owned.Contains(ref &[]int{2}))
+	results := []Result<int, string>{Ok(1), Err("no".Clone())}
+	fmt.Println(results.Contains(ref Err("no".Clone())), results.Contains(ref Ok(2)), results.Clone())
+}
+
+// A Code writes the methods of the standard traits and lists none: what
+// compares, hashes, orders or clones a Code calls them.
+type Code int
+
+func (a ref Code) Eq(b ref Code) bool { return int(*a)%10 == int(*b)%10 }
+
+func (a ref Code) Hash() u64 { return u64(*a % 10) }
+
+func (a ref Code) Cmp(b ref Code) Ordering { return (int(*b) % 10).Cmp(int(*a) % 10) }
+
+func (a ref Code) Clone() Code { return Code(*a + 100) }
+
+// A Ticket has methods of the same names and other signatures, which are
+// no trait's: it compares, hashes, orders and clones as the int it is.
+type Ticket int
+
+func (t Ticket) Eq(n int) int { return int(t) + n }
+
+func (t Ticket) Hash() string { return "ticket".Clone() }
+
+func (t Ticket) Cmp() int { return 9 }
+
+func (t Ticket) Clone(n int) int { return n }
+
+// A Grade and a Temp write Eq over a u8 and an f64, which == and != call
+// as the methods and the types that hold one do.
+type Grade u8 impl Eq
+
+func (a ref Grade) Eq(b ref Grade) bool { return u8(*a)/10 == u8(*b)/10 }
+
+type Temp f64
+
+func (a ref Temp) Eq(b ref Temp) bool { return i64(*a) == i64(*b) }
+
+struct Exam impl Eq { grade Grade }
+
+const pass = Grade(41)
+
+func equal<T: Eq>(a ref T, b ref T) bool { return a == b }
+
+// compared applies == and != to types that write Eq over a number.
+func compared() {
+	a, b := Code(7), Code(17)
+	fmt.Println(a == b, a != b, a == Code(8), a != Code(8), equal(ref a, ref b))
+	fmt.Println(pass == 49, pass != 50, Temp(1.5) == Temp(1.9), Temp(1.5) != Temp(2.5), Ticket(1) == Ticket(11))
+	fmt.Println(Exam{grade: pass} == Exam{grade: 45}, Some(a) == Some(b), (a, 1) == (b, 1), (a, 1) == (b, 2))
+	p, q := &Code(7), &Code(17)
+	fmt.Println(p == q, *p == *q, *p != *q)
+}
+
+type Link (int, *Link?) impl Hash
+
+type Loop *Loop
+
+struct Knot impl Clone, Eq { loop Loop? }
+
+// named calls the methods a type writes and does not list, and none that
+// only shares a name with one.
+func named() {
+	codes := []Code{Code(12), Code(25)}
+	fmt.Println(codes.Contains(ref Code(2)), codes.Contains(ref Code(3)), codes.Clone(), same(ref codes[0], ref Code(42)))
+	codes.Sort()
+	fmt.Println(codes, order(ref codes[0], ref codes[1]), map[Code]int{Code(7): 1}.Contains(ref Code(17)))
+	tickets := []Ticket{Ticket(3), Ticket(1)}
+	tickets.Sort()
+	fmt.Println(tickets.Contains(ref Ticket(3)), tickets.Contains(ref Ticket(13)), tickets.Clone(), same(ref tickets[0], ref tickets[1]))
+	fmt.Println(copied(ref tickets[0]), order(ref tickets[0], ref tickets[1]), hashed(ref tickets[0]) == hashed(ref Ticket(1)))
+	fmt.Println(map[Ticket]int{Ticket(5): 6}[Ticket(5)], tickets[0].Eq(4), tickets[0].Hash(), tickets[0].Cmp(), tickets[0].Clone(8))
+	chain := Link((1, Some(&Link((2, None)))))
+	fmt.Println(chain.Hash() == Link((1, Some(&Link((2, None))))).Hash(), chain.Hash() == Link((1, None)).Hash(), map[Link]int{chain: 3}.Contains(ref Link((1, None))))
+	knot := Knot{loop: None}
+	fmt.Println(knot.Clone() == knot)
+}
+
 // Name_view is declared beside Name, whose helpers have a function each
 // for the view of a Name.
 type Name_view string impl Clone, Ord, Hash, Error
 
-type Series<T> []T impl Clone, Eq, Error
+type Series<T: Clone + Eq> []T impl Clone, Eq, Error
 
 struct Pair<T: Clone + Ord + Hash> impl Clone, Ord, Hash, Error {
 	left  T
 	right T
 }
 
-func rowCopy<T: Clone>(l ref Series<T>) Series<T> { return l.Clone() }
+func rowCopy<T: Clone + Eq>(l ref Series<T>) Series<T> { return l.Clone() }
 
-func alike<T: Eq>(a ref Series<T>, b ref Series<T>) bool { return a.Eq(b) }
+func alike<T: Clone + Eq>(a ref Series<T>, b ref Series<T>) bool { return a.Eq(b) }
 
-func shown<T>(l ref Series<T>) string { return l.Error() }
+func shown<T: Clone + Eq>(l ref Series<T>) string { return l.Error() }
 
 func both<T: Clone + Ord + Hash>(p ref Pair<T>) Pair<T> { return p.Clone() }
 
@@ -168,6 +322,10 @@ func main() {
 	collections()
 	parts()
 	holders()
+	elements()
+	searches()
+	named()
+	compared()
 
 	// a name that ends as a helper's does
 	view := Name_view("eve")

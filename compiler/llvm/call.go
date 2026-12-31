@@ -444,11 +444,16 @@ func (e *Emitter) boundCall(x *ast.CallExpr, sel *ast.SelectorExpr, paramRecv ty
 	}
 
 	named, ok := lower.ValueType(recv).(*types.Named)
-	if !ok || named.Method(sel.Sel.Name) == nil && isPredeclaredKind(named.Underlying()) {
+	own := ok && named.Method(sel.Sel.Name) != nil
+	if called := e.info.Uses[sel.Sel]; own && called != nil && called.Pkg() == nil { // a standard trait's, which a method of the same name may not be
+		own = answers(named, sel.Sel.Name)
+	}
+
+	if !ok || !own && isPredeclaredKind(named.Underlying()) {
 		return e.methodCall(x, sel) // a predeclared type's own method, Cmp on an int or Clone on a string, which a type declared over one has as its own
 	}
 
-	if named.Method(sel.Sel.Name) == nil { // a standard trait the type has from its parts without listing it, Eq on an enum
+	if !own { // a standard trait the type has from its parts without listing it, Eq on an enum
 		if call, ok := e.standardMethod(x, sel, named); ok {
 			return call
 		}

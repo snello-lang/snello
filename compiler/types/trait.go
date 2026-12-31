@@ -1740,13 +1740,14 @@ func (c *Checker) checkSignature(n *Named, owner *Trait, want, have *Func, pos t
 // hasInvalid reports whether a signature mentions the invalid type,
 // after an error in its declaration.
 func hasInvalid(sig *Signature) bool {
-	found := false
-	note := func(t Type) { found = found || t == Typ[Invalid] }
-	if sig.recv != nil {
-		walkTypes(sig.recv.typ, note)
-	}
+	return sig.recv != nil && mentionsInvalid(sig.recv.typ) || mentionsInvalid(sig)
+}
 
-	walkTypes(sig, note)
+// mentionsInvalid reports whether t is, or names in a part of it, the
+// invalid type.
+func mentionsInvalid(t Type) bool {
+	found := false
+	walkTypes(t, func(t Type) { found = found || t == Typ[Invalid] })
 	return found
 }
 

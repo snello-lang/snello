@@ -194,6 +194,7 @@ type Emitter struct {
 	boxWords      int                             // the words a function value's box has: the program's largest closure of copies, at least minBoxWords
 	boxNeed       int                             // the words a closure of copies written in this pass needed beyond boxWords, which the next pass gives every box
 	state         map[string]bool                 // the named types and helpers written so far
+	hashing       []*types.Named                  // the declared types whose hash is being written in place, one met again holding itself
 	features      map[string]string               // the attribute groups of the functions compiled for more than the target, each with the features it adds (instructions.go)
 	walked        []*types.Named                  // the structs the walk under way for a proof has met, kept to be used again (instructions.go)
 	members       map[string][]int                // for an aggregate type laid out with padding members, where each of its parts is among them (aggregate)

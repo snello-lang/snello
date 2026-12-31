@@ -209,6 +209,71 @@ func TestTraits(t *testing.T) {
 		{"func C<T: Clone>(x ref T) T { return x.Clone() }\nfunc f(s ref string, xs ref []int) { C(s); C(xs) }", nil},
 		{"func C<T: Clone>(x ref T) T { return x.Clone() }\nfunc f(c ref Circle) { C(c) }", []string{"cannot use Circle as the type parameter T of C: Circle does not implement Clone"}},
 
+		// Derivation over a type that is no struct or enum: that type is asked, and for Eq and Clone what it holds.
+		{"type R map[string]int impl Eq", []string{"R does not implement Eq: it is declared over map[string]int, which is not Eq"}},
+		{"type R map[string]int impl Eq\nfunc (a ref R) Eq(o ref R) bool { return len(a) == len(o) }\nfunc f(a R, b R) bool { return a == b }", nil},
+		{"type R func() impl Eq", []string{"R does not implement Eq: it is declared over func(), which is not Eq"}},
+		{"type R [][2]int impl Eq\nfunc f(a R, b R) bool { return a == b }", nil}, // one element after the other
+		{"type R (int, []int) impl Eq", nil},
+		{"type R []int? impl Eq", nil},
+		{"type R *[]int impl Eq", nil},
+		{"type R []Blob impl Eq", []string{"R does not implement Eq: it holds Blob, which is not Eq"}},
+		{"type R (int, *Blob?) impl Eq", []string{"R does not implement Eq: it holds Blob, which is not Eq"}},
+		{"type R []map[int]int impl Eq", []string{"R does not implement Eq: it holds map[int]int, which is not Eq"}},
+		{"type Row []int\ntype R []Row impl Eq", nil},                                                      // Row compares as the slice it is
+		{"type Row []int\nfunc (a ref Row) Eq(o ref Row) bool { return true }\ntype R []Row impl Eq", nil}, // by the Eq it writes
+		{"type Row []Blob impl Eq\nfunc (a ref Row) Eq(o ref Row) bool { return true }\ntype R []Row impl Eq", nil},
+		{"type R Result<int, []string> impl Eq", nil},
+		{"trait Same: Eq {}\ntype R []Same impl Eq", []string{"R does not implement Eq: it holds Same, and a trait value is not Eq; write the method of Eq by hand, or leave Eq out"}}, // a method that names Self is not called through a trait value
+		{"trait Same: Eq {}\nstruct R impl Eq { s Same }", []string{"R does not implement Eq: field s has type Same, and a trait value is not Eq; write the method of Eq by hand, or give the field another type"}},
+		{"trait Small: Copy {}\nstruct R impl Copy { s Small }", []string{"R does not implement Copy: field s has type Small, and a trait value is not Copy"}},
+		{"type R []int impl Ord", []string{"R does not implement Ord: it is declared over []int, which is not Ord"}},
+		{"type R []int impl Ord\nfunc (a ref R) Cmp(o ref R) Ordering { return Equal }", nil}, // Eq, which Ord refines, is derived
+		{"type R map[int]int impl Ord\nfunc (a ref R) Cmp(o ref R) Ordering { return Equal }", []string{"R does not implement Eq: it is declared over map[int]int, which is not Eq, required by Ord"}},
+		{"type R bool impl Ord", []string{"R does not implement Ord: it is declared over bool, which is not Ord"}},
+		{"type R []int impl Hash", []string{"R does not implement Hash: it is declared over []int, which is not Hash"}},
+		{"type R f64 impl Hash", []string{"R does not implement Hash: it is declared over f64, which is not Hash"}},
+		{"type R f64 impl Hash\nfunc (a ref R) Eq(o ref R) bool { return true }\nfunc (a ref R) Hash() u64 { return 0 }", nil},
+		{"struct Own { s string }\ntype R []Own impl Clone", []string{"R does not implement Clone: it holds Own, which is not Clone; list Clone on Own, or write the method of Clone by hand"}},
+		{"type R []Pt impl Clone\nstruct Pt { x int }", nil}, // a Copy value clones as its bytes, listed or not
+		{"type R map[ref string](ref int)? impl Clone", nil}, // and a borrow as the address it is
+		{"type R []mut int impl Clone", []string{"R does not implement Clone: it holds mut int, which is not Clone"}},
+		{"struct Seat impl NoCopy { n int }\ntype R []Seat impl Clone", []string{"R does not implement Clone: it holds Seat, which is not Clone"}},
+
+		// A type that holds itself is what its other parts are, asked by a declaration, a bound and an operator.
+		{"type R map[string]R impl Clone", nil},
+		{"type Tree map[string]Tree\ntype R []Tree impl Clone", nil},
+		{"type Tree []Tree\nfunc f(xs ref []Tree) []Tree { return xs.Clone() }", nil},
+		{"type Link (int, *Link?)\ntype R []Link impl Eq", nil},
+		{"type Link (int, *Link?)\ntype R (Link, int) impl Hash", nil},
+		{"type Link (Blob, *Link?)\ntype R []Link impl Eq", []string{"R does not implement Eq: it holds Blob, which is not Eq"}},
+		{"enum Expr { Lit(n int); Neg(e *Expr) }\ntype R []Expr impl Eq", nil},
+		{"enum Expr { Lit(n int); Neg(e *Expr) }\nfunc f(a Expr, b Expr) bool { return a == b }", nil},
+		{"enum Expr { Lit(n Blob); Neg(e *Expr) }\nfunc f(a Expr, b Expr) bool { return a == b }", []string{"values of type Expr cannot be compared with =="}},
+		{"type Tree []Tree\nfunc C<T: Clone>(x ref T) T { return x.Clone() }\nfunc f(t ref Tree) Tree { return C(t) }", nil},
+
+		// A slice method asks its elements what a declaration asks its parts.
+		{"func f(xs ref [][2]int, x ref [2]int) bool { return xs.Contains(x) }", nil},
+		{"func f(xs ref [](int, []int), x ref (int, []int)) bool { return xs.Contains(x) }", nil},
+		{"func f(xs ref [][2]Blob, x ref [2]Blob) bool { return xs.Contains(x) }", []string{"Contains needs the elements to be Eq: [2]Blob is not"}},
+
+		// A type parameter bounded by Clone gives it to what holds it.
+		{"func C<T: Clone>(x ref T) T { return x.Clone() }\nfunc f<T: Clone>(xs ref []T) []T { return C(xs) }", nil},
+		{"func C<T: Clone>(x ref T) T { return x.Clone() }\nfunc f<T>(xs ref []T) []T { return C(xs) }", []string{"cannot use []T as the type parameter T of C: []T does not implement Clone"}},
+		{"struct R<T: Clone> impl Clone { many []T; maybe T?; named map[string]T; owned *T }", nil},
+		{"trait Twin: Clone {}\nstruct Own { s string }\ntype R []Own impl Twin", []string{"R does not implement Clone: it holds Own, which is not Clone, required by Twin"}},
+		{"type R string impl Copy", []string{"R does not implement Copy: it is declared over string, which is not Copy"}},
+		{"type R (int, bool) impl Copy", nil},
+		{"type R chan int impl Error", []string{"R does not implement Error: it is declared over chan int, which cannot be printed"}},
+		{"type R chan int impl Error\nfunc (r ref R) Error() string { return \"r\" }", nil},
+		{"type R<T> []T impl Clone", []string{"R does not implement Clone: it holds T, which is not Clone; bound T by Clone, or write the method of Clone by hand"}},
+		{"type R<T: Clone> []T impl Clone\nfunc f(r ref R<string>) R<string> { return r.Clone() }", nil},
+		{"type R<T: Clone> []T impl Clone\nfunc f(r ref R<Blob>) {}", []string{"cannot use Blob as the type parameter T of R: Blob does not implement Clone"}},
+		{"type R<T> []T impl Eq", []string{"R does not implement Eq: it holds T, which is not Eq"}},
+		{"type R<T: Eq> []T impl Eq", nil},
+		{"type R<T: Copy> []T impl Clone", nil},
+		{"type R []Missing impl Clone, Eq, Error", []string{"undefined: Missing"}}, // reported once, where it is written
+
 		// A map key must be Eq and Hash.
 		{"func f(m map[Shape]int) {}", []string{"Shape cannot be a map key: a trait value cannot be one"}},
 		{"func f(m map[Blob]int) {}", []string{"Blob cannot be a map key: it does not implement Hash"}},
@@ -221,6 +286,10 @@ func TestTraits(t *testing.T) {
 		{"struct S { m map[Hue]int }\nenum Hue { Red; Green }", nil},
 		{"struct S { m map[Hue]int }\nenum Hue { Red; Green(xs []int) }", []string{"Hue cannot be a map key: it does not implement Hash"}}, // asked in a field, before Hue's payloads are known: the question waits
 		{"func f(m map[Hue]int) {}\nenum Hue { Red; Green(xs []int) }", []string{"Hue cannot be a map key: it does not implement Hash"}},
+		{"type Code int\nfunc (a ref Code) Eq(b ref Code) bool { return true }\nfunc f(m map[Code]int) {}", []string{"Code cannot be a map key: it writes Eq and not Hash, and equal values must hash alike; write its Hash by hand"}},
+		{"type Code int impl Eq\nfunc (a ref Code) Eq(b ref Code) bool { return true }\nfunc f(m map[(Code, int)]int) {}", []string{"(Code, int) cannot be a map key: it does not implement Hash"}}, // nor what holds one
+		{"type Code int\nfunc (a ref Code) Eq(b ref Code) bool { return true }\nfunc (a ref Code) Hash() u64 { return 0 }\nfunc f(m map[Code]int, n map[(Code, int)]int) {}", nil},
+		{"type Code int\nfunc (a Code) Eq(b int) bool { return true }\nfunc f(m map[Code]int) {}", nil}, // another method of that name
 		{"trait Key: Hash {}\nfunc f(m map[Key]int) {}", []string{"Key cannot be a map key: a trait value cannot be one"}},
 		{"trait Key: Hash {}\nstruct Q impl Key { xs []int }", []string{"Q does not implement Hash: field xs has type []int, which is not Hash, required by Key"}},
 		{"trait Key: Hash { var m map[Self]int }\nstruct Q impl Key { n int }\nfunc (q ref Q) Eq(o ref Q) bool { return q.n == o.n }\nfunc (q ref Q) Hash() u64 { return 1 }", nil}, // Self is Hash through Key

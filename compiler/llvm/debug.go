@@ -321,8 +321,8 @@ func (e *Emitter) debugType(t types.Type) int {
 }
 
 // describe writes the node of the type t, whose key is key: a record's
-// is taken under the key before its members are written, so that a
-// type that holds itself through a pointer names its own node.
+// or a declared type's is taken under the key before what it holds is
+// written, so that a type that holds itself names its own node.
 func (e *Emitter) describe(key string, t types.Type) int {
 	switch u := t.(type) {
 	case *types.Basic:
@@ -344,7 +344,9 @@ func (e *Emitter) describe(key string, t types.Type) int {
 			return e.enumType(key, u, under)
 		}
 
-		return e.typedef(lower.NamedName(u), e.debugType(u.Underlying()))
+		n := e.reserve() // before what it is declared over, which may hold the type itself
+		e.dtypes[key] = n
+		return e.typedefAt(n, lower.NamedName(u), e.debugType(u.Underlying()))
 	case *types.Ref:
 		if view(u) {
 			return e.debugType(u.Elem())
@@ -352,6 +354,10 @@ func (e *Emitter) describe(key string, t types.Type) int {
 
 		return e.pointerTo(e.debugType(u.Elem()))
 	case *types.Pointer:
+		if endless(u) {
+			return e.pointerTo(0)
+		}
+
 		return e.pointerTo(e.debugType(u.Elem()))
 	case *types.Chan:
 		return e.pointerTo(e.declared(chanName))
@@ -424,6 +430,31 @@ func (e *Emitter) describe(key string, t types.Type) int {
 	}
 
 	return e.cType(voidName)
+}
+
+// endless reports whether t leads through pointers and declared names
+// alone back to where it has been, as type Loop *Loop does: no value
+// lies behind it, only addresses, and LLVM follows such a chain without
+// end when it writes CodeView. A record on the way ends the chain.
+func endless(t types.Type) bool {
+	seen := make(map[*types.Named]bool)
+	for {
+		switch u := t.(type) {
+		case *types.Pointer:
+			t = u.Elem()
+		case *types.Ref:
+			t = u.Elem()
+		case *types.Named:
+			if seen[u] {
+				return true
+			}
+
+			seen[u] = true
+			t = u.Underlying()
+		default:
+			return false
+		}
+	}
 }
 
 // structType describes a declared struct: its fields in order, and the
@@ -617,7 +648,13 @@ func (e *Emitter) cNameOf(name string) string {
 
 // typedef writes a name of the type node to.
 func (e *Emitter) typedef(name string, to int) int {
-	return e.metaNode("!DIDerivedType(tag: DW_TAG_typedef, name: " + strconv.Quote(name) + ", baseType: !" + strconv.Itoa(to) + ")")
+	return e.typedefAt(e.reserve(), name, to)
+}
+
+// typedefAt writes the name whose node n was reserved.
+func (e *Emitter) typedefAt(n int, name string, to int) int {
+	e.writeNode(n, "!DIDerivedType(tag: DW_TAG_typedef, name: "+strconv.Quote(name)+", baseType: !"+strconv.Itoa(to)+")")
+	return n
 }
 
 // pointerTo writes a pointer to the type node to, or to void for zero.
