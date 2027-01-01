@@ -79,7 +79,11 @@ func main() {
 	fmt.Println(l6.Addr() == "[::1]:"+at6, c6.RemoteAddr() == l6.Addr(), c6.LocalAddr() == a6.RemoteAddr(), a6.LocalAddr() == l6.Addr())
 	fmt.Println(message(net.Dial("::1", 1)))
 
-	ln := net.Listen("localhost", 0).Expect("listen on a name")  // its first IPv4 address
+	ln := net.Listen("localhost", 0).Expect("listen on a name") // its first IPv4 address
+	for net.Dial("::1", ln.Port()).IsOk() {                     // another program has the port on ::1, where the dial below is to be refused
+		ln = net.Listen("localhost", 0).Expect("listen on a name")
+	}
+
 	cn := net.Dial("localhost", ln.Port()).Expect("dial a name") // ::1 first where localhost has it, refused, then 127.0.0.1
 	fmt.Println(ln.Addr() == "127.0.0.1:"+strconv.Itoa(ln.Port()), cn.RemoteAddr() == ln.Addr())
 	found := net.LookupHost("localhost").Expect("lookup")
