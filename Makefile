@@ -25,7 +25,9 @@
 # never in the image; make shell, the container
 # with the repository mounted; make distros, a developer's first five minutes
 # and the runtime's calls into the C library on each supported Linux
-# distribution, in images of its own, on the host's Docker.
+# distribution, in images of its own, on the host's Docker; make outside,
+# the Snello code of other repositories built and tested with this tree's
+# compiler and with main's, natively, and what differs listed.
 # The Go suite and the benchmarks are go test's, run by CI through
 # build/run.sh.
 
@@ -41,7 +43,7 @@ else
 NEEDS := image
 endif
 
-.PHONY: image build install test test-std test-examples check doc doc-serve fmt release-prepare release-dry-run shell distros clean
+.PHONY: image build install test test-std test-examples check doc doc-serve fmt release-prepare release-dry-run shell distros outside clean
 
 image:
 	docker build --build-arg GO_VERSION=$(GO_VERSION) -t $(IMAGE) build
@@ -93,6 +95,9 @@ shell: image
 
 distros:
 	sh build/distros.sh
+
+outside:
+	sh build/outside.sh
 
 clean:
 	rm -rf bin

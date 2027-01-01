@@ -120,9 +120,10 @@ make fmt              # format Snello, Go, C and Python files in place; review t
 make doc              # what snello doc prints, each form and flag once, from build/doc.sh
 make doc-serve        # snello doc -http, the pages at http://localhost:6060/ until stopped; in the image, published on the host's loopback address alone
 make distros          # a developer's first five minutes on every supported Linux distribution, Alpine's musl among them, in images of their own: snello doctor, then new, run and test with clang, and the install line without it; needs Docker and Go on the host
+make outside          # the x libraries, Larder and the site's examples, built and tested with this tree's compiler and with main's, natively, and what differs listed; BASE names another compiler than main's, X, LARDER and SITE other places to clone from
 ```
 
-`make distros` is platform verification, not part of every local loop. `make fmt` modifies files; inspect the working tree first and do not rewrite unrelated work.
+`make distros` is platform verification, not part of every local loop. `make outside` is run on every branch that changes the checker, the lowering or the emitter, and before each release with the last release's tag as `BASE`. `make fmt` modifies files; inspect the working tree first and do not rewrite unrelated work.
 
 ### Compiler commands
 
