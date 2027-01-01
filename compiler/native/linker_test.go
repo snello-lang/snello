@@ -61,14 +61,19 @@ func TestLinkerOf(t *testing.T) {
 
 // ltoCacheFlags names the cache in the cache directory, each option and
 // path after -Xlinker, so that a comma in the path splits nothing, and
-// gives the linker the trimmer's rules, five days unused and a look a
-// day, and GNU's the bound too; it names none for Windows, for LLVM's
+// gives the linker the trimmer's rules, five days unused and a look an
+// hour, and GNU's the bound too; it names none for Windows, for LLVM's
 // linker for ELF and with the cache off.
 func TestLTOCacheFlags(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "a,b")
 	t.Setenv(CacheEnv, root)
 	flags := ltoCacheFlags(Compiler(), platform.Target{OS: platform.Darwin, Arch: platform.ARM64})
-	dir := filepath.Join(root, ltoCacheDir, ltoCacheName(ltoLLVMOptions))
+	build, ok := BuildDir()
+	if !ok || !strings.HasPrefix(build, root) {
+		t.Fatalf("BuildDir() = %q, %v, want a directory under %s", build, ok, root)
+	}
+
+	dir := filepath.Join(build, LTODir)
 	if i := slices.Index(flags, dir); i < 1 || flags[i-1] != linkerArg || flags[i-2] != "-cache_path_lto" {
 		t.Errorf("the macOS link's flags %q do not name the cache %s after -Xlinker", flags, dir)
 	}
@@ -83,14 +88,14 @@ func TestLTOCacheFlags(t *testing.T) {
 		}
 	}
 
-	for option, want := range map[string]string{"-prune_after_lto": "432000", "-prune_interval_lto": "86400"} {
+	for option, want := range map[string]string{"-prune_after_lto": "432000", "-prune_interval_lto": "3600"} {
 		if i := slices.Index(flags, option); i < 0 || i+2 >= len(flags) || flags[i+2] != want {
 			t.Errorf("the macOS link's flags %q do not give %s as %s", flags, option, want)
 		}
 	}
 
 	if host := platform.Host(); linkerOf(Compiler(), host) == gnuLinker {
-		const policy = "-plugin-opt=cache-policy=prune_after=432000s:prune_interval=86400s:cache_size_bytes=5368709120"
+		const policy = "-plugin-opt=cache-policy=prune_after=432000s:prune_interval=3600s:cache_size_bytes=52428800"
 		if flags := ltoCacheFlags(Compiler(), host); !slices.Contains(flags, policy) {
 			t.Errorf("GNU's link's flags %q do not give the policy %s", flags, policy)
 		}
@@ -214,22 +219,59 @@ func TestCommonDir(t *testing.T) {
 	}
 }
 
-// TestLTOCacheName holds the link-time optimizer's cache to a name of
-// the LLVM options the link gives, one the trimmer looks into, the same
-// for the same options and another under other options, since LLVM's
-// key for an object leaves them out.
-func TestLTOCacheName(t *testing.T) {
-	name := ltoCacheName(ltoLLVMOptions)
-	if !strings.HasPrefix(name, ltoOptionsPrefix) {
-		t.Errorf("the cache %s is not named as the trimmer looks into", name)
+// TestLTOCacheGone tells a link that failed for its optimizer's cache,
+// removed beside it, from one that failed with the cache there, or that
+// was given none.
+func TestLTOCacheGone(t *testing.T) {
+	t.Setenv(CacheEnv, t.TempDir())
+	build, _ := BuildDir()
+	dir := filepath.Join(build, LTODir)
+	given := []string{"cc", linkerArg, "-plugin-opt=cache-dir=" + dir, "main.o"}
+	if !ltoCacheGone(given) {
+		t.Error("a link given a cache that is not there is not told so")
 	}
 
-	if again := ltoCacheName(slices.Clone(ltoLLVMOptions)); again != name {
-		t.Errorf("the cache under the same options is named %s and %s", name, again)
+	if ltoCacheGone([]string{"cc", "main.o"}) {
+		t.Error("a link given no cache is told its cache is gone")
 	}
 
-	if other := ltoCacheName([]string{importLimit}); other == name {
-		t.Errorf("the cache under other options is named %s, as under these", other)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if ltoCacheGone(given) {
+		t.Error("a link given a cache that is there is told it is gone")
+	}
+}
+
+// TestThinBackendCacheGone removes the cache beside a compile of
+// ThinLTO's, as the look of the compiler that replaced this one does:
+// the module is compiled into the build's own directory.
+func TestThinBackendCacheGone(t *testing.T) {
+	if platform.Host().OS == platform.Windows {
+		t.Skip("the compiler is a shell script")
+	}
+
+	root, dir := filepath.Join(t.TempDir(), "cache"), t.TempDir()
+	t.Setenv(CacheEnv, root)
+	cc := filepath.Join(dir, "cc")
+	script := "#!/bin/sh\nrm -rf '" + root + "'\nwhile [ \"$1\" != -o ]; do shift; done\necho made > \"$2\"\n"
+	if err := os.WriteFile(cc, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	obj, out := filepath.Join(dir, "main.o"), filepath.Join(dir, "native.o")
+	if err := os.WriteFile(obj, []byte("a module"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, output, err := thinBackend(cc, "cc 1", nil, obj, obj, out)
+	if err != nil || got != out {
+		t.Fatalf("thinBackend gave %q, %v, want %q\n%s", got, err, out, output)
+	}
+
+	if _, err := os.Stat(out); err != nil {
+		t.Errorf("the object is not there: %v", err)
 	}
 }
 

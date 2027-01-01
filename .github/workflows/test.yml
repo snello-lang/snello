@@ -204,9 +204,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: runner.os == 'Linux'
         with:
-          path: |
-            ~/.cache/snello
-            ~/.cache/snello-dev
+          path: ~/.cache/snello-dev
           key: snello-image-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ github.sha }}
           restore-keys: snello-image-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
       - name: Test in the image
@@ -361,9 +359,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ runner.arch }}-${{ hashFiles('build/Dockerfile') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/snello
-            ~/.cache/snello-dev
+          path: ~/.cache/snello-dev
           key: snello-image-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ github.sha }}
           restore-keys: snello-image-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
       - name: Time the benchmarks
