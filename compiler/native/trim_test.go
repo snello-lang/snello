@@ -83,6 +83,28 @@ func left(t *testing.T, root string) []string {
 	return paths
 }
 
+// madeBy makes the directory of the build of Snello whose executable is
+// at path, as it is now, under the cache at root, and returns the
+// directory's path under root, with / between its elements.
+func madeBy(t *testing.T, root, path string, now time.Time) string {
+	t.Helper()
+	stamp, err := fileStamp(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	self := path + "\n" + stamp
+	dir := KindBuilds + "/" + buildName(self)
+	record := filepath.Join(root, filepath.FromSlash(dir), buildRecord)
+	KeepFile(record, []byte(self))
+	then := now.Add(-2 * leftoverAge)
+	if err := os.Chtimes(record, then, then); err != nil {
+		t.Fatal(err)
+	}
+
+	return dir
+}
+
 // TestRenew checks that a use renews an entry's time when it is more
 // than an hour old, a file's and a directory's, leaves a newer one as
 // it is, so that an entry used every second is written once an hour,
@@ -117,9 +139,10 @@ func TestRenew(t *testing.T) {
 }
 
 // TestTrimDaily checks the look over the cache: it removes the entries
-// of every kind unused for five days, and what a build that stopped
-// left being made or set aside an hour ago, keeps the rest, removes a
-// directory it emptied, and gives the root Snello's tag and the mark of
+// of every kind unused for five days, those of an earlier compiler's
+// kinds unused for two hours, and what a build that stopped left being
+// made or set aside an hour ago, keeps the rest, removes a directory it
+// emptied, and gives the root Snello's tag and the mark of
 // the look; within a day of the mark nothing is looked over, and a day
 // after it the cache is looked over again.
 func TestTrimDaily(t *testing.T) {
@@ -133,8 +156,9 @@ func TestTrimDaily(t *testing.T) {
 		{"runtime/used.stale-1/", 2 * time.Hour, 10},
 		{"runtime/used.stale-recent/", time.Minute, 10},
 		{"packages/0123.export", 6 * 24 * time.Hour, 10},
-		{"packages/4567.export", 4 * 24 * time.Hour, 10},
-		{"packages/89ab/", 6 * 24 * time.Hour, 10},
+		{"packages/4567.export", heldAge - time.Minute, 10},
+		{"packages/89ab/", heldAge + time.Minute, 10},
+		{"compiler/recent", 4 * 24 * time.Hour, 10},
 		{"compiler/old", 6 * 24 * time.Hour, 10},
 		{"table/old", 6 * 24 * time.Hour, 10},
 		{"target/old", 6 * 24 * time.Hour, 10},
@@ -146,7 +170,7 @@ func TestTrimDaily(t *testing.T) {
 	})
 
 	trimmer{root: root, now: now, bound: cacheBound}.run()
-	want := []string{cacheTag, "lto/new-5678.o", "packages/4567.export", "runtime/fresh", "runtime/tmp-recent", "runtime/used.stale-recent", trimMark}
+	want := []string{cacheTag, "compiler/recent", "lto/new-5678.o", "packages/4567.export", "runtime/fresh", "runtime/tmp-recent", "runtime/used.stale-recent", trimMark}
 	if got := left(t, root); !slices.Equal(got, want) {
 		t.Fatalf("the look left\n%v, want\n%v", got, want)
 	}
@@ -169,10 +193,10 @@ func TestTrimDaily(t *testing.T) {
 
 // TestTrimKinds checks that the look keeps the kinds' directories of a
 // root that is Snello's and no other: a kind an earlier compiler wrote
-// and this one does not loses what was unused for five days, and goes
-// when nothing is left in it; a directory of any other name, which
-// another program put in the root after it was tagged, is left as it
-// is whatever its age, the cache far past its bound included; and so
+// and this one does not loses what was unused for two hours, the
+// linker's own files among it, and goes when nothing is left in it; a
+// directory of any other name, which another program put in the root
+// after it was tagged, is left as it is whatever its age, the cache far past its bound included; and so
 // is a kind's name that is a link to a directory elsewhere.
 func TestTrimKinds(t *testing.T) {
 	root := t.TempDir()
@@ -180,6 +204,8 @@ func TestTrimKinds(t *testing.T) {
 	fillCache(t, root, now, []testEntry{
 		{"library/old/", 6 * 24 * time.Hour, 10},
 		{"library/older", 30 * 24 * time.Hour, 10},
+		{"lto/llvmcache-0638E3F50310D0F5", heldAge + time.Minute, 10},
+		{"lto/options-95935f8ad5f648b7/", heldAge + time.Minute, 10},
 		{"runtime/fresh/", time.Minute, 10},
 	})
 
@@ -272,8 +298,8 @@ func TestTrimOwned(t *testing.T) {
 }
 
 // TestTrimEntries checks the rules an entry is judged by: a name of
-// the link-time optimizer's own is the linker's in the lto kind alone,
-// and an entry of another kind so named goes at five days; an entry
+// the link-time optimizer's own is the linker's in a build's directory
+// for it alone, and an entry of a kind so named goes at five days; an entry
 // that is a link is removed as a link, what it names left; an entry
 // dated ahead of the look is kept; and a directory that cannot be
 // renamed aside is left whole, for the next look.
@@ -281,7 +307,6 @@ func TestTrimEntries(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().Truncate(time.Second).Add(6 * 24 * time.Hour) // the look's time, six days on, so that the link made below is that old
 	fillCache(t, root, now, []testEntry{
-		{"lto/llvmcache-0638E3F50310D0F5", 6 * 24 * time.Hour, 10},
 		{"runtime/llvmcache-0638E3F50310D0F5", 6 * 24 * time.Hour, 10},
 		{"table/ahead", -6 * 24 * time.Hour, 10},
 		{"packages/held/", 6 * 24 * time.Hour, 10},
@@ -294,12 +319,12 @@ func TestTrimEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{cacheTag, "lto/llvmcache-0638E3F50310D0F5", "table/ahead", trimMark}
+	want := []string{cacheTag, "table/ahead", trimMark}
 	if err := os.Symlink(filepath.Join(elsewhere, "kept"), link); err != nil {
-		want = []string{cacheTag, "debug/", "lto/llvmcache-0638E3F50310D0F5", "table/ahead", trimMark} // a system that gives the test no links
+		want = []string{cacheTag, "debug/", "table/ahead", trimMark} // a system that gives the test no links
 	}
 
-	packages := filepath.Join(root, KindPackages)
+	packages := filepath.Join(root, PackagesDir)
 	locked := os.Chmod(packages, 0o555) == nil && os.Rename(filepath.Join(packages, "held"), filepath.Join(packages, "moved")) != nil
 	if locked {
 		want = append(want, "packages/held")
@@ -380,45 +405,55 @@ func TestTrimForeignRoot(t *testing.T) {
 // TestTrimBound checks the bound: a cache past it loses the entries
 // least recently used, of whatever kind, until it is under it, a
 // directory counting for the files it holds, and one under it loses
-// none. The link-time optimizer's own files, whose age is the linker's
-// to judge, are kept past five days, and count toward the bound by the
-// time they were written. An entry a build still running may hold, its
+// none. The link-time optimizer's own files count toward the bound by
+// the time they were written. An entry a build still running may hold, its
 // time within an hour of renewal and an hour of a build, stays whatever
 // the bound.
 func TestTrimBound(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().Truncate(time.Second)
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	build := madeBy(t, root, own, now)
 	entries := []testEntry{
-		{"lto/llvmcache-0638E3F50310D0F5", 6 * 24 * time.Hour, 300},
+		{build + "/lto/llvmcache-0638E3F50310D0F5", 6 * 24 * time.Hour, 300},
 		{"runtime/first/", 4 * time.Hour, 300},
-		{"packages/second.export", 3 * time.Hour, 300},
-		{"lto/0123456789abcdef0123456789abcdef.o", 2 * time.Hour, 300},
+		{"target/second", 3 * time.Hour, 300},
+		{build + "/packages/0123.export", 2 * time.Hour, 300},
 		{"table/third", time.Hour, 300},
+	}
+
+	linkers := func() bool {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(entries[0].path)))
+		return err == nil
 	}
 
 	fillCache(t, root, now, entries)
 	trimmer{root: root, now: now, bound: 1500}.run()
-	want := []string{cacheTag, "lto/0123456789abcdef0123456789abcdef.o", "lto/llvmcache-0638E3F50310D0F5", "packages/second.export", "runtime/first", "table/third", trimMark}
-	if got := left(t, root); !slices.Equal(got, want) {
+	want := []string{cacheTag, build, "runtime/first", "table/third", "target/second", trimMark}
+	if got := left(t, root); !slices.Equal(got, want) || !linkers() {
 		t.Fatalf("under the bound, the look left\n%v, want\n%v", got, want)
 	}
 
 	trimmer{root: root, now: now.Add(trimEvery), bound: 700}.run()
-	want = []string{cacheTag, "lto/0123456789abcdef0123456789abcdef.o", "table/third", trimMark}
-	if got := left(t, root); !slices.Equal(got, want) {
+	want = []string{cacheTag, build, "table/third", trimMark}
+	if got := left(t, root); !slices.Equal(got, want) || linkers() {
 		t.Errorf("past the bound, the look left\n%v, want\n%v", got, want)
 	}
 
 	later := now.Add(2 * trimEvery)
 	fillCache(t, root, later, []testEntry{
-		{"packages/tmp-making/", time.Minute, 300},
+		{"runtime/tmp-making/", time.Minute, 300},
 		{"runtime/used/", 30 * time.Minute, 300},
 		{"table/held", heldAge - time.Minute, 300},
 		{"table/free", heldAge + time.Minute, 300},
 	})
 
 	trimmer{root: root, now: later, bound: 1}.run()
-	want = []string{cacheTag, "packages/tmp-making", "runtime/used", "table/held", trimMark}
+	want = []string{cacheTag, build, "runtime/tmp-making", "runtime/used", "table/held", trimMark}
 	if got := left(t, root); !slices.Equal(got, want) {
 		t.Errorf("far past the bound, the look left\n%v, want what a build may still hold\n%v", got, want)
 	}
@@ -472,37 +507,168 @@ func TestTrimCache(t *testing.T) {
 	TrimCache() // nothing to look over
 }
 
-// TestTrimLTOOptions looks into a directory of the link-time optimizer's
-// files for one set of options as into the lto kind itself: the
-// linker's files there are kept whatever their age, another file goes
-// at five days, a directory left empty goes, and under the bound the
-// oldest file goes alone, not the directory with every file in it.
-func TestTrimLTOOptions(t *testing.T) {
-	root := t.TempDir()
+// TestTrimBuilds checks what the look keeps of the builds of Snello: the
+// directory of one whose executable was replaced, or removed, goes
+// whole, whatever its age, and one set aside by a look that stopped,
+// its record gone or not. That of one still there loses what was unused
+// for five days, the linker's own files only once the compiler is not
+// used, and goes when it holds nothing but a record an hour old; the
+// empty directory a link was just given stays. One with no record is
+// judged by its entries' age, and stays when it holds anything else; a
+// directory not named by its record, which Snello did not write, stays;
+// and nothing is removed through a link.
+func TestTrimBuilds(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
 	now := time.Now().Truncate(time.Second)
+	builds := make(map[string]string)
+	for _, name := range []string{"kept", "replaced", "removed", "aside", "idle", "unused", "starting", "linked"} {
+		path := filepath.Join(bin, name)
+		if err := os.WriteFile(path, []byte(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		builds[name] = madeBy(t, root, path, now)
+		if name == "replaced" || name == "removed" || name == "aside" || name == "kept" {
+			fillCache(t, root, now, []testEntry{{builds[name] + "/packages/fresh/", time.Minute, 10}})
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(builds["starting"]), LTODir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := t.TempDir()
+	fillCache(t, elsewhere, now, []testEntry{{"mine/old.o", 30 * 24 * time.Hour, 10}})
+	linked := filepath.Join(root, filepath.FromSlash(builds["linked"]))
+	os.Symlink(filepath.Join(elsewhere, "mine"), filepath.Join(linked, LTODir)) // a system that gives the test no links has nothing to follow
+
+	kept := builds["kept"]
 	fillCache(t, root, now, []testEntry{
-		{"lto/options-aa/llvmcache-01", 6 * 24 * time.Hour, 10},
-		{"lto/options-aa/llvmcache-02", 2 * time.Hour, 10},
-		{"lto/options-bb/stray", 6 * 24 * time.Hour, 10},
+		{kept + "/packages/old.export", 6 * 24 * time.Hour, 10},
+		{kept + "/lto/0123.o", 6 * 24 * time.Hour, 10},
+		{kept + "/lto/llvmcache-01", 6 * 24 * time.Hour, 10},
+		{builds["unused"] + "/packages/old/", 6 * 24 * time.Hour, 10},
+		{builds["unused"] + "/lto/llvmcache-01", 6 * 24 * time.Hour, 10},
+		{"builds/" + buildName("unrecorded") + "/packages/old/", 6 * 24 * time.Hour, 10},
+		{"builds/" + buildName("artifact") + "/program", 30 * 24 * time.Hour, 10},
+		{"builds/" + buildName("halfway") + staleEntry + "1/packages/fresh/", time.Minute, 10},
+		{"builds/" + buildName("another") + "/snello", 30 * 24 * time.Hour, 10},
+		{"builds/v1/snello", 30 * 24 * time.Hour, 10},
+		{"builds/v1/packages/mine", 30 * 24 * time.Hour, 10},
 	})
 
-	exists := func(path string) bool {
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
-		return err == nil
+	if err := os.WriteFile(filepath.Join(bin, "replaced"), []byte("a newer version"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(filepath.Join(bin, "removed")); err != nil {
+		t.Fatal(err)
+	}
+
+	aside := filepath.Join(root, filepath.FromSlash(builds["aside"]))
+	if err := os.Rename(aside, aside+staleEntry+"1"); err != nil {
+		t.Fatal(err)
+	}
+
+	hours := now.Add(-2 * leftoverAge)
+	for _, build := range []string{builds["idle"], builds["unused"], "builds/" + buildName("unrecorded"), "builds/" + buildName("artifact")} { // last written into hours ago
+		if err := os.Chtimes(filepath.Join(root, filepath.FromSlash(build)), hours, hours); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	trimmer{root: root, now: now, bound: cacheBound}.run()
-	for path, want := range map[string]bool{"lto/options-aa/llvmcache-01": true, "lto/options-aa/llvmcache-02": true, "lto/options-bb": false} {
-		if got := exists(path); got != want {
-			t.Errorf("after the look %s is there: %v, want %v", path, got, want)
+	want := []string{cacheTag, kept, builds["starting"], builds["linked"], "builds/" + buildName("another"), "builds/" + buildName("artifact"), "builds/v1", trimMark}
+	sort.Strings(want)
+	if got := left(t, root); !slices.Equal(got, want) {
+		t.Errorf("the look left\n%v, want\n%v", got, want)
+	}
+
+	for path, want := range map[string]bool{
+		kept + "/packages/fresh":                       true,
+		kept + "/packages/old.export":                  false,
+		kept + "/lto/0123.o":                           false,
+		kept + "/lto/llvmcache-01":                     true,
+		builds["starting"] + "/lto":                    true,
+		"builds/v1/snello":                             true,
+		"builds/" + buildName("artifact") + "/program": true,
+		"builds/v1/packages/mine":                      true,
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); (err == nil) != want {
+			t.Errorf("after the look %s is there: %v, want %v", path, err == nil, want)
 		}
 	}
 
-	os.Remove(filepath.Join(root, trimMark))
-	trimmer{root: root, now: now.Add(trimEvery), bound: 15}.run()
-	for path, want := range map[string]bool{"lto/options-aa/llvmcache-01": false, "lto/options-aa/llvmcache-02": true} {
-		if got := exists(path); got != want {
-			t.Errorf("under the bound %s is there: %v, want %v", path, got, want)
-		}
+	if _, err := os.Stat(filepath.Join(elsewhere, "mine", "old.o")); err != nil {
+		t.Errorf("the look removed a file through a link: %v", err)
+	}
+}
+
+// TestTrimNewBuild checks that the first look of a compiler new to the
+// cache does not wait for the day to pass: what the version it replaced
+// left goes at its first link, and the next link looks at nothing.
+func TestTrimNewBuild(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(CacheEnv, root)
+	replaced := filepath.Join(t.TempDir(), "snello")
+	if err := os.WriteFile(replaced, []byte("0.1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	older := madeBy(t, root, replaced, now)
+	fillCache(t, root, now, []testEntry{
+		{older + "/packages/fmt/", time.Minute, 10},
+		{trimMark, time.Minute, 0},
+	})
+
+	if err := os.WriteFile(replaced, []byte("0.1.0 and more"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, ok := BuildDir()
+	if !ok {
+		t.Fatal("BuildDir found no directory")
+	}
+
+	TrimCache()
+	own := KindBuilds + "/" + filepath.Base(dir)
+	if got, want := left(t, root), []string{cacheTag, own, trimMark}; !slices.Equal(got, want) {
+		t.Fatalf("a new compiler's first look left %v, want %v", got, want)
+	}
+
+	record, err := os.Stat(filepath.Join(dir, buildRecord))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if (trimmer{root: root, now: time.Now(), since: record.ModTime()}).due() {
+		t.Error("a look is due again right after the first")
+	}
+}
+
+// TestBuildDir checks the directory of this build of Snello: under the
+// cache's root, named by its record, which names the running executable,
+// kept by a second call, and none with the cache off.
+func TestBuildDir(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(CacheEnv, root)
+	dir, ok := BuildDir()
+	if !ok || filepath.Dir(dir) != filepath.Join(root, KindBuilds) {
+		t.Fatalf("BuildDir() = %q, %v, want a directory of %s", dir, ok, filepath.Join(root, KindBuilds))
+	}
+
+	self, err := os.ReadFile(filepath.Join(dir, buildRecord))
+	if err != nil || buildName(string(self)) != filepath.Base(dir) || buildGone(string(self)) {
+		t.Errorf("the record %q, %v, does not name the running executable", self, err)
+	}
+
+	if again, _ := BuildDir(); again != dir {
+		t.Errorf("a second call gave %q, want %q", again, dir)
+	}
+
+	t.Setenv(CacheEnv, CacheOff)
+	if dir, ok := BuildDir(); ok {
+		t.Errorf("with the cache off, BuildDir() = %q", dir)
 	}
 }

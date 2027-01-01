@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -373,7 +374,7 @@ func Link(cc string, t platform.Target, debug bool, dir, bin string, objs []stri
 	var keptDir string // where the first link's optimizer writes its objects: a directory of this link's own, so that it holds this link's objects and no other's
 	native := objs     // what the final link links, and the table is read from: the objects, or the ones the optimizer wrote
 	defer func() {
-		if err != nil && (entryGone(objs) || entryGone(native)) {
+		if err != nil && (entryGone(objs) || entryGone(native) || ltoCacheGone(cmd)) {
 			err = &EntryGoneError{Err: err}
 		}
 
@@ -611,6 +612,21 @@ func entryGone(paths []string) bool {
 	}
 
 	return false
+}
+
+// ltoCacheGone reports whether the link-time optimizer's cache, which
+// the link's command names (ltoCacheFlags), is not there any more, as a
+// look of another build's leaves it once this compiler is replaced: the
+// linker then fails to write into it.
+func ltoCacheGone(command []string) bool {
+	build, _, ok := buildPath()
+	if !ok {
+		return false
+	}
+
+	dir := filepath.Join(build, LTODir)
+	named := slices.ContainsFunc(command, func(arg string) bool { return strings.HasSuffix(arg, dir) })
+	return named && gone(dir)
 }
 
 // lastTable is the bytes of parts the trace's table of the program bin

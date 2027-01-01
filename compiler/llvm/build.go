@@ -32,19 +32,18 @@ import (
 )
 
 // packagesDir is the directory of a build's packages' modules and,
-// with the cache off, their objects; packagesCacheDir is where a
-// package's entry, its object and its declarations, is kept in Snello's
-// cache, packagesCacheKey names the entries' keys, a change to what
-// they hold or how they are made, and packageObject, packageExports and
-// packageRefs name an entry's three files, its object, its declarations
-// and the packages its object names. newEntryPattern names an entry
-// being made.
+// with the cache off, their objects; a package's entry, its object and
+// its declarations, is kept in native.PackagesDir of this compiler's own
+// directory of Snello's cache. packagesCacheKey names the entries' keys,
+// a change to what they hold or how they are made, and packageObject,
+// packageExports and packageRefs name an entry's three files, its
+// object, its declarations and the packages its object names.
+// newEntryPattern names an entry being made.
 // exportCacheKey names the keys of the packages' export data, kept
 // beside, each a file ending in exportSuffix, after its size in
 // exportSizeWidth bytes.
 const (
 	packagesDir      = "packages"
-	packagesCacheDir = native.KindPackages
 	packagesCacheKey = "snello package 2"
 	packageObject    = "object.o"
 	packageExports   = "exports"
@@ -105,11 +104,11 @@ type Program struct {
 	StdDir    string
 }
 
-// An exportCache is the standard packages' export data kept under dir
-// for the compiler self and the target.
+// An exportCache is the standard packages' export data kept under dir for
+// the target.
 type exportCache struct {
-	dir, self string
-	target    platform.Target
+	dir    string
+	target platform.Target
 }
 
 // A packageSet is the standard packages a build loads: the object of
@@ -238,21 +237,20 @@ func buildProgram(dir, name string, prog Program, t platform.Target, debug bool,
 }
 
 // StdExports returns where a build for t keeps the standard packages'
-// export data, in packages/ of Snello's cache beside their objects, or
-// nil when the cache is off or the compiler cannot say what it is. A
-// package's entry is a file keyed by the compiler's own build, which
-// its copy of the library's sources is part of, by the target, which
-// chooses the package's files, and by the package's path; it holds the
-// data after the data's hash, which a read checks, so that a damaged
-// entry is read as missing and made again, never trusted.
+// export data, beside their objects in the cache, or nil when the cache
+// is off or the compiler cannot say what it is. A package's entry is a
+// file in the directory of the compiler's own build, which its copy of
+// the library's sources is part of, keyed by the target, which chooses
+// the package's files, and by the package's path; it holds the data after
+// the data's hash, which a read checks, so that a damaged entry is read
+// as missing and made again, never trusted.
 func StdExports(t platform.Target) importer.ExportCache {
-	root, ok := native.CacheDir()
-	self, err := native.SelfID()
-	if !ok || err != nil {
+	build, ok := native.BuildDir()
+	if !ok {
 		return nil
 	}
 
-	return exportCache{dir: filepath.Join(root, packagesCacheDir), self: self, target: t}
+	return exportCache{dir: filepath.Join(build, native.PackagesDir), target: t}
 }
 
 // Load returns the export data kept for the package at path, when its
@@ -282,7 +280,7 @@ func (c exportCache) Remove(path string) { os.Remove(c.entry(path)) }
 // entry returns the file the package at path is kept in.
 func (c exportCache) entry(path string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%s\n%s\n%s\n", exportCacheKey, c.self, c.target, path)
+	fmt.Fprintf(h, "%s\n%s\n%s\n", exportCacheKey, c.target, path)
 	return filepath.Join(c.dir, hex.EncodeToString(h.Sum(nil))[:32]+exportSuffix)
 }
 
@@ -553,6 +551,11 @@ func (p pendingPackage) compile(args []string) (string, []byte, error) {
 		err = os.WriteFile(filepath.Join(tmp, packageRefs), p.refs, 0o644)
 	}
 
+	if _, statErr := os.Stat(tmp); err != nil && statErr != nil { // the cache's directory was removed beside the compile
+		out, err := run(p.obj)
+		return p.obj, out, err
+	}
+
 	if err != nil {
 		os.RemoveAll(tmp)
 		return "", out, err
@@ -590,10 +593,11 @@ func entryWhole(entry string) bool {
 
 // packagesRoot returns where the entry of each package of prog is kept
 // for modules compiled with args and boxes of words words, by the
-// package's path, and whether the cache is on: the entry's key is the
-// compiler's own build, which the packages' code and its own copy of
-// their sources are part of, clang's, the flags, which name the target,
-// the box size, and the names of the package's own test files, so that
+// package's path, and whether the cache is on: the entry is in the
+// directory of the compiler's own build, which the packages' code and
+// its own copy of their sources are part of, and its key is clang's
+// build, the flags, which name the target, the box size, and the names
+// of the package's own test files, so that
 // a package compiled with them, as its internal tests compile it, never
 // shares an entry with the package compiled without them, while a
 // package keys alike whether a program filled it or not; and for a
@@ -601,17 +605,16 @@ func entryWhole(entry string) bool {
 // text of the package's files and of every package it imports, which
 // the compiler's build says nothing of.
 func packagesRoot(args []string, words int, prog Program) (func(path string) string, bool) {
-	root, ok := native.CacheDir()
-	self, selfErr := native.SelfID()
-	clang, clangErr := native.CompilerID(Compiler())
-	if !ok || selfErr != nil || clangErr != nil {
+	build, ok := native.BuildDir()
+	clang, err := native.CompilerID(Compiler())
+	if !ok || err != nil {
 		return nil, false
 	}
 
-	cache := filepath.Join(root, packagesCacheDir)
+	cache := filepath.Join(build, native.PackagesDir)
 	return func(path string) string {
 		h := sha256.New()
-		fmt.Fprintf(h, "%s\n%s\n%s\n%q\n%d\n%s\n", packagesCacheKey, self, clang, args, words, path)
+		fmt.Fprintf(h, "%s\n%s\n%q\n%d\n%s\n", packagesCacheKey, clang, args, words, path)
 		for _, l := range prog.Libraries {
 			if l.Path == path && l.File != nil && strings.HasSuffix(l.File.Name(), importer.TestFileSuffix) { // a package no program filled has no files, and is never under test
 				fmt.Fprintf(h, "%s\n", l.File.Name())

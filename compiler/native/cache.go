@@ -110,6 +110,12 @@ var (
 
 var compilerIDs sync.Map // the version of each compiler, by its path, size and time
 
+// selfID identifies the running compiler: the path of its executable
+// after its links, and, after a line's end, the file's size and time,
+// which a compiler installed or rebuilt in place changes. The code the
+// compiler writes and the standard library it embeds are its own, so
+// that what it made of them, kept under this, is never taken for another
+// compiler's.
 var selfID = sync.OnceValues(func() (string, error) {
 	path, err := os.Executable()
 	if err != nil {
@@ -427,13 +433,42 @@ func CompilerID(cc string) (string, error) {
 	return id, nil
 }
 
-// SelfID identifies the running compiler: the path of its executable
-// and the file's size and time, which a compiler built or installed
-// anew changes. The code the compiler writes and the standard library
-// it embeds are its own, so that what it made of them, kept under this,
-// is never taken for another compiler's.
-func SelfID() (string, error) {
-	return selfID()
+// BuildDir returns the directory of the cache that holds what this build
+// of Snello made for itself alone, PackagesDir and LTODir, and whether
+// there is one: none with the cache off, or when the compiler cannot say
+// what it is. It is named by a hash of selfID (buildName), and its
+// record, written at the first call that finds none, holds selfID itself,
+// by which the trimmer knows when the executable is gone (buildGone).
+func BuildDir() (string, bool) {
+	dir, self, ok := buildPath()
+	if !ok {
+		return "", false
+	}
+
+	record := filepath.Join(dir, buildRecord)
+	if _, err := os.Stat(record); err != nil {
+		KeepFile(record, []byte(self))
+	}
+
+	return dir, true
+}
+
+// buildPath returns the path BuildDir gives, made or not, and selfID.
+func buildPath() (dir, self string, ok bool) {
+	root, ok := CacheDir()
+	self, err := selfID()
+	if !ok || err != nil {
+		return "", "", false
+	}
+
+	return filepath.Join(root, KindBuilds, buildName(self)), self, true
+}
+
+// buildName names the directory of the build of Snello self, as selfID
+// identifies it.
+func buildName(self string) string {
+	sum := sha256.Sum256([]byte(self))
+	return hex.EncodeToString(sum[:buildNameBytes])
 }
 
 // KeepFile writes data to path whole, through a file of its own renamed

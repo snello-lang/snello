@@ -528,12 +528,39 @@ func TestPackageEntryRepaired(t *testing.T) {
 	}
 }
 
+// TestPackageCompileCacheGone removes the cache beside a package's
+// compile, as the look of the compiler that replaced this one does: the
+// package is compiled into the build's own directory.
+func TestPackageCompileCacheGone(t *testing.T) {
+	if platform.Host().OS == platform.Windows {
+		t.Skip("the compiler is a shell script")
+	}
+
+	root, dir := filepath.Join(t.TempDir(), "cache"), t.TempDir()
+	clang := filepath.Join(dir, "clang")
+	script := "#!/bin/sh\nrm -rf '" + root + "'\nwhile [ \"$1\" != -o ]; do shift; done\necho made > \"$2\"\n"
+	if err := os.WriteFile(clang, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLANG", clang)
+	p := pendingPackage{path: "fmt", src: filepath.Join(dir, "fmt.ll"), obj: filepath.Join(dir, "fmt.o"), entry: filepath.Join(root, "packages", "0123")}
+	got, output, err := p.compile(nil)
+	if err != nil || got != p.obj {
+		t.Fatalf("compile gave %q, %v, want %q\n%s", got, err, p.obj, output)
+	}
+
+	if _, err := os.Stat(p.obj); err != nil {
+		t.Errorf("the object is not there: %v", err)
+	}
+}
+
 // TestExportCacheEntry checks the frame of a kept entry of export data:
 // what Store keeps Load gives back, and an entry one byte longer or
 // shorter than its size says, or empty, is read as missing; Remove takes
 // it away.
 func TestExportCacheEntry(t *testing.T) {
-	c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+	c := exportCache{dir: t.TempDir(), target: platform.Host()}
 	data := []byte("the export data of a package")
 	c.Store("fmt", data)
 	if got, ok := c.Load("fmt"); !ok || string(got) != string(data) {
@@ -550,7 +577,7 @@ func TestExportCacheEntry(t *testing.T) {
 		"shorter": whole[:len(whole)-1],
 		"empty":   nil,
 	} {
-		c := exportCache{dir: t.TempDir(), self: "compiler", target: platform.Host()}
+		c := exportCache{dir: t.TempDir(), target: platform.Host()}
 		if err := os.WriteFile(c.entry("fmt"), damaged, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -616,9 +643,10 @@ func TestBuildColdCache(t *testing.T) {
 // TestEntryTrimmedBeforeLink removes from the cache, after a build has
 // looked its entries up and before it links, the directories of a kind
 // whose objects the link is given, as the cache's trimmer of another
-// build would: the runtime's, then the standard packages'. The build
-// finds the objects gone at its link, makes the entries again and links
-// once more, and its program runs.
+// build would: the runtime's, the standard packages', then all this
+// compiler made, as once it is replaced. The build finds the objects gone
+// at its link, makes the entries again and links once more, and its
+// program runs.
 func TestEntryTrimmedBeforeLink(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("SNELLO_CACHE", cache)
@@ -640,7 +668,8 @@ func TestEntryTrimmedBeforeLink(t *testing.T) {
 	}
 
 	defer func() { testHookBeforeLink = nil }()
-	for _, kind := range []string{native.KindRuntime, native.KindPackages} {
+	own, _ := native.BuildDir()
+	for _, kind := range []string{filepath.Join(cache, native.KindRuntime), filepath.Join(own, native.PackagesDir), filepath.Dir(own)} {
 		links, removed := 0, 0
 		testHookBeforeLink = func() {
 			links++
@@ -648,9 +677,9 @@ func TestEntryTrimmedBeforeLink(t *testing.T) {
 				return
 			}
 
-			entries, _ := os.ReadDir(filepath.Join(cache, kind))
+			entries, _ := os.ReadDir(kind)
 			for _, e := range entries {
-				if e.IsDir() && os.RemoveAll(filepath.Join(cache, kind, e.Name())) == nil {
+				if e.IsDir() && os.RemoveAll(filepath.Join(kind, e.Name())) == nil {
 					removed++
 				}
 			}

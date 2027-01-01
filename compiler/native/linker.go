@@ -36,12 +36,6 @@ import (
 // the flags, the module and its index; the final link joins them.
 
 const (
-	// ltoCacheDir is the link-time optimizer's cache, in Snello's cache
-	// directory: the linker removes its own files there unused for
-	// trimAfter, looking at most once every trimEvery, as the cache's
-	// trimmer does every other entry.
-	ltoCacheDir = KindLTO
-
 	// importLimit is the most IR instructions a function of one module
 	// may have for ThinLTO to import it into another, where the inliner
 	// may write it into its callers: the size of the largest runtime
@@ -93,8 +87,7 @@ const (
 // so that the final link leaves out what nothing reaches.
 var sections = []string{"-ffunction-sections", "-fdata-sections"}
 
-// ltoLLVMOptions are the options ThinLTO's link gives LLVM (ltoOptions),
-// which also name the link-time optimizer's cache (ltoCacheFlags).
+// ltoLLVMOptions are the options ThinLTO's link gives LLVM (ltoOptions).
 var ltoLLVMOptions = []string{importLimit, InterleavedOff}
 
 // linkers holds this process's answers of askLinker, by clang and
@@ -124,10 +117,11 @@ type linkerAnswer struct {
 }
 
 // ltoCacheFlags returns the options that give the first link the
-// link-time optimizer's cache, made if it is not there; none when the
-// cache is off or cannot be made, or the linker is not one that keeps
-// the optimizer's objects whole with its cache on, which then links as
-// without the cache: LLVM's linker for ELF writes those objects empty
+// link-time optimizer's cache, LTODir of this build of Snello's own
+// directory, made if it is not there; none when the cache is off or
+// cannot be made, or the linker is not one that keeps the optimizer's
+// objects whole with its cache on, which then links as without the
+// cache: LLVM's linker for ELF writes those objects empty
 // once its cache is on. A path goes to the linker whole, after
 // -Xlinker, so that a comma in it splits nothing. The linker is given
 // the rules the cache's trimmer keeps every other entry by: it removes
@@ -135,13 +129,17 @@ type linkerAnswer struct {
 // and GNU's, whose policy takes a size in bytes, holds them under
 // cacheBound by its own record of their use, which macOS's linker has
 // no option for, so that there the trimmer's bound alone holds them.
+// LLVM's key for an object leaves out the options a link gives it
+// (ltoLLVMOptions); they are this compiler's own, so that in a directory
+// no other compiler uses an object optimized under other options is
+// never taken for one under these.
 func ltoCacheFlags(cc string, t platform.Target) []string {
-	root, ok := CacheDir()
+	build, ok := BuildDir()
 	if !ok {
 		return nil
 	}
 
-	dir := filepath.Join(root, ltoCacheDir, ltoCacheName(ltoLLVMOptions))
+	dir := filepath.Join(build, LTODir)
 	after := strconv.FormatInt(int64(trimAfter.Seconds()), 10)
 	every := strconv.FormatInt(int64(trimEvery.Seconds()), 10)
 	var flags []string
@@ -159,18 +157,6 @@ func ltoCacheFlags(cc string, t platform.Target) []string {
 	}
 
 	return flags
-}
-
-// ltoCacheName names the link-time optimizer's cache, a directory in
-// the cache's directory for it, by the options a link gives LLVM, which
-// LLVM's key for an object leaves out: an object optimized under other
-// options is never taken for one under these. The trimmer looks into a
-// directory of this name and treats each file there as the linker's
-// own (trimKind), so a cache of options no longer given goes file by
-// file, oldest first, as the cache's bound asks.
-func ltoCacheName(options []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(options, "\n")))
-	return ltoOptionsPrefix + hex.EncodeToString(sum[:8])
 }
 
 // ltoOptions returns the options ThinLTO's link gives LLVM, in each
@@ -331,7 +317,7 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 		return exec.Command(cc, append(append([]string{}, flags...), "-x", "ir", "-c", outputFlag, to, obj, "-fthinlto-index="+summary)...).CombinedOutput()
 	}
 
-	root, ok := CacheDir()
+	build, ok := BuildDir()
 	if !ok {
 		o, err := compile(out)
 		return out, o, err
@@ -349,7 +335,7 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 		h.Write(data)
 	}
 
-	cache := filepath.Join(root, ltoCacheDir)
+	cache := filepath.Join(build, LTODir)
 	entry := filepath.Join(cache, hex.EncodeToString(h.Sum(nil))[:thinKeyBytes]+".o")
 	if UseEntry(entry) {
 		return entry, nil, nil
@@ -369,6 +355,11 @@ func thinBackend(cc, id string, flags []string, obj, summary, out string) (strin
 	tmp := f.Name()
 	f.Close()
 	o, err := compile(tmp)
+	if err != nil && gone(tmp) { // the cache's directory was removed beside the compile, or clang took its output away and fails again
+		o, err := compile(out)
+		return out, o, err
+	}
+
 	if err != nil {
 		os.Remove(tmp)
 		return "", o, err
