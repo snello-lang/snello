@@ -138,14 +138,14 @@ func TestRenew(t *testing.T) {
 	}
 }
 
-// TestTrimDaily checks the look over the cache: it removes the entries
+// TestTrimHourly checks the look over the cache: it removes the entries
 // of every kind unused for five days, those of an earlier compiler's
 // kinds unused for two hours, and what a build that stopped left being
 // made or set aside an hour ago, keeps the rest, removes a directory it
 // emptied, and gives the root Snello's tag and the mark of
-// the look; within a day of the mark nothing is looked over, and a day
-// after it the cache is looked over again.
-func TestTrimDaily(t *testing.T) {
+// the look; within an hour of the mark nothing is looked over, and an
+// hour after it the cache is looked over again.
+func TestTrimHourly(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	fillCache(t, root, now, []testEntry{
@@ -182,12 +182,12 @@ func TestTrimDaily(t *testing.T) {
 	fillCache(t, root, now, []testEntry{{"table/older", 6 * 24 * time.Hour, 10}})
 	trimmer{root: root, now: now.Add(trimEvery - time.Minute), bound: cacheBound}.run()
 	if got := left(t, root); !slices.Contains(got, "table/older") {
-		t.Errorf("the cache was looked over twice within a day: %v", got)
+		t.Errorf("the cache was looked over twice within an hour: %v", got)
 	}
 
 	trimmer{root: root, now: now.Add(trimEvery), bound: cacheBound}.run()
 	if got := left(t, root); slices.Contains(got, "table/older") || slices.Contains(got, "table/") {
-		t.Errorf("a day after the look, the cache was not looked over: %v", got)
+		t.Errorf("an hour after the look, the cache was not looked over: %v", got)
 	}
 }
 
@@ -481,7 +481,7 @@ func TestTrimKeepsUsed(t *testing.T) {
 }
 
 // TestTrimCache checks the look a build asks for: it reads the root
-// SNELLO_CACHE names, once for a process within a day, and does
+// SNELLO_CACHE names, once for a process within an hour, and does
 // nothing with the cache off.
 func TestTrimCache(t *testing.T) {
 	root := t.TempDir()
@@ -500,7 +500,7 @@ func TestTrimCache(t *testing.T) {
 	fillCache(t, root, now, []testEntry{{"table/old", 6 * 24 * time.Hour, 10}})
 	TrimCache()
 	if got := left(t, root); !slices.Contains(got, "table/old") {
-		t.Errorf("the process looked the root over twice within a day: %v", got)
+		t.Errorf("the process looked the root over twice within an hour: %v", got)
 	}
 
 	t.Setenv(CacheEnv, CacheOff)
@@ -605,7 +605,7 @@ func TestTrimBuilds(t *testing.T) {
 }
 
 // TestTrimNewBuild checks that the first look of a compiler new to the
-// cache does not wait for the day to pass: what the version it replaced
+// cache does not wait for the hour to pass: what the version it replaced
 // left goes at its first link, and the next link looks at nothing.
 func TestTrimNewBuild(t *testing.T) {
 	root := t.TempDir()

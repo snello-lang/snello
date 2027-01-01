@@ -85,10 +85,10 @@ const (
 
 	trimAfter   = 5 * 24 * time.Hour       // an entry unused this long is removed
 	renewAfter  = time.Hour                // how stale an entry's time may be before a use renews it
-	trimEvery   = 24 * time.Hour           // how long after a look over the cache the next one comes
+	trimEvery   = time.Hour                // how long after a look over the cache the next one comes
 	leftoverAge = time.Hour                // an entry being made, or set aside as stale, this old was left by a build that stopped
 	heldAge     = renewAfter + leftoverAge // an entry's time may be renewAfter behind its last use, and a build may hold it leftoverAge more
-	cacheBound  = int64(1) << 30           // the bytes the cache may hold after a look
+	cacheBound  = int64(50) << 20          // the bytes the cache may hold after a look
 
 	// trimMark is the file under the root whose time says when the
 	// cache was last looked over; cacheTag is the file that says the
@@ -413,7 +413,7 @@ func UseEntry(path string) bool {
 	return renew(path, time.Now())
 }
 
-// TrimCache has the cache looked over when a look is due, a day after
+// TrimCache has the cache looked over when a look is due, an hour after
 // the last or at the first link of a compiler new to the cache: a build
 // calls it once it has linked, and pays one read of the root's mark and
 // of this compiler's record the first time in its process, and nothing
