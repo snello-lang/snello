@@ -611,6 +611,9 @@ func TestRecovered(t *testing.T) {
 // typed is: ended part way, and with a stretch taken out, at places
 // spread over the file, a completion's place at the cut; the check
 // reports the parse's errors and never panics, whatever the parser left.
+// One importer and its record serve every check, so that each checks the
+// file cut and not the library again, with what a load records of the
+// library there for the walks that read it.
 func TestRecoveredNoPanic(t *testing.T) {
 	const cuts, stretch = 16, 5
 	examples, err := filepath.Glob(filepath.Join("..", "..", "examples", "*", "*.snello"))
@@ -624,7 +627,9 @@ func TestRecoveredNoPanic(t *testing.T) {
 	}
 
 	paths := append(examples, features...)
-
+	info := &types.Info{}
+	imp := NewImporter(info)
+	imp.Recovered = true
 	for _, path := range paths {
 		src, err := os.ReadFile(path)
 		if err != nil {
@@ -644,7 +649,10 @@ func TestRecoveredNoPanic(t *testing.T) {
 						}
 					}()
 
-					LoadProgramFrom(Load{Names: []string{path}, Srcs: [][]byte{text}, Standalone: true, Recovered: true, At: Place{File: path, Offset: at}}, &types.Info{})
+					imp.At = Place{File: path, Offset: at}
+					files, syntax, _ := imp.parseFiles([]string{path}, [][]byte{text}, false)
+					conf := types.Config{Importer: imp, At: imp.at}
+					conf.CheckFiles("", files, syntax, info)
 				}()
 			}
 		}

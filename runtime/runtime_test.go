@@ -116,9 +116,14 @@ var textConstants = map[string]bool{
 // sleeping 100 ms five times and printing how many tasks were
 // preempted, how many workers there are and how late its wakes were in
 // all; and on a line of its own its wakes' count and the preemptions
-// and the workers each wake found. A worker the monitor adds is given a
-// spinner of its own after the wake that found it, so that every
-// worker stays held and each wake needs a preemption or a new worker.
+// and the workers there were before the first sleep and at each wake.
+// Before each sleep every worker is given a spinner, one the monitor
+// added since the last among them: hold_workers waits until all but one
+// have run, and the last is spawned as the main task is about to sleep,
+// for the worker it leaves. Without the wait, a machine that stops the
+// process as it starts, the monitor with it, may have the sleep end
+// with a spinner still queued and a worker free, which runs the main
+// task with no preemption and no new worker.
 //
 // exiting is a probe's program that ends while its tasks are taken off
 // their workers and put back: twice as many spinners as cores, and the
@@ -127,38 +132,48 @@ var textConstants = map[string]bool{
 // moment a task is put back.
 const (
 	probeOpen = "SN_OPEN_CODE\n"
-	spinners  = `static void spin(void *arg) {
+	spinners  = `static _Atomic int64_t spinning;
+static void spin(void *arg) {
     (void)arg;
+    atomic_fetch_add(&spinning, 1);
     volatile int64_t x = 0;
     for (;;) {
         x++;
     }
 }
+static int64_t spun;
+static void spawn_to(int64_t count) {
+    for (; spun < count; spun++) {
+        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
+    }
+}
+static void hold_workers(void) {
+    spawn_to(sn_sched_workers() - 1);
+    while (atomic_load(&spinning) < spun) {
+        sn_sleep(1000000);
+    }
+}
 enum { wakes = 5 };
 int main(int argc, char **argv) {
     sn_init(argc, argv);
-    for (int64_t i = 0; i < sn_cores(); i++) {
-        sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
-    }
-
+    sn_sched_start();
+    hold_workers();
     int64_t late = 0;
-    int64_t seen[wakes][2];
-    int64_t spun = sn_cores();
-    for (int i = 0; i < wakes; i++) {
+    int64_t seen[wakes + 1][2] = { { sn_sched_preempted(), sn_sched_workers() } };
+    for (int i = 1; i <= wakes; i++) {
+        hold_workers();
+        spawn_to(sn_sched_workers());
         int64_t start = sn_time_mono();
         sn_sleep(100000000);
         late += (sn_time_mono() - start) / 1000000 - 100;
         seen[i][0] = sn_sched_preempted();
         seen[i][1] = sn_sched_workers();
-        for (; spun < seen[i][1]; spun++) {
-            sn_spawn(spin, NULL, 0, 8, SN_UNBOUNDED);
-        }
     }
 
     printf("preempted %lld, workers %lld of %lld cores, %lld ms late\n", (long long)sn_sched_preempted(),
            (long long)sn_sched_workers(), (long long)sn_cores(), (long long)late);
     printf("wakes %d:", wakes);
-    for (int i = 0; i < wakes; i++) {
+    for (int i = 0; i <= wakes; i++) {
         printf(" %lld %lld", (long long)seen[i][0], (long long)seen[i][1]);
     }
 
@@ -2626,10 +2641,11 @@ func symbolLine(line string) (name, section string) {
 // within a second in all on a loaded machine, with the workers as many
 // as the cores; at most one more, where a thread answered three times
 // that it was at no point to leave at, or the system left it unrun for
-// silent_limit, and the monitor started a thread. The probe
-// gives an added worker a spinner of its own, so every wake finds every
-// worker held: each must find a task preempted since the wake before, or
-// the one worker added since it.
+// silent_limit, and the monitor started a thread. The probe gives
+// every worker a spinner before the main task sleeps, and has waited for
+// all but the last to run, so every wake finds every worker held: each
+// must find a task preempted since the wake before, or the one worker
+// added since it.
 func TestPreempted(t *testing.T) {
 	if !opensCode() {
 		t.Skip("the probes' compiler cannot open code to preemption")
@@ -2637,6 +2653,7 @@ func TestPreempted(t *testing.T) {
 
 	probe := `#include "internal.h"
 #include <stdio.h>
+#include <stdatomic.h>
 ` + probeOpen + spinners
 	bin := buildProbe(t, filepath.Join(t.TempDir(), "build"), probe)
 	out, err := runProbe(bin)
@@ -2661,19 +2678,19 @@ func TestPreempted(t *testing.T) {
 	}
 
 	found := strings.Fields(rest)
-	if len(found) != 2*wakes {
+	if len(found) != 2*(wakes+1) { // the counts before the first sleep, and each wake's
 		t.Fatalf("unexpected wakes: %s", out)
 	}
 
-	preemptedBefore, workersBefore := 0, cores
-	for wake := 0; wake < wakes; wake++ {
+	preemptedBefore, workersBefore := -1, 0
+	for wake := 0; wake <= wakes; wake++ {
 		var preemptedThen, workersThen int
 		if _, err := fmt.Sscanf(found[2*wake]+" "+found[2*wake+1], "%d %d", &preemptedThen, &workersThen); err != nil {
 			t.Fatalf("unexpected wakes: %s", out)
 		}
 
 		if preemptedThen == preemptedBefore && workersThen == workersBefore {
-			t.Fatalf("with a spinner on every worker: wake %d found no task preempted and no worker added since the one before: %s", wake+1, out)
+			t.Fatalf("with a spinner on every worker: wake %d found no task preempted and no worker added since the one before: %s", wake, out)
 		}
 
 		preemptedBefore, workersBefore = preemptedThen, workersThen
@@ -3527,6 +3544,7 @@ int main(int argc, char **argv) {
 func TestPreemptedOnlyInOpenCode(t *testing.T) {
 	probe := `#include "internal.h"
 #include <stdio.h>
+#include <stdatomic.h>
 ` + spinners
 	out, err := runProbe(buildProbe(t, filepath.Join(t.TempDir(), "build"), probe))
 	if err != nil {

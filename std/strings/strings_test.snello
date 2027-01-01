@@ -163,6 +163,19 @@ func TestBuilder() {
 	expect.Empty(b.Bytes())
 }
 
+// TestBuilderPrints checks that fmt prints a Builder as the text written
+// so far, by each verb of text, an empty one as no text, and keeps what
+// it holds.
+func TestBuilderPrints() {
+	var b strings.Builder
+	expect.Equal(ref fmt.Sprintf("[%v]", b), "[]")
+	b.WriteString("hi é")
+	expect.Equal(ref fmt.Sprint(b), "hi é")
+	expect.Equal(ref fmt.Sprintf("%v|%s|%q|%x|%X", b, b, b, b, b), "hi é|hi é|\"hi é\"|686920c3a9|686920C3A9")
+	b.WriteByte('!')
+	expect.Equal(ref b.String(), "hi é!")
+}
+
 // How long Repeat takes for a short string, and what it allocates.
 func BenchmarkRepeat() {
 	testing.ReportAllocs()

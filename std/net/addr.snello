@@ -4,7 +4,10 @@
 
 package net
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 // The families an Addr is of: IPv4, which the zero Addr is, 0.0.0.0,
 // and IPv6.
@@ -63,11 +66,12 @@ const groupMax = 0xffff
 // The zero Addr is 0.0.0.0, a real address, so an Addr is always one; a
 // text that is not an address is ParseAddr's Error. An IPv4 address
 // mapped into IPv6, ::ffff:1.2.3.4, is an IPv6 address, which Unmap
-// turns into the IPv4 one.
+// turns into the IPv4 one. An Addr is a fmt.Stringer, so fmt prints it
+// as its text.
 //
 //	a := net.ParseAddr("fe80::1%en0")?
-//	fmt.Println(a.Is6(), a.Zone()) // true en0
-struct Addr impl Copy, Eq, Ord, Hash {
+//	fmt.Println(a, a.Is6(), a.Zone()) // fe80::1%en0 true en0
+struct Addr impl Copy, Eq, Ord, Hash, fmt.Stringer {
 	family u8
 	hi     u64 // the first eight bytes, in network order; zero for IPv4
 	lo     u64 // the last eight, or the IPv4 address in the low four
@@ -76,11 +80,12 @@ struct Addr impl Copy, Eq, Ord, Hash {
 
 // An AddrPort is an IP address and a port, the address a socket is
 // bound or connected to, as a value: Copy, compared with ==, ordered by
-// the address and then the port, and a map key.
+// the address and then the port, and a map key. It is a fmt.Stringer, so
+// fmt prints it as its text.
 //
 //	p := net.ParseAddrPort("[::1]:8080")?
-//	fmt.Println(p.Port()) // 8080
-struct AddrPort impl Copy, Eq, Ord, Hash {
+//	fmt.Println(p, p.Port()) // [::1]:8080 8080
+struct AddrPort impl Copy, Eq, Ord, Hash, fmt.Stringer {
 	ip   Addr
 	port u16
 }

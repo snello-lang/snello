@@ -138,7 +138,7 @@ func TestDefinition(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv(native.CacheEnv, cache)
 	got := n.definition(place{"main.snello", "fmt.", "Println(c.Name()"})
-	copied := filepath.Join(cache, stdCopies, version.Current, "fmt", "fmt.snello")
+	copied := filepath.Join(cache, version.Current, stdCopies, "fmt", "fmt.snello")
 	src, err := std.Sources.ReadFile("fmt/fmt.snello")
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestDefinition(t *testing.T) {
 		t.Errorf("the copy is not read-only: %v, %v", info.Mode(), err)
 	}
 
-	copies, then := filepath.Join(cache, stdCopies, version.Current), time.Now().Add(-2*time.Hour)
+	copies, then := filepath.Join(cache, version.Current, stdCopies), time.Now().Add(-2*time.Hour)
 	if err := os.Chtimes(copies, then, then); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestStdCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	other := protocol.DocumentURI(uriOf(filepath.Join(cache, stdCopies, "0.0.1", "fmt", "fmt.snello")))
+	other := protocol.DocumentURI(uriOf(filepath.Join(cache, "0.0.1", stdCopies, "fmt", "fmt.snello")))
 	for _, uri := range []protocol.DocumentURI{loc.URI, other} {
 		n.notify(protocol.MethodDidOpen, protocol.DidOpenTextDocumentParams{TextDocument: protocol.TextDocumentItem{URI: uri, Version: 1, Text: string(text)}})
 	}
@@ -400,7 +400,7 @@ func TestMarkdownOf(t *testing.T) {
 func TestStdPaths(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv(native.CacheEnv, cache)
-	copies := filepath.Join(cache, stdCopies, version.Current)
+	copies := filepath.Join(cache, version.Current, stdCopies)
 	abs := filepath.Join(cache, "a.snello")
 	for name, want := range map[string]string{"fmt/fmt.snello": filepath.Join(copies, "fmt", "fmt.snello"), abs: abs, "../fmt.snello": ""} {
 		if got := stdPathOf(name); got != want {
@@ -410,7 +410,7 @@ func TestStdPaths(t *testing.T) {
 
 	for dir, want := range map[string][2]any{
 		filepath.Join(copies, "unicode", "utf8"):           {"unicode/utf8", true},
-		filepath.Join(cache, stdCopies, "0.0.1", "fmt"):    {"", true},
+		filepath.Join(cache, "0.0.1", stdCopies, "fmt"):    {"", true},
 		filepath.Join(cache, "elsewhere", version.Current): {"", false},
 	} {
 		if path, ok := stdCopyOf(dir); path != want[0] || ok != want[1] {

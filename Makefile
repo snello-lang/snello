@@ -6,8 +6,11 @@
 # describes unless NATIVE=1 is given, so that a green run on a laptop
 # and a green job in CI mean the same thing: make build, the compiler
 # into bin/snello, the one Go command here since the compiler is
-# written in Go; make test, snello test over the library's and the
-# examples' packages, which make test-std and
+# written in Go; make install, the same built for this machine, natively
+# and never in the image, into ~/.local/bin or SNELLO_INSTALL, run after
+# every change to Snello; both then run the compiler once, which removes
+# what the one it replaced left in the cache; make test, snello test
+# over the library's and the examples' packages, which make test-std and
 # make test-examples run apart; make check, snello check over the
 # examples and snello fmt -l over the Snello files; make fmt, snello
 # fmt over the Snello files, gofmt over the Go files and clang-format
@@ -22,7 +25,9 @@
 # never in the image; make shell, the container
 # with the repository mounted; make distros, a developer's first five minutes
 # and the runtime's calls into the C library on each supported Linux
-# distribution, in images of its own, on the host's Docker.
+# distribution, in images of its own, on the host's Docker; make outside,
+# the Snello code of other repositories built and tested with this tree's
+# compiler and with main's, natively, and what differs listed.
 # The Go suite and the benchmarks are go test's, run by CI through
 # build/run.sh.
 
@@ -38,13 +43,18 @@ else
 NEEDS := image
 endif
 
-.PHONY: image build test test-std test-examples check doc doc-serve fmt release-prepare release-dry-run shell distros clean
+.PHONY: image build install test test-std test-examples check doc doc-serve fmt release-prepare release-dry-run shell distros outside clean
 
 image:
 	docker build --build-arg GO_VERSION=$(GO_VERSION) -t $(IMAGE) build
 
 build: $(NEEDS)
 	$(RUN) go build -o bin/snello$(EXE) ./cmd/snello
+	$(RUN) bin/snello$(EXE) version
+
+install:
+	go build -o "$${SNELLO_INSTALL:-$$HOME/.local/bin}/snello$(EXE)" ./cmd/snello
+	"$${SNELLO_INSTALL:-$$HOME/.local/bin}/snello$(EXE)" version
 
 test: test-std test-examples
 
@@ -85,6 +95,9 @@ shell: image
 
 distros:
 	sh build/distros.sh
+
+outside:
+	sh build/outside.sh
 
 clean:
 	rm -rf bin

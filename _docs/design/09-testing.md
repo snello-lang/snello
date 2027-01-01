@@ -145,7 +145,15 @@ The generated source is never written beside the package: it is given to the loa
 
 The build goes through the backend the flags choose, as `snello build` does, into a temporary directory, as a release build; the binary runs with its output passed through and its exit code returned. Test discovery is on the parsed test files, every `FuncDecl` named `Test` or `Benchmark` plus a capital with no receiver, in the order of their names, and the signature check is on the parsed files, so the message names the function and what it wanted. The test files are parsed with their comments, for the examples beside the tests, each function named `Example` with the comment that says what it prints, which `13-documentation.md`'s section 4 has.
 
-## 6. What is not here
+## 6. The Snello code outside the repository
+
+The suite holds the compiler to the programs of its repository. The `x` libraries, Larder and the site's examples are Snello written for use, and a change to the checker, the lowering or the emitter can break them while the suite passes. `make outside`, which runs `build/outside.sh`, builds and tests them with two compilers, the working tree's and `main`'s, and lists each program whose result differs: every package of `x` and Larder is checked, tested and, when it is a program, built; `x`'s examples are run and held to their expected output; both repositories are held to `snello fmt`'s layout; and the site's examples are held to their rules by the site's own script. A program that fails with both compilers is named apart and not held against the branch. A test that skips where the machine lacks what it needs, a PostgreSQL server among them, counts as passed. rustc's crater compares two compilers over the published crates in the same way, and Swift keeps a source compatibility suite of outside projects.
+
+It is run by hand, on every branch that changes the checker, the lowering or the emitter, and before each release, which is cut from `main` and so compared with the release before it, `make outside BASE=` and its tag. A difference is fixed in the compiler; where the outside code relied on something the language does not promise, the branch names it and that code is changed.
+
+It runs on the developer's machine, with its own Go and clang, and not in the image: both compilers meet the same machine, so what differs is the compilers' doing. The clones and a cache for each compiler are in one temporary directory, removed at the end. A command is stopped after ten minutes and a process that holds more than 2 GB is killed, so that a fault of the compiler fails one program and does not take the machine.
+
+## 7. What is not here
 
 - **Coverage.** Coverage needs the backend to count, which is a design of its own. Examples, functions of a test file whose output `snello test` checks and `snello doc` shows, are `13-documentation.md`'s, section 4.
 - **`recover` for programs.** The mark of section 3 is the runner's and the library's; a program cannot catch a panic, as before, since a panic is a bug and not an error (`01-language-design.md`).

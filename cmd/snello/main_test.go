@@ -32,9 +32,36 @@ import (
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
+// asSnello is the environment variable that has the test binary run as
+// the command itself, main and all, with the arguments it is given.
+const asSnello = "SNELLO_TEST_AS_SNELLO"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(asSnello) != "" {
+		main()
+	}
+
 	os.Setenv(llvm.VerifyEnv, llvm.VerifyOn) // every module the tests build checked by LLVM's verifier, in this process and in the commands it runs
 	os.Exit(m.Run())
+}
+
+// TestFirstCommandClearsCache checks that the first command a new snello
+// runs, one that builds nothing, removes what an earlier version left in
+// the cache.
+func TestFirstCommandClearsCache(t *testing.T) {
+	cache := t.TempDir()
+	older := filepath.Join(cache, native.KindRuntime, "entry")
+	native.KeepFile(older, []byte("an earlier version's"))
+	native.KeepFile(filepath.Join(cache, "CACHEDIR.TAG"), []byte("Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by Snello.\n"))
+	cmd := testproc.Command(os.Args[0], versionCommand)
+	cmd.Env = append(os.Environ(), asSnello+"=1", native.CacheEnv+"="+cache)
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.HasPrefix(string(out), "snello "+version.Current) {
+		t.Fatalf("snello version printed %q, %v", out, err)
+	}
+
+	if _, err := os.Stat(older); err == nil {
+		t.Error("what an earlier version left is there after the first command of a new one")
+	}
 }
 
 // crossExample is an example TestCrossBuild builds: by name, for a

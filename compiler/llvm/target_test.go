@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snello-lang/snello/compiler/native"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/stack"
+	"github.com/snello-lang/snello/compiler/version"
 )
 
 // smallestStack is the runtime's smallest stack for a task, in bytes,
@@ -70,7 +72,7 @@ func TestTarget(t *testing.T) {
 		t.Errorf("the host's target names no processor: %q", got)
 	}
 
-	kept, _ := filepath.Glob(filepath.Join(dir, "target", "*"))
+	kept, _ := filepath.Glob(filepath.Join(dir, version.Current, native.KindTarget, "*"))
 	if len(kept) != 1 {
 		t.Fatalf("the cache holds %d answers, want 1: %v", len(kept), kept)
 	}

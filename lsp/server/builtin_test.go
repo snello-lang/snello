@@ -153,7 +153,7 @@ func TestIsBuiltinFile(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("SNELLO_CACHE", cache)
 	copied := stdPathOf(builtinFile)
-	other := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copied))), "0.0.1", filepath.FromSlash(builtinFile))
+	other := filepath.Join(cache, "0.0.1", stdCopies, filepath.FromSlash(builtinFile))
 	for path, want := range map[string]bool{
 		checkout: true,
 		copied:   true,

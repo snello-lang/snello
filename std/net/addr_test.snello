@@ -6,6 +6,7 @@ package net_test
 
 import (
 	"expect"
+	"fmt"
 	"net"
 	"strconv"
 )
@@ -39,6 +40,12 @@ struct splitCase {
 	in   string
 	host string
 	port string
+}
+
+// A peer holds both kinds of address, as a program's own struct does.
+struct peer {
+	from net.Addr
+	to   net.AddrPort
 }
 
 // TestParseAddr reads addresses of each form and writes each back in
@@ -167,6 +174,24 @@ func TestAddrOrder() {
 	}
 
 	expect.EqualSlice(ref got, ref []string{"10.0.0.1", "10.0.0.2", "::1", "fe80::1", "fe80::1%aa", "fe80::1%zz"})
+}
+
+// TestAddrPrints checks that fmt prints an Addr and an AddrPort as their
+// text, alone, by each verb of text, and inside a struct and a slice.
+func TestAddrPrints() {
+	for _, text := range []string{"0.0.0.0", "192.0.2.1", "2001:db8::1", "::ffff:192.0.2.1", "fe80::1%en0"} {
+		a := expect.IsOk(net.ParseAddr(ref text))
+		p := net.AddrPortFrom(a, 8080)
+		expect.Equal(ref fmt.Sprint(a), ref a.String())
+		expect.Equal(ref fmt.Sprintf("%v|%s|%q|%x|%X", a, a, a, a, a), ref fmt.Sprintf("%s|%s|%q|%x|%X", a.String(), a.String(), a.String(), a.String(), a.String()))
+		expect.Equal(ref fmt.Sprint(p), ref p.String())
+		expect.Equal(ref fmt.Sprintf("%v|%s|%q|%x|%X", p, p, p, p, p), ref fmt.Sprintf("%s|%s|%q|%x|%X", p.String(), p.String(), p.String(), p.String(), p.String()))
+	}
+
+	a := expect.IsOk(net.ParseAddr("::1"))
+	p := net.AddrPortFrom(a, 80)
+	expect.Equal(ref fmt.Sprint(peer{from: a, to: p}), "{::1 [::1]:80}")
+	expect.Equal(ref fmt.Sprint([]net.AddrPort{p, p}), "[[::1]:80 [::1]:80]")
 }
 
 // TestParseAddrPort reads an address and a port, an IPv6 address in

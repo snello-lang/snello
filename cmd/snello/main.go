@@ -81,6 +81,7 @@ func main() {
 		startHeap(startHeapGoal)
 	}
 
+	native.AdoptCache()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
