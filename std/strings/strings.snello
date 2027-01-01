@@ -21,6 +21,7 @@
 package strings
 
 import (
+	"fmt"
 	"io"
 	"math"
 	"math/bits"
@@ -101,8 +102,9 @@ struct folding {
 // A Builder owns the bytes it holds and is passed mut to be written
 // to. Its buffer grows as a slice's does, doubling, so n bytes written
 // one piece at a time cost O(n) in all. It is an io.Writer, so
-// fmt.Fprintf writes into it and io.Copy fills it.
-struct Builder impl io.Writer {
+// fmt.Fprintf writes into it and io.Copy fills it, and a fmt.Stringer, so
+// fmt prints it as the text written so far.
+struct Builder impl io.Writer, fmt.Stringer {
 	buf []byte
 }
 
