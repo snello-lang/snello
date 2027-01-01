@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,14 +16,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/snello-lang/snello/compiler/version"
 )
 
 // Snello's cache is one store under one protocol, which every kind of
-// entry follows. A kind is a directory under the cache's root, and an
-// entry a file or a directory in it, named by a key of everything that
-// decides it, written under a name of its own and renamed into place,
-// and never changed after: a build sees an entry whole or not at all,
-// and takes no lock.
+// entry follows. Each version of Snello keeps its own in a directory
+// under the cache's root named after it, 0.1.1 (VersionDir). A kind is a
+// directory under the version's, and an entry a file or a directory in
+// it, named by a key of everything that decides it, written under a name
+// of its own and renamed into place, and never changed after: a build
+// sees an entry whole or not at all, and takes no lock.
 //
 // What one build of Snello made and no other can use, the standard
 // packages' entries and the link-time optimizer's, is kept apart, in a
@@ -30,31 +34,38 @@ import (
 // names the compiler's executable with its size and time. An executable
 // that was replaced, by an upgrade or a rebuild, or removed, as a test's
 // is once it ran, leaves a directory no build reads again, and the
-// trimmer removes it whole, whatever its age.
+// trimmer removes it whole, whatever its age. A version no executable is
+// left of goes the same way, its directory with all its kinds.
 //
 // A build that uses an entry renews its time, at most once every
 // renewAfter (UseEntry). One trimmer keeps the whole root, and no kind
 // trims by a rule of its own: at most once every trimEvery, by the time
-// of trimMark under the root, and at the first link of a compiler new to
-// the cache, it removes the directory of every build of Snello that is
-// gone, every entry of every kind's directory unused for trimAfter, what
-// the kinds only an earlier compiler wrote hold (earlierKinds) once no
-// build may hold it, what a build that stopped left being made or set
-// aside leftoverAge ago, and a kind's directory left empty; and past
-// cacheBound it removes the entries least recently used until the cache
-// is under it, but none a build may still hold, made or used within
-// heldAge. A build that finds an entry gone makes it again.
+// of trimMark under the root, and at the first command a compiler new to
+// the cache runs (AdoptCache), it removes the directory of every build
+// and of every version of Snello that is gone, every entry of every
+// kind's directory unused for trimAfter, what a build that stopped left
+// being made or set aside leftoverAge ago, and a directory left empty.
+// What a compiler from before the versions' directories left, its kinds
+// under the root itself, names no executable: it goes at a new
+// compiler's first look at a root already tagged, but for what a build
+// was making or had set aside within leftoverAge, and one still
+// installed makes it again, which the looks after leave it while it was
+// used within heldAge. Past cacheBound it removes the entries least
+// recently used until the cache is under it, but none a build may still
+// hold, made or used within heldAge. A build that finds an entry gone
+// makes it again.
 //
 // The trimmer removes nothing Snello did not write, by two rules. It
 // keeps only a root that is Snello's, which it knows by cacheTag, a file
 // of the form backup programs read to leave a cache out, with Snello's
-// own line. A root without it is given it when it holds nothing but the
-// kinds' directories and the trimmer's own files, as a root a build
-// filled does; a root that holds anything else, a directory named by
-// mistake or shared with other programs, is never trimmed. And in a
-// root that is Snello's it looks into the kinds' directories alone: a
-// directory of any other name, which another program put there after
-// the root was tagged, is left as it is, whatever its age.
+// own line. A root without it is given it when it holds nothing but
+// versions' directories of kinds, kinds' directories and the trimmer's
+// own files, as a root a build filled does; a root that holds anything
+// else, a directory named by mistake or shared with other programs, is
+// never trimmed. And in a root that is Snello's it looks into the kinds'
+// directories alone, a version's and the root's: a directory of any
+// other name, which another program put there after the root was tagged,
+// is left as it is, whatever its age.
 //
 // The link-time optimizer's own files in a build's LTODir, each begun
 // linkerPrefix, are the linker's while that build is in use: it is given
@@ -69,8 +80,8 @@ import (
 // the language server's copies of the standard library. PackagesDir and
 // LTODir are the two directories of a build of Snello's own, the
 // standard packages' objects and export data and the link-time
-// optimizer's objects; an earlier compiler wrote both under the root, as
-// it did kindLibrary.
+// optimizer's objects; an earlier compiler wrote both beside the kinds,
+// as it did kindLibrary.
 const (
 	KindRuntime  = "runtime"
 	KindBuilds   = "builds"
@@ -89,6 +100,10 @@ const (
 	leftoverAge = time.Hour                // an entry being made, or set aside as stale, this old was left by a build that stopped
 	heldAge     = renewAfter + leftoverAge // an entry's time may be renewAfter behind its last use, and a build may hold it leftoverAge more
 	cacheBound  = int64(50) << 20          // the bytes the cache may hold after a look
+
+	// atOnce is an age every entry is past, one dated ahead of the look
+	// among them: what is given it for the time it may stay goes.
+	atOnce = time.Duration(math.MinInt64)
 
 	// trimMark is the file under the root whose time says when the
 	// cache was last looked over; cacheTag is the file that says the
@@ -120,15 +135,11 @@ const (
 	buildNameBytes = 16
 )
 
-// cacheKinds are the directories a root of Snello's holds: the ones the
-// trimmer looks into, and by which a root without its tag is known.
-var cacheKinds = append([]string{KindRuntime, KindBuilds, KindCompiler, KindTable, KindTarget, KindDebug, KindStd}, earlierKinds...)
-
-// earlierKinds are the directories only an earlier compiler wrote under
-// the root. This one reads nothing of them, so their entries go at the
-// first look that finds no build may hold them, the linker's among them,
-// which no link prunes any more.
-var earlierKinds = []string{LTODir, PackagesDir, kindLibrary}
+// cacheKinds are the directories of entries the trimmer looks into, and
+// by which a root without its tag is known: those a version's directory
+// holds, and the last three, which only a compiler from before the
+// versions' directories wrote, all of them then under the root.
+var cacheKinds = []string{KindRuntime, KindBuilds, KindCompiler, KindTable, KindTarget, KindDebug, KindStd, LTODir, PackagesDir, kindLibrary}
 
 // trimLooks holds when this process last had each root looked over, so
 // that a process of many builds reads the root's mark once.
@@ -149,38 +160,40 @@ type trimmer struct {
 // into it; in one that is, the mark is written before the work, so that
 // the builds beside this one do not look too.
 func (t trimmer) run() {
-	if !t.due() || !t.owned() || !t.mark() {
+	due, first := t.due()
+	if !due {
 		return
 	}
 
-	kinds, err := os.ReadDir(t.root)
+	owned, tagged := t.owned()
+	if !owned || !t.mark() {
+		return
+	}
+
+	if !tagged {
+		KeepFile(filepath.Join(t.root, cacheTag), []byte(cacheTagText))
+	}
+
+	listed, err := os.ReadDir(t.root)
 	if err != nil {
 		return
 	}
 
-	var kept []cacheEntry
+	earlier := heldAge // what the kinds under the root hold, an earlier compiler's, once no build may hold it
+	if first && tagged {
+		earlier = atOnce // a root known by its directories' names alone is given the time to be found a mistake
+	}
+
+	kept := t.trimKinds(t.root, earlier)
+	for _, e := range listed {
+		if e.IsDir() && isVersion(e.Name()) { // not a link, whose files may be anyone's
+			kept = append(kept, t.trimVersion(e.Name())...)
+		}
+	}
+
 	var total int64
-	for _, kind := range kinds {
-		if !kind.IsDir() || !slices.Contains(cacheKinds, kind.Name()) {
-			continue // the trimmer's own files, a link, or what another program put there
-		}
-
-		dir := filepath.Join(t.root, kind.Name())
-		var entries []cacheEntry
-		switch {
-		case kind.Name() == KindBuilds:
-			entries = t.trimBuilds(dir)
-		case slices.Contains(earlierKinds, kind.Name()):
-			entries = t.trimKind(dir, heldAge, false)
-		default:
-			entries = t.trimKind(dir, trimAfter, false)
-		}
-
-		for _, e := range entries {
-			total += e.size
-		}
-
-		kept = append(kept, entries...)
+	for _, e := range kept {
+		total += e.size
 	}
 
 	if total <= t.bound {
@@ -202,16 +215,18 @@ func (t trimmer) run() {
 
 // due reports whether the last look is trimEvery old, was never made,
 // or was made before this build of Snello first wrote into the cache,
-// which is when an upgrade leaves the build it replaced behind; a mark of
-// a time to come, left by a clock since set back, is taken as old.
-func (t trimmer) due() bool {
+// which is when an upgrade leaves the build it replaced behind, and first
+// reports whether this is that build's first look; a mark of a time to come, left
+// by a clock since set back, is taken as old.
+func (t trimmer) due() (due, first bool) {
 	fi, err := os.Stat(filepath.Join(t.root, trimMark))
 	if err != nil {
-		return true
+		return true, !t.since.IsZero()
 	}
 
 	age := t.now.Sub(fi.ModTime())
-	return age < 0 || age >= trimEvery || fi.ModTime().Before(t.since)
+	first = fi.ModTime().Before(t.since)
+	return first || age < 0 || age >= trimEvery, first
 }
 
 // mark records the look, and reports whether it could: a root that
@@ -226,30 +241,82 @@ func (t trimmer) mark() bool {
 	return os.Chtimes(path, t.now, t.now) == nil
 }
 
-// owned reports whether the root is Snello's alone: it holds Snello's
-// tag, or nothing but the kinds' directories and the trimmer's files,
-// and is then given the tag.
-func (t trimmer) owned() bool {
-	tag := filepath.Join(t.root, cacheTag)
-	if text, err := os.ReadFile(tag); err == nil {
-		return strings.HasPrefix(string(text), cacheTagSignature) && strings.Contains(string(text), cacheTagOwner)
+// owned reports whether the root is Snello's alone, and whether its tag
+// says so: it holds Snello's tag, or nothing but the kinds' directories,
+// versions' directories of nothing else, and the trimmer's files.
+func (t trimmer) owned() (owned, tagged bool) {
+	if text, err := os.ReadFile(filepath.Join(t.root, cacheTag)); err == nil {
+		tagged = strings.HasPrefix(string(text), cacheTagSignature) && strings.Contains(string(text), cacheTagOwner)
+		return tagged, tagged
 	}
 
 	entries, err := os.ReadDir(t.root)
 	if err != nil {
-		return false
+		return false, false
 	}
 
 	for _, e := range entries {
-		if e.IsDir() && slices.Contains(cacheKinds, e.Name()) || !e.IsDir() && e.Name() == trimMark {
+		if e.IsDir() && (slices.Contains(cacheKinds, e.Name()) || isVersion(e.Name()) && onlyKinds(filepath.Join(t.root, e.Name()))) || !e.IsDir() && e.Name() == trimMark {
 			continue
 		}
 
-		return false
+		return false, false
 	}
 
-	KeepFile(tag, []byte(cacheTagText))
-	return true
+	return true, false
+}
+
+// trimVersion looks over the directory of the version of Snello name,
+// and returns the entries kept. A version other than this one whose
+// every executable is gone loses all its kinds hold, and its directory
+// with them unless another program put something there. One that names no
+// executable is not known to be a version's: what its kinds hold goes by
+// its age.
+func (t trimmer) trimVersion(name string) []cacheEntry {
+	dir := filepath.Join(t.root, name)
+	after := trimAfter
+	if recorded, installed := executables(filepath.Join(dir, KindBuilds)); recorded && !installed && name != version.Current {
+		after = atOnce
+	}
+
+	kept := t.trimKinds(dir, after)
+	if len(kept) == 0 {
+		os.Remove(dir) // empty, or it stays
+	}
+
+	return kept
+}
+
+// trimKinds looks into the kinds' directories under dir, a version's or
+// the root, removing the entries unused for after, and returns the
+// entries kept. The builds of Snello are judged by their executables. A
+// kind's directory is found by the name it is listed under, since a file
+// system that takes Debug for debug would answer for another program's.
+// The builds come last: their records say whether the version is gone,
+// which the next look must still find when this one is interrupted.
+func (t trimmer) trimKinds(dir string, after time.Duration) []cacheEntry {
+	listed, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+
+	var kept []cacheEntry
+	builds := false
+	for _, kind := range listed {
+		switch {
+		case !kind.IsDir() || !slices.Contains(cacheKinds, kind.Name()): // the trimmer's own files, a link, or what another program put there
+		case kind.Name() == KindBuilds:
+			builds = true
+		default:
+			kept = append(kept, t.trimKind(filepath.Join(dir, kind.Name()), after, false)...)
+		}
+	}
+
+	if builds {
+		kept = append(kept, t.trimBuilds(filepath.Join(dir, KindBuilds))...)
+	}
+
+	return kept
 }
 
 // trimBuilds looks into each directory of dir, KindBuilds' directory,
@@ -269,12 +336,12 @@ func (t trimmer) trimBuilds(dir string) []cacheEntry {
 			continue
 		}
 
-		info, err := listed.Info()
+		path := filepath.Join(dir, listed.Name())
+		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() {
 			continue // removed by another build since the directory was read, or a link
 		}
 
-		path := filepath.Join(dir, listed.Name())
 		self, err := os.ReadFile(filepath.Join(path, buildRecord))
 		recorded := err == nil
 		if recorded && buildName(string(self)) != name {
@@ -303,35 +370,28 @@ func (t trimmer) trimBuilds(dir string) []cacheEntry {
 // kept. The linker's own files are the linker's to judge while the build
 // is in use, as what it keeps in PackagesDir says, and go by their age
 // once it is not, since no other build's link prunes them. The directory
-// goes once it holds no entry, but not one made within leftoverAge, which
-// a build may be about to fill.
+// stays with its record, which says that its version is installed, and
+// one with no record goes once it holds nothing, but not one made within
+// leftoverAge, which a build may be about to fill.
 func (t trimmer) trimBuild(build cacheEntry, recorded bool) []cacheEntry {
 	packages := t.trimKind(filepath.Join(build.path, PackagesDir), trimAfter, false)
 	inUse := recorded && len(packages) > 0
 	kept := append(packages, t.trimKind(filepath.Join(build.path, LTODir), trimAfter, inUse)...)
-	if len(kept) > 0 || t.now.Sub(build.used) <= leftoverAge {
-		return kept
-	}
-
-	if !recorded {
+	if !recorded && len(kept) == 0 && t.now.Sub(build.used) > leftoverAge {
 		os.Remove(build.path) // empty, or it stays: nothing says that what it holds is Snello's
-		return nil
 	}
 
-	if info, err := os.Lstat(build.path); err == nil {
-		build.used = info.ModTime() // as the removals above left it
-		t.remove(build)
-	}
-
-	return nil
+	return kept
 }
 
 // trimKind removes from the directory dir, a kind's or one of a build's,
-// the entries unused for after and what a build that stopped left, and
-// the directory when that empties it, and returns the entries kept. An
-// empty directory made within leftoverAge stays, since a link may be
-// about to write its first file there. linked says that a link still
-// prunes its own files in dir, whose age is then the linker's to judge.
+// the entries unused for after and what a build that stopped left, an
+// entry being made or set aside being left to it for leftoverAge whatever
+// after is, and the directory when that empties it, and returns the
+// entries kept. An empty directory made within leftoverAge stays, since a
+// link may be about to write its first file there. linked says that a
+// link still prunes its own files in dir, whose age is then the linker's
+// to judge.
 func (t trimmer) trimKind(dir string, after time.Duration, linked bool) []cacheEntry {
 	made, err := os.Lstat(dir)
 	if err != nil || !made.IsDir() {
@@ -345,18 +405,22 @@ func (t trimmer) trimKind(dir string, after time.Duration, linked bool) []cacheE
 
 	var kept []cacheEntry
 	for _, listed := range entries {
-		info, err := listed.Info()
+		name := listed.Name()
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
 		if err != nil {
 			continue // removed by another build since the directory was read
 		}
 
-		name := listed.Name()
-		entry := cacheEntry{path: filepath.Join(dir, name), used: info.ModTime(), dir: info.IsDir()}
+		entry := cacheEntry{path: path, used: info.ModTime(), dir: info.IsDir()}
 		age := t.now.Sub(entry.used)
-		if leftover(name) && age > leftoverAge || age > after && !(linked && strings.HasPrefix(name, linkerPrefix)) {
-			if t.remove(entry) {
-				continue
-			}
+		old := age > after && !(linked && strings.HasPrefix(name, linkerPrefix))
+		if leftover(name) {
+			old = age > leftoverAge
+		}
+
+		if old && t.remove(entry) {
+			continue
 		}
 
 		entry.size = sizeOf(entry.path, info)
@@ -398,7 +462,9 @@ func (t trimmer) remove(entry cacheEntry) bool {
 
 // A cacheEntry is an entry the trimmer kept at its look: its path, the
 // time it was last used, the bytes it holds, and whether it is a
-// directory.
+// directory. The time is asked of the entry itself, as remove asks it
+// again, and not taken from the listing of the directory it is in, where
+// Windows brings it up to date late: an entry would seem used since.
 type cacheEntry struct {
 	path string
 	used time.Time
@@ -413,11 +479,36 @@ func UseEntry(path string) bool {
 	return renew(path, time.Now())
 }
 
+// AdoptCache has the cache looked over at the first command this build
+// of Snello runs, whatever the command, so that what the one it replaced
+// left is gone as soon as it is installed and run once. Every command
+// calls it as it starts, and pays one read of this compiler's record once
+// it is written. A root that is not there holds nothing to remove and is
+// not made, and one that is not Snello's alone is left as it is.
+func AdoptCache() {
+	root, on := CacheDir()
+	dir, _, ok := buildPath()
+	if !on || !ok {
+		return
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, buildRecord)); err == nil {
+		return
+	}
+
+	if owned, _ := (trimmer{root: root}).owned(); !owned {
+		return
+	}
+
+	BuildDir()
+	TrimCache()
+}
+
 // TrimCache has the cache looked over when a look is due, an hour after
-// the last or at the first link of a compiler new to the cache: a build
-// calls it once it has linked, and pays one read of the root's mark and
-// of this compiler's record the first time in its process, and nothing
-// after.
+// the last or when a compiler new to the cache has not looked yet: a
+// build calls it once it has linked, and pays one read of the root's mark
+// and of this compiler's record the first time in its process, and
+// nothing after.
 func TrimCache() {
 	root, ok := CacheDir()
 	if !ok {
@@ -467,6 +558,46 @@ func gone(path string) bool {
 // which a build that stopped leaves behind.
 func leftover(name string) bool {
 	return strings.HasPrefix(name, NewEntry) || strings.HasPrefix(name, newObject) || strings.Contains(name, staleEntry)
+}
+
+// isVersion reports whether name is one a version's directory has, a
+// version of Snello's.
+func isVersion(name string) bool {
+	_, ok := version.Parse(name)
+	return ok
+}
+
+// onlyKinds reports whether the directory dir holds nothing but kinds'
+// directories.
+func onlyKinds(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return !e.IsDir() || !slices.Contains(cacheKinds, e.Name())
+	})
+}
+
+// executables reports whether a build of Snello in dir, a KindBuilds
+// directory, has a record, and whether the executable of one is there
+// still.
+func executables(dir string) (recorded, installed bool) {
+	builds, err := os.ReadDir(dir)
+	if err != nil {
+		return false, false
+	}
+
+	for _, build := range builds {
+		self, err := os.ReadFile(filepath.Join(dir, build.Name(), buildRecord))
+		if err != nil || buildName(string(self)) != build.Name() {
+			continue // one set aside, one without its record, or not Snello's
+		}
+
+		recorded = true
+		if !buildGone(string(self)) {
+			return true, true
+		}
+	}
+
+	return recorded, false
 }
 
 // buildGone reports whether the build of Snello self, as selfID

@@ -159,7 +159,7 @@ func target(triple string) (string, error) {
 	}
 
 	var kept string
-	if dir, ok := native.CacheDir(); ok {
+	if dir, ok := native.VersionDir(); ok {
 		kept = filepath.Join(dir, native.KindTarget, key)
 		if b, err := os.ReadFile(kept); err == nil && validTarget(string(b)) {
 			native.UseEntry(kept)

@@ -24,6 +24,7 @@ import (
 	"github.com/snello-lang/snello/compiler/internal/backendtest"
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
+	"github.com/snello-lang/snello/compiler/version"
 )
 
 // layerObject is the object of the runtime's one file that calls the C
@@ -71,7 +72,7 @@ func TestCacheOff(t *testing.T) {
 func TestCacheRoot(t *testing.T) {
 	where := filepath.Join(t.TempDir(), "some", "where")
 	t.Setenv("SNELLO_CACHE", where)
-	if root, ok := cacheRoot(); !ok || root != filepath.Join(where, "runtime") {
+	if root, ok := cacheRoot(); !ok || root != filepath.Join(where, version.Current, "runtime") {
 		t.Errorf("SNELLO_CACHE=%s gave %q, %v", where, root, ok)
 	}
 
@@ -81,7 +82,7 @@ func TestCacheRoot(t *testing.T) {
 		t.Skip("no user cache directory")
 	}
 
-	if root, ok := cacheRoot(); !ok || root != filepath.Join(user, "snello", "runtime") {
+	if root, ok := cacheRoot(); !ok || root != filepath.Join(user, "snello", version.Current, "runtime") {
 		t.Errorf("no SNELLO_CACHE gave %q, %v", root, ok)
 	}
 }
@@ -191,7 +192,7 @@ func TestCompilerIDKept(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kept, err := filepath.Glob(filepath.Join(root, compilerDir, "*"))
+	kept, err := filepath.Glob(filepath.Join(root, version.Current, compilerDir, "*"))
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("the cache keeps %v for the compiler, want one file: %v", kept, err)
 	}
@@ -227,7 +228,7 @@ func TestCompilerIDKept(t *testing.T) {
 		}
 	}
 
-	records, _ := filepath.Glob(filepath.Join(root, compilerDir, "*"))
+	records, _ := filepath.Glob(filepath.Join(root, version.Current, compilerDir, "*"))
 	launchers := 0
 	for _, record := range records {
 		if data, _ := os.ReadFile(record); string(data) == launcherRecord {
@@ -403,7 +404,7 @@ func TestFillOnce(t *testing.T) {
 		}
 	}
 
-	entries, _ := os.ReadDir(filepath.Join(cache, "runtime"))
+	entries, _ := os.ReadDir(filepath.Join(cache, version.Current, "runtime"))
 	if len(entries) != 1 || strings.HasPrefix(entries[0].Name(), "tmp-") {
 		t.Errorf("the cache holds %v, want one entry", entries)
 	}
@@ -441,6 +442,29 @@ func TestFillRace(t *testing.T) {
 
 	if strings.Contains(objs[0], "tmp-") {
 		t.Errorf("the build links its own objects, %s, not the entry's", objs[0])
+	}
+}
+
+// TestRuntimeRemovedWhileMade checks that a build whose entry is removed
+// while the compiler makes it compiles the runtime beside the program.
+func TestRuntimeRemovedWhileMade(t *testing.T) {
+	t.Setenv(CacheEnv, t.TempDir())
+	t.Cleanup(func() { testHookBeforeCompile = nil })
+	testHookBeforeCompile = func(work string) {
+		if err := os.RemoveAll(work); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cc, _ := backendtest.CountingCompiler(t, "cc")
+	dir := t.TempDir()
+	objs, out, err := RuntimeObjects(dir, cc, platform.Host(), append(append([]string{}, Flags...), Debug...))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	if len(objs) == 0 || filepath.Dir(objs[0]) != dir {
+		t.Errorf("the build links %v, want objects of %s", objs, dir)
 	}
 }
 
@@ -483,7 +507,7 @@ func TestCompilerInKey(t *testing.T) {
 		}
 	}
 
-	entries, _ := os.ReadDir(filepath.Join(cache, "runtime"))
+	entries, _ := os.ReadDir(filepath.Join(cache, version.Current, "runtime"))
 	if got := backendtest.RuntimeCompiles(t, log); got != 1 || len(entries) != 2 {
 		t.Errorf("two compilers: the first compiled the runtime %d times (want 1) and the cache holds %d entries (want 2)", got, len(entries))
 	}
@@ -528,7 +552,7 @@ func TestHeaderChangeRebuilds(t *testing.T) {
 		t.Errorf("a changed header left the entry in use: the runtime was compiled %d times, want 2", got)
 	}
 
-	entries, _ := os.ReadDir(filepath.Join(cache, "runtime"))
+	entries, _ := os.ReadDir(filepath.Join(cache, version.Current, "runtime"))
 	var names []string
 	for _, e := range entries {
 		names = append(names, e.Name())
@@ -577,7 +601,7 @@ func TestDeadEntry(t *testing.T) {
 		t.Errorf("the entry was not made anew: %v", err)
 	}
 
-	entries, _ := os.ReadDir(filepath.Join(cache, "runtime"))
+	entries, _ := os.ReadDir(filepath.Join(cache, version.Current, "runtime"))
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "tmp-") {
 			t.Errorf("a build left %s behind", e.Name())
@@ -679,7 +703,7 @@ func TestRuntimeEntryRenewed(t *testing.T) {
 		t.Error("a build that used the runtime's entry left its time as it was")
 	}
 
-	records, _ := filepath.Glob(filepath.Join(root, KindCompiler, "*"))
+	records, _ := filepath.Glob(filepath.Join(root, version.Current, KindCompiler, "*"))
 	if len(records) == 0 {
 		t.Skip("this compiler's version is asked each build, and no record of it is kept")
 	}

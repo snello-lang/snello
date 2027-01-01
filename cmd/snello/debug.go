@@ -88,14 +88,11 @@ const (
 
 	// argSeparator parts the words of a debugger command, stdPathEnd
 	// ends the standard library's path prefix in the debugging
-	// information, tempSeparator parts a support directory's name from
-	// the suffix of its temporary copy, and supportMode and
-	// supportFileMode are the permissions of the support's directories
+	// information, and supportMode and supportFileMode are the permissions of the support's directories
 	// and files: read, and a directory entered, by all, written by
 	// their owner.
 	argSeparator    = " "
 	stdPathEnd      = "/"
-	tempSeparator   = "."
 	supportMode     = 0o755
 	supportFileMode = 0o644
 )
@@ -298,7 +295,7 @@ func cdbArgs(support string, more ...string) []string {
 // that no file another user placed under a name known in advance is
 // ever run as the script.
 func debugSupport() (dir string, done func(), err error) {
-	base, ok := native.CacheDir()
+	base, ok := native.VersionDir()
 	if !ok {
 		tmp, err := os.MkdirTemp("", supportTemp)
 		if err != nil {
@@ -342,7 +339,7 @@ func debugSupport() (dir string, done func(), err error) {
 		return "", nil, err
 	}
 
-	tmp, err := os.MkdirTemp(parent, filepath.Base(dir)+tempSeparator)
+	tmp, err := os.MkdirTemp(parent, native.NewEntry)
 	if err != nil {
 		return "", nil, err
 	}

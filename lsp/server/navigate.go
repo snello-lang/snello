@@ -26,16 +26,16 @@ import (
 	"github.com/snello-lang/snello/std"
 )
 
-// stdCopies is the directory of the cache the standard library's
-// sources are copied to, one directory for each version of the
-// compiler, for an editor to open a definition in; the copies are
+// stdCopies is the directory, in the part of the cache a version of the
+// compiler keeps, the standard library's sources are copied to for an
+// editor to open a definition in; the copies are
 // written with copyDirMode and copyMode, read-only, since an edit to
 // one changes nothing, and made writable, copyWritable, to be replaced.
 // The fence opens and closes a Markdown block of Snello code, and
 // markdownMarks are the characters Markdown reads as marks, which a doc
 // comment's text escapes.
 const (
-	stdCopies     = native.KindStd
+	stdCopies     = native.KindStd + "/src"
 	copyDirMode   = 0o755
 	copyMode      = 0o444
 	copyWritable  = 0o644
@@ -411,8 +411,8 @@ func pathOfFile(file *token.File, src []byte) (string, error) {
 // library in the cache, one entry of it, so that the cache's trimmer
 // keeps the copies an editor still opens.
 func useStdCopies() {
-	if cache, ok := native.CacheDir(); ok {
-		native.UseEntry(filepath.Join(cache, stdCopies, version.Current))
+	if cache, ok := native.VersionDir(); ok {
+		native.UseEntry(filepath.Join(cache, stdCopies))
 	}
 }
 
@@ -425,12 +425,12 @@ func stdPathOf(name string) string {
 		return name
 	}
 
-	cache, ok := native.CacheDir()
+	cache, ok := native.VersionDir()
 	if !ok || !fs.ValidPath(name) {
 		return ""
 	}
 
-	return filepath.Join(cache, stdCopies, version.Current, filepath.FromSlash(name))
+	return filepath.Join(cache, stdCopies, filepath.FromSlash(name))
 }
 
 // checkoutStd returns the std/ directory of a checkout of the compiler
@@ -457,17 +457,18 @@ func stdCopyOf(dir string) (path string, ok bool) {
 		return "", false
 	}
 
-	rel, err := filepath.Rel(filepath.Join(cache, stdCopies), dir)
+	rel, err := filepath.Rel(cache, dir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", false
 	}
 
-	at, path, _ := strings.Cut(filepath.ToSlash(rel), "/")
-	if at != version.Current {
-		return "", true
+	of, path, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	path, ok = strings.CutPrefix(path+"/", stdCopies+"/")
+	if !ok || of != version.Current {
+		return "", ok
 	}
 
-	return path, true
+	return strings.TrimSuffix(path, "/"), true
 }
 
 // markdownOf returns a doc comment's text as Markdown shows it as

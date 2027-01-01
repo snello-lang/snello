@@ -21,6 +21,7 @@ import (
 
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/toolchain"
+	"github.com/snello-lang/snello/compiler/version"
 	"github.com/snello-lang/snello/runtime"
 )
 
@@ -95,8 +96,12 @@ var (
 
 // testHookBeforeRename, when set, runs before a made entry is renamed
 // into place, for a test to make the entry first, as another build
-// would.
-var testHookBeforeRename func(work, entry string)
+// would; testHookBeforeCompile runs before the files of work are
+// compiled, for a test to remove them, as another compiler's look would.
+var (
+	testHookBeforeRename  func(work, entry string)
+	testHookBeforeCompile func(work string)
+)
 
 // compilerEnvVars are the environment variables a C compiler reads that
 // change what it compiles: where it looks for headers, and on Apple
@@ -174,11 +179,23 @@ func CacheDir() (string, bool) {
 	return dir, true
 }
 
+// VersionDir returns the directory of the cache that holds what this
+// version of Snello keeps, a directory for each kind of entry, named
+// after the version, and whether there is one: none with the cache off.
+func VersionDir() (string, bool) {
+	root, ok := CacheDir()
+	if !ok {
+		return "", false
+	}
+
+	return filepath.Join(root, version.Current), true
+}
+
 // cacheRoot returns the directory the runtime's entries are kept in,
-// runtime/ in the cache directory; with the cache off, every build
-// compiles the runtime.
+// runtime/ in this version's directory of the cache; with the cache off,
+// every build compiles the runtime.
 func cacheRoot() (string, bool) {
-	dir, ok := CacheDir()
+	dir, ok := VersionDir()
 	if !ok {
 		return "", false
 	}
@@ -455,7 +472,7 @@ func BuildDir() (string, bool) {
 
 // buildPath returns the path BuildDir gives, made or not, and selfID.
 func buildPath() (dir, self string, ok bool) {
-	root, ok := CacheDir()
+	root, ok := VersionDir()
 	self, err := selfID()
 	if !ok || err != nil {
 		return "", "", false
@@ -618,7 +635,7 @@ func parseDriven(out string) (string, bool) {
 // cacheRecord is the path of the cache's record of key in its directory
 // dir, under the key's hash, or false with the cache off.
 func cacheRecord(dir, key string) (string, bool) {
-	root, ok := CacheDir()
+	root, ok := VersionDir()
 	if !ok {
 		return "", false
 	}
@@ -735,7 +752,15 @@ func fill(root, entry, cc string, t platform.Target, args []string) ([]string, [
 		return nil, nil, cacheError{err}
 	}
 
+	if testHookBeforeCompile != nil {
+		testHookBeforeCompile(work)
+	}
+
 	_, output, err := Objects(cc, append(append([]string{}, args...), "-MD"), runtime.Paths(work))
+	if err != nil && gone(work) {
+		return nil, output, cacheError{err} // removed beside the compiler: the cache's, and not the files'
+	}
+
 	if err != nil {
 		os.RemoveAll(work)
 		return nil, output, err // the compiler's: the build would fail without the cache too

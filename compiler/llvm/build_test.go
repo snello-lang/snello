@@ -21,6 +21,7 @@ import (
 	"github.com/snello-lang/snello/compiler/platform"
 	"github.com/snello-lang/snello/compiler/token"
 	"github.com/snello-lang/snello/compiler/types"
+	"github.com/snello-lang/snello/compiler/version"
 	"github.com/snello-lang/snello/internal/testproc"
 )
 
@@ -103,7 +104,7 @@ func TestRuntimeCache(t *testing.T) {
 		t.Errorf("two debug builds compiled the runtime %d times with cc, want once", got)
 	}
 
-	entries, _ := os.ReadDir(filepath.Join(cache, "runtime"))
+	entries, _ := os.ReadDir(filepath.Join(cache, version.Current, "runtime"))
 	if len(entries) != 2 {
 		t.Errorf("the cache holds %d entries, want 2: one release, one debug", len(entries))
 	}
@@ -151,7 +152,7 @@ func TestTableReserved(t *testing.T) {
 
 	build(1)
 	build(1)
-	kept, err := filepath.Glob(filepath.Join(cache, "table", "*"))
+	kept, err := filepath.Glob(filepath.Join(cache, version.Current, native.KindTable, "*"))
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("the cache keeps %v for the table, want one size: %v", kept, err)
 	}
@@ -669,7 +670,7 @@ func TestEntryTrimmedBeforeLink(t *testing.T) {
 
 	defer func() { testHookBeforeLink = nil }()
 	own, _ := native.BuildDir()
-	for _, kind := range []string{filepath.Join(cache, native.KindRuntime), filepath.Join(own, native.PackagesDir), filepath.Dir(own)} {
+	for _, kind := range []string{filepath.Join(cache, version.Current, native.KindRuntime), filepath.Join(own, native.PackagesDir), filepath.Dir(own)} {
 		links, removed := 0, 0
 		testHookBeforeLink = func() {
 			links++

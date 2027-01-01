@@ -105,6 +105,14 @@ make test             # run the standard library's and examples' Snello tests
 make check            # check the examples and Snello formatting
 ```
 
+### Local development
+
+```
+make install          # build snello for this machine, without Docker, into ~/.local/bin or SNELLO_INSTALL, and remove what the one it replaces left in the cache
+```
+
+Run `make install` after every change to the compiler, the runtime or the standard library: the installed `snello` is also the language server an editor runs.
+
 ### Formatting and documentation
 
 ```
